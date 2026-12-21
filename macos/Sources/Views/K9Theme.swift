@@ -1061,11 +1061,14 @@ struct K9MetaTag: View {
     var symbolName: String? = nil
     var monospaced: Bool = false
     var hue: K9Hue? = nil
+    var avatarLogin: String? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .center, spacing: 4.5) {
-            if let symbolName {
+            if let avatarLogin {
+                K9AvatarView(login: avatarLogin, size: 15)
+            } else if let symbolName {
                 Image(systemName: symbolName)
                     .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .frame(height: 14, alignment: .center)

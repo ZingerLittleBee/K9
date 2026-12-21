@@ -13,6 +13,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 ### Changed
 
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
+- The task detail header shows the author's avatar in place of the generic person icon.
 
 ### Fixed
 

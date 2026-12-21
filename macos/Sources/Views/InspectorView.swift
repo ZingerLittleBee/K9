@@ -717,7 +717,11 @@ struct InspectorView: View {
                             symbolName: verdict.symbolName
                         )
                     }
-                    K9MetaTag(text: "@\(task.author)", symbolName: "person")
+                    K9MetaTag(
+                        text: "@\(task.author)",
+                        symbolName: "person",
+                        avatarLogin: task.author.isEmpty ? nil : task.author
+                    )
                     if let sha = task.shortSha {
                         K9MetaTag(text: sha, symbolName: "number", monospaced: true)
                     }
