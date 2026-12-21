@@ -255,7 +255,7 @@ struct TaskListView: View {
                         ForEach(sections, id: \.group) { section in
                             Section {
                                 if !collapsed.contains(section.group) {
-                                    ForEach(section.items) { item in
+                                    ForEach(section.items, id: \.listId) { item in
                                         overviewRow(
                                             item,
                                             handledOutcome: item.id == handledId ? handledRow?.outcome.label : nil,
@@ -296,9 +296,11 @@ struct TaskListView: View {
                 .onChange(of: store.selectedTaskId) { _, newId in
                     let wasClicked = lastClickedTaskId != nil && lastClickedTaskId == newId
                     lastClickedTaskId = nil
-                    guard let newId, !wasClicked else { return }
+                    guard let newId, !wasClicked,
+                          let target = store.overviewItems.first(where: { $0.id == newId })
+                    else { return }
                     withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(newId, anchor: .center)
+                        proxy.scrollTo(target.listId, anchor: .center)
                     }
                 }
             }
@@ -367,7 +369,6 @@ struct TaskListView: View {
             }
         )
         .equatable()
-        .id(item.id)
     }
 
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
@@ -1412,6 +1413,12 @@ private struct TaskRowContextMenuContent: View {
             Label("Rerun", systemImage: "arrow.clockwise")
         }
         .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+    }
+}
+
+private extension K9OverviewItem {
+    var listId: String {
+        "\(group.rawValue)/\(id)"
     }
 }
 
