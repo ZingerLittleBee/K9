@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="studioGlow" cx="0.48" cy="0.20" r="0.68" fx="0.48" fy="0.16">
+      <stop offset="0%" stop-color="#5B7CE6" stop-opacity="0.44"/>
+      <stop offset="48%" stop-color="#3B54A8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#141C38" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="frameGrad" x1="0.0" y1="0.0" x2="0.0" y2="1.0">
+      <stop offset="0%" stop-color="#DCE8FF" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#9BB7F5" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#6F8EE0" stop-opacity="0.22"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#studioGlow)"/>
+  <rect x="68" y="68" width="888" height="888" rx="186" ry="186" fill="none" stroke="url(#frameGrad)" stroke-width="2.5"/>
+  <path d="M 512 46 L 512 90 M 512 934 L 512 978 M 46 512 L 90 512 M 934 512 L 978 512" fill="none" stroke="#CFE0FF" stroke-opacity="0.24" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
