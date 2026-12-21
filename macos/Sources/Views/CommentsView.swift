@@ -829,7 +829,7 @@ private struct CommentThreadView: View {
                 if !task.author.isEmpty, !task.isLocal {
                     HStack(alignment: .center, spacing: 5) {
                         K9AvatarView(login: task.author, size: 18)
-                        Text(String(localized: "opened by \(task.author)"))
+                        Text(verbatim: task.author)
                             .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)

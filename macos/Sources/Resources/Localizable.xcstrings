@@ -39097,23 +39097,6 @@
         }
       }
     },
-    "opened by %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "opened by %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 开的"
-          }
-        }
-      }
-    },
     "%@ unread": {
       "extractionState": "manual",
       "localizations": {
