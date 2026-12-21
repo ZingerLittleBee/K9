@@ -175,6 +175,7 @@ struct TaskListView: View {
                                 TaskRowContainer(
                                     store: store,
                                     task: task,
+                                    agentIndicator: store.agentIndicator(for: task.id),
                                     isSelected: selectedTaskId == task.id,
                                     isWindowKey: windowKey,
                                     colorScheme: scheme,
@@ -353,6 +354,7 @@ struct TaskListView: View {
         OverviewRowView(
             item: item,
             handledOutcome: handledOutcome,
+            agentIndicator: store.agentIndicator(for: item.task.id),
             isSelected: selectedTaskId == item.task.id,
             isWindowKey: windowKey,
             repoTag: store.repoTag(for: item.task),
@@ -639,6 +641,7 @@ private struct OverviewSectionHeader: View {
 private struct TaskRowContainer: View, Equatable {
     let store: K9Store
     let task: TaskRecord
+    let agentIndicator: K9AgentIndicator?
     let isSelected: Bool
     let isWindowKey: Bool
     let colorScheme: ColorScheme
@@ -647,6 +650,7 @@ private struct TaskRowContainer: View, Equatable {
 
     static func == (lhs: TaskRowContainer, rhs: TaskRowContainer) -> Bool {
         lhs.task == rhs.task
+            && lhs.agentIndicator == rhs.agentIndicator
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.colorScheme == rhs.colorScheme
@@ -655,6 +659,7 @@ private struct TaskRowContainer: View, Equatable {
     var body: some View {
         TaskRowView(
             task: task,
+            agentIndicator: agentIndicator,
             isSelected: isSelected,
             isWindowKey: isWindowKey,
             pendingDraftCount: store.pendingDraftCount(for: task.id),
@@ -673,6 +678,7 @@ private struct TaskRowContainer: View, Equatable {
 
 private struct TaskRowView: View, Equatable {
     let task: TaskRecord
+    let agentIndicator: K9AgentIndicator?
     let isSelected: Bool
     let isWindowKey: Bool
     let pendingDraftCount: Int
@@ -689,6 +695,7 @@ private struct TaskRowView: View, Equatable {
 
     static func == (lhs: TaskRowView, rhs: TaskRowView) -> Bool {
         lhs.task == rhs.task
+            && lhs.agentIndicator == rhs.agentIndicator
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.pendingDraftCount == rhs.pendingDraftCount
@@ -836,6 +843,10 @@ private struct TaskRowView: View, Equatable {
                     }
 
                     Spacer(minLength: 6)
+
+                    if let agentIndicator {
+                        K9AgentIndicatorView(indicator: agentIndicator, inverted: isEmphasized)
+                    }
 
                     K9StatusBadge(
                         text: statusLabel,
@@ -1407,6 +1418,7 @@ private struct TaskRowContextMenuContent: View {
 private struct OverviewRowView: View, Equatable {
     let item: K9OverviewItem
     let handledOutcome: String?
+    let agentIndicator: K9AgentIndicator?
     let isSelected: Bool
     let isWindowKey: Bool
     let repoTag: String?
@@ -1418,6 +1430,7 @@ private struct OverviewRowView: View, Equatable {
     static func == (lhs: OverviewRowView, rhs: OverviewRowView) -> Bool {
         lhs.item == rhs.item
             && lhs.handledOutcome == rhs.handledOutcome
+            && lhs.agentIndicator == rhs.agentIndicator
             && lhs.isSelected == rhs.isSelected
             && lhs.isWindowKey == rhs.isWindowKey
             && lhs.repoTag == rhs.repoTag
@@ -1443,12 +1456,18 @@ private struct OverviewRowView: View, Equatable {
                     .opacity(contentOpacity)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title.text)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .opacity(contentOpacity)
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(title.text)
+                            .font(.k9(.caption, weight: .medium))
+                            .foregroundStyle(primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .opacity(contentOpacity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let agentIndicator, handledOutcome == nil {
+                            K9AgentIndicatorView(indicator: agentIndicator, inverted: isEmphasized)
+                        }
+                    }
                     HStack(alignment: .center, spacing: 6) {
                         Text(metaText(scope: title.scope))
                             .font(.k9(.meta))
@@ -1622,6 +1641,9 @@ private struct OverviewRowView: View, Equatable {
 
     private func accessibilityText(title: String, scope: String?) -> String {
         var parts = [title, metaText(scope: scope)]
+        if let agentIndicator {
+            parts.append(K9AgentIndicatorView.label(agentIndicator))
+        }
         if let recommendation {
             parts.append(recommendation.shortLabel)
         }

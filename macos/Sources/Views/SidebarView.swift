@@ -517,13 +517,15 @@ struct SidebarView: View {
 
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
-        case .workbench, .overview, .comments:
+        case .workbench, .comments:
             return nil
+        case .overview:
+            return store.hasAgentReplyInScope ? Color.accentColor : nil
         case .liveRex:
-            if store.allAwaitingInputCount > 0 {
+            if store.allAwaitingInputCount > 0 || store.hasBlockedAgentInScope {
                 return K9Hue.amber.symbolColor
             }
-            if store.runningCount > 0 {
+            if store.runningCount > 0 || store.hasWorkingAgentInScope {
                 return K9Hue.green.symbolColor
             }
             return nil

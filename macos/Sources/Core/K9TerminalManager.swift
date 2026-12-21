@@ -707,7 +707,7 @@ public final class K9TerminalManager {
     public private(set) var sessionsById: [String: K9TerminalSession] = [:]
     public var isCreatingTab: Bool = false
 
-    @ObservationIgnored private let rexControl = RexControlClient()
+    @ObservationIgnored let rexControl = RexControlClient()
     @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var prefersDarkColors = false
     @ObservationIgnored private var isLiveRexTabVisible: Bool = false

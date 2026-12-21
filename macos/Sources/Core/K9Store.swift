@@ -201,7 +201,16 @@ public final class K9Store {
     @ObservationIgnored private var turnAdvancePrecedingId: String?
     public private(set) var turnHandoff: K9TurnHandoff?
     @ObservationIgnored private var handledRowExpiry: Task<Void, Never>?
-    public private(set) var userOpenedTaskId: String?
+    public private(set) var userOpenedTaskId: String? {
+        didSet {
+            if let userOpenedTaskId, unreadAgentTaskIds.contains(userOpenedTaskId) {
+                unreadAgentTaskIds.remove(userOpenedTaskId)
+            }
+        }
+    }
+    public internal(set) var agentStatuses: [String: K9AgentStatus] = [:]
+    public internal(set) var unreadAgentTaskIds: Set<String> = []
+    @ObservationIgnored var agentStatusMonitor: K9AgentStatusMonitor?
     public var noticeMessage: String?
     public var outdatedServer: K9OutdatedServer?
     public var errorMessage: String?
@@ -1238,6 +1247,8 @@ public final class K9Store {
     }
 
     public func stop() {
+        agentStatusMonitor?.stop()
+        agentStatusMonitor = nil
         snapshotCoalescer.clear()
         refreshTaskDebounceTask?.cancel()
         refreshTaskDebounceTask = nil
@@ -5049,6 +5060,7 @@ public final class K9Store {
             allTasks = incoming.tasks
             tasksVersion += 1
             rebuildGlobalTaskIndexes(for: incoming.tasks)
+            syncAgentBindings()
         }
         if allDrafts != incoming.drafts {
             allDrafts = incoming.drafts

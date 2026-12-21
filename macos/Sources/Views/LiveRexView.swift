@@ -166,6 +166,11 @@ struct LiveRexView: View {
                 otherSessionsExpanded = true
             }
         }
+        .onChange(of: isLiveRexActive ? activeDescriptor?.matchedTaskId : nil, initial: true) { _, taskId in
+            if let taskId {
+                store.markAgentSeen(taskId)
+            }
+        }
         .onChange(of: manager.activeTabId) {
             if let activeId = manager.activeTabId,
                otherRexDescriptors.contains(where: { $0.id == activeId })

@@ -44,7 +44,34 @@ enum RexBlockOwner: Equatable {
     case other
 }
 
-enum RexControlEvent {
+struct RexProgramStatus: Equatable, Sendable {
+    enum State: String, Sendable {
+        case idle
+        case working
+        case done
+        case blocked
+        case error
+    }
+
+    let id: String
+    let state: State
+    let kind: String?
+    let app: String?
+    let title: String?
+    let message: String?
+
+    init?(_ object: [String: Any], id: String? = nil) {
+        guard let rawState = object["state"] as? String else { return nil }
+        self.id = id ?? object["id"] as? String ?? ""
+        self.state = State(rawValue: rawState) ?? .idle
+        self.kind = object["kind"] as? String
+        self.app = object["effective_app"] as? String ?? object["app"] as? String
+        self.title = object["title"] as? String
+        self.message = object["msg"] as? String
+    }
+}
+
+enum RexControlEvent: Sendable {
     case linkUp(clientEpoch: Int)
     case linkDown
     case incompatible
@@ -53,6 +80,9 @@ enum RexControlEvent {
     case windowClosed(windowId: String)
     case sessionDestroyed
     case childExited(blockId: String)
+    case programStatusChanged(blockId: String, status: RexProgramStatus)
+    case programStatusRemoved(blockId: String, ids: [String])
+    case viewChanged(revision: Int)
 }
 
 enum RexThemePushOutcome: Equatable {
@@ -1165,8 +1195,23 @@ final class RexControlClient: @unchecked Sendable {
             }
             dispatch(.sessionDestroyed, sessionId: sessionId)
         case "block_event":
-            guard let blockId = fields["block_id"] as? String, fields["name"] as? String == "child_exited" else { return }
-            dispatch(.childExited(blockId: blockId), sessionId: sessionId)
+            guard let blockId = fields["block_id"] as? String, let name = fields["name"] as? String else { return }
+            let payload = fields["payload"] as? [String: Any] ?? [:]
+            switch name {
+            case "child_exited":
+                dispatch(.childExited(blockId: blockId), sessionId: sessionId)
+            case "program_status_changed":
+                guard let record = payload["record"] as? [String: Any],
+                      let status = RexProgramStatus(record, id: payload["id"] as? String)
+                else { return }
+                dispatch(.programStatusChanged(blockId: blockId, status: status), sessionId: sessionId)
+            case "program_status_removed":
+                dispatch(.programStatusRemoved(blockId: blockId, ids: payload["ids"] as? [String] ?? []), sessionId: sessionId)
+            default:
+                break
+            }
+        case "session_view_changed":
+            dispatch(.viewChanged(revision: fields["revision"] as? Int ?? 0), sessionId: sessionId)
         default:
             break
         }
