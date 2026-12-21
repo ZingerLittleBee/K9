@@ -15,6 +15,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 ### Fixed
 
 - Markdown tables in comments, issue descriptions and reports no longer draw rows on top of each other when a cell wraps onto several lines.
+- On macOS 26, an empty AutoFill menu no longer opens under K9's search fields. K9 opts out of Security Code AutoFill, which it has no use for.
 
 ## [0.2.0] - 2026-12-21
 
