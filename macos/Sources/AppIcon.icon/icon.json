@@ -3,8 +3,8 @@
     {
       "value" : {
         "linear-gradient" : [
-          "srgb:0.14902,0.20784,0.40000,1.00000",
-          "srgb:0.07843,0.10980,0.21961,1.00000"
+          "srgb:0.20784,0.23137,0.27451,1.00000",
+          "srgb:0.09804,0.10980,0.13333,1.00000"
         ]
       }
     },
@@ -12,8 +12,8 @@
       "appearance" : "dark",
       "value" : {
         "linear-gradient" : [
-          "srgb:0.09412,0.10196,0.13333,1.00000",
-          "srgb:0.03529,0.03922,0.05882,1.00000"
+          "srgb:0.07059,0.07843,0.09804,1.00000",
+          "srgb:0.01961,0.02353,0.03137,1.00000"
         ]
       }
     }
@@ -22,86 +22,110 @@
     {
       "layers" : [
         {
-          "image-name" : "06-k9-specular-rim.svg",
-          "name" : "06-k9-specular-rim"
+          "glass" : true,
+          "image-name" : "03-k9-specular-ribbon.png",
+          "name" : "03-k9-specular-ribbon"
+        },
+        {
+          "glass" : true,
+          "image-name" : "02-k9-crystal-body.png",
+          "name" : "02-k9-crystal-body"
         }
       ],
-      "name" : "Specular Ridge",
-      "opacity" : 0.72,
+      "lighting" : "combined",
+      "name" : "K9 Liquid Crystal",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.36
+      },
+      "specular" : true,
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.28
+      }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "image-name" : "02a-k9-float-shadow.png",
+          "name" : "02a-k9-float-shadow"
+        }
+      ],
+      "name" : "Ambient Float Shadow",
+      "opacity-specializations" : [
+        {
+          "value" : 0.86
+        },
+        {
+          "appearance" : "dark",
+          "value" : 0.68
+        }
+      ],
       "shadow" : {
         "kind" : "neutral",
         "opacity" : 0
       },
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
-        "value" : 0.3
+        "value" : 0
       }
     },
     {
       "layers" : [
         {
-          "image-name" : "05-k9-front-faces.svg",
-          "name" : "05-k9-front-faces"
-        },
-        {
-          "image-name" : "04-k9-extrusion-roofs.svg",
-          "name" : "04-k9-extrusion-roofs"
-        },
-        {
-          "image-name" : "03-k9-extrusion-walls.svg",
-          "name" : "03-k9-extrusion-walls"
-        },
-        {
-          "image-name" : "02-k9-extrusion-back.svg",
-          "name" : "02-k9-extrusion-back"
+          "glass" : true,
+          "image-name" : "01-blueprint-grid.svg",
+          "name" : "01-blueprint-grid"
         }
       ],
       "lighting" : "combined",
-      "name" : "K9 Glass Block",
+      "name" : "Blueprint Grid",
+      "opacity-specializations" : [
+        {
+          "value" : 0.3
+        },
+        {
+          "appearance" : "dark",
+          "value" : 0.17
+        }
+      ],
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.48
+        "opacity" : 0
       },
+      "specular" : true,
       "translucency" : {
         "enabled" : true,
-        "value" : 0.22
+        "value" : 0.38
       }
     },
     {
       "layers" : [
         {
-          "image-name" : "01-k9-backdrop.svg",
-          "name" : "01-k9-backdrop"
+          "glass" : false,
+          "image-name-specializations" : [
+            {
+              "value" : "00-studio-backdrop.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "00b-studio-dark-backdrop.png"
+            }
+          ],
+          "name" : "00-studio-backdrop"
         }
       ],
       "name" : "Studio Backdrop",
-      "opacity-specializations" : [
-        {
-          "value" : 0.85
-        },
-        {
-          "appearance" : "dark",
-          "value" : 0.55
-        }
-      ],
-      "shadow-specializations" : [
-        {
-          "value" : {
-            "kind" : "neutral",
-            "opacity" : 0
-          }
-        },
-        {
-          "appearance" : "dark",
-          "value" : {
-            "kind" : "neutral",
-            "opacity" : 0
-          }
-        }
-      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0
+      },
+      "specular" : false,
       "translucency" : {
         "enabled" : false,
-        "value" : 0.3
+        "value" : 0
       }
     }
   ],
