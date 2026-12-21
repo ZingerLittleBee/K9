@@ -23,6 +23,8 @@ export type ApiUsagePurpose =
   | "decision_summary"
   | "k9_agent"
   | "project_draft"
+  | "comment_translation"
+  | "comment_summary"
   | "connection_test";
 
 export type ApiPriceSource = "custom" | "catalog" | "unknown" | "subscription";
@@ -647,6 +649,33 @@ export interface CommentFeedResponse {
   entries: CommentFeedEntry[];
 }
 
+export type CommentLanguage = "en" | "zh-Hans";
+
+export interface CommentTranslation {
+  comment_id: string;
+  same_language: boolean;
+  text: string;
+}
+
+export interface CommentTranslationsResponse {
+  language: CommentLanguage;
+  translations: CommentTranslation[];
+}
+
+export interface CommentSummary {
+  language: CommentLanguage;
+  summary: string;
+  points: string[];
+  comment_count: number;
+  latest_comment_at: string | null;
+  generated_at: string;
+  provider: string;
+}
+
+export interface CommentSummaryResponse {
+  summary: CommentSummary | null;
+}
+
 export type DraftKind = "comment" | "close" | "merge";
 export type DraftStatus = "pending" | "approved" | "dismissed";
 
@@ -1148,6 +1177,8 @@ export const IPC_ACTIONS = [
   "get_task_api_usage",
   "get_task_comments",
   "get_comment_feed",
+  "translate_comments",
+  "summarize_comments",
   "set_comments_read",
   "shutdown",
 ] as const;

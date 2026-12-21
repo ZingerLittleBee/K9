@@ -13,6 +13,7 @@ import net from "node:net";
 import { basename, dirname } from "node:path";
 import { agentProviderLabel } from "./agent-model";
 import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-activity";
+import { commentLanguage, summarizeComments, translateComments } from "./comment-ai";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
 import { K9Database } from "./db";
@@ -1847,6 +1848,18 @@ export async function runServerDaemon(): Promise<void> {
               const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 1000) : 300;
               const cfg = readConfig();
               sendResp(true, commentFeed(db, (task) => (cfg ? commentPending(cfg, db, task) : null), limit));
+              break;
+            }
+            case "translate_comments": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              const rawIds: unknown = req.payload?.comment_ids;
+              const ids = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === "string") : [];
+              sendResp(true, await translateComments(loadConfig(), db, taskId, commentLanguage(req.payload?.language), ids));
+              break;
+            }
+            case "summarize_comments": {
+              const taskId = String(req.payload?.task_id || "").trim();
+              sendResp(true, await summarizeComments(loadConfig(), db, taskId, commentLanguage(req.payload?.language)));
               break;
             }
             case "set_comments_read": {

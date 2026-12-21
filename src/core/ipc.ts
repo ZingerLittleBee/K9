@@ -295,6 +295,8 @@ export function subscribeToServer(handlers: {
     "approve_draft",
     "regenerate_draft",
     "refresh_decision_summary",
+    "translate_comments",
+    "summarize_comments",
     "implement_issue",
     "create_pr_from_issue",
     "followup_task",

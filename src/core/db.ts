@@ -8,6 +8,8 @@ import type {
   ApiUsageRecord,
   ApiUsageTotals,
   CIStatus,
+  CommentSummary,
+  CommentTranslation,
   DraftKind,
   DraftRecord,
   DraftStatus,
@@ -221,6 +223,26 @@ export class K9Database {
         error TEXT,
         started_at TEXT,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS comment_translations (
+        comment_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        body_hash TEXT NOT NULL,
+        same_language INTEGER NOT NULL DEFAULT 0,
+        text TEXT NOT NULL,
+        provider TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (comment_id, language)
+      );
+
+      CREATE TABLE IF NOT EXISTS comment_summaries (
+        task_id TEXT NOT NULL,
+        language TEXT NOT NULL,
+        source_hash TEXT NOT NULL,
+        summary_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (task_id, language)
       );
 
       CREATE INDEX IF NOT EXISTS api_usage_provider_created ON api_usage (provider, created_at);
@@ -718,6 +740,70 @@ export class K9Database {
 
   deleteMeta(key: string): void {
     this.db.query("DELETE FROM meta WHERE key = ?").run(key);
+  }
+
+  getCommentTranslation(commentId: string, language: string, bodyHash: string): CommentTranslation | null {
+    const row = this.db
+      .query(
+        "SELECT same_language, text FROM comment_translations WHERE comment_id = ? AND language = ? AND body_hash = ?"
+      )
+      .get(commentId, language, bodyHash) as { same_language: number; text: string } | null;
+    return row ? { comment_id: commentId, same_language: row.same_language === 1, text: row.text } : null;
+  }
+
+  saveCommentTranslation(
+    translation: CommentTranslation,
+    language: string,
+    bodyHash: string,
+    provider: string
+  ): void {
+    this.db
+      .query(
+        `INSERT INTO comment_translations (comment_id, language, body_hash, same_language, text, provider, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(comment_id, language) DO UPDATE SET
+           body_hash = excluded.body_hash,
+           same_language = excluded.same_language,
+           text = excluded.text,
+           provider = excluded.provider,
+           created_at = excluded.created_at`
+      )
+      .run(
+        translation.comment_id,
+        language,
+        bodyHash,
+        translation.same_language ? 1 : 0,
+        translation.text,
+        provider,
+        new Date().toISOString()
+      );
+  }
+
+  getCommentSummary(taskId: string, language: string): { sourceHash: string; summary: CommentSummary } | null {
+    const row = this.db
+      .query("SELECT source_hash, summary_json FROM comment_summaries WHERE task_id = ? AND language = ?")
+      .get(taskId, language) as { source_hash: string; summary_json: string } | null;
+    if (!row) {
+      return null;
+    }
+    try {
+      return { sourceHash: row.source_hash, summary: JSON.parse(row.summary_json) as CommentSummary };
+    } catch {
+      return null;
+    }
+  }
+
+  saveCommentSummary(taskId: string, sourceHash: string, summary: CommentSummary): void {
+    this.db
+      .query(
+        `INSERT INTO comment_summaries (task_id, language, source_hash, summary_json, created_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(task_id, language) DO UPDATE SET
+           source_hash = excluded.source_hash,
+           summary_json = excluded.summary_json,
+           created_at = excluded.created_at`
+      )
+      .run(taskId, summary.language, sourceHash, JSON.stringify(summary), new Date().toISOString());
   }
 
   getMeta(key: string): string | null {
