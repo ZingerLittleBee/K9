@@ -12,7 +12,7 @@ import {
 import net from "node:net";
 import { basename, dirname } from "node:path";
 import { agentProviderLabel } from "./agent-model";
-import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
+import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
 import { K9Database } from "./db";
@@ -208,6 +208,7 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "get_api_usage",
   "get_task_api_usage",
   "get_task_comments",
+  "get_comment_feed",
   "set_comments_read",
   "workbench_get_session",
   "get_project_document",
@@ -1839,6 +1840,13 @@ export async function runServerDaemon(): Promise<void> {
               }
               const cfg = readConfig();
               sendResp(true, taskCommentsResponse(db, task, cfg ? commentPending(cfg, db, task) : null));
+              break;
+            }
+            case "get_comment_feed": {
+              const requested = Number(req.payload?.limit);
+              const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 1000) : 300;
+              const cfg = readConfig();
+              sendResp(true, commentFeed(db, (task) => (cfg ? commentPending(cfg, db, task) : null), limit));
               break;
             }
             case "set_comments_read": {

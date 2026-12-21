@@ -641,6 +641,12 @@ export interface TaskCommentsResponse {
   >;
 }
 
+export type CommentFeedEntry = TaskCommentsResponse["comments"][number] & { task_id: string };
+
+export interface CommentFeedResponse {
+  entries: CommentFeedEntry[];
+}
+
 export type DraftKind = "comment" | "close" | "merge";
 export type DraftStatus = "pending" | "approved" | "dismissed";
 
@@ -1141,6 +1147,7 @@ export const IPC_ACTIONS = [
   "get_api_usage",
   "get_task_api_usage",
   "get_task_comments",
+  "get_comment_feed",
   "set_comments_read",
   "shutdown",
 ] as const;

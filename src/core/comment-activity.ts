@@ -2,6 +2,8 @@ import type { K9Database } from "./db";
 import { fetchItemActivity, readIssueState, type GitHubActivityItem } from "./github";
 import type {
   CommentActivityEntry,
+  CommentFeedEntry,
+  CommentFeedResponse,
   CommentK9Reason,
   CommentK9State,
   CommentPending,
@@ -174,6 +176,36 @@ export function taskCommentsResponse(
       ...(archived ? {} : k9CommentState(entry, reads, pending)),
     })),
   };
+}
+
+function feedRank(task: TaskRecord, entry: CommentActivityEntry): number {
+  return (task.status === "archived" ? 2 : 0) + (entry.source ? 1 : 0);
+}
+
+export function commentFeed(
+  db: K9Database,
+  pendingFor: (task: TaskRecord) => CommentPending | null,
+  limit: number
+): CommentFeedResponse {
+  const best = new Map<string, { rank: number; entry: CommentFeedEntry }>();
+  for (const task of db.listTasks(true)) {
+    if (!storedCommentActivity(task).some((entry) => !entry.mine)) {
+      continue;
+    }
+    const response = taskCommentsResponse(db, task, task.status === "archived" ? null : pendingFor(task));
+    for (const comment of response.comments) {
+      if (comment.mine) {
+        continue;
+      }
+      const rank = feedRank(task, comment);
+      const current = best.get(comment.id);
+      if (!current || rank < current.rank) {
+        best.set(comment.id, { rank, entry: { ...comment, task_id: task.id } });
+      }
+    }
+  }
+  const entries = newestFirst([...best.values()].map((item) => item.entry)) as CommentFeedEntry[];
+  return { entries: entries.slice(0, limit) };
 }
 
 export function recountUnreadComments(db: K9Database, taskId: string): boolean {
