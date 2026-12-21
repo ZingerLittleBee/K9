@@ -253,7 +253,6 @@ struct SidebarView: View {
             isSelected: store.selectedTab == tab,
             badgeCount: count(for: tab),
             dotColor: statusDotColor(for: tab),
-            commentsHint: hasNewComments(in: tab) ? String(localized: "New comments") : nil,
             colorScheme: colorScheme,
             reduceMotion: reduceMotion,
             onSelect: {
@@ -509,6 +508,8 @@ struct SidebarView: View {
             return store.liveRexTabCount
         case .runtime:
             return store.runningCount
+        case .comments:
+            return store.unreadCommentDisplayCount
         case .workbench, .prs, .issues, .evaluations, .local, .settings:
             return 0
         }
@@ -516,7 +517,7 @@ struct SidebarView: View {
 
     private func statusDotColor(for tab: K9Tab) -> Color? {
         switch tab {
-        case .workbench, .overview:
+        case .workbench, .overview, .comments:
             return nil
         case .liveRex:
             if store.allAwaitingInputCount > 0 {
@@ -530,21 +531,8 @@ struct SidebarView: View {
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
         case .settings:
             return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .prs, .issues:
-            return hasNewComments(in: tab) ? K9Hue.blue.symbolColor : nil
-        case .evaluations, .local:
+        case .prs, .issues, .evaluations, .local:
             return nil
-        }
-    }
-
-    private func hasNewComments(in tab: K9Tab) -> Bool {
-        switch tab {
-        case .prs:
-            return store.hasUnreadPRComments
-        case .issues:
-            return store.hasUnreadIssueComments
-        case .overview, .workbench, .evaluations, .local, .liveRex, .runtime, .settings:
-            return false
         }
     }
 }
@@ -554,7 +542,6 @@ private struct SidebarTabRow: View, Equatable {
     let isSelected: Bool
     let badgeCount: Int
     let dotColor: Color?
-    let commentsHint: String?
     let colorScheme: ColorScheme
     let reduceMotion: Bool
     let onSelect: () -> Void
@@ -566,7 +553,6 @@ private struct SidebarTabRow: View, Equatable {
             && lhs.isSelected == rhs.isSelected
             && lhs.badgeCount == rhs.badgeCount
             && lhs.dotColor == rhs.dotColor
-            && lhs.commentsHint == rhs.commentsHint
             && lhs.colorScheme == rhs.colorScheme
             && lhs.reduceMotion == rhs.reduceMotion
     }
@@ -625,8 +611,7 @@ private struct SidebarTabRow: View, Equatable {
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tab == .settings ? String(localized: "Settings (⌘,)") : (commentsHint ?? ""))
-        .accessibilityHint(commentsHint ?? "")
+        .help(tab == .settings ? String(localized: "Settings (⌘,)") : "")
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering

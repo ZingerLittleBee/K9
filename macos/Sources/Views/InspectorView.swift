@@ -30,6 +30,7 @@ struct InspectorView: View {
     @Namespace private var tabNamespace
 
     private static let overviewTopAnchorId = "k9-inspector-overview-top"
+    private static let commentsAnchorId = "k9-inspector-comments"
 
     private struct TaskFSFlags: Equatable {
         let worktreePath: String?
@@ -375,6 +376,7 @@ struct InspectorView: View {
 
                     if task.latestCommentAt != nil {
                         TaskCommentsCardView(store: store, task: task)
+                            .id(Self.commentsAnchorId)
                     }
 
                     if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
@@ -506,6 +508,24 @@ struct InspectorView: View {
             }
             .onChange(of: task.id) { _, _ in
                 scrollProxy.scrollTo(Self.overviewTopAnchorId, anchor: .top)
+            }
+            .task(id: store.commentFocus) {
+                guard let focus = store.commentFocus, focus.taskId == task.id else { return }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                scrollProxy.scrollTo(Self.commentsAnchorId, anchor: .top)
+                for _ in 0..<30 {
+                    if store.taskCommentsByTaskId[task.id]?.comments.contains(where: { $0.id == focus.commentId }) == true {
+                        break
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    scrollProxy.scrollTo(TaskCommentsCardView.anchorId(focus.commentId), anchor: .center)
+                }
             }
         }
     }

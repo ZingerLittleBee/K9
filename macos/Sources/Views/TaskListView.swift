@@ -408,7 +408,7 @@ struct TaskListView: View {
             return store.filteredEvaluationTasks
         case .local:
             return store.filteredLocalTasks
-        case .overview, .workbench, .liveRex, .runtime, .settings:
+        case .overview, .comments, .workbench, .liveRex, .runtime, .settings:
             return []
         }
     }
@@ -510,7 +510,7 @@ struct TaskListView: View {
     }
 }
 
-private struct FilterPillView: View {
+struct FilterPillView: View {
     let title: String
     let isActive: Bool
     let count: Int

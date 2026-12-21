@@ -4,6 +4,14 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- A Comments page in K9.app (⌘7) lists the latest comments other people left on your tracked PRs and issues, newest first and grouped by day, with the commenter's avatar, the item and a preview. It filters by All, Unread, PR and Issue, searches authors, text and numbers, and can mark everything as read. Clicking a comment shows the whole thread next to the list and marks it read; Open Task, a double-click or Return opens the task with that comment highlighted in its Comments card. Avatars are cached on disk and revalidated weekly.
+
+### Changed
+
+- The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

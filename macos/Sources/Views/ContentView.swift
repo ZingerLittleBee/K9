@@ -440,7 +440,7 @@ struct ContentView: View {
                     return event
                 }
                 let tab = MainActor.assumeIsolated { store.selectedTab }
-                if tab.showsTaskList || tab == .settings {
+                if tab.showsTaskList || tab == .settings || tab == .comments {
                     MainActor.assumeIsolated {
                         if tab.showsTaskList && store.isSecondarySidebarCollapsed {
                             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
@@ -623,7 +623,7 @@ private struct TopChromeBarView: View {
             return store.filteredLocalTasks.count
         case .workbench:
             return store.visibleWorkbenchSessions.count
-        case .liveRex, .runtime, .settings:
+        case .comments, .liveRex, .runtime, .settings:
             return nil
         }
     }
@@ -647,6 +647,11 @@ private struct TopChromeBarView: View {
             parts.append(String(localized: "Server Stopped"))
         } else if store.scopeHasGitHubRepo && store.serverPaused == true {
             parts.append(String(localized: "Paused"))
+        } else if store.selectedTab == .comments {
+            let unread = store.unreadCommentDisplayCount
+            if unread > 0 {
+                parts.append(String(localized: "\(String(unread)) unread"))
+            }
         } else if let count = currentListCount {
             parts.append(
                 count == 1
@@ -1087,6 +1092,7 @@ private struct ContentTabHostView: View {
         let isTaskListActive = activeTab.showsTaskList
         let hasTaskListPane = isTaskListActive || visitedTabs.contains(where: \.showsTaskList)
         let hasWorkbenchPane = activeTab == .workbench || visitedTabs.contains(.workbench)
+        let hasCommentsPane = activeTab == .comments || visitedTabs.contains(.comments)
         let hasLiveRexPane = activeTab == .liveRex || visitedTabs.contains(.liveRex)
         let hasRuntimePane = activeTab == .runtime || visitedTabs.contains(.runtime)
         let hasSettingsPane = activeTab == .settings || visitedTabs.contains(.settings)
@@ -1113,6 +1119,16 @@ private struct ContentTabHostView: View {
                 .disabled(!isTaskListActive)
                 .accessibilityHidden(!isTaskListActive)
                 .zIndex(isTaskListActive ? 1 : 0)
+            }
+
+            if hasCommentsPane {
+                CommentsPane(store: store, isActive: activeTab == .comments)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(activeTab == .comments ? 1 : 0)
+                    .allowsHitTesting(activeTab == .comments)
+                    .disabled(activeTab != .comments)
+                    .accessibilityHidden(activeTab != .comments)
+                    .zIndex(activeTab == .comments ? 1 : 0)
             }
 
             if hasWorkbenchPane {

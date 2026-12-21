@@ -17,6 +17,15 @@ struct TaskCommentsCardView: View {
 
     private static let collapsedLimit = 5
 
+    static func anchorId(_ commentId: String) -> String {
+        "k9-comment-\(commentId)"
+    }
+
+    private var focusedCommentId: String? {
+        guard let focus = store.commentFocus, focus.taskId == task.id else { return nil }
+        return focus.commentId
+    }
+
     private var response: TaskCommentsResponse? {
         store.taskCommentsByTaskId[task.id]
     }
@@ -109,6 +118,10 @@ struct TaskCommentsCardView: View {
             showsAll = false
             loadFailed = false
             isNewestEntryVisible = false
+            revealFocusedComment()
+        }
+        .onChange(of: "\(focusedCommentId ?? "")|\(entries.count)", initial: true) { _, _ in
+            revealFocusedComment()
         }
         .onScrollVisibilityChange(threshold: 0.5) { visible in
             isCardVisible = visible
@@ -192,6 +205,19 @@ struct TaskCommentsCardView: View {
         }
     }
 
+    private func revealFocusedComment() {
+        guard let focusedCommentId else { return }
+        if !isExpanded {
+            isExpanded = true
+        }
+        if !showsAll,
+           let index = entries.firstIndex(where: { $0.id == focusedCommentId }),
+           index >= collapsedCount
+        {
+            showsAll = true
+        }
+    }
+
     private func statusLine(_ text: String) -> some View {
         Text(text)
             .font(.k9(.caption))
@@ -200,7 +226,8 @@ struct TaskCommentsCardView: View {
     }
 
     private func entryRow(_ entry: TaskCommentEntry) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let isFocused = entry.id == focusedCommentId
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: "@\(entry.author)")
                     .font(.k9(.caption, weight: .semibold))
@@ -211,12 +238,12 @@ struct TaskCommentsCardView: View {
                     K9MetaTag(text: String(localized: "You"))
                         .fixedSize(horizontal: true, vertical: false)
                 }
-                kindLabel(entry)
+                entry.kindText
                     .font(.k9(.caption))
-                    .foregroundStyle(kindColor(entry))
+                    .foregroundStyle(entry.kindColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let source = sourceLabel(entry) {
+                if let source = entry.sourceLabel {
                     Text(source)
                         .font(.k9(.caption))
                         .foregroundStyle(K9TextColor.secondary)
@@ -234,9 +261,9 @@ struct TaskCommentsCardView: View {
                 }
                 Spacer(minLength: 4)
                 if let state = entry.k9State {
-                    K9MetaTag(text: k9StateLabel(state), symbolName: k9StateSymbol(state), hue: k9StateHue(state))
+                    K9MetaTag(text: state.label, symbolName: state.symbolName, hue: state.hue)
                         .fixedSize(horizontal: true, vertical: false)
-                        .help(k9StateHelp(state, reason: entry.k9Reason))
+                        .help(state.help(reason: entry.k9Reason))
                 }
                 if let urlString = entry.url, let url = URL(string: urlString) {
                     Link(destination: url) {
@@ -258,7 +285,7 @@ struct TaskCommentsCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
+                .fill(isFocused ? Color.accentColor.opacity(0.10) : K9Surface.subtleFill(colorScheme))
         )
         .overlay(alignment: .leading) {
             if entry.unread {
@@ -271,118 +298,12 @@ struct TaskCommentsCardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
-                    entry.unread ? K9Hue.blue.borderColor : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: 0.5
+                    isFocused
+                        ? Color.accentColor.opacity(0.55)
+                        : (entry.unread ? K9Hue.blue.borderColor : K9Surface.hairlineBorder(colorScheme)),
+                    lineWidth: isFocused ? 1 : 0.5
                 )
         )
-    }
-
-    private func kindLabel(_ entry: TaskCommentEntry) -> Text {
-        switch entry.kind {
-        case .comment:
-            return Text(String(localized: "Commented"))
-        case .review:
-            switch (entry.state ?? "").uppercased() {
-            case "APPROVED":
-                return Text(String(localized: "Approved"))
-            case "CHANGES_REQUESTED":
-                return Text(String(localized: "Requested Changes"))
-            default:
-                return Text(String(localized: "Reviewed"))
-            }
-        case .reviewComment:
-            guard let path = entry.path, !path.isEmpty else {
-                return Text(String(localized: "Commented"))
-            }
-            return Text("Commented on \(Text(verbatim: path).font(.k9(.meta, weight: .medium, design: .monospaced)))")
-        }
-    }
-
-    private func k9StateLabel(_ state: TaskCommentK9State) -> String {
-        switch state {
-        case .read:
-            return String(localized: "K9 Read")
-        case .reading:
-            return String(localized: "K9 Reading")
-        case .queued:
-            return String(localized: "Waiting for K9")
-        case .skipped:
-            return String(localized: "Not Read by K9")
-        }
-    }
-
-    private func k9StateSymbol(_ state: TaskCommentK9State) -> String {
-        switch state {
-        case .read:
-            return "checkmark"
-        case .reading:
-            return "ellipsis"
-        case .queued:
-            return "clock"
-        case .skipped:
-            return "minus.circle"
-        }
-    }
-
-    private func k9StateHue(_ state: TaskCommentK9State) -> K9Hue? {
-        switch state {
-        case .read, .skipped:
-            return nil
-        case .reading:
-            return .indigo
-        case .queued:
-            return .amber
-        }
-    }
-
-    private func k9StateHelp(_ state: TaskCommentK9State, reason: String?) -> String {
-        switch state {
-        case .read:
-            return String(localized: "A K9 run has read this comment")
-        case .reading:
-            return String(localized: "The current K9 run is reading this comment")
-        case .queued, .skipped:
-            switch reason {
-            case "after_run":
-                return String(localized: "K9 reads it after the current run")
-            case "next_sync":
-                return String(localized: "K9 starts a re-check at the next GitHub sync")
-            case "needs_decision":
-                return String(localized: "The task waits for your decision, so K9 doesn't follow up on comments")
-            case "on_hold":
-                return String(localized: "The task is on hold, so K9 doesn't follow up on comments")
-            case "failed":
-                return String(localized: "The last run failed, so K9 doesn't follow up on comments")
-            case "manual_autonomy":
-                return String(localized: "Autonomy is manual for this task, so K9 only notifies you")
-            default:
-                return String(localized: "K9 doesn't follow up on comments in the task's current state")
-            }
-        }
-    }
-
-    private func kindColor(_ entry: TaskCommentEntry) -> Color {
-        guard entry.kind == .review else { return K9TextColor.secondary }
-        switch (entry.state ?? "").uppercased() {
-        case "APPROVED":
-            return K9Hue.green.textColor
-        case "CHANGES_REQUESTED":
-            return K9Hue.red.textColor
-        default:
-            return K9TextColor.secondary
-        }
-    }
-
-    private func sourceLabel(_ entry: TaskCommentEntry) -> String? {
-        guard let source = entry.source?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty else {
-            return nil
-        }
-        if let hashIndex = source.lastIndex(of: "#") {
-            let digits = source[source.index(after: hashIndex)...].prefix(while: \.isNumber)
-            if !digits.isEmpty {
-                return String(localized: "on issue #\(String(digits))")
-            }
-        }
-        return source
+        .id(Self.anchorId(entry.id))
     }
 }

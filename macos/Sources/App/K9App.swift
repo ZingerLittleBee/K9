@@ -159,6 +159,11 @@ struct K9App: App {
                 }
                 .keyboardShortcut("6", modifiers: [.command])
 
+                Button(K9Tab.comments.title) {
+                    store.selectTab(.comments)
+                }
+                .keyboardShortcut("7", modifiers: [.command])
+
                 Button("Live Rex") {
                     store.selectTab(.liveRex)
                 }

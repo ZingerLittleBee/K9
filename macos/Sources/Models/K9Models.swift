@@ -4400,6 +4400,60 @@ public struct TaskCommentsResponse: Decodable, Hashable, Sendable {
     }
 }
 
+public struct CommentFeedItem: Decodable, Identifiable, Hashable, Sendable {
+    public let taskId: String
+    public let entry: TaskCommentEntry
+
+    public var id: String { entry.id }
+
+    enum CodingKeys: String, CodingKey {
+        case taskId = "task_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        taskId = try container.decode(String.self, forKey: .taskId)
+        entry = try TaskCommentEntry(from: decoder)
+    }
+}
+
+public struct CommentFeedResponse: Decodable, Hashable, Sendable {
+    public let entries: [CommentFeedItem]
+
+    enum CodingKeys: String, CodingKey {
+        case entries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        entries = (try? container.decodeIfPresent(K9LossyArray<CommentFeedItem>.self, forKey: .entries))?.elements ?? []
+    }
+}
+
+public enum K9CommentFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case all
+    case unread
+    case prs
+    case issues
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: return String(localized: "comments.filter.all", defaultValue: "All")
+        case .unread: return String(localized: "comments.filter.unread", defaultValue: "Unread")
+        case .prs: return String(localized: "comments.filter.prs", defaultValue: "PR")
+        case .issues: return String(localized: "comments.filter.issues", defaultValue: "Issue")
+        }
+    }
+}
+
+public struct K9CommentFocus: Hashable, Sendable {
+    public let taskId: String
+    public let commentId: String
+    public let requestId: Int
+}
+
 public struct ProviderBilling: Hashable, Sendable {
     public var monthlyBudgetUsd: Double?
     public var inputUsdPerMtok: Double?
@@ -5113,6 +5167,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case getApiUsage = "get_api_usage"
     case getTaskApiUsage = "get_task_api_usage"
     case getTaskComments = "get_task_comments"
+    case getCommentFeed = "get_comment_feed"
     case setCommentsRead = "set_comments_read"
     case settingsSetSecret = "settings_set_secret"
     case subscriptionLoginStart = "subscription_login_start"
@@ -5294,10 +5349,12 @@ public struct K9NavigationLocation: Hashable, Sendable {
     public let workbenchSessionId: String?
     public let workbenchTaskId: String?
     public var projectScopeId: String? = nil
+    public var commentId: String? = nil
 }
 
 public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     case overview
+    case comments
     case workbench
     case prs
     case issues
@@ -5310,7 +5367,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var id: String { rawValue }
 
     public var showsTaskList: Bool {
-        self != .workbench && self != .liveRex && self != .runtime && self != .settings
+        self != .comments && self != .workbench && self != .liveRex && self != .runtime && self != .settings
     }
 
     public var isBrowseTab: Bool {
@@ -5324,6 +5381,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var title: String {
         switch self {
         case .overview: return String(localized: "tab.overview", defaultValue: "Overview")
+        case .comments: return String(localized: "Comments")
         case .workbench: return String(localized: "Workbench")
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
@@ -5338,6 +5396,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var shortTitle: String {
         switch self {
         case .overview: return String(localized: "tab.overview", defaultValue: "Overview")
+        case .comments: return String(localized: "Comments")
         case .workbench: return String(localized: "Workbench")
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
@@ -5352,6 +5411,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .overview: return "tray.full"
+        case .comments: return "bubble.left.and.bubble.right"
         case .workbench: return "square.grid.2x2"
         case .prs: return "arrow.triangle.pull"
         case .issues: return "exclamationmark.circle"

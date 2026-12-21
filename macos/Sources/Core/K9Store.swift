@@ -105,7 +105,7 @@ public final class K9Store {
     public private(set) var allTasks: [TaskRecord] = []
     public private(set) var allDrafts: [DraftRecord] = []
     public private(set) var tasksById: [String: TaskRecord] = [:]
-    private var scopedTasksById: [String: TaskRecord] = [:]
+    private(set) var scopedTasksById: [String: TaskRecord] = [:]
     private var workbenchSessionsById: [String: WorkbenchSessionSummary] = [:]
     public private(set) var overviewItems: [K9OverviewItem] = []
     public private(set) var waitingOnYouCount: Int = 0
@@ -119,8 +119,8 @@ public final class K9Store {
     public private(set) var runningCount: Int = 0
     public private(set) var allAwaitingInputCount: Int = 0
     public private(set) var awaitingInputCount: Int = 0
-    public private(set) var hasUnreadPRComments: Bool = false
-    public private(set) var hasUnreadIssueComments: Bool = false
+    public private(set) var unreadCommentTotal: Int = 0
+    public private(set) var commentFeedSignature: Int = 0
     public private(set) var prOnHoldCount: Int = 0
     public private(set) var issueOnHoldCount: Int = 0
     public private(set) var localOnHoldCount: Int = 0
@@ -177,6 +177,9 @@ public final class K9Store {
             if oldValue != selectedTaskId {
                 if !isSettingUserOpenedTask && userOpenedTaskId != nil {
                     userOpenedTaskId = nil
+                }
+                if let commentFocus, commentFocus.taskId != selectedTaskId {
+                    self.commentFocus = nil
                 }
                 revealSelectedOverviewTask()
                 handleSelectedTaskChanged()
@@ -313,6 +316,29 @@ public final class K9Store {
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public private(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
     @ObservationIgnored private var commentsReadRequests: [String: String] = [:]
+    public internal(set) var commentFeed: [CommentFeedItem] = []
+    public internal(set) var hasLoadedCommentFeed = false
+    public var commentSearchQuery: String = ""
+    public var commentFilter: K9CommentFilter = .all {
+        didSet {
+            guard oldValue != commentFilter else { return }
+            keptUnreadCommentIds.removeAll()
+            guard !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(commentFilter.rawValue, forKey: Self.commentFilterDefaultsKey)
+        }
+    }
+    public internal(set) var selectedCommentId: String? {
+        didSet {
+            if oldValue != selectedCommentId {
+                noteNavigationChange()
+            }
+        }
+    }
+    public internal(set) var commentFocus: K9CommentFocus?
+    @ObservationIgnored var keptUnreadCommentIds: Set<String> = []
+    @ObservationIgnored var commentFeedLoadedSignature: Int?
+    @ObservationIgnored var isFetchingCommentFeed = false
+    @ObservationIgnored var commentFocusRequestCounter = 0
     public private(set) var refreshingTaskIds: Set<String> = []
     public var taskConversationByTaskId: [String: [FollowupMessage]] = [:]
     public var rexConversationsByTaskId: [String: TaskRexConversationsResponse] = [:]
@@ -390,6 +416,7 @@ public final class K9Store {
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
     private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
+    private static let commentFilterDefaultsKey = "k9.comments.filter"
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
@@ -397,6 +424,9 @@ public final class K9Store {
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
         self.isWorkbenchPanelCollapsed = UserDefaults.standard.bool(forKey: Self.workbenchPanelCollapsedDefaultsKey)
+        if let savedFilter = UserDefaults.standard.string(forKey: Self.commentFilterDefaultsKey).flatMap(K9CommentFilter.init(rawValue:)) {
+            self.commentFilter = savedFilter
+        }
         if let savedGroups = UserDefaults.standard.array(forKey: Self.collapsedOverviewGroupsDefaultsKey) as? [Int] {
             self.collapsedOverviewGroups = Set(savedGroups.compactMap(K9TurnGroup.init(rawValue:)))
         }
@@ -548,6 +578,8 @@ public final class K9Store {
             return scopeHasGitHubRepo || hasOpenPRTasksInScope
         case .issues:
             return scopeHasGitHubRepo || hasOpenIssueTasksInScope
+        case .comments:
+            return scopeHasGitHubRepo || hasOpenPRTasksInScope || hasOpenIssueTasksInScope
         case .overview, .workbench, .evaluations, .local, .liveRex, .runtime, .settings:
             return true
         }
@@ -716,7 +748,7 @@ public final class K9Store {
             return evaluationFilterCounts[mode] ?? 0
         case .local:
             return localFilterCounts[mode] ?? 0
-        case .overview, .workbench, .liveRex, .runtime, .settings:
+        case .overview, .comments, .workbench, .liveRex, .runtime, .settings:
             return 0
         }
     }
@@ -1409,11 +1441,12 @@ public final class K9Store {
             taskId: selectedTab.showsTaskList ? selectedTaskId : nil,
             workbenchSessionId: selectedTab == .workbench ? selectedWorkbenchSessionId : nil,
             workbenchTaskId: selectedTab == .workbench ? selectedWorkbenchTaskId : nil,
-            projectScopeId: projectScopeId
+            projectScopeId: projectScopeId,
+            commentId: selectedTab == .comments ? selectedCommentId : nil
         )
     }
 
-    private func performNavigationTransaction(_ body: () -> Void) {
+    func performNavigationTransaction(_ body: () -> Void) {
         let wasInTransaction = isInNavigationTransaction
         isInNavigationTransaction = true
         body()
@@ -1484,6 +1517,8 @@ public final class K9Store {
                 isSettingUserOpenedTask = true
                 selectedTaskId = location.taskId
                 isSettingUserOpenedTask = false
+            case .comments:
+                selectedCommentId = location.commentId
             case .liveRex, .runtime, .settings:
                 break
             }
@@ -1538,6 +1573,9 @@ public final class K9Store {
             return listed(filteredEvaluationTasks)
         case .local:
             return listed(filteredLocalTasks)
+        case .comments:
+            guard let commentId = location.commentId else { return true }
+            return commentFeed.contains { $0.id == commentId }
         case .liveRex, .runtime, .settings:
             return true
         }
@@ -5326,7 +5364,7 @@ public final class K9Store {
             if let taskId = selectedWorkbenchTaskId, task(for: taskId) == nil {
                 selectedWorkbenchTaskId = nil
             }
-        case .liveRex, .runtime, .settings:
+        case .comments, .liveRex, .runtime, .settings:
             break
         }
     }
@@ -5374,7 +5412,7 @@ public final class K9Store {
             return filteredEvaluationTasks.map(\.id)
         case .local:
             return filteredLocalTasks.map(\.id)
-        case .workbench, .liveRex, .runtime, .settings:
+        case .comments, .workbench, .liveRex, .runtime, .settings:
             return []
         }
     }
@@ -6007,8 +6045,8 @@ public final class K9Store {
         var localCounts: [K9FilterMode: Int] = [:]
         var waiting = 0
         var awaiting = 0
-        var unreadPR = false
-        var unreadIssue = false
+        var unreadComments = 0
+        var commentHasher = Hasher()
         var prHold = 0
         var issueHold = 0
         var localHold = 0
@@ -6022,19 +6060,27 @@ public final class K9Store {
             if task.status == .awaitingInput {
                 awaiting += 1
             }
+            if task.hasUnreadComments {
+                unreadComments += task.unreadCommentCount
+            }
+            if let latestCommentAt = task.latestCommentAt {
+                commentHasher.combine(task.id)
+                commentHasher.combine(latestCommentAt)
+                commentHasher.combine(task.unreadCommentCount)
+                commentHasher.combine(task.commentsReadAt)
+                commentHasher.combine(task.status)
+            }
             if !task.isPR, let prNumber = task.linkedPrNumber {
                 linked["\(task.repoKey ?? "")#\(prNumber)", default: []].append(task)
             }
             switch task.kind {
             case .pr:
-                if task.hasUnreadComments { unreadPR = true }
                 if task.status == .onHold { prHold += 1 }
                 if task.status != .archived { openPR = true }
                 for mode in K9FilterMode.allCases where mode.matches(task) {
                     prCounts[mode, default: 0] += 1
                 }
             case .issueBug, .issueFeature, .issueQuestion:
-                if task.hasUnreadComments { unreadIssue = true }
                 if task.status == .onHold { issueHold += 1 }
                 if task.status != .archived { openIssue = true }
                 for mode in K9FilterMode.allCases where mode.matches(task) {
@@ -6076,11 +6122,12 @@ public final class K9Store {
         if awaitingInputCount != awaiting {
             awaitingInputCount = awaiting
         }
-        if hasUnreadPRComments != unreadPR {
-            hasUnreadPRComments = unreadPR
+        if unreadCommentTotal != unreadComments {
+            unreadCommentTotal = unreadComments
         }
-        if hasUnreadIssueComments != unreadIssue {
-            hasUnreadIssueComments = unreadIssue
+        let feedSignature = commentHasher.finalize()
+        if commentFeedSignature != feedSignature {
+            commentFeedSignature = feedSignature
         }
         if prOnHoldCount != prHold {
             prOnHoldCount = prHold
