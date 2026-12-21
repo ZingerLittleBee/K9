@@ -136,17 +136,6 @@ struct WorkbenchSubConversationView: View {
     private func actions(_ task: TaskRecord, iconOnly: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if task.isRunningInRex {
-                Button(role: .destructive) {
-                    Task { await store.killTask(task.id) }
-                } label: {
-                    actionLabel(String(localized: "Stop"), symbolName: "stop.fill", iconOnly: iconOnly)
-                }
-                .buttonStyle(.bordered)
-                .tint(K9Hue.red.solidFillColor)
-                .controlSize(.small)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                .help(String(localized: "Stop the agent"))
-
                 Button {
                     Task { await store.openTaskInLiveRex(task) }
                 } label: {
