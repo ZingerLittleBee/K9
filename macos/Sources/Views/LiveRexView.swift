@@ -50,6 +50,30 @@ struct LiveRexView: View {
         return allDescriptors.first(where: { $0.id == activeId })
     }
 
+    private var activeFocusedSession: K9TerminalSession? {
+        guard let activeId = manager.activeTabId else { return nil }
+        return manager.focusedSession(forTabId: activeId)
+    }
+
+    private var mountedTabIds: [String] {
+        var ids: [String] = []
+        var seen: Set<String> = []
+        for descriptor in allDescriptors {
+            if manager.focusedSession(forTabId: descriptor.id) != nil,
+               seen.insert(descriptor.id).inserted
+            {
+                ids.append(descriptor.id)
+            }
+        }
+        if let activeId = manager.activeTabId,
+           manager.focusedSession(forTabId: activeId) != nil,
+           seen.insert(activeId).inserted
+        {
+            ids.append(activeId)
+        }
+        return ids.sorted()
+    }
+
     private var worktreeTasks: [TaskRecord] {
         store.allTasks.filter { task in
             task.status != .archived && availableWorktreeTaskIds.contains(task.id)
@@ -212,7 +236,7 @@ struct LiveRexView: View {
         if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
             otherSessionsExpanded = true
         }
-        manager.activeSession?.focusTerminal()
+        activeFocusedSession?.focusTerminal()
         let needsRefresh: Bool = {
             if store.serverPid == nil {
                 return true
@@ -477,7 +501,7 @@ struct LiveRexView: View {
 
     private var workspaceHeader: some View {
         let descriptor = activeDescriptor
-        let session = manager.activeSession
+        let session = activeFocusedSession
         let linkedTask = descriptor?.matchedTaskId.flatMap { store.task(for: $0) }
 
         return HStack(spacing: isCompactHeader ? 6 : 8) {
@@ -637,23 +661,26 @@ struct LiveRexView: View {
             : Color(red: 0.973, green: 0.976, blue: 0.984)
 
         return ZStack {
-            if let activeSession = manager.activeSession {
+            if let activeSession = activeFocusedSession {
                 LiveRexCanvasBackground(viewState: activeSession.viewState)
             } else {
                 emptyCanvasBg
             }
 
             if isLiveRexActive {
-                let mountedSessions = Array(manager.sessionsById.values).sorted { $0.id < $1.id }
-                ForEach(mountedSessions) { session in
-                    let isActive = session.id == manager.activeTabId
-                    LiveRexSurfaceContainer(session: session, isActive: isActive)
-                        .opacity(isActive ? 1 : 0)
-                        .allowsHitTesting(isActive)
+                ForEach(mountedTabIds, id: \.self) { tabId in
+                    let isActive = tabId == manager.activeTabId
+                    LiveRexSplitView(
+                        manager: manager,
+                        tabId: tabId,
+                        isActiveTab: isActive
+                    )
+                    .opacity(isActive ? 1 : 0)
+                    .allowsHitTesting(isActive)
                 }
             }
 
-            if manager.activeSession == nil {
+            if activeFocusedSession == nil {
                 ZStack {
                     emptyCanvasBg
                     emptyCanvasState

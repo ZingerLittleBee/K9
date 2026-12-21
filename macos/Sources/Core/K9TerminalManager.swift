@@ -264,8 +264,9 @@ private final class RexStreamRelay: @unchecked Sendable {
     }
 }
 
-private final class K9TerminalView: TerminalView {
+final class K9TerminalView: TerminalView {
     var onAttachToWindow: (@MainActor () -> Void)?
+    var onMouseDownFocus: (@MainActor () -> Void)?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -278,10 +279,21 @@ private final class K9TerminalView: TerminalView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onMouseDownFocus?()
         if event.modifierFlags.contains(.command), !isMouseCaptured {
             sendMousePos(x: -1, y: -1, modifiers: [])
         }
         super.mouseDown(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onMouseDownFocus?()
+        super.rightMouseDown(with: event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        onMouseDownFocus?()
+        super.otherMouseDown(with: event)
     }
 }
 
@@ -297,11 +309,13 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     public let id: String
     public let kind: K9TerminalTabKind
     public let viewState: TerminalViewState
+    public var onMouseDownFocus: (@MainActor () -> Void)?
 
     @Published public private(set) var lastError: String?
     @Published public private(set) var isConnected: Bool = false
     @Published public private(set) var hasExited: Bool = false
     @Published public private(set) var isSizeControlledElsewhere: Bool = false
+    @Published public private(set) var resolvedBlockId: String?
 
     private let stream: RexTerminalStream?
     private let demoReplay: DemoReplay?
@@ -320,6 +334,8 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     init(
         kind: K9TerminalTabKind,
+        paneId: String? = nil,
+        pinToBlock: Bool = false,
         appearance: K9TerminalAppearance,
         lastRexTheme: RexTerminalTheme?,
         prefersDarkColors: Bool,
@@ -327,12 +343,18 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         onRexTheme: (@MainActor (RexTerminalTheme) -> Void)? = nil,
         onLocalExit: (@MainActor () -> Void)? = nil
     ) {
-        self.id = kind.id
+        self.id = paneId ?? kind.id
         self.kind = kind
         self.appearance = appearance
         self.lastRexTheme = lastRexTheme
         self.prefersDarkColors = prefersDarkColors
         self.onRexTheme = onRexTheme
+
+        if case .rex(_, _, _, let blockId) = kind, !blockId.isEmpty {
+            self.resolvedBlockId = blockId
+        } else {
+            self.resolvedBlockId = nil
+        }
 
         let state = TerminalViewState(
             configSource: .none,
@@ -367,6 +389,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 sessionId: sessionId,
                 windowId: windowId,
                 blockId: blockId,
+                pinToBlock: pinToBlock,
                 control: control,
                 statusHandler: { status in
                     relay.deliver(status)
@@ -400,8 +423,12 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 envVars: ["TERM_PROGRAM": "K9"],
                 context: .window
             )
-            state.makePlatformView = {
-                K9TerminalView(frame: .zero)
+            state.makePlatformView = { [weak self] in
+                let view = K9TerminalView(frame: .zero)
+                view.onMouseDownFocus = { [weak self] in
+                    self?.onMouseDownFocus?()
+                }
+                return view
             }
             state.onClose = { [weak self] _ in
                 Task { @MainActor in
@@ -424,6 +451,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             view.onAttachToWindow = { [weak self] in
                 self?.checkSurfaceIdentity()
             }
+            view.onMouseDownFocus = { [weak self] in
+                self?.onMouseDownFocus?()
+            }
             return view
         }
         surfaceSizeObservation = viewState.$surfaceSize.sink { [weak self] size in
@@ -431,6 +461,10 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 self?.surfaceSizeDidChange(size)
             }
         }
+    }
+
+    func setPinToBlock(_ pinned: Bool) {
+        stream?.setPinToBlock(pinned)
     }
 
     public func apply(appearance: K9TerminalAppearance) {
@@ -516,6 +550,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         }
         if isSizeControlledElsewhere != status.sizeControlledElsewhere {
             isSizeControlledElsewhere = status.sizeControlledElsewhere
+        }
+        if let blockId = status.resolvedBlockId, !blockId.isEmpty, resolvedBlockId != blockId {
+            resolvedBlockId = blockId
         }
         guard let theme = status.theme else { return }
         if remoteTheme != theme {
@@ -694,6 +731,44 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 }
 
+private final class RexLayoutSessionWatcher: RexControlListener, @unchecked Sendable {
+    let sessionId: String
+    private let control: RexControlClient
+    private let handler: @MainActor (RexControlEvent) -> Void
+    private var active = false
+
+    init(
+        sessionId: String,
+        control: RexControlClient,
+        handler: @escaping @MainActor (RexControlEvent) -> Void
+    ) {
+        self.sessionId = sessionId
+        self.control = control
+        self.handler = handler
+    }
+
+    func start() {
+        guard !active else { return }
+        active = true
+        control.addListener(self, sessionId: sessionId)
+        control.retainSession(sessionId)
+    }
+
+    func stop() {
+        guard active else { return }
+        active = false
+        control.removeListener(self)
+        control.releaseSession(sessionId)
+    }
+
+    func rexControl(_ event: RexControlEvent) {
+        let handler = handler
+        Task { @MainActor in
+            handler(event)
+        }
+    }
+}
+
 @Observable
 @MainActor
 public final class K9TerminalManager {
@@ -708,6 +783,12 @@ public final class K9TerminalManager {
         let localTabsVersion: Int
     }
 
+    private struct RexTabMetadata: Equatable {
+        let sessionId: String
+        let sessionLabel: String
+        let windowId: String
+    }
+
     public var activeTabId: String?
     public var isRailCollapsed: Bool = false
     public var appearance: K9TerminalAppearance {
@@ -719,7 +800,7 @@ public final class K9TerminalManager {
             }
             guard appearance != oldValue else { return }
             appearance.save()
-            for session in sessionsById.values {
+            for session in paneSessionsById.values {
                 session.apply(appearance: appearance)
             }
         }
@@ -731,6 +812,10 @@ public final class K9TerminalManager {
         }
     }
     public private(set) var sessionsById: [String: K9TerminalSession] = [:]
+    public private(set) var paneSessionsById: [String: K9TerminalSession] = [:]
+    public private(set) var tabLayouts: [String: K9TerminalTabLayout] = [:]
+    public private(set) var pendingFocusPaneId: String? = nil
+    public private(set) var focusRequestNonce: Int = 0
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored let rexControl = RexControlClient()
@@ -745,6 +830,15 @@ public final class K9TerminalManager {
     @ObservationIgnored private var localTabsVersion: Int = 0
     @ObservationIgnored private var cachedDescriptorsKey: DescriptorsCacheKey?
     @ObservationIgnored private var cachedDescriptors: [K9TerminalDescriptor] = []
+    @ObservationIgnored private var tabPaneIds: [String: Set<String>] = [:]
+    @ObservationIgnored private var tabIdByPaneId: [String: String] = [:]
+    @ObservationIgnored private var rexBlockIdByPaneId: [String: String] = [:]
+    @ObservationIgnored private var rexTabMetadataByTabId: [String: RexTabMetadata] = [:]
+    @ObservationIgnored private var layoutWatchers: [String: RexLayoutSessionWatcher] = [:]
+    @ObservationIgnored private var sessionViewRevisions: [String: Int] = [:]
+    @ObservationIgnored private var inFlightViewSyncSessions: Set<String> = []
+    @ObservationIgnored private var pendingViewSyncSessions: Set<String> = []
+    @ObservationIgnored private var splittingTabIds: Set<String> = []
 
     public init() {
         self.appearance = K9TerminalAppearance.load()
@@ -753,11 +847,135 @@ public final class K9TerminalManager {
 
     public var activeSession: K9TerminalSession? {
         guard let activeTabId else { return nil }
-        return sessionsById[activeTabId]
+        return focusedSession(forTabId: activeTabId)
     }
 
     public var isAnyRexSurfaceVisible: Bool {
         isLiveRexTabVisible || inspectorVisibleTabId != nil
+    }
+
+    public func layout(forTabId tabId: String) -> K9TerminalTabLayout {
+        if let existing = tabLayouts[tabId] {
+            return existing
+        }
+        if let session = sessionsById[tabId] {
+            return K9TerminalTabLayout(singlePaneId: session.id)
+        }
+        return K9TerminalTabLayout(singlePaneId: tabId)
+    }
+
+    public func paneSession(forPaneId paneId: String) -> K9TerminalSession? {
+        paneSessionsById[paneId] ?? sessionsById[paneId]
+    }
+
+    public func focusedSession(forTabId tabId: String) -> K9TerminalSession? {
+        if let layout = tabLayouts[tabId],
+           let focused = paneSessionsById[layout.focusedPaneId]
+        {
+            return focused
+        }
+        return sessionsById[tabId]
+    }
+
+    public func consumePendingFocus(paneId: String) {
+        if pendingFocusPaneId == paneId {
+            pendingFocusPaneId = nil
+        }
+    }
+
+    public func focusPane(tabId: String, paneId: String) {
+        let current = layout(forTabId: tabId)
+        guard current.root.contains(paneId: paneId) else { return }
+        let didChangeFocus = current.focusedPaneId != paneId
+        if didChangeFocus || current.zoomedPaneId != nil {
+            let nextZoom: String? = current.zoomedPaneId == paneId ? paneId : nil
+            tabLayouts[tabId] = K9TerminalTabLayout(
+                root: current.root,
+                focusedPaneId: paneId,
+                zoomedPaneId: nextZoom
+            )
+            if let session = paneSessionsById[paneId] {
+                sessionsById[tabId] = session
+            }
+            updateSurfaceVisibility()
+        }
+        if didChangeFocus,
+           let meta = rexTabMetadataByTabId[tabId],
+           let blockId = resolveRexBlockId(tabId: tabId, paneId: paneId)
+        {
+            let control = rexControl
+            Task {
+                try? await control.focusBlock(sessionId: meta.sessionId, blockId: blockId)
+            }
+        }
+    }
+
+    public func resizeSplit(tabId: String, splitId: String, ratio: Double, commit: Bool) {
+        guard let current = tabLayouts[tabId] else { return }
+        let clamped = K9TerminalSplitNode.clampRatio(ratio)
+        let nextRoot = current.root.updatingRatio(splitId: splitId, ratio: clamped)
+        if nextRoot != current.root {
+            tabLayouts[tabId] = K9TerminalTabLayout(
+                root: nextRoot,
+                focusedPaneId: current.focusedPaneId,
+                zoomedPaneId: current.zoomedPaneId
+            )
+        }
+        guard commit,
+              let meta = rexTabMetadataByTabId[tabId],
+              let boundary = nextRoot.boundaryBlockIds(forSplitId: splitId),
+              let beforeBlockId = resolveRexBlockId(tabId: tabId, paneId: boundary.beforeBlockId),
+              let afterBlockId = resolveRexBlockId(tabId: tabId, paneId: boundary.afterBlockId)
+        else {
+            return
+        }
+        let control = rexControl
+        Task {
+            try? await control.resizePane(
+                sessionId: meta.sessionId,
+                direction: boundary.direction,
+                beforeBlockId: beforeBlockId,
+                afterBlockId: afterBlockId,
+                ratio: clamped
+            )
+        }
+    }
+
+    public func splitActivePane(direction: K9SplitDirection) {
+        guard let tabId = activeTabId,
+              let focused = focusedSession(forTabId: tabId)
+        else {
+            return
+        }
+
+        switch focused.kind {
+        case .localShell(_, let initialWorkingDirectory):
+            splitLocalTab(
+                tabId: tabId,
+                focusedSession: focused,
+                initialWorkingDirectory: initialWorkingDirectory,
+                direction: direction
+            )
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else { return }
+            guard !splittingTabIds.contains(tabId) else { return }
+            splittingTabIds.insert(tabId)
+            let focusedPaneId = layout(forTabId: tabId).focusedPaneId
+            let knownAnchor = resolveRexBlockId(tabId: tabId, paneId: focusedPaneId)
+            let surfaceCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(focused.viewState.workingDirectory)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.splittingTabIds.remove(tabId) }
+                await self.performRexSplit(
+                    tabId: tabId,
+                    sessionId: sessionId,
+                    windowId: windowId,
+                    knownAnchorBlockId: knownAnchor,
+                    fallbackSurfaceCwd: surfaceCwd,
+                    direction: direction
+                )
+            }
+        }
     }
 
     public func setLiveRexTabVisible(_ visible: Bool) {
@@ -775,8 +993,12 @@ public final class K9TerminalManager {
             evictExcessRexSessions()
             scheduleIdleTeardownIfNeeded()
         }
+        syncLayoutWatchers()
         updateSurfaceVisibility()
         if visible {
+            if let activeTabId, let meta = rexTabMetadataByTabId[activeTabId] {
+                requestRexViewSync(sessionId: meta.sessionId)
+            }
             activeSession?.focusTerminal()
         }
     }
@@ -799,7 +1021,7 @@ public final class K9TerminalManager {
         }
         updateSurfaceVisibility()
         if let tabId {
-            sessionsById[tabId]?.focusTerminal()
+            focusedSession(forTabId: tabId)?.focusTerminal()
         }
     }
 
@@ -899,10 +1121,9 @@ public final class K9TerminalManager {
         let current = descriptors(from: store)
         let validIds = Set(current.map(\.id))
 
-        for (id, session) in sessionsById where !validIds.contains(id) {
-            session.cleanup()
-            sessionsById.removeValue(forKey: id)
-            rexSessionLRU.removeAll { $0 == id }
+        let staleIds = Array(sessionsById.keys).filter { !validIds.contains($0) }
+        for id in staleIds {
+            cleanupTab(tabId: id)
             if inspectorVisibleTabId == id {
                 inspectorVisibleTabId = nil
                 inspectorVisibilityOwner = nil
@@ -926,49 +1147,111 @@ public final class K9TerminalManager {
         {
             _ = ensureSession(for: descriptor)
         }
+        syncLayoutWatchers()
         updateSurfaceVisibility()
     }
 
     @discardableResult
     public func ensureSession(for descriptor: K9TerminalDescriptor) -> K9TerminalSession {
         if let existing = sessionsById[descriptor.id] {
-            if descriptor.kind.isRex {
+            if case .rex(let sessionId, let sessionLabel, let windowId, _) = descriptor.kind {
+                rexTabMetadataByTabId[descriptor.id] = RexTabMetadata(
+                    sessionId: sessionId,
+                    sessionLabel: sessionLabel,
+                    windowId: windowId
+                )
                 touchRexSession(descriptor.id)
+                syncLayoutWatchers()
+            }
+            if tabLayouts[descriptor.id] == nil {
+                tabLayouts[descriptor.id] = K9TerminalTabLayout(singlePaneId: existing.id)
             }
             return existing
         }
+
         let tabId = descriptor.id
-        var localExitHandler: (@MainActor () -> Void)?
-        if descriptor.kind.isLocalShell {
-            localExitHandler = { [weak self] in
-                self?.closeLocalTab(id: tabId)
-            }
-        }
         observeAppAppearance()
-        let session = K9TerminalSession(
-            kind: descriptor.kind,
-            appearance: appearance,
-            lastRexTheme: lastRexTheme,
-            prefersDarkColors: prefersDarkColors,
-            control: rexControl,
-            onRexTheme: { [weak self] theme in
-                self?.noteRexTheme(theme)
-            },
-            onLocalExit: localExitHandler
-        )
-        sessionsById[descriptor.id] = session
-        if descriptor.kind.isRex {
-            touchRexSession(descriptor.id)
+
+        switch descriptor.kind {
+        case .rex(let sessionId, let sessionLabel, let windowId, let blockId):
+            let paneId = blockId.isEmpty ? tabId : Self.rexPaneId(tabId: tabId, blockId: blockId)
+            let session = K9TerminalSession(
+                kind: descriptor.kind,
+                paneId: paneId,
+                pinToBlock: false,
+                appearance: appearance,
+                lastRexTheme: lastRexTheme,
+                prefersDarkColors: prefersDarkColors,
+                control: rexControl,
+                onRexTheme: { [weak self] theme in
+                    self?.noteRexTheme(theme)
+                }
+            )
+            session.onMouseDownFocus = { [weak self] in
+                self?.focusPane(tabId: tabId, paneId: paneId)
+            }
+            rexTabMetadataByTabId[tabId] = RexTabMetadata(
+                sessionId: sessionId,
+                sessionLabel: sessionLabel,
+                windowId: windowId
+            )
+            paneSessionsById[paneId] = session
+            sessionsById[tabId] = session
+            tabPaneIds[tabId] = [paneId]
+            tabIdByPaneId[paneId] = tabId
+            if !blockId.isEmpty {
+                rexBlockIdByPaneId[paneId] = blockId
+            }
+            tabLayouts[tabId] = K9TerminalTabLayout(singlePaneId: paneId)
+            touchRexSession(tabId)
             evictExcessRexSessions()
+            syncLayoutWatchers()
+            if isLiveRexTabVisible, !K9DemoMode.isEnabled {
+                requestRexViewSync(sessionId: sessionId)
+            }
+            return session
+
+        case .localShell:
+            let paneId = tabId
+            let session = K9TerminalSession(
+                kind: descriptor.kind,
+                paneId: paneId,
+                pinToBlock: false,
+                appearance: appearance,
+                lastRexTheme: lastRexTheme,
+                prefersDarkColors: prefersDarkColors,
+                control: rexControl,
+                onRexTheme: { [weak self] theme in
+                    self?.noteRexTheme(theme)
+                },
+                onLocalExit: { [weak self] in
+                    self?.handleLocalPaneExited(tabId: tabId, paneId: paneId)
+                }
+            )
+            session.onMouseDownFocus = { [weak self] in
+                self?.focusPane(tabId: tabId, paneId: paneId)
+            }
+            paneSessionsById[paneId] = session
+            sessionsById[tabId] = session
+            tabPaneIds[tabId] = [paneId]
+            tabIdByPaneId[paneId] = tabId
+            tabLayouts[tabId] = K9TerminalTabLayout(singlePaneId: paneId)
+            return session
         }
-        return session
     }
 
     public func selectDescriptor(_ descriptor: K9TerminalDescriptor) {
-        let session = ensureSession(for: descriptor)
+        _ = ensureSession(for: descriptor)
         activeTabId = descriptor.id
+        syncLayoutWatchers()
         updateSurfaceVisibility()
-        session.focusTerminal()
+        if case .rex(let sessionId, _, _, _) = descriptor.kind,
+           isLiveRexTabVisible,
+           !K9DemoMode.isEnabled
+        {
+            requestRexViewSync(sessionId: sessionId)
+        }
+        focusedSession(forTabId: descriptor.id)?.focusTerminal()
     }
 
     public func selectRexWindow(
@@ -1052,12 +1335,11 @@ public final class K9TerminalManager {
     }
 
     public func closeLocalTab(id: String) {
-        if let session = sessionsById.removeValue(forKey: id) {
-            session.cleanup()
-        }
+        cleanupTab(tabId: id)
         localTabs.removeAll { $0.id == id }
         if activeTabId == id {
             activeTabId = sessionsById.keys.first ?? localTabs.first?.id
+            syncLayoutWatchers()
             updateSurfaceVisibility()
         }
     }
@@ -1104,13 +1386,11 @@ public final class K9TerminalManager {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
             }
-            if let session = sessionsById.removeValue(forKey: descriptor.id) {
-                session.cleanup()
-            }
-            rexSessionLRU.removeAll { $0 == descriptor.id }
+            cleanupTab(tabId: descriptor.id)
             if activeTabId == descriptor.id {
                 activeTabId = nil
             }
+            syncLayoutWatchers()
             _ = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
             await store.refreshSnapshot()
             syncWithStore(store)
@@ -1140,23 +1420,461 @@ public final class K9TerminalManager {
 
     public func shutdownAll() {
         cancelIdleTeardown()
-        for session in sessionsById.values {
+        stopAllLayoutWatchers()
+        for session in paneSessionsById.values {
             session.cleanup()
         }
+        paneSessionsById.removeAll()
         sessionsById.removeAll()
+        tabLayouts.removeAll()
+        tabPaneIds.removeAll()
+        tabIdByPaneId.removeAll()
+        rexBlockIdByPaneId.removeAll()
+        rexTabMetadataByTabId.removeAll()
+        sessionViewRevisions.removeAll()
+        inFlightViewSyncSessions.removeAll()
+        pendingViewSyncSessions.removeAll()
+        splittingTabIds.removeAll()
         rexSessionLRU.removeAll()
         localTabs.removeAll()
+        pendingFocusPaneId = nil
         activeTabId = nil
     }
 
     public func shutdownForTermination(timeout: TimeInterval) {
         cancelIdleTeardown()
+        stopAllLayoutWatchers()
         let group = DispatchGroup()
-        for session in sessionsById.values {
+        for session in paneSessionsById.values {
             session.closeForTermination(group: group)
         }
         rexControl.closeForTermination(group: group)
         _ = group.wait(timeout: .now() + timeout)
+    }
+
+    private static func rexPaneId(tabId: String, blockId: String) -> String {
+        "\(tabId)::block::\(blockId)"
+    }
+
+    private func resolveRexBlockId(tabId: String, paneId: String) -> String? {
+        if let mapped = rexBlockIdByPaneId[paneId], !mapped.isEmpty {
+            return mapped
+        }
+        if let session = paneSessionsById[paneId] {
+            if let resolved = session.resolvedBlockId, !resolved.isEmpty {
+                return resolved
+            }
+            if case .rex(_, _, _, let blockId) = session.kind, !blockId.isEmpty {
+                return blockId
+            }
+        }
+        if let session = sessionsById[tabId] {
+            if let resolved = session.resolvedBlockId, !resolved.isEmpty {
+                return resolved
+            }
+            if case .rex(_, _, _, let blockId) = session.kind, !blockId.isEmpty {
+                return blockId
+            }
+        }
+        return nil
+    }
+
+    private func requestPaneFocus(_ paneId: String) {
+        pendingFocusPaneId = paneId
+        focusRequestNonce += 1
+        paneSessionsById[paneId]?.focusTerminal()
+    }
+
+    private func splitLocalTab(
+        tabId: String,
+        focusedSession: K9TerminalSession,
+        initialWorkingDirectory: String,
+        direction: K9SplitDirection
+    ) {
+        let currentLayout = layout(forTabId: tabId)
+        let focusedPaneId = currentLayout.focusedPaneId
+        let resolvedDir = K9TerminalPathNormalizer.normalizeLocalDirectory(focusedSession.viewState.workingDirectory)
+            ?? K9TerminalPathNormalizer.normalizeLocalDirectory(initialWorkingDirectory)
+            ?? NSHomeDirectory()
+
+        let newPaneUuid = UUID().uuidString
+        let newPaneId = "local:\(newPaneUuid)"
+        let kind = K9TerminalTabKind.localShell(id: newPaneUuid, workingDirectory: resolvedDir)
+        observeAppAppearance()
+
+        let newSession = K9TerminalSession(
+            kind: kind,
+            paneId: newPaneId,
+            pinToBlock: false,
+            appearance: appearance,
+            lastRexTheme: lastRexTheme,
+            prefersDarkColors: prefersDarkColors,
+            control: rexControl,
+            onRexTheme: { [weak self] theme in
+                self?.noteRexTheme(theme)
+            },
+            onLocalExit: { [weak self] in
+                self?.handleLocalPaneExited(tabId: tabId, paneId: newPaneId)
+            }
+        )
+        newSession.onMouseDownFocus = { [weak self] in
+            self?.focusPane(tabId: tabId, paneId: newPaneId)
+        }
+
+        paneSessionsById[newPaneId] = newSession
+        tabIdByPaneId[newPaneId] = tabId
+        var paneSet = tabPaneIds[tabId] ?? [focusedPaneId]
+        paneSet.insert(newPaneId)
+        tabPaneIds[tabId] = paneSet
+
+        let nextRoot = currentLayout.root.splitting(
+            paneId: focusedPaneId,
+            newPaneId: newPaneId,
+            direction: direction,
+            ratio: 0.5
+        )
+        tabLayouts[tabId] = K9TerminalTabLayout(
+            root: nextRoot,
+            focusedPaneId: newPaneId,
+            zoomedPaneId: nil
+        )
+        sessionsById[tabId] = newSession
+        updateSurfaceVisibility()
+        requestPaneFocus(newPaneId)
+    }
+
+    private func handleLocalPaneExited(tabId: String, paneId: String) {
+        guard let currentLayout = tabLayouts[tabId], currentLayout.paneCount > 1 else {
+            closeLocalTab(id: tabId)
+            return
+        }
+        guard currentLayout.root.contains(paneId: paneId) else {
+            return
+        }
+        if let exited = paneSessionsById.removeValue(forKey: paneId) {
+            exited.cleanup()
+        }
+        tabIdByPaneId.removeValue(forKey: paneId)
+        tabPaneIds[tabId]?.remove(paneId)
+
+        let removal = currentLayout.root.removing(paneId: paneId)
+        guard let nextRoot = removal.node else {
+            closeLocalTab(id: tabId)
+            return
+        }
+        let nextFocused: String
+        if currentLayout.focusedPaneId == paneId {
+            nextFocused = removal.fallbackFocusPaneId ?? nextRoot.firstLeafPaneId
+        } else if nextRoot.contains(paneId: currentLayout.focusedPaneId) {
+            nextFocused = currentLayout.focusedPaneId
+        } else {
+            nextFocused = nextRoot.firstLeafPaneId
+        }
+        let nextZoomed = currentLayout.zoomedPaneId == paneId ? nil : currentLayout.zoomedPaneId
+        tabLayouts[tabId] = K9TerminalTabLayout(
+            root: nextRoot,
+            focusedPaneId: nextFocused,
+            zoomedPaneId: nextZoomed
+        )
+        if let focusedSession = paneSessionsById[nextFocused] {
+            sessionsById[tabId] = focusedSession
+        }
+        updateSurfaceVisibility()
+        if tabId == activeTabId, isLiveRexTabVisible {
+            requestPaneFocus(nextFocused)
+        }
+    }
+
+    private func performRexSplit(
+        tabId: String,
+        sessionId: String,
+        windowId: String,
+        knownAnchorBlockId: String?,
+        fallbackSurfaceCwd: String?,
+        direction: K9SplitDirection
+    ) async {
+        var anchorBlockId = knownAnchorBlockId
+        if anchorBlockId == nil {
+            if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+                applyRexSessionView(view, sessionId: sessionId)
+                anchorBlockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
+            }
+        }
+        guard let anchorBlockId, !anchorBlockId.isEmpty else { return }
+
+        var resolvedCwd = await rexControl.queryTerminalPwd(sessionId: sessionId, blockId: anchorBlockId)
+        if resolvedCwd == nil {
+            resolvedCwd = await rexControl.queryTerminalProcessCwd(sessionId: sessionId, blockId: anchorBlockId)
+        }
+        if resolvedCwd == nil {
+            resolvedCwd = fallbackSurfaceCwd
+        }
+
+        guard let createdBlockIds = try? await rexControl.newSplit(
+            sessionId: sessionId,
+            anchorBlockId: anchorBlockId,
+            direction: direction,
+            ratio: 0.5,
+            cwd: resolvedCwd,
+            focus: true
+        ) else {
+            return
+        }
+
+        let targetBlockId = createdBlockIds.first
+        if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+            applyRexSessionView(view, sessionId: sessionId, focusNewlyAppearedBlockId: targetBlockId)
+        } else {
+            requestRexViewSync(sessionId: sessionId)
+        }
+    }
+
+    private func syncLayoutWatchers() {
+        guard isLiveRexTabVisible, !K9DemoMode.isEnabled else {
+            stopAllLayoutWatchers()
+            return
+        }
+        var neededSessions: Set<String> = []
+        for tabId in sessionsById.keys {
+            if let meta = rexTabMetadataByTabId[tabId] {
+                neededSessions.insert(meta.sessionId)
+            }
+        }
+        for (sessionId, watcher) in layoutWatchers where !neededSessions.contains(sessionId) {
+            watcher.stop()
+            layoutWatchers.removeValue(forKey: sessionId)
+            sessionViewRevisions.removeValue(forKey: sessionId)
+            pendingViewSyncSessions.remove(sessionId)
+        }
+        for sessionId in neededSessions where layoutWatchers[sessionId] == nil {
+            let watcher = RexLayoutSessionWatcher(sessionId: sessionId, control: rexControl) { [weak self] event in
+                self?.handleLayoutControlEvent(event, sessionId: sessionId)
+            }
+            layoutWatchers[sessionId] = watcher
+            watcher.start()
+            requestRexViewSync(sessionId: sessionId)
+        }
+    }
+
+    private func stopAllLayoutWatchers() {
+        for watcher in layoutWatchers.values {
+            watcher.stop()
+        }
+        layoutWatchers.removeAll()
+        sessionViewRevisions.removeAll()
+        pendingViewSyncSessions.removeAll()
+    }
+
+    private func handleLayoutControlEvent(_ event: RexControlEvent, sessionId: String) {
+        guard layoutWatchers[sessionId] != nil else { return }
+        switch event {
+        case .linkUp:
+            sessionViewRevisions.removeValue(forKey: sessionId)
+            requestRexViewSync(sessionId: sessionId)
+        case .viewChanged(let revision):
+            let current = sessionViewRevisions[sessionId] ?? -1
+            if revision > current {
+                requestRexViewSync(sessionId: sessionId)
+            }
+        case .blockClosed, .windowClosed:
+            requestRexViewSync(sessionId: sessionId)
+        case .sessionDestroyed:
+            sessionViewRevisions.removeValue(forKey: sessionId)
+        case .linkDown, .incompatible, .ownerChanged, .childExited, .programStatusChanged, .programStatusRemoved:
+            break
+        }
+    }
+
+    private func requestRexViewSync(sessionId: String) {
+        guard !K9DemoMode.isEnabled else { return }
+        if inFlightViewSyncSessions.contains(sessionId) {
+            pendingViewSyncSessions.insert(sessionId)
+            return
+        }
+        inFlightViewSyncSessions.insert(sessionId)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.inFlightViewSyncSessions.remove(sessionId)
+                if self.pendingViewSyncSessions.remove(sessionId) != nil,
+                   self.layoutWatchers[sessionId] != nil
+                {
+                    self.requestRexViewSync(sessionId: sessionId)
+                }
+            }
+            guard let view = try? await self.rexControl.fetchSessionView(sessionId: sessionId) else {
+                return
+            }
+            self.applyRexSessionView(view, sessionId: sessionId)
+        }
+    }
+
+    private func applyRexSessionView(
+        _ view: [String: Any],
+        sessionId: String,
+        focusNewlyAppearedBlockId: String? = nil
+    ) {
+        if let incomingRevision = RexJSON.int(view["revision"]),
+           let currentRevision = sessionViewRevisions[sessionId],
+           incomingRevision < currentRevision
+        {
+            return
+        }
+        if let incomingRevision = RexJSON.int(view["revision"]) {
+            sessionViewRevisions[sessionId] = incomingRevision
+        }
+
+        let matchingTabs = rexTabMetadataByTabId.filter { $0.value.sessionId == sessionId }
+        guard !matchingTabs.isEmpty else { return }
+
+        var visibilityChanged = false
+
+        for (tabId, meta) in matchingTabs {
+            guard sessionsById[tabId] != nil || tabLayouts[tabId] != nil else { continue }
+            guard let snapshot = RexControlClient.windowLayout(in: view, windowId: meta.windowId) else {
+                continue
+            }
+
+            let mappedRoot = snapshot.root.mappingLeaves { blockId in
+                Self.rexPaneId(tabId: tabId, blockId: blockId)
+            }
+            let focusedPaneId = Self.rexPaneId(tabId: tabId, blockId: snapshot.focusedBlockId)
+            let zoomedPaneId = snapshot.zoomedBlockId.map { Self.rexPaneId(tabId: tabId, blockId: $0) }
+            let newLeafPaneIds = Set(mappedRoot.leafPaneIds)
+            let isMultiPane = mappedRoot.paneCount > 1
+
+            if let legacySession = paneSessionsById[tabId] {
+                let targetBlockId: String? = {
+                    if let resolved = legacySession.resolvedBlockId, snapshot.blockIds.contains(resolved) {
+                        return resolved
+                    }
+                    if snapshot.blockIds.count == 1 {
+                        return snapshot.blockIds.first
+                    }
+                    return snapshot.focusedBlockId
+                }()
+                if let targetBlockId {
+                    let adoptedPaneId = Self.rexPaneId(tabId: tabId, blockId: targetBlockId)
+                    if paneSessionsById[adoptedPaneId] == nil {
+                        paneSessionsById.removeValue(forKey: tabId)
+                        tabIdByPaneId.removeValue(forKey: tabId)
+                        tabPaneIds[tabId]?.remove(tabId)
+                        legacySession.onMouseDownFocus = { [weak self] in
+                            self?.focusPane(tabId: tabId, paneId: adoptedPaneId)
+                        }
+                        paneSessionsById[adoptedPaneId] = legacySession
+                        tabIdByPaneId[adoptedPaneId] = tabId
+                        rexBlockIdByPaneId[adoptedPaneId] = targetBlockId
+                        tabPaneIds[tabId, default: []].insert(adoptedPaneId)
+                    }
+                }
+            }
+
+            for blockId in snapshot.blockIds {
+                let paneId = Self.rexPaneId(tabId: tabId, blockId: blockId)
+                rexBlockIdByPaneId[paneId] = blockId
+                tabIdByPaneId[paneId] = tabId
+                if let existing = paneSessionsById[paneId] {
+                    existing.setPinToBlock(isMultiPane)
+                    continue
+                }
+                observeAppAppearance()
+                let paneSession = K9TerminalSession(
+                    kind: .rex(
+                        sessionId: sessionId,
+                        sessionLabel: meta.sessionLabel,
+                        windowId: meta.windowId,
+                        blockId: blockId
+                    ),
+                    paneId: paneId,
+                    pinToBlock: isMultiPane,
+                    appearance: appearance,
+                    lastRexTheme: lastRexTheme,
+                    prefersDarkColors: prefersDarkColors,
+                    control: rexControl,
+                    onRexTheme: { [weak self] theme in
+                        self?.noteRexTheme(theme)
+                    }
+                )
+                paneSession.onMouseDownFocus = { [weak self] in
+                    self?.focusPane(tabId: tabId, paneId: paneId)
+                }
+                paneSessionsById[paneId] = paneSession
+                visibilityChanged = true
+            }
+
+            let existingPaneIds = tabPaneIds[tabId] ?? []
+            for stalePaneId in existingPaneIds where !newLeafPaneIds.contains(stalePaneId) {
+                if let staleSession = paneSessionsById.removeValue(forKey: stalePaneId) {
+                    staleSession.cleanup()
+                }
+                rexBlockIdByPaneId.removeValue(forKey: stalePaneId)
+                tabIdByPaneId.removeValue(forKey: stalePaneId)
+                if pendingFocusPaneId == stalePaneId {
+                    pendingFocusPaneId = nil
+                }
+                visibilityChanged = true
+            }
+            tabPaneIds[tabId] = newLeafPaneIds
+
+            let previousLayout = tabLayouts[tabId]
+            let nextLayout = K9TerminalTabLayout(
+                root: mappedRoot,
+                focusedPaneId: focusedPaneId,
+                zoomedPaneId: zoomedPaneId
+            )
+            if previousLayout != nextLayout {
+                tabLayouts[tabId] = nextLayout
+                visibilityChanged = true
+            }
+            if let focusedSession = paneSessionsById[focusedPaneId] {
+                sessionsById[tabId] = focusedSession
+            }
+
+            if let targetBlockId = focusNewlyAppearedBlockId {
+                let targetPaneId = Self.rexPaneId(tabId: tabId, blockId: targetBlockId)
+                if newLeafPaneIds.contains(targetPaneId) {
+                    requestPaneFocus(targetPaneId)
+                }
+            } else if tabId == activeTabId,
+                      isLiveRexTabVisible,
+                      let previousFocused = previousLayout?.focusedPaneId,
+                      previousFocused != focusedPaneId,
+                      !newLeafPaneIds.contains(previousFocused)
+            {
+                requestPaneFocus(focusedPaneId)
+            }
+        }
+
+        if visibilityChanged {
+            updateSurfaceVisibility()
+        }
+    }
+
+    private func cleanupTab(tabId: String) {
+        var paneIds = tabPaneIds.removeValue(forKey: tabId) ?? []
+        if let currentSession = sessionsById.removeValue(forKey: tabId) {
+            paneIds.insert(currentSession.id)
+        }
+        paneIds.insert(tabId)
+
+        var cleaned: Set<ObjectIdentifier> = []
+        for paneId in paneIds {
+            if let session = paneSessionsById.removeValue(forKey: paneId) {
+                let oid = ObjectIdentifier(session)
+                if cleaned.insert(oid).inserted {
+                    session.cleanup()
+                }
+            }
+            tabIdByPaneId.removeValue(forKey: paneId)
+            rexBlockIdByPaneId.removeValue(forKey: paneId)
+            if pendingFocusPaneId == paneId {
+                pendingFocusPaneId = nil
+            }
+        }
+        tabLayouts.removeValue(forKey: tabId)
+        rexTabMetadataByTabId.removeValue(forKey: tabId)
+        rexSessionLRU.removeAll { $0 == tabId }
     }
 
     private func noteRexTheme(_ theme: RexTerminalTheme) {
@@ -1165,7 +1883,7 @@ public final class K9TerminalManager {
         if let data = try? JSONEncoder().encode(theme) {
             UserDefaults.standard.set(data, forKey: Self.lastRexThemeDefaultsKey)
         }
-        for session in sessionsById.values {
+        for session in paneSessionsById.values {
             session.apply(lastRexTheme: theme)
         }
     }
@@ -1196,7 +1914,7 @@ public final class K9TerminalManager {
         let dark = Self.isDark(app.effectiveAppearance)
         guard dark != prefersDarkColors else { return }
         prefersDarkColors = dark
-        for session in sessionsById.values {
+        for session in paneSessionsById.values {
             session.apply(prefersDarkColors: dark)
         }
     }
@@ -1228,16 +1946,15 @@ public final class K9TerminalManager {
                 index += 1
                 continue
             }
-            session.cleanup()
-            sessionsById.removeValue(forKey: candidateId)
-            rexSessionLRU.remove(at: index)
+            cleanupTab(tabId: candidateId)
             rexCount -= 1
         }
         if rexCount > Self.maxKeptAliveRexSessions {
-            for (id, session) in sessionsById where session.kind.isRex && !isRexSessionCurrentlyVisible(id) {
-                session.cleanup()
-                sessionsById.removeValue(forKey: id)
-                rexSessionLRU.removeAll { $0 == id }
+            let candidates = sessionsById.compactMap { id, session -> String? in
+                session.kind.isRex && !isRexSessionCurrentlyVisible(id) ? id : nil
+            }
+            for id in candidates {
+                cleanupTab(tabId: id)
                 rexCount -= 1
                 if rexCount <= Self.maxKeptAliveRexSessions {
                     break
@@ -1263,18 +1980,34 @@ public final class K9TerminalManager {
     }
 
     private func tearDownRexSessions() {
-        for (id, session) in sessionsById where session.kind.isRex {
-            session.cleanup()
-            sessionsById.removeValue(forKey: id)
+        stopAllLayoutWatchers()
+        let rexTabIds = sessionsById.compactMap { id, session in
+            session.kind.isRex ? id : nil
+        }
+        for id in rexTabIds {
+            cleanupTab(tabId: id)
         }
         rexSessionLRU.removeAll()
     }
 
     private func updateSurfaceVisibility() {
-        for (id, session) in sessionsById {
-            let visibleInSidebar = isLiveRexTabVisible && (id == activeTabId)
-            let visibleInInspector = !isLiveRexTabVisible && (id == inspectorVisibleTabId)
-            session.setVisible(visibleInSidebar || visibleInInspector)
+        var visiblePaneIds: Set<String> = []
+        if isLiveRexTabVisible, let activeTabId {
+            let activeLayout = layout(forTabId: activeTabId)
+            if let zoomed = activeLayout.zoomedPaneId, activeLayout.root.contains(paneId: zoomed) {
+                visiblePaneIds.insert(zoomed)
+            } else {
+                visiblePaneIds.formUnion(activeLayout.leafPaneIds)
+            }
+        } else if !isLiveRexTabVisible, let inspectorVisibleTabId {
+            if let focused = focusedSession(forTabId: inspectorVisibleTabId) {
+                visiblePaneIds.insert(focused.id)
+            } else {
+                visiblePaneIds.insert(inspectorVisibleTabId)
+            }
+        }
+        for (paneId, session) in paneSessionsById {
+            session.setVisible(visiblePaneIds.contains(paneId))
         }
     }
 

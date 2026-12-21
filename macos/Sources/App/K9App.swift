@@ -210,6 +210,44 @@ struct K9App: App {
                 .disabled(!textScale.canShrink)
             }
 
+            CommandMenu("Terminal") {
+                Button("Split Right") {
+                    guard NSApp.keyWindow?.attachedSheet == nil,
+                          NSApp.keyWindow?.sheetParent == nil,
+                          NSApp.mainWindow?.attachedSheet == nil,
+                          !(NSApp.keyWindow?.firstResponder is NSText),
+                          !(NSApp.keyWindow?.firstResponder is NSTextField)
+                    else { return }
+                    store.terminalManager.splitActivePane(direction: .horizontal)
+                }
+                .keyboardShortcut("d", modifiers: [.command])
+                .disabled(
+                    store.selectedTab != .liveRex
+                        || store.terminalManager.activeTabId == nil
+                        || isEnqueueSheetPresented
+                        || store.setupGuidePresented
+                        || store.editingDocumentProject != nil
+                )
+
+                Button("Split Down") {
+                    guard NSApp.keyWindow?.attachedSheet == nil,
+                          NSApp.keyWindow?.sheetParent == nil,
+                          NSApp.mainWindow?.attachedSheet == nil,
+                          !(NSApp.keyWindow?.firstResponder is NSText),
+                          !(NSApp.keyWindow?.firstResponder is NSTextField)
+                    else { return }
+                    store.terminalManager.splitActivePane(direction: .vertical)
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(
+                    store.selectedTab != .liveRex
+                        || store.terminalManager.activeTabId == nil
+                        || isEnqueueSheetPresented
+                        || store.setupGuidePresented
+                        || store.editingDocumentProject != nil
+                )
+            }
+
             CommandMenu("Server") {
                 Button("Sync Now") {
                     Task { await store.syncNow() }

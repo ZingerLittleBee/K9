@@ -435,6 +435,34 @@ struct ContentView: View {
                     return nil
                 }
             }
+            let shortcutModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if !event.isARepeat,
+               keyChar == "d",
+               shortcutModifiers == [.command] || shortcutModifiers == [.command, .shift]
+            {
+                let hasActiveSheet = NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                if !hasActiveSheet, !isEditingTextField {
+                    let direction: K9SplitDirection = shortcutModifiers.contains(.shift) ? .vertical : .horizontal
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              store.terminalManager.activeTabId != nil
+                        else {
+                            return false
+                        }
+                        store.terminalManager.splitActivePane(direction: direction)
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
             if flags == [.command], keyChar == "f" {
                 guard NSApp.keyWindow?.attachedSheet == nil else {
                     return event

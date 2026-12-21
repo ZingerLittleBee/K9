@@ -28,6 +28,7 @@ struct RexStreamStatus: Equatable, Sendable {
     var problem: RexStreamProblem?
     var theme: RexTerminalTheme?
     var themeIsPristine = false
+    var resolvedBlockId: String?
 }
 
 struct RexAPCDemux {
@@ -193,6 +194,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
 
     private var terminal: InMemoryTerminalSession?
     private var blockId: String
+    private var pinToBlock: Bool
     private var goneBlockId: String?
     private var phase: Phase = .idle
     private var started = false
@@ -277,14 +279,22 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         sessionId: String,
         windowId: String,
         blockId: String,
+        pinToBlock: Bool = false,
         control: RexControlClient,
         statusHandler: @escaping @Sendable (RexStreamStatus) -> Void
     ) {
         self.sessionId = sessionId
         self.windowId = windowId
         self.blockId = blockId
+        self.pinToBlock = pinToBlock
         self.control = control
         self.statusHandler = statusHandler
+    }
+
+    func setPinToBlock(_ pinned: Bool) {
+        queue.async {
+            self.pinToBlock = pinned
+        }
     }
 
     func attach(terminal: InMemoryTerminalSession) {
@@ -572,6 +582,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         var next = status
         next.isLive = phase == .live || (phase == .seeding && reseedingLive)
         next.sizeControlledElsewhere = owner == .other && phase != .ended
+        next.resolvedBlockId = blockId.isEmpty ? nil : blockId
         guard next != publishedStatus else { return }
         publishedStatus = next
         statusHandler(next)
@@ -605,12 +616,16 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         case .failure(let error):
             handleOpenFailure(error)
         case .success(let view):
-            if blockId.isEmpty, goneBlockId == nil, let focused = RexControlClient.focusedBlock(in: view, windowId: windowId) {
+            if blockId.isEmpty, goneBlockId == nil, !pinToBlock, let focused = RexControlClient.focusedBlock(in: view, windowId: windowId) {
                 blockId = focused
                 control.reportOwner(sessionId, blockId: focused)
             }
             if blockId.isEmpty {
-                resolveBlockFromFreshView(attempt: attempt)
+                if pinToBlock {
+                    finish(permanently: true)
+                } else {
+                    resolveBlockFromFreshView(attempt: attempt)
+                }
             } else {
                 proceedAfterBlock(attempt: attempt)
             }
@@ -650,6 +665,10 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
 
     private func handleBlockGone() {
         guard started, !isShutDown, !endedPermanently, !blockId.isEmpty else { return }
+        if pinToBlock {
+            finish(permanently: true)
+            return
+        }
         if !isRunning {
             failureCount = 0
             if status.problem != .serverUnreachable {

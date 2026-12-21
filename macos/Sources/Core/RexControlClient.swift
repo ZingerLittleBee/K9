@@ -308,6 +308,130 @@ final class RexControlClient: @unchecked Sendable {
         }
     }
 
+    func callAttachedAsync(
+        _ sessionId: String,
+        _ method: String,
+        _ payload: [String: Any]
+    ) async throws -> RexResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            callAttached(sessionId, method, payload) { result in
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    func fetchSessionView(sessionId: String) async throws -> [String: Any] {
+        let response = try await callAttachedAsync(
+            sessionId,
+            "session.view",
+            ["session_id": sessionId]
+        )
+        return response.object
+    }
+
+    func newSplit(
+        sessionId: String,
+        anchorBlockId: String,
+        direction: K9SplitDirection,
+        ratio: Double = 0.5,
+        cwd: String?,
+        focus: Bool = true
+    ) async throws -> [String] {
+        var blockSpec: [String: Any] = [
+            "flavor": "com.superlogical.terminal.shell",
+        ]
+        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd) {
+            blockSpec["options"] = ["cwd": normalizedCwd]
+        }
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "anchor_id": anchorBlockId,
+            "direction": direction.rawValue,
+            "side": "after",
+            "ratio": K9TerminalSplitNode.clampRatio(ratio),
+            "focus": focus,
+            "layout": ["block": blockSpec],
+        ]
+        let response = try await callAttachedAsync(sessionId, "session.new_split", payload)
+        return response.object["block_ids"] as? [String] ?? []
+    }
+
+    func focusBlock(sessionId: String, blockId: String) async throws {
+        _ = try await callAttachedAsync(
+            sessionId,
+            "session.focus_block",
+            ["session_id": sessionId, "block_id": blockId]
+        )
+    }
+
+    func resizePane(
+        sessionId: String,
+        direction: K9SplitDirection,
+        beforeBlockId: String,
+        afterBlockId: String,
+        ratio: Double
+    ) async throws {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "direction": direction.rawValue,
+            "before_block_id": beforeBlockId,
+            "after_block_id": afterBlockId,
+            "ratio": K9TerminalSplitNode.clampRatio(ratio),
+        ]
+        _ = try await callAttachedAsync(sessionId, "session.resize_pane", payload)
+    }
+
+    func queryTerminalPwd(sessionId: String, blockId: String) async -> String? {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "block_id": blockId,
+            "args": [:],
+        ]
+        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.pwd", payload) else {
+            return nil
+        }
+        return K9TerminalPathNormalizer.normalizeWorkingDirectory(response.object["pwd"] as? String)
+    }
+
+    func queryTerminalProcessCwd(sessionId: String, blockId: String) async -> String? {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "block_id": blockId,
+            "args": [:],
+        ]
+        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.process", payload) else {
+            return nil
+        }
+        let object = response.object
+        let skippedNames: Set<String> = ["ssh", "mosh-client"]
+
+        if let foreground = object["foreground"] as? [String: Any] {
+            let name = (foreground["name"] as? String)?.lowercased() ?? ""
+            if !skippedNames.contains(name),
+               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground["cwd"] as? String)
+            {
+                return cwd
+            }
+        }
+        if let ancestors = object["ancestors"] as? [[String: Any]] {
+            for ancestor in ancestors {
+                let name = (ancestor["name"] as? String)?.lowercased() ?? ""
+                if skippedNames.contains(name) {
+                    continue
+                }
+                if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor["cwd"] as? String) {
+                    return cwd
+                }
+            }
+        }
+        if let child = object["child"] as? [String: Any],
+           let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(child["cwd"] as? String)
+        {
+            return cwd
+        }
+        return nil
+    }
+
     func ownBlock(_ sessionId: String, blockId: String, completion: @escaping (Result<RexBlockOwner, RexCallError>) -> Void) {
         let payload: [String: Any] = ["session_id": sessionId, "block_ids": [blockId], "mode": "take"]
         queue.async {
@@ -1211,7 +1335,7 @@ final class RexControlClient: @unchecked Sendable {
                 break
             }
         case "session_view_changed":
-            dispatch(.viewChanged(revision: fields["revision"] as? Int ?? 0), sessionId: sessionId)
+            dispatch(.viewChanged(revision: RexJSON.int(fields["revision"]) ?? 0), sessionId: sessionId)
         default:
             break
         }
@@ -1268,5 +1392,9 @@ final class RexControlClient: @unchecked Sendable {
     static func windowExists(in view: [String: Any], windowId: String) -> Bool {
         let windows = view["windows"] as? [[String: Any]] ?? []
         return windows.contains { $0["window_id"] as? String == windowId }
+    }
+
+    static func windowLayout(in view: [String: Any], windowId: String) -> RexWindowLayoutSnapshot? {
+        RexWindowLayoutSnapshot.parse(from: view, windowId: windowId)
     }
 }
