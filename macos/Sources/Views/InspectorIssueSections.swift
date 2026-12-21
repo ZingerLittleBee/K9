@@ -712,48 +712,34 @@ private struct K9MarkdownTableView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    private struct Cell: Identifiable {
+        let id: Int
+        let text: String
+        let row: Int
+        let column: Int
+    }
+
+    private var cells: [Cell] {
+        let table = [headers] + rows
+        var result: [Cell] = []
+        for (rowIndex, row) in table.enumerated() {
+            for column in headers.indices {
+                result.append(Cell(
+                    id: result.count,
+                    text: row.indices.contains(column) ? row[column] : "",
+                    row: rowIndex,
+                    column: column
+                ))
+            }
+        }
+        return result
+    }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: true) {
-            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                GridRow {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { colIndex, header in
-                        let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
-                        Text(K9MarkdownBlock.inline(header))
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(colAlign.textAlignment)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .frame(minWidth: 64, maxWidth: 280, alignment: colAlign.alignment)
-                            .gridColumnAlignment(colAlign.horizontalAlignment)
-                    }
-                }
-                .background(K9Surface.cardHeaderFill(colorScheme))
-
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                    Rectangle()
-                        .fill(K9Surface.hairlineBorder(colorScheme))
-                        .frame(height: 0.5)
-                        .gridCellUnsizedAxes(.horizontal)
-
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { colIndex, cell in
-                            let colAlign = alignments.indices.contains(colIndex) ? alignments[colIndex] : .leading
-                            Text(K9MarkdownBlock.inline(cell))
-                                .font(.k9(.caption))
-                                .lineSpacing(2)
-                                .foregroundStyle(.primary)
-                                .multilineTextAlignment(colAlign.textAlignment)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .frame(minWidth: 64, maxWidth: 280, alignment: colAlign.alignment)
-                        }
-                    }
-                    .background(rowIndex % 2 == 1 ? K9Surface.subtleFill(colorScheme).opacity(0.55) : Color.clear)
+            K9MarkdownTableLayout(columnCount: headers.count, minColumnWidth: 64, maxColumnWidth: 280) {
+                ForEach(cells) { cell in
+                    cellView(cell)
                 }
             }
         }
@@ -766,5 +752,96 @@ private struct K9MarkdownTableView: View {
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+    }
+
+    private func cellView(_ cell: Cell) -> some View {
+        let isHeader = cell.row == 0
+        let colAlign = alignments.indices.contains(cell.column) ? alignments[cell.column] : .leading
+        return Text(K9MarkdownBlock.inline(cell.text))
+            .font(isHeader ? .k9(.caption, weight: .semibold) : .k9(.caption))
+            .lineSpacing(isHeader ? 0 : 2)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(colAlign.textAlignment)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, isHeader ? 7 : 6)
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: .infinity,
+                alignment: Alignment(horizontal: colAlign.horizontalAlignment, vertical: .top)
+            )
+            .background(rowFill(cell.row))
+            .overlay(alignment: .top) {
+                if !isHeader {
+                    Rectangle()
+                        .fill(K9Surface.hairlineBorder(colorScheme))
+                        .frame(height: 0.5)
+                }
+            }
+    }
+
+    private func rowFill(_ row: Int) -> Color {
+        if row == 0 {
+            return K9Surface.cardHeaderFill(colorScheme)
+        }
+        return row % 2 == 0 ? K9Surface.subtleFill(colorScheme).opacity(0.55) : Color.clear
+    }
+}
+
+private struct K9MarkdownTableLayout: Layout {
+    let columnCount: Int
+    let minColumnWidth: CGFloat
+    let maxColumnWidth: CGFloat
+
+    struct Cache {
+        var columnWidths: [CGFloat]
+        var rowHeights: [CGFloat]
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        measure(subviews)
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = measure(subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        CGSize(width: cache.columnWidths.reduce(0, +), height: cache.rowHeights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        var y = bounds.minY
+        for (row, height) in cache.rowHeights.enumerated() {
+            var x = bounds.minX
+            for (column, width) in cache.columnWidths.enumerated() {
+                let index = row * columnCount + column
+                guard subviews.indices.contains(index) else { break }
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: width, height: height)
+                )
+                x += width
+            }
+            y += height
+        }
+    }
+
+    private func measure(_ subviews: Subviews) -> Cache {
+        guard columnCount > 0 else { return Cache(columnWidths: [], rowHeights: []) }
+        var widths = Array(repeating: minColumnWidth, count: columnCount)
+        for (index, subview) in subviews.enumerated() {
+            let ideal = ceil(subview.sizeThatFits(.unspecified).width)
+            widths[index % columnCount] = max(widths[index % columnCount], min(maxColumnWidth, ideal))
+        }
+        let rowCount = (subviews.count + columnCount - 1) / columnCount
+        var heights = Array(repeating: CGFloat(0), count: rowCount)
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: widths[index % columnCount], height: nil))
+            heights[index / columnCount] = max(heights[index / columnCount], ceil(size.height))
+        }
+        return Cache(columnWidths: widths, rowHeights: heights)
     }
 }

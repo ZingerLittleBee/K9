@@ -12,6 +12,10 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
 
+### Fixed
+
+- Markdown tables in comments, issue descriptions and reports no longer draw rows on top of each other when a cell wraps onto several lines.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
