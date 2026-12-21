@@ -181,40 +181,31 @@ private struct LiveRexSplitSessionPane: View {
     let isFocusedPane: Bool
     let showsSplitChrome: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let focusFadeAnimation: Animation = .easeOut(duration: 0.15)
 
     var body: some View {
         let isDimmed = showsSplitChrome && !isFocusedPane
-        let showsFocusAccent = showsSplitChrome && isFocusedPane
+        let isDarkSurface = K9TerminalHex.luminance(viewState.backgroundColor) < 128
+        let contentFadeOpacity: Double = isDimmed ? (isDarkSurface ? 0.24 : 0.28) : 0
+        let surfaceRecessOpacity: Double = isDimmed ? (isDarkSurface ? 0.14 : 0.03) : 0
+        let fadeAnimation: Animation? = reduceMotion ? nil : Self.focusFadeAnimation
 
-        ZStack(alignment: .top) {
+        ZStack {
             LiveRexCanvasBackground(viewState: viewState)
 
             LiveRexSurfaceContainer(session: session, isActive: isActiveTab)
 
-            Color.black
-                .opacity(isDimmed ? (colorScheme == .dark ? 0.24 : 0.06) : 0)
+            Color(viewState.backgroundColor)
+                .opacity(contentFadeOpacity)
                 .allowsHitTesting(false)
-                .animation(reduceMotion ? nil : K9Motion.hoverEase, value: isDimmed)
+                .animation(fadeAnimation, value: isDimmed)
 
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.65 : 0.72))
-                    .frame(height: 2)
-                LinearGradient(
-                    colors: [
-                        Color.accentColor.opacity(colorScheme == .dark ? 0.07 : 0.045),
-                        Color.clear,
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 10)
-            }
-            .opacity(showsFocusAccent ? 1 : 0)
-            .allowsHitTesting(false)
-            .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFocusAccent)
+            Color.black
+                .opacity(surfaceRecessOpacity)
+                .allowsHitTesting(false)
+                .animation(fadeAnimation, value: isDimmed)
         }
         .clipped()
         .onAppear {
