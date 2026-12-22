@@ -28,6 +28,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - On macOS 26, an empty AutoFill menu no longer opens under K9's search fields. K9 opts out of Security Code AutoFill, which it has no use for.
 - Live Rex no longer keeps showing the cursor in the wrong place, for example on an agent's status line so that what you typed appeared there, until you clicked Resync Terminal. When a visible terminal's output pauses for a second, K9 now resyncs it the same way on its own, at most once every 10 seconds, and waits while you are scrolled back or have text selected.
 - A Live Rex terminal disappears from the list as soon as its last pane closes, and K9 moves on to the next one, whether you closed it in K9 or Rex.app or its shell exited. It used to stay for up to two minutes as an empty terminal marked Process exited that ⌘W could not close.
+- Error and success messages at the bottom right of K9.app are only as wide as their text. A message that wrapped or was short used to leave an empty area on the right, with the error's close button stranded in the middle.
 
 ## [0.2.0] - 2026-12-21
 

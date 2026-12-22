@@ -1603,15 +1603,16 @@ private struct ContentToastOverlayView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Dismiss error"))
                 }
-                .padding(.horizontal, 13)
+                .padding(.leading, 13)
+                .padding(.trailing, 8)
                 .padding(.vertical, 9)
-                .frame(maxWidth: toastMaxWidth, alignment: .leading)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                         .strokeBorder(Color(nsColor: .systemRed).opacity(0.35), lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 12, y: 4)
+                .frame(maxWidth: toastMaxWidth, alignment: .trailing)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
@@ -1631,13 +1632,13 @@ private struct ContentToastOverlayView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
-                .frame(maxWidth: min(340, toastMaxWidth), alignment: .leading)
                 .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                         .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
+                .frame(maxWidth: min(340, toastMaxWidth), alignment: .trailing)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
