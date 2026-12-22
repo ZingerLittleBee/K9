@@ -1196,6 +1196,7 @@ private struct LiveRexStackedProgramBadge: View {
 
     var body: some View {
         let clampedCount = max(1, paneCount)
+        let slotWidth = size + 4
         if clampedCount <= 1 {
             LiveRexProgramBadge(
                 programKey: programKeys.first ?? nil,
@@ -1203,11 +1204,11 @@ private struct LiveRexStackedProgramBadge: View {
                 isSelected: isSelected,
                 size: size
             )
+            .frame(width: slotWidth, height: size, alignment: .center)
         } else {
             let visibleCount = min(clampedCount, 3)
-            let corner = (size * 0.27).rounded()
-            let frameWidth = visibleCount == 2 ? size + 6 : size + 8
-            let frameHeight = size + 4
+            let cardSize = max(12, size - 2)
+            let corner = (cardSize * 0.27).rounded()
 
             ZStack {
                 ForEach((0..<visibleCount).reversed(), id: \.self) { depth in
@@ -1220,14 +1221,14 @@ private struct LiveRexStackedProgramBadge: View {
                             programKey: key,
                             isLocalShell: isLocalShell,
                             isSelected: isSelected,
-                            size: size
+                            size: cardSize
                         )
                         .opacity(depth == 0 ? 1 : (depth == 1 ? 0.94 : 0.88))
 
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
                             .strokeBorder(cardRimColor(depth: depth), lineWidth: depth == 0 ? 0.85 : 0.7)
                     }
-                    .frame(width: size, height: size)
+                    .frame(width: cardSize, height: cardSize)
                     .scaleEffect(cardScale(forDepth: depth))
                     .rotationEffect(.degrees(cardRotation(forDepth: depth, total: visibleCount)))
                     .offset(
@@ -1236,54 +1237,54 @@ private struct LiveRexStackedProgramBadge: View {
                     )
                     .shadow(
                         color: cardShadowColor(depth: depth),
-                        radius: depth == 0 ? 1.8 : 1.0,
-                        x: depth == 0 ? 0 : 0.4,
-                        y: 0.7
+                        radius: depth == 0 ? 1.5 : 0.8,
+                        x: depth == 0 ? 0 : 0.3,
+                        y: 0.6
                     )
                 }
             }
-            .frame(width: frameWidth, height: frameHeight, alignment: .center)
+            .frame(width: slotWidth, height: size, alignment: .center)
         }
     }
 
     private func cardScale(forDepth depth: Int) -> CGFloat {
         switch depth {
         case 0: return 1.0
-        case 1: return 0.89
-        default: return 0.80
+        case 1: return 0.88
+        default: return 0.78
         }
     }
 
     private func cardRotation(forDepth depth: Int, total: Int) -> Double {
         if total == 2 {
-            return depth == 0 ? 0 : 7.5
+            return depth == 0 ? 0 : 7.0
         }
         switch depth {
         case 0: return 0
-        case 1: return 6.0
-        default: return 12.0
+        case 1: return 5.5
+        default: return 11.0
         }
     }
 
     private func cardXOffset(forDepth depth: Int, total: Int) -> CGFloat {
         if total == 2 {
-            return depth == 0 ? -2.0 : 3.2
+            return depth == 0 ? -2.2 : 2.6
         }
         switch depth {
         case 0: return -2.8
-        case 1: return 1.3
-        default: return 5.0
+        case 1: return 0.8
+        default: return 3.6
         }
     }
 
     private func cardYOffset(forDepth depth: Int, total: Int) -> CGFloat {
         if total == 2 {
-            return depth == 0 ? 0.9 : -1.1
+            return depth == 0 ? 0.8 : -1.0
         }
         switch depth {
-        case 0: return 1.1
-        case 1: return -0.5
-        default: return -1.8
+        case 0: return 1.0
+        case 1: return -0.3
+        default: return -1.5
         }
     }
 
@@ -1588,7 +1589,7 @@ private struct LiveRexRailRowView: View {
         let showsClose = isClosable && isHovered
 
         Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 7) {
                 LiveRexStackedProgramBadge(
                     programKeys: paneProgramKeys,
                     paneCount: paneCount,
@@ -1636,9 +1637,9 @@ private struct LiveRexRailRowView: View {
                             .truncationMode(.tail)
                     }
                 }
-            }
-            .mask {
-                K9TrailingFadeMask(isActive: showsClose)
+                .mask {
+                    K9TrailingFadeMask(isActive: showsClose)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
