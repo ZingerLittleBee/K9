@@ -77,6 +77,8 @@ public struct K9LiveRexAgentStatus: Equatable, Sendable {
 public struct K9LiveRexWindowMeta: Equatable, Sendable {
     public let displayTitle: String
     public let programKey: String?
+    public let paneProgramKeys: [String?]
+    public let paneCount: Int
     public let agentStatus: K9LiveRexAgentStatus?
     public let isCustomLabel: Bool
     public let isDoneUnread: Bool
@@ -100,6 +102,7 @@ final class K9LiveRexMetadataMonitor {
     private struct LiveWindowState: Equatable {
         let label: String
         let focusedBlockId: String?
+        let blockIds: [String]
     }
 
     private static let shellNames: Set<String> = [
@@ -203,6 +206,17 @@ final class K9LiveRexMetadataMonitor {
         if markDoneSeenIfNeeded(tabId: tabId) {
             publish()
         }
+    }
+
+    func blockProcess(sessionId: String, blockId: String) -> RexTerminalProcess? {
+        processesByBlock[BlockKey(sessionId: sessionId, blockId: blockId)]
+    }
+
+    func blockProgramStatuses(sessionId: String, blockId: String) -> [RexProgramStatus]? {
+        guard let map = programStatusesByBlock[BlockKey(sessionId: sessionId, blockId: blockId)] else {
+            return nil
+        }
+        return Array(map.values)
     }
 
     func stop() {
@@ -334,8 +348,18 @@ final class K9LiveRexMetadataMonitor {
         for window in view["windows"] as? [[String: Any]] ?? [] {
             guard let windowId = window["window_id"] as? String else { continue }
             let label = window["label"] as? String ?? ""
-            let focusedBlockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
-            nextLive[windowId] = LiveWindowState(label: label, focusedBlockId: focusedBlockId)
+            let layoutSnapshot = RexWindowLayoutSnapshot.parse(windowValue: window)
+            let focusedBlockId = layoutSnapshot?.focusedBlockId
+                ?? RexControlClient.focusedBlock(in: view, windowId: windowId)
+            let blockIds = RexWindowLayoutSnapshot.allBlockIds(in: window)
+            nextLive[windowId] = LiveWindowState(
+                label: label,
+                focusedBlockId: focusedBlockId,
+                blockIds: blockIds
+            )
+            for blockId in blockIds where !blockId.isEmpty {
+                activeBlockIds.insert(blockId)
+            }
             if let focusedBlockId, !focusedBlockId.isEmpty {
                 activeBlockIds.insert(focusedBlockId)
             }
@@ -367,15 +391,16 @@ final class K9LiveRexMetadataMonitor {
         var blockIds: Set<String> = []
         if let windows = snapshotWindowsBySession[sessionId] {
             for (windowId, snapshot) in windows {
-                if let blockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId),
-                   !blockId.isEmpty
-                {
+                for blockId in resolvedBlockIds(sessionId: sessionId, windowId: windowId, fallbackFocused: snapshot.focusedBlockId) {
                     blockIds.insert(blockId)
                 }
             }
         }
         if let liveWindows = liveWindowsBySession[sessionId] {
             for state in liveWindows.values {
+                for blockId in state.blockIds where !blockId.isEmpty {
+                    blockIds.insert(blockId)
+                }
                 if let blockId = state.focusedBlockId, !blockId.isEmpty {
                     blockIds.insert(blockId)
                 }
@@ -439,14 +464,51 @@ final class K9LiveRexMetadataMonitor {
         return fallback
     }
 
+    private func resolvedBlockIds(sessionId: String, windowId: String, fallbackFocused: String?) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        if let live = liveWindowsBySession[sessionId]?[windowId] {
+            for blockId in live.blockIds where !blockId.isEmpty && seen.insert(blockId).inserted {
+                result.append(blockId)
+            }
+            if let focused = live.focusedBlockId, !focused.isEmpty, seen.insert(focused).inserted {
+                result.append(focused)
+            }
+        }
+        if result.isEmpty, let fallbackFocused, !fallbackFocused.isEmpty {
+            result.append(fallbackFocused)
+        }
+        return result
+    }
+
+    private static func orderedBlockIds(_ blockIds: [String], focusedBlockId: String?) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        if let focusedBlockId, !focusedBlockId.isEmpty, seen.insert(focusedBlockId).inserted {
+            result.append(focusedBlockId)
+        }
+        for blockId in blockIds where !blockId.isEmpty && seen.insert(blockId).inserted {
+            result.append(blockId)
+        }
+        return result
+    }
+
     private func updateSeenStateForBlock(_ blockKey: BlockKey) {
         guard let windows = snapshotWindowsBySession[blockKey.sessionId] else { return }
         for (windowId, snapshot) in windows {
-            guard resolvedFocusedBlockId(sessionId: blockKey.sessionId, windowId: windowId, fallback: snapshot.focusedBlockId) == blockKey.blockId else {
+            let windowBlockIds = resolvedBlockIds(
+                sessionId: blockKey.sessionId,
+                windowId: windowId,
+                fallbackFocused: snapshot.focusedBlockId
+            )
+            guard windowBlockIds.contains(blockKey.blockId) else {
                 continue
             }
             let tabId = Self.tabId(sessionId: blockKey.sessionId, windowId: windowId)
-            let statuses = programStatusesByBlock[blockKey].map { Array($0.values) } ?? []
+            let statuses = windowBlockIds.flatMap { bid -> [RexProgramStatus] in
+                let key = BlockKey(sessionId: blockKey.sessionId, blockId: bid)
+                return programStatusesByBlock[key].map { Array($0.values) } ?? []
+            }
             let aggregated = K9LiveRexAgentStatus.aggregate(statuses)
             if aggregated?.state == .done {
                 if isActive && activeTabId == tabId {
@@ -472,14 +534,21 @@ final class K9LiveRexMetadataMonitor {
             for (windowId, snapshot) in windows {
                 let tabId = Self.tabId(sessionId: sessionId, windowId: windowId)
                 let label = resolvedWindowLabel(sessionId: sessionId, windowId: windowId, fallback: snapshot.label)
-                let blockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId)
-                let blockKey = blockId.flatMap { $0.isEmpty ? nil : BlockKey(sessionId: sessionId, blockId: $0) }
+                let focusedBlockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId)
+                let allBlockIds = resolvedBlockIds(sessionId: sessionId, windowId: windowId, fallbackFocused: snapshot.focusedBlockId)
+                let orderedBlockIds = Self.orderedBlockIds(allBlockIds, focusedBlockId: focusedBlockId)
+                let focusedKey = focusedBlockId.flatMap { $0.isEmpty ? nil : BlockKey(sessionId: sessionId, blockId: $0) }
 
-                let terminalTitle = blockKey.flatMap { titlesByBlock[$0] }
-                let process = blockKey.flatMap { processesByBlock[$0] }
-                let pwd = blockKey.flatMap { pwdsByBlock[$0] }
-                let records = blockKey.flatMap { programStatusesByBlock[$0].map { Array($0.values) } } ?? []
-                let agentStatus = K9LiveRexAgentStatus.aggregate(records)
+                let terminalTitle = focusedKey.flatMap { titlesByBlock[$0] }
+                let process = focusedKey.flatMap { processesByBlock[$0] }
+                let pwd = focusedKey.flatMap { pwdsByBlock[$0] }
+                let focusedRecords = focusedKey.flatMap { programStatusesByBlock[$0].map { Array($0.values) } } ?? []
+
+                let allRecords = orderedBlockIds.flatMap { bid -> [RexProgramStatus] in
+                    let key = BlockKey(sessionId: sessionId, blockId: bid)
+                    return programStatusesByBlock[key].map { Array($0.values) } ?? []
+                }
+                let agentStatus = K9LiveRexAgentStatus.aggregate(allRecords)
 
                 let (displayTitle, isCustomLabel) = Self.resolveDisplayTitle(
                     windowId: windowId,
@@ -488,13 +557,26 @@ final class K9LiveRexMetadataMonitor {
                     terminalTitle: terminalTitle,
                     process: process,
                     pwd: pwd,
-                    programStatuses: records
+                    programStatuses: focusedRecords
                 )
-                let programKey = Self.resolveProgramKey(
+
+                let resolvedPaneKeys: [String?] = orderedBlockIds.map { bid in
+                    let key = BlockKey(sessionId: sessionId, blockId: bid)
+                    let records = programStatusesByBlock[key].map { Array($0.values) } ?? []
+                    return Self.resolveProgramKey(
+                        terminalTitle: titlesByBlock[key],
+                        process: processesByBlock[key],
+                        programStatuses: records
+                    )
+                }
+                let focusedProgramKey = resolvedPaneKeys.first ?? Self.resolveProgramKey(
                     terminalTitle: terminalTitle,
                     process: process,
-                    programStatuses: records
+                    programStatuses: focusedRecords
                 )
+                let paneProgramKeys = resolvedPaneKeys.isEmpty ? [focusedProgramKey] : resolvedPaneKeys
+                let paneCount = max(1, orderedBlockIds.count)
+
                 let isDoneUnread: Bool = {
                     guard agentStatus?.state == .done else { return false }
                     if isActive && activeTabId == tabId {
@@ -506,7 +588,9 @@ final class K9LiveRexMetadataMonitor {
 
                 next[tabId] = K9LiveRexWindowMeta(
                     displayTitle: displayTitle,
-                    programKey: programKey,
+                    programKey: focusedProgramKey,
+                    paneProgramKeys: paneProgramKeys,
+                    paneCount: paneCount,
                     agentStatus: agentStatus,
                     isCustomLabel: isCustomLabel,
                     isDoneUnread: isDoneUnread
@@ -601,6 +685,18 @@ final class K9LiveRexMetadataMonitor {
             for candidate in processCandidates(from: foreground) {
                 if K9HarnessMark.artwork(for: candidate) != nil {
                     return candidate
+                }
+            }
+        }
+
+        if let ancestors = process?.ancestors {
+            for ancestor in ancestors {
+                for candidate in processCandidates(from: ancestor) {
+                    if !shellNames.contains(candidate.lowercased()),
+                       K9HarnessMark.artwork(for: candidate) != nil
+                    {
+                        return candidate
+                    }
                 }
             }
         }

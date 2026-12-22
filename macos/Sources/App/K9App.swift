@@ -246,6 +246,19 @@ struct K9App: App {
                         || store.setupGuidePresented
                         || store.editingDocumentProject != nil
                 )
+
+                Divider()
+
+                Button("Close Terminal") {
+                    store.terminalManager.requestCloseActivePane()
+                }
+                .disabled(
+                    store.selectedTab != .liveRex
+                        || store.terminalManager.activeTabId == nil
+                        || isEnqueueSheetPresented
+                        || store.setupGuidePresented
+                        || store.editingDocumentProject != nil
+                )
             }
 
             CommandMenu("Server") {

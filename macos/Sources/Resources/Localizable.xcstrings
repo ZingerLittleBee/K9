@@ -39844,6 +39844,125 @@
           }
         }
       }
+    },
+    "Close Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭终端"
+          }
+        }
+      }
+    },
+    "Close terminal while %@ is working?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close terminal while %@ is working?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正在工作中，确定关闭终端吗？"
+          }
+        }
+      }
+    },
+    "Close terminal running %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close terminal running %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定关闭正在运行 %@ 的终端吗？"
+          }
+        }
+      }
+    },
+    "%@ is running in this pane (%@). Closing it will terminate the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is running in this pane (%2$@). Closing it will terminate the session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 正在此分屏中运行（%2$@）。关闭将终止该会话。"
+          }
+        }
+      }
+    },
+    "%@ is running in this pane. Closing it will terminate the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is running in this pane. Closing it will terminate the session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正在此分屏中运行。关闭将终止该会话。"
+          }
+        }
+      }
+    },
+    "%@ is running in this terminal (%@). Closing it will terminate the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is running in this terminal (%2$@). Closing it will terminate the session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 正在此终端中运行（%2$@）。关闭将终止该会话。"
+          }
+        }
+      }
+    },
+    "%@ is running in this terminal. Closing it will terminate the session.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is running in this terminal. Closing it will terminate the session."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 正在此终端中运行。关闭将终止该会话。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

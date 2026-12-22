@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var rejectEvalContext: RejectEvaluationContext?
     @State private var forceApproveEvalContext: ForceApproveEvaluationContext?
     @State private var shortcutMonitor: Any?
+    @State private var isHandlingCloseTerminal = false
     @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
     @State private var windowWidth: CGFloat = 1320
     @State private var windowHeight: CGFloat = 860
@@ -271,6 +272,10 @@ struct ContentView: View {
         .onDisappear {
             removeShortcutMonitor()
         }
+        .onChange(of: store.terminalManager.closeActivePaneRequestNonce) { _, _ in
+            guard canHandleLiveRexCloseShortcut else { return }
+            requestCloseActiveTerminal()
+        }
     }
 
     private var sidebarDrawerOverlay: some View {
@@ -437,6 +442,36 @@ struct ContentView: View {
             }
             let shortcutModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if !event.isARepeat,
+               keyChar == "w",
+               shortcutModifiers == [.command]
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                if !hasModalOrSheet, !isEditingTextField {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              store.terminalManager.activeTabId != nil,
+                              !hasSwiftUIPresentedSheet
+                        else {
+                            return false
+                        }
+                        if !isHandlingCloseTerminal {
+                            requestCloseActiveTerminal()
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
                keyChar == "d",
                shortcutModifiers == [.command] || shortcutModifiers == [.command, .shift]
             {
@@ -485,6 +520,106 @@ struct ContentView: View {
                 }
             }
             return event
+        }
+    }
+
+    private var hasSwiftUIPresentedSheet: Bool {
+        isEnqueueSheetPresented
+            || store.setupGuidePresented
+            || store.editingDocumentProject != nil
+            || lightboxContext != nil
+            || pendingPublishDraft != nil
+            || mergePRContext != nil
+            || createPRContext != nil
+            || mergeLocalContext != nil
+            || closeTaskContext != nil
+            || rejectEvalContext != nil
+            || forceApproveEvalContext != nil
+    }
+
+    private var canHandleLiveRexCloseShortcut: Bool {
+        guard store.selectedTab == .liveRex,
+              store.terminalManager.activeTabId != nil,
+              !hasSwiftUIPresentedSheet,
+              !isHandlingCloseTerminal,
+              NSApp.modalWindow == nil,
+              NSApp.keyWindow?.attachedSheet == nil,
+              NSApp.keyWindow?.sheetParent == nil,
+              NSApp.mainWindow?.attachedSheet == nil
+        else {
+            return false
+        }
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSText || responder is NSTextField
+        {
+            return false
+        }
+        return true
+    }
+
+    private func requestCloseActiveTerminal() {
+        guard !isHandlingCloseTerminal else { return }
+        isHandlingCloseTerminal = true
+        Task { @MainActor in
+            let agentInfo = await store.terminalManager.runningAgentInfoForActivePane(store: store)
+            guard store.selectedTab == .liveRex,
+                  store.terminalManager.activeTabId != nil
+            else {
+                isHandlingCloseTerminal = false
+                return
+            }
+            guard let agentInfo else {
+                await store.terminalManager.closeActivePane(store: store)
+                isHandlingCloseTerminal = false
+                return
+            }
+            presentCloseTerminalAlert(for: agentInfo)
+        }
+    }
+
+    private func presentCloseTerminalAlert(for agentInfo: K9RunningTerminalAgentInfo) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if agentInfo.isActivelyWorking {
+            alert.messageText = String(localized: "Close terminal while \(agentInfo.agentName) is working?")
+        } else {
+            alert.messageText = String(localized: "Close terminal running \(agentInfo.agentName)?")
+        }
+        if agentInfo.isMultiPane {
+            if let detail = agentInfo.statusMessage, !detail.isEmpty {
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane (\(detail)). Closing it will terminate the session.")
+            } else {
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane. Closing it will terminate the session.")
+            }
+        } else {
+            if let detail = agentInfo.statusMessage, !detail.isEmpty {
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal (\(detail)). Closing it will terminate the session.")
+            } else {
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal. Closing it will terminate the session.")
+            }
+        }
+
+        let closeButton = alert.addButton(withTitle: String(localized: "Close"))
+        closeButton.keyEquivalent = "\r"
+        let cancelButton = alert.addButton(withTitle: String(localized: "Cancel"))
+        cancelButton.keyEquivalent = "\u{1b}"
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn {
+                Task { @MainActor in
+                    await store.terminalManager.closeActivePane(store: store)
+                    isHandlingCloseTerminal = false
+                }
+            } else {
+                isHandlingCloseTerminal = false
+                store.terminalManager.activeSession?.focusTerminal()
+            }
+        }
+
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(alert.runModal())
         }
     }
 

@@ -177,6 +177,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private static let unreachableGraceSeconds: TimeInterval = 2
     private static let quietResyncDelay: TimeInterval = 1
     private static let quietResyncInterval: TimeInterval = 10
+    private static let claimCooldownSeconds: TimeInterval = 0.5
     private static let seedPrelude = "\u{18}\u{1B}c\u{1B}]104\u{1B}\\\u{1B}]110\u{1B}\\\u{1B}]111\u{1B}\\\u{1B}]112\u{1B}\\"
     private static let localOnlyReports: Set<Data> = [
         Data("\u{1B}[?997;1n".utf8),
@@ -242,9 +243,11 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private var mirrorSizeMismatch = false
     private var owner: RexBlockOwner = .none
     private var isActive = false
+    private var isAppActive = false
     private var holdsClaim = false
     private var claimInFlight = false
     private var claimAgain = false
+    private var lastAutoClaimAt: DispatchTime?
     private var claimWaiters: [() -> Void] = []
     private var resizeInFlight = false
     private var sentGrid: RexGrid?
@@ -333,6 +336,18 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         }
     }
 
+    func setAppActive(_ active: Bool) {
+        queue.async {
+            self.isAppActive = active
+        }
+    }
+
+    func claimIfNeeded(force: Bool = false) {
+        queue.async {
+            _ = self.claimIfNeededOnQueue(force: force)
+        }
+    }
+
     func setThemeRequest(_ colors: K9TerminalColors?) {
         queue.async {
             guard self.themeRequest != colors else { return }
@@ -347,7 +362,10 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             self.localGrid = grid
             guard self.started, !self.isShutDown, self.isRunning else { return }
             if self.isActive, !self.blockId.isEmpty {
-                self.sendResize(completion: nil)
+                let claimed = self.isAppActive && self.owner == .other && self.claimIfNeededOnQueue(force: false)
+                if !claimed {
+                    self.sendResize(completion: nil)
+                }
             }
             switch self.phase {
             case .awaitingSize:
@@ -1076,6 +1094,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         case .awaitingSize, .seeding:
             seedBuffer.append(bytes)
         case .live:
+            if remoteColumns > 0, !remoteMatchesLocal {
+                mirrorSizeMismatch = true
+            }
             terminal?.receiveReplay(bytes)
             noteLiveOutput()
         default:
@@ -1142,6 +1163,8 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             case .awaitingSize:
                 if remoteMatchesLocal {
                     startSeed()
+                } else if isActive, isAppActive, owner == .other {
+                    _ = claimIfNeededOnQueue(force: false)
                 }
             case .seeding:
                 resizedDuringSeed = true
@@ -1319,6 +1342,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             status.themeIsPristine = remoteThemePristine
         }
         publish()
+        if isActive, isAppActive, owner == .other, !remoteMatchesLocal {
+            _ = claimIfNeededOnQueue(force: false)
+        }
         pushThemeIfPending()
         scheduleQuietResync(after: Self.quietResyncDelay)
         armReceive()
@@ -1413,11 +1439,15 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             }
         case .ownerChanged(let changedBlock, let newOwner):
             guard changedBlock == blockId else { return }
+            let previousOwner = owner
             if newOwner == .me, started, !isActive, !holdsClaim, !endedPermanently {
                 control.disownBlock(sessionId, blockId: blockId)
             }
             guard owner != newOwner else { return }
             owner = newOwner
+            if previousOwner == .other, newOwner == .me, remoteColumns > 0, !remoteMatchesLocal {
+                mirrorSizeMismatch = true
+            }
             publish()
             evaluateSizeMatch()
         case .blockClosed(let closedBlock):
@@ -1434,6 +1464,23 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         case .programStatusChanged, .programStatusRemoved, .titleChanged, .processChanged, .pwdChanged, .viewChanged:
             break
         }
+    }
+
+    @discardableResult
+    private func claimIfNeededOnQueue(force: Bool) -> Bool {
+        guard started, !isShutDown, !endedPermanently, isRunning, isActive, !blockId.isEmpty else {
+            return false
+        }
+        guard owner == .other || (owner == .none && !holdsClaim), !claimInFlight else {
+            return false
+        }
+        let now = DispatchTime.now()
+        if !force, let last = lastAutoClaimAt, now < last + Self.claimCooldownSeconds {
+            return false
+        }
+        lastAutoClaimAt = now
+        claim(then: nil)
+        return true
     }
 
     private func claim(then completion: (() -> Void)?) {
@@ -1471,9 +1518,15 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
 
     private func didClaim(_ result: Result<RexBlockOwner, RexCallError>, blockId claimedBlock: String) {
         claimInFlight = false
-        if case .success(let state) = result, claimedBlock == blockId, owner != state {
-            owner = state
-            publish()
+        if case .success(let state) = result, claimedBlock == blockId {
+            let previousOwner = owner
+            if owner != state {
+                owner = state
+                publish()
+            }
+            if previousOwner == .other, state == .me, remoteColumns > 0, !remoteMatchesLocal {
+                mirrorSizeMismatch = true
+            }
             evaluateSizeMatch()
         }
         flushClaimWaiters()

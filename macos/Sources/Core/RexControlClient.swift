@@ -525,6 +525,14 @@ final class RexControlClient: @unchecked Sendable {
         )
     }
 
+    func closeBlock(sessionId: String, blockId: String) async throws {
+        _ = try await callAttachedAsync(
+            sessionId,
+            "block.close",
+            ["session_id": sessionId, "block_id": blockId]
+        )
+    }
+
     func resizePane(
         sessionId: String,
         direction: K9SplitDirection,

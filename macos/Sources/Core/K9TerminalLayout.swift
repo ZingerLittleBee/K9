@@ -263,6 +263,13 @@ struct RexWindowLayoutSnapshot: Equatable, Sendable {
         guard let window = windows.first(where: { $0["window_id"] as? String == windowId }) else {
             return nil
         }
+        return parse(windowValue: window, revision: RexJSON.int(view["revision"]))
+    }
+
+    static func parse(windowValue window: [String: Any], revision: Int? = nil) -> RexWindowLayoutSnapshot? {
+        guard let windowId = window["window_id"] as? String, !windowId.isEmpty else {
+            return nil
+        }
         let layers = window["layers"] as? [[String: Any]] ?? []
         let tiledLayer = layers.first(where: { ($0["kind"] as? String) == "tiled" }) ?? layers.first
         let parsedRoot: K9TerminalSplitNode? = {
@@ -306,8 +313,29 @@ struct RexWindowLayoutSnapshot: Equatable, Sendable {
             root: root,
             focusedBlockId: focusedBlockId,
             zoomedBlockId: zoomedBlockId,
-            revision: RexJSON.int(view["revision"])
+            revision: revision
         )
+    }
+
+    static func allBlockIds(in window: [String: Any]) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        if let snapshot = parse(windowValue: window) {
+            for blockId in snapshot.blockIds where !blockId.isEmpty && seen.insert(blockId).inserted {
+                result.append(blockId)
+            }
+        }
+        for layer in window["layers"] as? [[String: Any]] ?? [] {
+            for block in layer["blocks"] as? [[String: Any]] ?? [] {
+                if let blockId = block["block_id"] as? String, !blockId.isEmpty, seen.insert(blockId).inserted {
+                    result.append(blockId)
+                }
+            }
+        }
+        if let focused = window["focused_block_id"] as? String, !focused.isEmpty, seen.insert(focused).inserted {
+            result.append(focused)
+        }
+        return result
     }
 
     private static func parseLayoutNode(_ object: [String: Any]) -> K9TerminalSplitNode? {

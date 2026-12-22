@@ -35,6 +35,13 @@ public enum K9TerminalTabKind: Hashable, Sendable {
     }
 }
 
+public struct K9RunningTerminalAgentInfo: Equatable, Sendable {
+    public let agentName: String
+    public let isActivelyWorking: Bool
+    public let statusMessage: String?
+    public let isMultiPane: Bool
+}
+
 public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
     public let id: String
     public let kind: K9TerminalTabKind
@@ -328,7 +335,6 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private let demoReplay: DemoReplay?
     private var demoGrid: RexGrid?
     private var streamStarted = false
-    private var gridTask: Task<Void, Never>?
     private var surfaceSizeObservation: AnyCancellable?
     private weak var knownSurface: TerminalSurface?
     private var hasKnownSurface = false
@@ -520,6 +526,14 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         stream?.setActive(visible)
     }
 
+    func setAppActive(_ active: Bool) {
+        stream?.setAppActive(active)
+    }
+
+    public func claimIfNeeded(force: Bool = false) {
+        stream?.claimIfNeeded(force: force)
+    }
+
     public func focusTerminal() {
         viewState.requestFocus()
     }
@@ -531,8 +545,6 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     public func cleanup() {
-        gridTask?.cancel()
-        gridTask = nil
         surfaceSizeObservation = nil
         stream?.shutdown()
         viewState.isSurfaceVisible = false
@@ -614,12 +626,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             cellWidth: Int(size.cellWidthPixels),
             cellHeight: Int(size.cellHeightPixels)
         )
-        gridTask?.cancel()
-        gridTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !Task.isCancelled, let self else { return }
-            self.applyGrid(grid)
-        }
+        applyGrid(grid)
     }
 
     private func applyGrid(_ grid: RexGrid) {
@@ -782,6 +789,9 @@ public final class K9TerminalManager {
     private static let lastRexThemeDefaultsKey = "k9.terminal.lastRexTheme"
     private static let maxKeptAliveRexSessions = 4
     private static let idleTeardownSeconds: TimeInterval = 60
+    private static let shellProcessNames: Set<String> = [
+        "fish", "zsh", "bash", "sh", "nu", "tcsh", "dash", "ksh", "csh", "login", "tmux",
+    ]
 
     private struct DescriptorsCacheKey: Equatable {
         let storeId: ObjectIdentifier
@@ -823,11 +833,14 @@ public final class K9TerminalManager {
     public private(set) var tabLayouts: [String: K9TerminalTabLayout] = [:]
     public private(set) var pendingFocusPaneId: String? = nil
     public private(set) var focusRequestNonce: Int = 0
+    public private(set) var closeActivePaneRequestNonce: Int = 0
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored let rexControl = RexControlClient()
     @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var prefersDarkColors = false
+    @ObservationIgnored private var isAppForegroundActive = false
+    @ObservationIgnored nonisolated(unsafe) private var activationObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var isLiveRexTabVisible: Bool = false
     @ObservationIgnored private var inspectorVisibleTabId: String?
     @ObservationIgnored private var inspectorVisibilityOwner: UUID?
@@ -846,10 +859,18 @@ public final class K9TerminalManager {
     @ObservationIgnored private var inFlightViewSyncSessions: Set<String> = []
     @ObservationIgnored private var pendingViewSyncSessions: Set<String> = []
     @ObservationIgnored private var splittingTabIds: Set<String> = []
+    @ObservationIgnored private var closingTabIds: Set<String> = []
 
     public init() {
         self.appearance = K9TerminalAppearance.load()
         self.lastRexTheme = Self.loadLastRexTheme()
+    }
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in activationObservers {
+            center.removeObserver(observer)
+        }
     }
 
     public var activeSession: K9TerminalSession? {
@@ -890,6 +911,20 @@ public final class K9TerminalManager {
         }
     }
 
+    public func requestCloseActivePane() {
+        closeActivePaneRequestNonce += 1
+    }
+
+    public func claimActiveRexSessionsIfNeeded(force: Bool = false) {
+        guard isAnyRexSurfaceVisible else { return }
+        if !force, NSApp?.isActive != true {
+            return
+        }
+        for session in visibleRexSessions() {
+            session.claimIfNeeded(force: force)
+        }
+    }
+
     public func focusPane(tabId: String, paneId: String) {
         let current = layout(forTabId: tabId)
         guard current.root.contains(paneId: paneId) else { return }
@@ -905,6 +940,9 @@ public final class K9TerminalManager {
                 sessionsById[tabId] = session
             }
             updateSurfaceVisibility()
+        }
+        if let session = paneSessionsById[paneId], session.kind.isRex {
+            session.claimIfNeeded(force: true)
         }
         if didChangeFocus,
            let meta = rexTabMetadataByTabId[tabId],
@@ -986,6 +1024,7 @@ public final class K9TerminalManager {
     }
 
     public func setLiveRexTabVisible(_ visible: Bool) {
+        observeAppActivation()
         isLiveRexTabVisible = visible
         if visible {
             cancelIdleTeardown()
@@ -1006,11 +1045,13 @@ public final class K9TerminalManager {
             if let activeTabId, let meta = rexTabMetadataByTabId[activeTabId] {
                 requestRexViewSync(sessionId: meta.sessionId)
             }
+            claimActiveRexSessionsIfNeeded()
             activeSession?.focusTerminal()
         }
     }
 
     public func setInspectorVisibleTab(_ tabId: String?, owner: UUID) {
+        observeAppActivation()
         inspectorVisibleTabId = tabId
         inspectorVisibilityOwner = tabId != nil ? owner : nil
         if let tabId {
@@ -1028,6 +1069,7 @@ public final class K9TerminalManager {
         }
         updateSurfaceVisibility()
         if let tabId {
+            claimActiveRexSessionsIfNeeded()
             focusedSession(forTabId: tabId)?.focusTerminal()
         }
     }
@@ -1174,6 +1216,7 @@ public final class K9TerminalManager {
 
         let tabId = descriptor.id
         observeAppAppearance()
+        observeAppActivation()
 
         switch descriptor.kind {
         case .rex(let sessionId, let sessionLabel, let windowId, let blockId):
@@ -1190,6 +1233,7 @@ public final class K9TerminalManager {
                     self?.noteRexTheme(theme)
                 }
             )
+            session.setAppActive(isAppForegroundActive)
             session.onMouseDownFocus = { [weak self] in
                 self?.focusPane(tabId: tabId, paneId: paneId)
             }
@@ -1254,7 +1298,12 @@ public final class K9TerminalManager {
         {
             requestRexViewSync(sessionId: sessionId)
         }
-        focusedSession(forTabId: descriptor.id)?.focusTerminal()
+        if let focused = focusedSession(forTabId: descriptor.id) {
+            if focused.kind.isRex {
+                focused.claimIfNeeded(force: true)
+            }
+            focused.focusTerminal()
+        }
     }
 
     public func selectRexWindow(
@@ -1438,6 +1487,7 @@ public final class K9TerminalManager {
         inFlightViewSyncSessions.removeAll()
         pendingViewSyncSessions.removeAll()
         splittingTabIds.removeAll()
+        closingTabIds.removeAll()
         rexSessionLRU.removeAll()
         localTabs.removeAll()
         pendingFocusPaneId = nil
@@ -1546,7 +1596,7 @@ public final class K9TerminalManager {
         requestPaneFocus(newPaneId)
     }
 
-    private func handleLocalPaneExited(tabId: String, paneId: String) {
+    public func closeLocalPane(tabId: String, paneId: String) {
         guard let currentLayout = tabLayouts[tabId], currentLayout.paneCount > 1 else {
             closeLocalTab(id: tabId)
             return
@@ -1586,6 +1636,308 @@ public final class K9TerminalManager {
         if tabId == activeTabId, isLiveRexTabVisible {
             requestPaneFocus(nextFocused)
         }
+    }
+
+    public func runningAgentInfoForActivePane(store: K9Store) async -> K9RunningTerminalAgentInfo? {
+        guard let tabId = activeTabId,
+              let focused = focusedSession(forTabId: tabId)
+        else {
+            return nil
+        }
+        let currentLayout = layout(forTabId: tabId)
+        let layoutMultiPane = currentLayout.paneCount > 1
+
+        switch focused.kind {
+        case .localShell:
+            if let artwork = Self.detectedAgentArtwork(fromTitle: focused.viewState.title) {
+                return K9RunningTerminalAgentInfo(
+                    agentName: artwork.displayName,
+                    isActivelyWorking: false,
+                    statusMessage: nil,
+                    isMultiPane: layoutMultiPane
+                )
+            }
+            return nil
+
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else { return nil }
+            var blockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
+            if blockId == nil || blockId?.isEmpty == true {
+                if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+                    applyRexSessionView(view, sessionId: sessionId)
+                    blockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
+                }
+            }
+            let effectiveIsMultiPane = layout(forTabId: tabId).paneCount > 1
+                || (store.liveRexWindowMeta(for: tabId)?.paneCount ?? 1) > 1
+
+            var statuses: [RexProgramStatus] = []
+            var process: RexTerminalProcess?
+            if let blockId, !blockId.isEmpty {
+                let cachedStatuses = store.liveRexBlockProgramStatuses(sessionId: sessionId, blockId: blockId)
+                let cachedProcess = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId)
+                if let cachedStatuses, let cachedProcess {
+                    statuses = cachedStatuses
+                    process = cachedProcess
+                } else if let cachedStatuses {
+                    statuses = cachedStatuses
+                    process = await rexControl.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
+                } else if let cachedProcess {
+                    process = cachedProcess
+                    statuses = await rexControl.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
+                } else {
+                    async let fetchedStatuses = rexControl.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
+                    async let fetchedProcess = rexControl.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
+                    (statuses, process) = await (fetchedStatuses, fetchedProcess)
+                }
+            }
+
+            let activeStatuses = statuses.filter { $0.state == .working || $0.state == .blocked }
+            if let aggregated = K9LiveRexAgentStatus.aggregate(activeStatuses) {
+                let agentName = Self.resolvedAgentDisplayName(app: aggregated.app, process: process)
+                return K9RunningTerminalAgentInfo(
+                    agentName: agentName,
+                    isActivelyWorking: true,
+                    statusMessage: aggregated.message,
+                    isMultiPane: effectiveIsMultiPane
+                )
+            }
+
+            if let artwork = Self.detectedAgentArtwork(from: process) {
+                return K9RunningTerminalAgentInfo(
+                    agentName: artwork.displayName,
+                    isActivelyWorking: false,
+                    statusMessage: nil,
+                    isMultiPane: effectiveIsMultiPane
+                )
+            }
+
+            if !effectiveIsMultiPane,
+               let descriptor = descriptors(from: store).first(where: { $0.id == tabId }),
+               let taskId = descriptor.matchedTaskId,
+               let task = store.task(for: taskId),
+               task.isRunningInRex || task.status == .awaitingInput
+            {
+                let taskStatus = store.agentStatuses[task.id]
+                let agentName = Self.resolvedAgentDisplayName(
+                    app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                    process: process
+                )
+                return K9RunningTerminalAgentInfo(
+                    agentName: agentName,
+                    isActivelyWorking: task.isRunningInRex || taskStatus?.isActive == true,
+                    statusMessage: taskStatus?.message,
+                    isMultiPane: false
+                )
+            }
+
+            return nil
+        }
+    }
+
+    public func closeActivePane(store: K9Store) async {
+        guard let tabId = activeTabId,
+              let focused = focusedSession(forTabId: tabId)
+        else {
+            return
+        }
+        let currentLayout = layout(forTabId: tabId)
+
+        switch focused.kind {
+        case .localShell:
+            if currentLayout.paneCount > 1 {
+                closeLocalPane(tabId: tabId, paneId: currentLayout.focusedPaneId)
+            } else {
+                let neighbor = neighborDescriptor(forTabId: tabId, in: store)
+                closeLocalTab(id: tabId)
+                if let neighbor {
+                    selectDescriptor(neighbor)
+                }
+            }
+
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else {
+                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
+            guard !closingTabIds.contains(tabId) else { return }
+            closingTabIds.insert(tabId)
+            defer { closingTabIds.remove(tabId) }
+
+            var blockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
+            if blockId == nil || blockId?.isEmpty == true {
+                if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+                    applyRexSessionView(view, sessionId: sessionId)
+                    blockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
+                }
+            }
+            guard let blockId, !blockId.isEmpty else { return }
+
+            let neighbor = neighborDescriptor(forTabId: tabId, in: store)
+
+            do {
+                try await rexControl.closeBlock(sessionId: sessionId, blockId: blockId)
+            } catch let error as RexCallError where error.isGone {
+                break
+            } catch let error as RexCallError {
+                store.errorMessage = error.message
+                return
+            } catch {
+                store.errorMessage = error.localizedDescription
+                return
+            }
+
+            if let view = try? await rexControl.fetchSessionView(sessionId: sessionId),
+               RexControlClient.windowExists(in: view, windowId: windowId),
+               RexControlClient.windowLayout(in: view, windowId: windowId) != nil
+            {
+                applyRexSessionView(view, sessionId: sessionId)
+                return
+            }
+
+            cleanupTab(tabId: tabId)
+            if activeTabId == tabId {
+                activeTabId = neighbor?.id
+                if let neighbor {
+                    _ = ensureSession(for: neighbor)
+                }
+            }
+            syncLayoutWatchers()
+            updateSurfaceVisibility()
+            await store.refreshSnapshot()
+            syncWithStore(store)
+            if let nextId = activeTabId, isLiveRexTabVisible {
+                focusedSession(forTabId: nextId)?.focusTerminal()
+            }
+        }
+    }
+
+    static func detectedAgentArtwork(fromTitle rawTitle: String?) -> K9HarnessArtwork? {
+        guard let trimmed = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if let direct = K9HarnessMark.artwork(for: trimmed) {
+            return direct
+        }
+        let punctuation = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        for rawToken in trimmed.split(whereSeparator: { $0.isWhitespace }) {
+            let token = String(rawToken)
+            if token.contains("/") || token.hasPrefix("~") {
+                continue
+            }
+            let cleaned = token.trimmingCharacters(in: punctuation.inverted)
+            guard !cleaned.isEmpty else { continue }
+            if let artwork = K9HarnessMark.artwork(for: cleaned) {
+                return artwork
+            }
+        }
+        return nil
+    }
+
+    private static func detectedAgentArtwork(from process: RexTerminalProcess?) -> K9HarnessArtwork? {
+        guard let process else { return nil }
+        if let foreground = process.foreground,
+           let artwork = detectedAgentArtwork(from: foreground, skipShells: false)
+        {
+            return artwork
+        }
+        for ancestor in process.ancestors {
+            if let artwork = detectedAgentArtwork(from: ancestor, skipShells: true) {
+                return artwork
+            }
+        }
+        if let child = process.child,
+           let artwork = detectedAgentArtwork(from: child, skipShells: true)
+        {
+            return artwork
+        }
+        return nil
+    }
+
+    private static func detectedAgentArtwork(from info: RexProcessInfo, skipShells: Bool) -> K9HarnessArtwork? {
+        let candidates = processCandidates(from: info)
+        for candidate in candidates {
+            if skipShells && shellProcessNames.contains(candidate.lowercased()) {
+                continue
+            }
+            if let artwork = K9HarnessMark.artwork(for: candidate) {
+                return artwork
+            }
+        }
+        return nil
+    }
+
+    private static func processCandidates(from info: RexProcessInfo) -> [String] {
+        var result: [String] = []
+        if let script = processBasename(info.script) {
+            result.append(script)
+        }
+        if let argv0 = processBasename(stripLeadingDash(info.argv0)) {
+            result.append(argv0)
+        }
+        if let name = processBasename(info.name) {
+            result.append(name)
+        }
+        if let invoked = processBasename(info.invokedPath) {
+            result.append(invoked)
+        }
+        if let path = processBasename(info.path) {
+            result.append(path)
+        }
+        return result
+    }
+
+    private static func stripLeadingDash(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.hasPrefix("-") {
+            let stripped = String(trimmed.dropFirst())
+            return stripped.isEmpty ? nil : stripped
+        }
+        return trimmed
+    }
+
+    private static func processBasename(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let component = (trimmed as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return component.isEmpty ? nil : component
+    }
+
+    private static func resolvedAgentDisplayName(app: String?, process: RexTerminalProcess?) -> String {
+        if let rawApp = app?.trimmingCharacters(in: .whitespacesAndNewlines), !rawApp.isEmpty {
+            if let artwork = K9HarnessMark.artwork(for: rawApp) {
+                return artwork.displayName
+            }
+            return rawApp
+                .split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == " " })
+                .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+                .joined(separator: " ")
+        }
+        if let artwork = detectedAgentArtwork(from: process) {
+            return artwork.displayName
+        }
+        return String(localized: "Agent")
+    }
+
+    private func neighborDescriptor(forTabId tabId: String, in store: K9Store) -> K9TerminalDescriptor? {
+        let all = descriptors(from: store)
+        guard let idx = all.firstIndex(where: { $0.id == tabId }) else {
+            return all.first(where: { $0.id != tabId })
+        }
+        if idx + 1 < all.count {
+            return all[idx + 1]
+        }
+        if idx > 0 {
+            return all[idx - 1]
+        }
+        return nil
+    }
+
+    private func handleLocalPaneExited(tabId: String, paneId: String) {
+        closeLocalPane(tabId: tabId, paneId: paneId)
     }
 
     private func performRexSplit(
@@ -1782,6 +2134,7 @@ public final class K9TerminalManager {
                     continue
                 }
                 observeAppAppearance()
+                observeAppActivation()
                 let paneSession = K9TerminalSession(
                     kind: .rex(
                         sessionId: sessionId,
@@ -1799,6 +2152,7 @@ public final class K9TerminalManager {
                         self?.noteRexTheme(theme)
                     }
                 )
+                paneSession.setAppActive(isAppForegroundActive)
                 paneSession.onMouseDownFocus = { [weak self] in
                     self?.focusPane(tabId: tabId, paneId: paneId)
                 }
@@ -1897,6 +2251,78 @@ public final class K9TerminalManager {
               !theme.isBuiltIn
         else { return nil }
         return theme
+    }
+
+    private func observeAppActivation() {
+        guard activationObservers.isEmpty else { return }
+        isAppForegroundActive = NSApp?.isActive == true
+        let center = NotificationCenter.default
+        let becomeActive = center.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleAppActivationChanged(true)
+            }
+        }
+        let resignActive = center.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleAppActivationChanged(false)
+            }
+        }
+        let becomeKey = center.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard NSApp?.isActive == true else { return }
+                self?.handleAppActivationChanged(true)
+            }
+        }
+        activationObservers = [becomeActive, resignActive, becomeKey]
+    }
+
+    private func handleAppActivationChanged(_ active: Bool) {
+        isAppForegroundActive = active
+        for session in paneSessionsById.values where session.kind.isRex {
+            session.setAppActive(active)
+        }
+        if active {
+            claimActiveRexSessionsIfNeeded()
+        }
+    }
+
+    private func visibleRexSessions() -> [K9TerminalSession] {
+        var result: [K9TerminalSession] = []
+        var seen: Set<ObjectIdentifier> = []
+        let appendIfRex: (K9TerminalSession?) -> Void = { session in
+            guard let session, session.kind.isRex else { return }
+            if seen.insert(ObjectIdentifier(session)).inserted {
+                result.append(session)
+            }
+        }
+        if isLiveRexTabVisible, let activeTabId {
+            let activeLayout = layout(forTabId: activeTabId)
+            if let zoomed = activeLayout.zoomedPaneId, activeLayout.root.contains(paneId: zoomed) {
+                appendIfRex(paneSessionsById[zoomed])
+            } else {
+                for paneId in activeLayout.leafPaneIds {
+                    appendIfRex(paneSessionsById[paneId])
+                }
+            }
+            if result.isEmpty {
+                appendIfRex(sessionsById[activeTabId])
+            }
+        } else if !isLiveRexTabVisible, let inspectorVisibleTabId {
+            appendIfRex(focusedSession(forTabId: inspectorVisibleTabId))
+        }
+        return result
     }
 
     private func observeAppAppearance() {

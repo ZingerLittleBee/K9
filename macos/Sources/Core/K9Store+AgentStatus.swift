@@ -102,4 +102,12 @@ extension K9Store {
     func liveRexWindowMeta(for tabId: String) -> K9LiveRexWindowMeta? {
         liveRexWindowMetaByTabId[tabId]
     }
+
+    func liveRexBlockProcess(sessionId: String, blockId: String) -> RexTerminalProcess? {
+        liveRexMetadataMonitor?.blockProcess(sessionId: sessionId, blockId: blockId)
+    }
+
+    func liveRexBlockProgramStatuses(sessionId: String, blockId: String) -> [RexProgramStatus]? {
+        liveRexMetadataMonitor?.blockProgramStatuses(sessionId: sessionId, blockId: blockId)
+    }
 }

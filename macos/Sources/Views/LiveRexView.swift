@@ -534,9 +534,41 @@ struct LiveRexView: View {
         let linkedTask = descriptor.matchedTaskId.flatMap { store.task(for: $0) }
         let linkedTaskIndicator = descriptor.matchedTaskId.flatMap { store.agentIndicator(for: $0) }
         let windowMeta = store.liveRexWindowMeta(for: descriptor.id)
+        let localLayout = descriptor.kind.isLocalShell ? manager.layout(forTabId: descriptor.id) : nil
+        let paneCount: Int = {
+            if let localLayout {
+                return max(1, localLayout.paneCount)
+            }
+            if let metaCount = windowMeta?.paneCount {
+                return max(1, metaCount)
+            }
+            return max(1, manager.layout(forTabId: descriptor.id).paneCount)
+        }()
+        let paneProgramKeys: [String?] = {
+            if let localLayout {
+                var orderedIds = [localLayout.focusedPaneId]
+                for paneId in localLayout.leafPaneIds where paneId != localLayout.focusedPaneId {
+                    orderedIds.append(paneId)
+                }
+                return orderedIds.map { paneId in
+                    guard let title = manager.paneSession(forPaneId: paneId)?.viewState.title,
+                          let artwork = K9TerminalManager.detectedAgentArtwork(fromTitle: title)
+                    else {
+                        return nil
+                    }
+                    return artwork.key
+                }
+            }
+            if let keys = windowMeta?.paneProgramKeys, !keys.isEmpty {
+                return keys
+            }
+            return [windowMeta?.programKey]
+        }()
         return LiveRexRailRowView(
             descriptor: descriptor,
             windowMeta: windowMeta,
+            paneProgramKeys: paneProgramKeys,
+            paneCount: paneCount,
             linkedTaskIndicator: linkedTaskIndicator,
             isSelected: isSelected,
             linkedTask: linkedTask,
@@ -606,10 +638,17 @@ struct LiveRexView: View {
             if let descriptor {
                 let windowMeta = store.liveRexWindowMeta(for: descriptor.id)
                 let linkedTaskIndicator = descriptor.matchedTaskId.flatMap { store.agentIndicator(for: $0) }
+                let headerPaneCount: Int = {
+                    if descriptor.kind.isLocalShell {
+                        return max(1, manager.layout(forTabId: descriptor.id).paneCount)
+                    }
+                    return max(1, windowMeta?.paneCount ?? manager.layout(forTabId: descriptor.id).paneCount)
+                }()
                 if let session {
                     LiveRexHeaderMetaView(
                         descriptor: descriptor,
                         windowMeta: windowMeta,
+                        paneCount: headerPaneCount,
                         linkedTaskIndicator: linkedTaskIndicator,
                         session: session,
                         viewState: session.viewState,
@@ -1146,9 +1185,143 @@ private struct LiveRexProgramBadge: View {
     }
 }
 
+private struct LiveRexStackedProgramBadge: View {
+    let programKeys: [String?]
+    let paneCount: Int
+    let isLocalShell: Bool
+    let isSelected: Bool
+    var size: CGFloat = 18
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let clampedCount = max(1, paneCount)
+        if clampedCount <= 1 {
+            LiveRexProgramBadge(
+                programKey: programKeys.first ?? nil,
+                isLocalShell: isLocalShell,
+                isSelected: isSelected,
+                size: size
+            )
+        } else {
+            let visibleCount = min(clampedCount, 3)
+            let corner = (size * 0.27).rounded()
+            let frameWidth = visibleCount == 2 ? size + 6 : size + 8
+            let frameHeight = size + 4
+
+            ZStack {
+                ForEach((0..<visibleCount).reversed(), id: \.self) { depth in
+                    let key: String? = depth < programKeys.count ? programKeys[depth] : nil
+                    ZStack {
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .fill(cardBackingColor(depth: depth))
+
+                        LiveRexProgramBadge(
+                            programKey: key,
+                            isLocalShell: isLocalShell,
+                            isSelected: isSelected,
+                            size: size
+                        )
+                        .opacity(depth == 0 ? 1 : (depth == 1 ? 0.94 : 0.88))
+
+                        RoundedRectangle(cornerRadius: corner, style: .continuous)
+                            .strokeBorder(cardRimColor(depth: depth), lineWidth: depth == 0 ? 0.85 : 0.7)
+                    }
+                    .frame(width: size, height: size)
+                    .scaleEffect(cardScale(forDepth: depth))
+                    .rotationEffect(.degrees(cardRotation(forDepth: depth, total: visibleCount)))
+                    .offset(
+                        x: cardXOffset(forDepth: depth, total: visibleCount),
+                        y: cardYOffset(forDepth: depth, total: visibleCount)
+                    )
+                    .shadow(
+                        color: cardShadowColor(depth: depth),
+                        radius: depth == 0 ? 1.8 : 1.0,
+                        x: depth == 0 ? 0 : 0.4,
+                        y: 0.7
+                    )
+                }
+            }
+            .frame(width: frameWidth, height: frameHeight, alignment: .center)
+        }
+    }
+
+    private func cardScale(forDepth depth: Int) -> CGFloat {
+        switch depth {
+        case 0: return 1.0
+        case 1: return 0.89
+        default: return 0.80
+        }
+    }
+
+    private func cardRotation(forDepth depth: Int, total: Int) -> Double {
+        if total == 2 {
+            return depth == 0 ? 0 : 7.5
+        }
+        switch depth {
+        case 0: return 0
+        case 1: return 6.0
+        default: return 12.0
+        }
+    }
+
+    private func cardXOffset(forDepth depth: Int, total: Int) -> CGFloat {
+        if total == 2 {
+            return depth == 0 ? -2.0 : 3.2
+        }
+        switch depth {
+        case 0: return -2.8
+        case 1: return 1.3
+        default: return 5.0
+        }
+    }
+
+    private func cardYOffset(forDepth depth: Int, total: Int) -> CGFloat {
+        if total == 2 {
+            return depth == 0 ? 0.9 : -1.1
+        }
+        switch depth {
+        case 0: return 1.1
+        case 1: return -0.5
+        default: return -1.8
+        }
+    }
+
+    private func cardBackingColor(depth: Int) -> Color {
+        if isSelected {
+            if depth == 0 {
+                return K9Hue.blue.solidFillColor
+            }
+            return K9Hue.blue.solidFillColor.opacity(depth == 1 ? 0.88 : 0.76)
+        }
+        return Color(nsColor: .windowBackgroundColor)
+    }
+
+    private func cardRimColor(depth: Int) -> Color {
+        if isSelected {
+            return Color.white.opacity(depth == 0 ? 0.42 : 0.24)
+        }
+        if colorScheme == .dark {
+            return Color.white.opacity(depth == 0 ? 0.22 : 0.14)
+        }
+        return Color.black.opacity(depth == 0 ? 0.14 : 0.10)
+    }
+
+    private func cardShadowColor(depth: Int) -> Color {
+        if isSelected {
+            return Color.black.opacity(depth == 0 ? 0.30 : 0.18)
+        }
+        if colorScheme == .dark {
+            return Color.black.opacity(depth == 0 ? 0.46 : 0.28)
+        }
+        return Color.black.opacity(depth == 0 ? 0.18 : 0.10)
+    }
+}
+
 private struct LiveRexHeaderMetaView: View {
     let descriptor: K9TerminalDescriptor
     let windowMeta: K9LiveRexWindowMeta?
+    let paneCount: Int
     let linkedTaskIndicator: K9AgentIndicator?
     @ObservedObject var session: K9TerminalSession
     @ObservedObject var viewState: TerminalViewState
@@ -1180,6 +1353,14 @@ private struct LiveRexHeaderMetaView: View {
                 LiveRexAgentStatusIndicatorView(
                     status: trailingStatus,
                     inverted: false
+                )
+            }
+
+            if paneCount > 1 && !compact {
+                K9MetaTag(
+                    text: String(paneCount),
+                    symbolName: "rectangle.split.2x1",
+                    monospaced: true
                 )
             }
 
@@ -1374,6 +1555,8 @@ private struct LiveRexSessionGroup: Identifiable {
 private struct LiveRexRailRowView: View {
     let descriptor: K9TerminalDescriptor
     let windowMeta: K9LiveRexWindowMeta?
+    let paneProgramKeys: [String?]
+    let paneCount: Int
     let linkedTaskIndicator: K9AgentIndicator?
     let isSelected: Bool
     let linkedTask: TaskRecord?
@@ -1406,8 +1589,9 @@ private struct LiveRexRailRowView: View {
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 8) {
-                LiveRexProgramBadge(
-                    programKey: windowMeta?.programKey,
+                LiveRexStackedProgramBadge(
+                    programKeys: paneProgramKeys,
+                    paneCount: paneCount,
                     isLocalShell: descriptor.kind.isLocalShell,
                     isSelected: isSelected,
                     size: 18
