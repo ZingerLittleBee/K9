@@ -253,11 +253,11 @@ private final class RexStreamRelay: @unchecked Sendable {
         }
     }
 
-    func surfaceDidReportResize() {
+    func surfaceDidReportResize(_ viewport: InMemoryTerminalViewport) {
         let session = currentSession()
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                session?.checkSurfaceIdentity()
+                session?.surfaceDidApplyViewport(viewport)
             }
         }
     }
@@ -318,7 +318,13 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         let bytes: Data
     }
 
+    private struct GridDimensions: Equatable {
+        let columns: Int
+        let rows: Int
+    }
+
     private static let demoReplayPrelude = "\u{1B}c"
+    private static let appliedGridFallbackMilliseconds = 180
 
     public let id: String
     public let kind: K9TerminalTabKind
@@ -335,6 +341,10 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private let demoReplay: DemoReplay?
     private var demoGrid: RexGrid?
     private var streamStarted = false
+    private var targetGrid: RexGrid?
+    private var appliedGridDimensions: GridDimensions?
+    private var pendingSurfaceReseed = false
+    private var appliedGridFallbackTask: Task<Void, Never>?
     private var surfaceSizeObservation: AnyCancellable?
     private weak var knownSurface: TerminalSurface?
     private var hasKnownSurface = false
@@ -384,8 +394,8 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             let relay = RexStreamRelay()
             let terminal = InMemoryTerminalSession(
                 write: { _ in },
-                resize: { _ in
-                    relay.surfaceDidReportResize()
+                resize: { viewport in
+                    relay.surfaceDidReportResize(viewport)
                 },
                 suppressesPixelOnlyResizes: true
             )
@@ -412,8 +422,8 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 write: { [weak stream] data in
                     stream?.enqueueInput(data)
                 },
-                resize: { _ in
-                    relay.surfaceDidReportResize()
+                resize: { viewport in
+                    relay.surfaceDidReportResize(viewport)
                 },
                 suppressesPixelOnlyResizes: true
             )
@@ -545,6 +555,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     public func cleanup() {
+        cancelAppliedGridFallback()
         surfaceSizeObservation = nil
         stream?.shutdown()
         viewState.isSurfaceVisible = false
@@ -585,17 +596,27 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     fileprivate func checkSurfaceIdentity() {
-        guard streamStarted, let current = viewState.surface else { return }
+        guard let current = viewState.surface else { return }
         if hasKnownSurface, knownSurface === current {
             return
         }
-        let replaced = hasKnownSurface
+        let hadPreviousSurface = hasKnownSurface
         knownSurface = current
         hasKnownSurface = true
-        if replaced {
-            stream?.reseedSurface()
-            feedDemoReplay()
+        if hadPreviousSurface {
+            appliedGridDimensions = nil
+            if streamStarted {
+                pendingSurfaceReseed = true
+            }
+            scheduleAppliedGridFallback()
         }
+    }
+
+    fileprivate func surfaceDidApplyViewport(_ viewport: InMemoryTerminalViewport) {
+        guard stream != nil || demoReplay != nil, viewport.columns > 0, viewport.rows > 0 else { return }
+        checkSurfaceIdentity()
+        appliedGridDimensions = GridDimensions(columns: Int(viewport.columns), rows: Int(viewport.rows))
+        syncAppliedGridIfReady()
     }
 
     fileprivate func quietResyncDue(mark: UInt64) {
@@ -620,23 +641,58 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private func surfaceSizeDidChange(_ size: TerminalGridMetrics?) {
         guard stream != nil || demoReplay != nil, let size, size.columns > 0, size.rows > 0 else { return }
         checkSurfaceIdentity()
-        let grid = RexGrid(
+        targetGrid = RexGrid(
             columns: Int(size.columns),
             rows: Int(size.rows),
             cellWidth: Int(size.cellWidthPixels),
             cellHeight: Int(size.cellHeightPixels)
         )
-        applyGrid(grid)
+        syncAppliedGridIfReady()
     }
 
-    private func applyGrid(_ grid: RexGrid) {
+    private func syncAppliedGridIfReady() {
+        guard let grid = targetGrid else { return }
+        guard let applied = appliedGridDimensions,
+              applied.columns == grid.columns,
+              applied.rows == grid.rows
+        else {
+            scheduleAppliedGridFallback()
+            return
+        }
+        cancelAppliedGridFallback()
+        let shouldReseed = pendingSurfaceReseed
+        pendingSurfaceReseed = false
+        applyGrid(grid, forceReseed: shouldReseed)
+    }
+
+    private func scheduleAppliedGridFallback() {
+        guard targetGrid != nil else { return }
+        appliedGridFallbackTask?.cancel()
+        appliedGridFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.appliedGridFallbackMilliseconds))
+            guard !Task.isCancelled, let self, let grid = self.targetGrid else { return }
+            self.appliedGridFallbackTask = nil
+            self.appliedGridDimensions = GridDimensions(columns: grid.columns, rows: grid.rows)
+            self.syncAppliedGridIfReady()
+        }
+    }
+
+    private func cancelAppliedGridFallback() {
+        appliedGridFallbackTask?.cancel()
+        appliedGridFallbackTask = nil
+    }
+
+    private func applyGrid(_ grid: RexGrid, forceReseed: Bool) {
         if demoReplay != nil {
-            applyDemoGrid(grid)
+            applyDemoGrid(grid, forceReseed: forceReseed)
             return
         }
         guard let stream else { return }
         if streamStarted {
             stream.updateLocalGrid(grid)
+            if forceReseed {
+                stream.reseedSurface()
+            }
             return
         }
         streamStarted = true
@@ -644,12 +700,12 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         stream.start(grid: grid)
     }
 
-    private func applyDemoGrid(_ grid: RexGrid) {
+    private func applyDemoGrid(_ grid: RexGrid, forceReseed: Bool) {
         if !streamStarted {
             streamStarted = true
             recordSurface()
         }
-        guard grid.columns != demoGrid?.columns || grid.rows != demoGrid?.rows else { return }
+        guard forceReseed || grid.columns != demoGrid?.columns || grid.rows != demoGrid?.rows else { return }
         demoGrid = grid
         feedDemoReplay()
     }
@@ -1298,8 +1354,11 @@ public final class K9TerminalManager {
         {
             requestRexViewSync(sessionId: sessionId)
         }
+        if descriptor.kind.isRex, isLiveRexTabVisible {
+            claimActiveRexSessionsIfNeeded(force: true)
+        }
         if let focused = focusedSession(forTabId: descriptor.id) {
-            if focused.kind.isRex {
+            if focused.kind.isRex, !isLiveRexTabVisible {
                 focused.claimIfNeeded(force: true)
             }
             focused.focusTerminal()

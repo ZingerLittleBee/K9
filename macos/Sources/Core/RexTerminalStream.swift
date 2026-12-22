@@ -517,6 +517,115 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         }
     }
 
+    static func fitSeedContent(_ content: String, remoteRows: Int, localRows: Int) -> String {
+        guard remoteRows > 0, localRows > 0, remoteRows > localRows else {
+            return content
+        }
+        let excess = remoteRows - localRows
+        let bytes = Array(content.utf8)
+        guard let lastNewline = lastCRLFIndex(in: bytes) else {
+            return content
+        }
+        let footerStart = lastNewline + 2
+        guard isPureEscapeSequenceFooter(bytes, from: footerStart) else {
+            return content
+        }
+        var runStart = lastNewline
+        var trailingCount = 1
+        while runStart >= 2, bytes[runStart - 2] == 0x0D, bytes[runStart - 1] == 0x0A {
+            runStart -= 2
+            trailingCount += 1
+        }
+        let removeCount = min(trailingCount, excess)
+        guard removeCount > 0 else {
+            return content
+        }
+        let cutEnd = footerStart - (removeCount * 2)
+        var fitted = Data()
+        fitted.reserveCapacity(bytes.count - (removeCount * 2))
+        fitted.append(contentsOf: bytes[0 ..< cutEnd])
+        fitted.append(contentsOf: bytes[footerStart ..< bytes.count])
+        return String(decoding: fitted, as: UTF8.self)
+    }
+
+    private static func lastCRLFIndex(in bytes: [UInt8]) -> Int? {
+        guard bytes.count >= 2 else { return nil }
+        var index = bytes.count - 2
+        while true {
+            if bytes[index] == 0x0D, bytes[index + 1] == 0x0A {
+                return index
+            }
+            if index == 0 {
+                return nil
+            }
+            index -= 1
+        }
+    }
+
+    private static func isPureEscapeSequenceFooter(_ bytes: [UInt8], from start: Int) -> Bool {
+        var index = start
+        let count = bytes.count
+        while index < count {
+            guard bytes[index] == 0x1B, index + 1 < count else {
+                return false
+            }
+            let next = bytes[index + 1]
+            switch next {
+            case 0x5B:
+                index += 2
+                while index < count, (0x30 ... 0x3F).contains(bytes[index]) {
+                    index += 1
+                }
+                while index < count, (0x20 ... 0x2F).contains(bytes[index]) {
+                    index += 1
+                }
+                guard index < count, (0x40 ... 0x7E).contains(bytes[index]) else {
+                    return false
+                }
+                index += 1
+            case 0x5D:
+                index += 2
+                var closed = false
+                while index < count {
+                    if bytes[index] == 0x07 {
+                        index += 1
+                        closed = true
+                        break
+                    }
+                    if bytes[index] == 0x1B, index + 1 < count, bytes[index + 1] == 0x5C {
+                        index += 2
+                        closed = true
+                        break
+                    }
+                    index += 1
+                }
+                guard closed else { return false }
+            case 0x50, 0x58, 0x5E, 0x5F:
+                index += 2
+                var closed = false
+                while index < count {
+                    if bytes[index] == 0x1B, index + 1 < count, bytes[index + 1] == 0x5C {
+                        index += 2
+                        closed = true
+                        break
+                    }
+                    index += 1
+                }
+                guard closed else { return false }
+            default:
+                index += 1
+                while index < count, (0x20 ... 0x2F).contains(bytes[index]) {
+                    index += 1
+                }
+                guard index < count, (0x30 ... 0x7E).contains(bytes[index]) else {
+                    return false
+                }
+                index += 1
+            }
+        }
+        return true
+    }
+
     static func isLocalOnlyReport(_ data: Data) -> Bool {
         if localOnlyReports.contains(data) {
             return true
@@ -1315,8 +1424,9 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     }
 
     private func applySeed(_ content: String) {
+        let fitted = Self.fitSeedContent(content, remoteRows: remoteRows, localRows: localGrid?.rows ?? 0)
         var payload = Data(Self.seedPrelude.utf8)
-        payload.append(Data(content.utf8))
+        payload.append(Data(fitted.utf8))
         if let terminal {
             terminal.discardPendingOutput()
             terminal.receiveReplay(payload)
