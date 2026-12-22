@@ -172,10 +172,12 @@ enum K9Surface {
             : Color.black.opacity(0.08)
     }
 
+    static func strongBorderNSColor(_ scheme: ColorScheme) -> NSColor {
+        scheme == .dark ? .k9Ink(1, alpha: 0.15) : .k9Ink(0, alpha: 0.14)
+    }
+
     static func strongBorder(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color.white.opacity(0.15)
-            : Color.black.opacity(0.14)
+        Color(nsColor: strongBorderNSColor(scheme))
     }
 
     static func inputFill(_ scheme: ColorScheme) -> Color {
@@ -907,7 +909,8 @@ extension NSColor {
 }
 
 enum K9TextColor {
-    static let secondary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.66)))
+    static let secondaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.66))
+    static let secondary = Color(nsColor: secondaryNSColor)
     static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.6), light: .k9Ink(0, alpha: 0.62)))
 }
 

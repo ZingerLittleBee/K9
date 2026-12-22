@@ -545,9 +545,53 @@ enum K9MarkdownBlock: Hashable {
     }
 }
 
+private enum K9MarkdownRun: Hashable {
+    case prose([K9MarkdownBlock])
+    case code(language: String?, text: String)
+    case table(headers: [String], alignments: [K9MarkdownTableAlignment], rows: [[String]])
+    case rule
+
+    static func group(_ blocks: [K9MarkdownBlock]) -> [K9MarkdownRun] {
+        var runs: [K9MarkdownRun] = []
+        var prose: [K9MarkdownBlock] = []
+
+        func flushProse() {
+            guard !prose.isEmpty else { return }
+            runs.append(.prose(prose))
+            prose = []
+        }
+
+        for block in blocks {
+            switch block {
+            case .heading, .paragraph, .listItem, .quote:
+                prose.append(block)
+            case .code(let language, let text):
+                flushProse()
+                runs.append(.code(language: language, text: text))
+            case .table(let headers, let alignments, let rows):
+                flushProse()
+                runs.append(.table(headers: headers, alignments: alignments, rows: rows))
+            case .rule:
+                flushProse()
+                runs.append(.rule)
+            }
+        }
+        flushProse()
+        return runs
+    }
+}
+
+private extension K9MarkdownBlock {
+    var isHeading: Bool {
+        if case .heading = self { return true }
+        return false
+    }
+}
+
 struct K9MarkdownBody: View, Equatable {
     let markdown: String
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
 
     init(markdown: String) {
         self.markdown = markdown
@@ -558,50 +602,27 @@ struct K9MarkdownBody: View, Equatable {
     }
 
     var body: some View {
-        let blocks = K9MarkdownBlock.parse(markdown)
+        let runs = K9MarkdownRun.group(K9MarkdownBlock.parse(markdown))
+        let textScalePercent = K9TextScale.shared.percent
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                blockView(block)
+            ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
+                runView(run, textScalePercent: textScalePercent)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
-    private func blockView(_ block: K9MarkdownBlock) -> some View {
-        switch block {
-        case .heading(let level, let text):
-            Text(K9MarkdownBlock.inline(text))
-                .font(.k9(level <= 1 ? .title : (level == 2 ? .headline : .body), weight: .semibold))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
-        case .paragraph(let text):
-            bodyText(text)
-        case .listItem(let marker, let indent, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker)
-                    .font(.k9(.body, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.secondary)
-                    .frame(minWidth: 14, alignment: .trailing)
-                bodyText(text)
-            }
-            .padding(.leading, CGFloat(indent) * 16)
-        case .quote(let text):
-            HStack(alignment: .top, spacing: 9) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(K9Surface.strongBorder(colorScheme))
-                    .frame(width: 2.5)
-                Text(K9MarkdownBlock.inline(text))
-                    .font(.k9(.body))
-                    .lineSpacing(3)
-                    .foregroundStyle(K9TextColor.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+    private func runView(_ run: K9MarkdownRun, textScalePercent: Int) -> some View {
+        switch run {
+        case .prose(let blocks):
+            K9MarkdownProseView(
+                blocks: blocks,
+                textScalePercent: textScalePercent,
+                colorScheme: colorScheme,
+                openURL: openURL
+            )
+            .padding(.top, blocks.first?.isHeading == true ? 4 : 0)
         case .code(let language, let text):
             K9MarkdownCodeBlockView(language: language, code: text)
         case .table(let headers, let alignments, let rows):
@@ -609,15 +630,6 @@ struct K9MarkdownBody: View, Equatable {
         case .rule:
             Divider()
         }
-    }
-
-    private func bodyText(_ text: String) -> some View {
-        Text(K9MarkdownBlock.inline(text))
-            .font(.k9(.body))
-            .lineSpacing(3)
-            .foregroundStyle(.primary)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -2486,9 +2486,89 @@ private struct WorkbenchHoverFooterContainer<Content: View, Footer: View>: View 
                 .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
         }
         .contentShape(Rectangle())
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
+        .background(
+            WorkbenchHoverTrackingView { hovering in
+                withAnimation(K9Motion.hoverEase) {
+                    isHovered = hovering
+                }
+            }
+        )
+    }
+}
+
+private struct WorkbenchHoverTrackingView: NSViewRepresentable {
+    let onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onHoverChange = onHoverChange
+        return view
+    }
+
+    func updateNSView(_ nsView: TrackingView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+    }
+
+    final class TrackingView: NSView {
+        var onHoverChange: ((Bool) -> Void)?
+        private var trackingArea: NSTrackingArea?
+        private var isHovering = false
+
+        override var isOpaque: Bool { false }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                setHovering(false, async: true)
+            }
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea {
+                removeTrackingArea(trackingArea)
+            }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self
+            )
+            addTrackingArea(area)
+            trackingArea = area
+            syncCurrentHover()
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            setHovering(true, async: false)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setHovering(false, async: false)
+        }
+
+        private func syncCurrentHover() {
+            guard let window, window.isKeyWindow else {
+                setHovering(false, async: true)
+                return
+            }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            setHovering(visibleRect.contains(point), async: true)
+        }
+
+        private func setHovering(_ next: Bool, async: Bool) {
+            guard isHovering != next else { return }
+            isHovering = next
+            if async {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isHovering == next else { return }
+                    self.onHoverChange?(next)
+                }
+            } else {
+                onHoverChange?(next)
             }
         }
     }
