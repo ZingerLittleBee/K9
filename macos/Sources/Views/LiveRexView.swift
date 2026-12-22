@@ -5,9 +5,11 @@ import SwiftUI
 struct LiveRexView: View {
     @Bindable var store: K9Store
 
+    private static let collapsedRexSessionsDefaultsKey = "k9.liveRex.collapsedSessionIds"
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var otherSessionsExpanded: Bool = false
+    @State private var collapsedRexSessionIds: Set<String> = LiveRexView.loadCollapsedRexSessionIds()
     @State private var viewWidth: CGFloat = 960
     @State private var isCompactRailPresented: Bool = false
     @State private var availableWorktreeTaskIds: Set<String> = []
@@ -43,6 +45,33 @@ struct LiveRexView: View {
 
     private var otherRexDescriptors: [K9TerminalDescriptor] {
         allDescriptors.filter { $0.kind.isRex && !$0.isK9Session }
+    }
+
+    private var otherRexSessionGroups: [LiveRexSessionGroup] {
+        var order: [String] = []
+        var labelsBySessionId: [String: String] = [:]
+        var descriptorsBySessionId: [String: [K9TerminalDescriptor]] = [:]
+
+        for descriptor in otherRexDescriptors {
+            guard let sessionId = descriptor.kind.rexSessionId else { continue }
+            if descriptorsBySessionId[sessionId] == nil {
+                order.append(sessionId)
+                labelsBySessionId[sessionId] = descriptor.sessionLabel
+            }
+            descriptorsBySessionId[sessionId, default: []].append(descriptor)
+        }
+
+        return order.compactMap { sessionId in
+            guard let descriptors = descriptorsBySessionId[sessionId], !descriptors.isEmpty else {
+                return nil
+            }
+            let label = labelsBySessionId[sessionId] ?? ""
+            return LiveRexSessionGroup(
+                sessionId: sessionId,
+                sessionLabel: label.isEmpty ? sessionId : label,
+                descriptors: descriptors
+            )
+        }
     }
 
     private var activeDescriptor: K9TerminalDescriptor? {
@@ -186,21 +215,17 @@ struct LiveRexView: View {
         .onChange(of: store.rexSessions) {
             guard isLiveRexActive else { return }
             manager.syncWithStore(store)
-            if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
-                otherSessionsExpanded = true
-            }
         }
         .onChange(of: isLiveRexActive ? activeDescriptor?.matchedTaskId : nil, initial: true) { _, taskId in
             if let taskId {
                 store.markAgentSeen(taskId)
             }
         }
-        .onChange(of: manager.activeTabId) {
-            if let activeId = manager.activeTabId,
-               otherRexDescriptors.contains(where: { $0.id == activeId })
-            {
-                otherSessionsExpanded = true
-            }
+        .onChange(of: manager.activeTabId, initial: true) { _, _ in
+            ensureActiveRexSessionExpanded()
+        }
+        .onChange(of: collapsedRexSessionIds) { _, next in
+            persistCollapsedRexSessionIds(next)
         }
         .task(id: worktreeCandidatesKey) {
             guard isLiveRexActive else { return }
@@ -233,9 +258,6 @@ struct LiveRexView: View {
         manager.setLiveRexTabVisible(visible)
         guard visible else { return }
         manager.syncWithStore(store)
-        if k9Descriptors.isEmpty && localDescriptors.isEmpty && !otherRexDescriptors.isEmpty {
-            otherSessionsExpanded = true
-        }
         activeFocusedSession?.focusTerminal()
         let needsRefresh: Bool = {
             if store.serverPid == nil {
@@ -328,40 +350,8 @@ struct LiveRexView: View {
                             )
                         }
 
-                        if !otherRexDescriptors.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Button {
-                                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                                        otherSessionsExpanded.toggle()
-                                    }
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "chevron.right")
-                                            .font(.k9Icon(9, weight: .bold))
-                                            .rotationEffect(.degrees(otherSessionsExpanded ? 90 : 0))
-                                            .foregroundStyle(K9TextColor.tertiary)
-                                            .frame(width: 10)
-                                        Text(String(localized: "Other Rex Sessions").uppercased())
-                                            .font(.k9(.micro, weight: .semibold))
-                                            .tracking(0.5)
-                                            .foregroundStyle(K9TextColor.tertiary)
-                                        Spacer()
-                                        Text(String(otherRexDescriptors.count))
-                                            .font(.k9(.micro, weight: .semibold, design: .monospaced))
-                                            .foregroundStyle(K9TextColor.tertiary)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-
-                                if otherSessionsExpanded {
-                                    ForEach(otherRexDescriptors) { descriptor in
-                                        railRow(descriptor)
-                                    }
-                                }
-                            }
+                        ForEach(otherRexSessionGroups) { group in
+                            rexSessionSection(group)
                         }
                     }
                     .padding(8)
@@ -433,6 +423,78 @@ struct LiveRexView: View {
         .help(String(localized: "New Terminal Tab"))
     }
 
+    private static func loadCollapsedRexSessionIds() -> Set<String> {
+        guard !K9DemoMode.isEnabled,
+              let stored = UserDefaults.standard.array(forKey: collapsedRexSessionsDefaultsKey) as? [String]
+        else {
+            return []
+        }
+        return Set(stored)
+    }
+
+    private func persistCollapsedRexSessionIds(_ ids: Set<String>) {
+        guard !K9DemoMode.isEnabled else { return }
+        UserDefaults.standard.set(ids.sorted(), forKey: Self.collapsedRexSessionsDefaultsKey)
+    }
+
+    private func toggleRexSessionGroup(_ sessionId: String) {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+            if collapsedRexSessionIds.contains(sessionId) {
+                collapsedRexSessionIds.remove(sessionId)
+            } else {
+                collapsedRexSessionIds.insert(sessionId)
+            }
+        }
+    }
+
+    private func ensureActiveRexSessionExpanded() {
+        guard let activeId = manager.activeTabId,
+              let descriptor = otherRexDescriptors.first(where: { $0.id == activeId }),
+              let sessionId = descriptor.kind.rexSessionId,
+              collapsedRexSessionIds.contains(sessionId)
+        else {
+            return
+        }
+        collapsedRexSessionIds.remove(sessionId)
+    }
+
+    private func rexSessionSection(_ group: LiveRexSessionGroup) -> some View {
+        let isExpanded = !collapsedRexSessionIds.contains(group.sessionId)
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                toggleRexSessionGroup(group.sessionId)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right")
+                        .font(.k9Icon(9, weight: .bold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .frame(width: 10)
+                    Text(group.sessionLabel)
+                        .font(.k9(.micro, weight: .semibold))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Text(String(group.descriptors.count))
+                        .font(.k9(.micro, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                ForEach(group.descriptors) { descriptor in
+                    railRow(descriptor, showsSessionLabel: false)
+                }
+            }
+        }
+    }
+
     private func railSection(
         title: String,
         count: Int,
@@ -458,13 +520,17 @@ struct LiveRexView: View {
         }
     }
 
-    private func railRow(_ descriptor: K9TerminalDescriptor) -> some View {
+    private func railRow(
+        _ descriptor: K9TerminalDescriptor,
+        showsSessionLabel: Bool = true
+    ) -> some View {
         let isSelected = manager.activeTabId == descriptor.id
         let linkedTask = descriptor.matchedTaskId.flatMap { store.task(for: $0) }
         return LiveRexRailRowView(
             descriptor: descriptor,
             isSelected: isSelected,
             linkedTask: linkedTask,
+            showsSessionLabel: showsSessionLabel,
             onSelect: {
                 manager.selectDescriptor(descriptor)
                 if usesCompactRail && isCompactRailPresented {
@@ -954,16 +1020,32 @@ struct LiveRexSurfaceContainer: View {
     }
 }
 
+private struct LiveRexSessionGroup: Identifiable {
+    let sessionId: String
+    let sessionLabel: String
+    let descriptors: [K9TerminalDescriptor]
+
+    var id: String { sessionId }
+}
+
 private struct LiveRexRailRowView: View {
     let descriptor: K9TerminalDescriptor
     let isSelected: Bool
     let linkedTask: TaskRecord?
+    var showsSessionLabel: Bool = true
     let onSelect: () -> Void
     let onClose: () -> Void
     let onViewTask: (TaskRecord) -> Void
     let onOpenExternal: (String, String, String) -> Void
 
     @State private var isHovered = false
+
+    private var rowSubtitle: String? {
+        if !showsSessionLabel {
+            return linkedTask?.title
+        }
+        return descriptor.subtitle.isEmpty ? nil : descriptor.subtitle
+    }
 
     var body: some View {
         let isAwaitingInput = linkedTask?.status == .awaitingInput || descriptor.title.hasPrefix("⚠")
@@ -1006,7 +1088,7 @@ private struct LiveRexRailRowView: View {
                                 tone: linkedTask.status.tone,
                                 inverted: isSelected
                             )
-                        } else if !descriptor.isK9Session {
+                        } else if showsSessionLabel && !descriptor.isK9Session {
                             Text(descriptor.sessionLabel)
                                 .font(.k9(.micro, weight: .medium, design: .monospaced))
                                 .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
@@ -1014,11 +1096,13 @@ private struct LiveRexRailRowView: View {
                         }
                     }
 
-                    Text(descriptor.subtitle)
-                        .font(.k9(.meta))
-                        .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    if let rowSubtitle, !rowSubtitle.isEmpty {
+                        Text(rowSubtitle)
+                            .font(.k9(.meta))
+                            .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
             }
             .mask {

@@ -26,6 +26,13 @@ public enum K9TerminalTabKind: Hashable, Sendable {
         if case .localShell = self { return true }
         return false
     }
+
+    public var rexSessionId: String? {
+        if case .rex(let sessionId, _, _, _) = self {
+            return sessionId
+        }
+        return nil
+    }
 }
 
 public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
@@ -1074,13 +1081,9 @@ public final class K9TerminalManager {
         }
 
         var result: [K9TerminalDescriptor] = []
-        let sortedSessions = rexSessions.sorted { lhs, rhs in
-            if lhs.label == "k9" && rhs.label != "k9" { return true }
-            if lhs.label != "k9" && rhs.label == "k9" { return false }
-            return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
-        }
+        let orderedSessions = rexSessions.filter { $0.label == "k9" } + rexSessions.filter { $0.label != "k9" }
 
-        for session in sortedSessions {
+        for session in orderedSessions {
             let isK9 = session.label == "k9"
             for window in session.windowList {
                 let matchedTask = matchTask(
