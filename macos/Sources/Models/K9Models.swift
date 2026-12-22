@@ -5489,7 +5489,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     public var isToolTab: Bool {
-        self == .liveRex || self == .runtime || self == .settings
+        self == .liveRex || self == .runtime
     }
 
     public var title: String {

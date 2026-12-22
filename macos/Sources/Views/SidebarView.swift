@@ -71,7 +71,12 @@ struct SidebarView: View {
                         onSelectNavigation: onSelectNavigation
                     )
                 }
-                SidebarServerFooterView(store: store, colorScheme: colorScheme)
+                SidebarServerFooterView(
+                    store: store,
+                    colorScheme: colorScheme,
+                    reduceMotion: reduceMotion,
+                    onSelectNavigation: onSelectNavigation
+                )
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
@@ -215,7 +220,7 @@ struct SidebarView: View {
     }
 
     private var queuesSection: some View {
-        let visible = K9Tab.allCases.filter { $0 != .workbench && store.isTabVisible($0) }
+        let visible = K9Tab.allCases.filter { $0 != .workbench && $0 != .settings && store.isTabVisible($0) }
         let browse = visible.filter(\.isBrowseTab)
         let tools = visible.filter(\.isToolTab)
         return VStack(alignment: .leading, spacing: 2) {
@@ -531,9 +536,7 @@ struct SidebarView: View {
             return nil
         case .runtime:
             return store.allAwaitingInputCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .settings:
-            return store.configProblemCount > 0 ? K9Hue.amber.symbolColor : nil
-        case .prs, .issues, .evaluations, .local:
+        case .prs, .issues, .evaluations, .local, .settings:
             return nil
         }
     }
@@ -613,7 +616,6 @@ private struct SidebarTabRow: View, Equatable {
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tab == .settings ? String(localized: "Settings (⌘,)") : "")
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -1171,8 +1173,11 @@ private struct SidebarSimulatorFooterRow: View {
 private struct SidebarServerFooterView: View {
     @Bindable var store: K9Store
     let colorScheme: ColorScheme
+    let reduceMotion: Bool
+    var onSelectNavigation: (() -> Void)?
 
-    @State private var isHovered = false
+    @State private var isServerActionHovered = false
+    @State private var isSettingsHovered = false
 
     private var serverStatusColor: Color {
         switch store.connectionState {
@@ -1207,65 +1212,118 @@ private struct SidebarServerFooterView: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 9) {
-            Circle()
-                .fill(serverStatusColor)
-                .frame(width: 7, height: 7)
-                .frame(width: 18, alignment: .center)
+        let isSettingsSelected = store.selectedTab == .settings
+        HStack(alignment: .center, spacing: 4) {
+            HStack(alignment: .center, spacing: 0) {
+                Circle()
+                    .fill(serverStatusColor)
+                    .frame(width: 7, height: 7)
+                    .frame(width: 18, alignment: .center)
 
-            Text("k9 server")
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(0.9))
-                .lineLimit(1)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text("k9 server")
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, 9)
+                    .layoutPriority(1)
 
-            Text(serverSubtitle)
-                .font(.k9(.meta))
-                .monospacedDigit()
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
+                Spacer(minLength: 6)
+
+                Text(serverSubtitle)
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Button {
+                    Task {
+                        if store.connectionState.isConnected {
+                            await store.stopServer()
+                        } else {
+                            await store.startServer()
+                        }
+                    }
+                } label: {
+                    ZStack {
+                        Text(String(localized: "Stop"))
+                            .font(.k9(.meta, weight: .medium))
+                            .hidden()
+                        Text(String(localized: "Start"))
+                            .font(.k9(.meta, weight: .medium))
+                            .hidden()
+                        Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
+                            .font(.k9(.meta, weight: .medium))
+                    }
+                    .foregroundStyle(isServerActionHovered ? Color.primary : K9TextColor.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(isServerActionHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                            .animation(K9Motion.hoverEase, value: isServerActionHovered)
+                    )
+                }
+                .buttonStyle(.plain)
                 .fixedSize()
-
-            Button {
-                Task {
-                    if store.connectionState.isConnected {
-                        await store.stopServer()
-                    } else {
-                        await store.startServer()
+                .padding(.leading, 6)
+                .layoutPriority(2)
+                .disabled(store.isPerformingAction)
+                .onHover { hovering in
+                    if isServerActionHovered != hovering {
+                        isServerActionHovered = hovering
                     }
                 }
+            }
+            .help(serverTooltip)
+
+            Button {
+                store.selectTab(.settings)
+                onSelectNavigation?()
             } label: {
-                ZStack {
-                    Text(String(localized: "Stop"))
-                        .font(.k9(.meta, weight: .medium))
-                        .hidden()
-                    Text(String(localized: "Start"))
-                        .font(.k9(.meta, weight: .medium))
-                        .hidden()
-                    Text(store.connectionState.isConnected ? String(localized: "Stop") : String(localized: "Start"))
-                        .font(.k9(.meta, weight: .medium))
-                }
-                .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                        .animation(K9Motion.hoverEase, value: isHovered)
-                )
+                Image(systemName: K9Tab.settings.symbolName)
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .foregroundStyle(
+                        isSettingsSelected
+                            ? Color.accentColor
+                            : (isSettingsHovered ? Color.primary : K9TextColor.secondary)
+                    )
+                    .frame(width: 24, height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(
+                                isSettingsSelected
+                                    ? Color.accentColor.opacity(0.14)
+                                    : (isSettingsHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                            )
+                            .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isSettingsSelected)
+                            .animation(K9Motion.hoverEase, value: isSettingsHovered)
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if store.configProblemCount > 0 {
+                            Circle()
+                                .fill(K9Hue.amber.symbolColor)
+                                .frame(width: 5, height: 5)
+                                .padding(3)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .disabled(store.isPerformingAction)
             .onHover { hovering in
-                if isHovered != hovering {
-                    isHovered = hovering
+                if isSettingsHovered != hovering {
+                    isSettingsHovered = hovering
                 }
             }
+            .help(String(localized: "Settings (⌘,)"))
+            .accessibilityLabel(String(localized: "Settings"))
+            .accessibilityAddTraits(isSettingsSelected ? .isSelected : [])
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
         .frame(height: 28)
-        .help(serverTooltip)
     }
 }
 
