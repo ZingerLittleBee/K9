@@ -16,7 +16,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
 - The task detail header shows the author's avatar in place of the generic person icon.
 - Live Rex no longer scrolls to the bottom when you type while scrolled back through a terminal's history.
-- In Live Rex, every pane has its own title bar with its program, title and folder, as in Rex, in place of one toolbar shared by all panes. The active pane's title bar holds the buttons to split right or down, open the tab in Rex.app, zoom the pane and close it, plus View Task when the tab belongs to a task. Resync Terminal is in the title bar's right-click menu, and the button that hides the terminal list (⌘B) moved to the top of the list.
+- In Live Rex, every pane has its own title bar with its program, title and folder, as in Rex, in place of one toolbar shared by all panes. The title bar of the active pane, or of the pane under the pointer, shows buttons to split right or down, open the tab in Rex.app, zoom the pane and close it, plus View Task when the tab belongs to a task. The buttons are dimmer while the terminal has no keyboard focus, and the zoom button turns blue while the pane is zoomed. Resync Terminal is in the title bar's right-click menu, and the button that hides the terminal list (⌘B) moved to the top of the list.
 
 ### Fixed
 

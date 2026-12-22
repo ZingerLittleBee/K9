@@ -14,10 +14,13 @@ struct LiveRexPaneHeader: View {
     @ObservedObject var session: K9TerminalSession
     @ObservedObject var viewState: TerminalViewState
     let isFocusedPane: Bool
+    let isHovered: Bool
     let isZoomed: Bool
     let paneCount: Int
     let width: CGFloat
     let onToggleTerminalList: (() -> Void)?
+
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private enum Tool: CaseIterable {
         case viewTask
@@ -53,6 +56,10 @@ struct LiveRexPaneHeader: View {
 
     private var windowMeta: K9LiveRexWindowMeta? {
         store.liveRexWindowMeta(for: tabId)
+    }
+
+    private var hasKeyboardFocus: Bool {
+        viewState.isFocused && controlActiveState == .key
     }
 
     private var paneMeta: K9LiveRexPaneMeta? {
@@ -128,6 +135,7 @@ struct LiveRexPaneHeader: View {
         let isDark = K9TerminalHex.luminance(viewState.backgroundColor) < 128
         let ink: Color = isDark ? .white : .black
         let title = title
+        let toolOpacity = isHovered || hasKeyboardFocus ? 0.64 : 0.34
 
         HStack(spacing: 8) {
             if let onToggleTerminalList {
@@ -169,13 +177,15 @@ struct LiveRexPaneHeader: View {
 
             Spacer(minLength: 0)
 
-            if isFocusedPane {
+            if isFocusedPane || isHovered {
                 HStack(spacing: 0) {
                     ForEach(visibleTools, id: \.self) { tool in
                         LiveRexPaneToolButton(
                             symbolName: symbolName(for: tool),
                             help: help(for: tool),
                             ink: ink,
+                            restingOpacity: toolOpacity,
+                            tint: tool == .zoom && isZoomed ? K9Hue.blue.symbolColor : nil,
                             side: Self.toolSide
                         ) {
                             perform(tool)
@@ -183,11 +193,14 @@ struct LiveRexPaneHeader: View {
                     }
                 }
                 .fixedSize()
+                .animation(K9Motion.hoverEase, value: toolOpacity)
+                .transition(.opacity)
             }
         }
         .padding(.leading, 12)
         .padding(.trailing, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(K9Motion.hoverEase, value: isHovered)
         .background(Color(viewState.backgroundColor))
         .environment(\.colorScheme, isDark ? .dark : .light)
         .contentShape(Rectangle())
@@ -330,6 +343,8 @@ struct LiveRexPaneToolButton: View {
     let symbolName: String
     let help: String
     let ink: Color
+    var restingOpacity: Double = 0.64
+    var tint: Color? = nil
     var side: CGFloat = 24
     let action: () -> Void
 
@@ -339,12 +354,18 @@ struct LiveRexPaneToolButton: View {
         Button(action: action) {
             Image(systemName: symbolName)
                 .font(.k9Icon(12, weight: .regular))
-                .foregroundStyle(ink.opacity(isHovered ? 0.95 : 0.64))
+                .foregroundStyle(tint ?? ink.opacity(isHovered ? 0.95 : restingOpacity))
                 .frame(width: side, height: side)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(ink.opacity(isHovered ? 0.1 : 0))
-                )
+                .background {
+                    if let tint {
+                        Circle()
+                            .fill(tint.opacity(isHovered ? 0.2 : 0.1))
+                            .padding(1)
+                    } else {
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(ink.opacity(isHovered ? 0.1 : 0))
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

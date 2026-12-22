@@ -214,6 +214,7 @@ private struct LiveRexSplitSessionPane: View {
     let onToggleTerminalList: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
 
     private static let focusFadeAnimation: Animation = .easeOut(duration: 0.15)
 
@@ -239,6 +240,7 @@ private struct LiveRexSplitSessionPane: View {
                             session: session,
                             viewState: viewState,
                             isFocusedPane: isFocusedPane,
+                            isHovered: isHovered,
                             isZoomed: isZoomed,
                             paneCount: paneCount,
                             width: width,
@@ -263,6 +265,14 @@ private struct LiveRexSplitSessionPane: View {
                 .animation(fadeAnimation, value: isDimmed)
         }
         .clipped()
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onChange(of: showsHeader) { _, shown in
+            if !shown {
+                isHovered = false
+            }
+        }
         .onAppear {
             wireMouseDownFocus()
             applyPendingFocusIfNeeded()
