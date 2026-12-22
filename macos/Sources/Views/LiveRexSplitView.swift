@@ -3,9 +3,12 @@ import GhosttyTerminal
 import SwiftUI
 
 struct LiveRexSplitView: View {
+    @Bindable var store: K9Store
     @Bindable var manager: K9TerminalManager
     let tabId: String
+    let descriptor: K9TerminalDescriptor?
     let isActiveTab: Bool
+    let onToggleTerminalList: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -15,6 +18,7 @@ struct LiveRexSplitView: View {
         let isZoomed = zoomedPaneId != nil
         let showsSplitChrome = !isZoomed && layout.paneCount > 1
         let leafPaneIds = layout.root.leafPaneIds
+        let topLeadingPaneId = zoomedPaneId ?? layout.root.firstLeafPaneId
 
         GeometryReader { geometry in
             let computed = LiveRexSplitLayoutGeometry.compute(root: layout.root, size: geometry.size)
@@ -30,12 +34,19 @@ struct LiveRexSplitView: View {
                     }()
 
                     LiveRexSplitLeafView(
+                        store: store,
                         manager: manager,
                         tabId: tabId,
                         paneId: paneId,
+                        descriptor: descriptor,
                         isActiveTab: isActiveTab,
                         isFocusedPane: layout.focusedPaneId == paneId,
-                        showsSplitChrome: showsSplitChrome
+                        showsHeader: isActiveTab && isVisiblePane,
+                        isZoomed: zoomedPaneId == paneId,
+                        paneCount: layout.paneCount,
+                        width: targetRect.width,
+                        showsSplitChrome: showsSplitChrome,
+                        onToggleTerminalList: paneId == topLeadingPaneId ? onToggleTerminalList : nil
                     )
                     .id(paneId)
                     .frame(width: max(0, targetRect.width), height: max(0, targetRect.height))
@@ -146,24 +157,38 @@ private enum LiveRexSplitLayoutGeometry {
 }
 
 private struct LiveRexSplitLeafView: View {
+    @Bindable var store: K9Store
     @Bindable var manager: K9TerminalManager
     let tabId: String
     let paneId: String
+    let descriptor: K9TerminalDescriptor?
     let isActiveTab: Bool
     let isFocusedPane: Bool
+    let showsHeader: Bool
+    let isZoomed: Bool
+    let paneCount: Int
+    let width: CGFloat
     let showsSplitChrome: Bool
+    let onToggleTerminalList: (() -> Void)?
 
     var body: some View {
         if let session = manager.paneSession(forPaneId: paneId) {
             LiveRexSplitSessionPane(
+                store: store,
                 manager: manager,
                 tabId: tabId,
                 paneId: paneId,
+                descriptor: descriptor,
                 session: session,
                 viewState: session.viewState,
                 isActiveTab: isActiveTab,
                 isFocusedPane: isFocusedPane,
-                showsSplitChrome: showsSplitChrome
+                showsHeader: showsHeader,
+                isZoomed: isZoomed,
+                paneCount: paneCount,
+                width: width,
+                showsSplitChrome: showsSplitChrome,
+                onToggleTerminalList: onToggleTerminalList
             )
         } else {
             Color.clear
@@ -172,14 +197,21 @@ private struct LiveRexSplitLeafView: View {
 }
 
 private struct LiveRexSplitSessionPane: View {
+    @Bindable var store: K9Store
     @Bindable var manager: K9TerminalManager
     let tabId: String
     let paneId: String
+    let descriptor: K9TerminalDescriptor?
     @ObservedObject var session: K9TerminalSession
     @ObservedObject var viewState: TerminalViewState
     let isActiveTab: Bool
     let isFocusedPane: Bool
+    let showsHeader: Bool
+    let isZoomed: Bool
+    let paneCount: Int
+    let width: CGFloat
     let showsSplitChrome: Bool
+    let onToggleTerminalList: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -195,7 +227,30 @@ private struct LiveRexSplitSessionPane: View {
         ZStack {
             LiveRexCanvasBackground(viewState: viewState)
 
-            LiveRexSurfaceContainer(session: session, isActive: isActiveTab)
+            VStack(spacing: 0) {
+                Group {
+                    if showsHeader {
+                        LiveRexPaneHeader(
+                            store: store,
+                            manager: manager,
+                            tabId: tabId,
+                            paneId: paneId,
+                            descriptor: descriptor,
+                            session: session,
+                            viewState: viewState,
+                            isFocusedPane: isFocusedPane,
+                            isZoomed: isZoomed,
+                            paneCount: paneCount,
+                            width: width,
+                            onToggleTerminalList: onToggleTerminalList
+                        )
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: LiveRexPaneHeader.scaledHeight)
+                LiveRexSurfaceContainer(session: session, isActive: isActiveTab)
+            }
 
             Color(viewState.backgroundColor)
                 .opacity(contentFadeOpacity)

@@ -5202,23 +5202,6 @@
         }
       }
     },
-    "Close Rex Window": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close Rex Window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭 Rex 窗口"
-          }
-        }
-      }
-    },
     "Close Simulator": {
       "localizations": {
         "zh-Hans": {
@@ -13284,23 +13267,6 @@
         }
       }
     },
-    "Focus this tab in external Rex.app": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Focus this tab in external Rex.app"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在外部 Rex.app 中聚焦此标签"
-          }
-        }
-      }
-    },
     "Follow Up with Agent": {
       "extractionState": "manual",
       "localizations": {
@@ -13455,23 +13421,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "通用"
-          }
-        }
-      }
-    },
-    "Ghostty PTY": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ghostty PTY"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地 Ghostty"
           }
         }
       }
@@ -14938,23 +14887,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rex 实时输出"
-          }
-        }
-      }
-    },
-    "Live Rex Terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Live Rex Terminal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "实时 Rex 终端"
           }
         }
       }
@@ -37261,23 +37193,6 @@
         }
       }
     },
-    "Expand Terminal (⌘B)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand Terminal (⌘B)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展开终端 (⌘B)"
-          }
-        }
-      }
-    },
     "Show Terminal List (⌘B)": {
       "extractionState": "manual",
       "localizations": {
@@ -37291,23 +37206,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "显示终端列表 (⌘B)"
-          }
-        }
-      }
-    },
-    "Expand Terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Expand Terminal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "展开终端"
           }
         }
       }
@@ -40079,6 +39977,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 正在此终端中运行。关闭将终止该会话。"
+          }
+        }
+      }
+    },
+    "Split Right": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Right"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向右分屏"
+          }
+        }
+      }
+    },
+    "Split Down": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "向下分屏"
+          }
+        }
+      }
+    },
+    "Zoom Pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom Pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大分屏"
+          }
+        }
+      }
+    },
+    "Restore Splits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Splits"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原分屏"
+          }
+        }
+      }
+    },
+    "Close Pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭分屏"
+          }
+        }
+      }
+    },
+    "Hide Terminal List (⌘B)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Terminal List (⌘B)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏终端列表 (⌘B)"
           }
         }
       }

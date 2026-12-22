@@ -1011,6 +1011,36 @@ public final class K9TerminalManager {
         }
     }
 
+    public func activatePane(tabId: String, paneId: String) {
+        focusPane(tabId: tabId, paneId: paneId)
+        requestPaneFocus(paneId)
+    }
+
+    public func togglePaneZoom(tabId: String, paneId: String) {
+        let current = layout(forTabId: tabId)
+        guard current.paneCount > 1, current.root.contains(paneId: paneId) else { return }
+        let zooms = current.zoomedPaneId != paneId
+        tabLayouts[tabId] = K9TerminalTabLayout(
+            root: current.root,
+            focusedPaneId: paneId,
+            zoomedPaneId: zooms ? paneId : nil
+        )
+        if let session = paneSessionsById[paneId] {
+            sessionsById[tabId] = session
+        }
+        updateSurfaceVisibility()
+        requestPaneFocus(paneId)
+        guard let meta = rexTabMetadataByTabId[tabId],
+              let blockId = resolveRexBlockId(tabId: tabId, paneId: paneId)
+        else {
+            return
+        }
+        let control = rexControl
+        Task {
+            try? await control.zoomBlock(sessionId: meta.sessionId, blockId: blockId, zoom: zooms)
+        }
+    }
+
     public func resizeSplit(tabId: String, splitId: String, ratio: Double, commit: Bool) {
         guard let current = tabLayouts[tabId] else { return }
         let clamped = K9TerminalSplitNode.clampRatio(ratio)

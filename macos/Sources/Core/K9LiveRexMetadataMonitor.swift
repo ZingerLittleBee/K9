@@ -74,10 +74,18 @@ public struct K9LiveRexAgentStatus: Equatable, Sendable {
     }
 }
 
+public struct K9LiveRexPaneMeta: Equatable, Sendable {
+    public let name: String?
+    public let detail: String?
+    public let programKey: String?
+    public let agentStatus: K9LiveRexAgentStatus?
+}
+
 public struct K9LiveRexWindowMeta: Equatable, Sendable {
     public let displayTitle: String
     public let programKey: String?
     public let paneProgramKeys: [String?]
+    public let panesByBlockId: [String: K9LiveRexPaneMeta]
     public let paneCount: Int
     public let agentStatus: K9LiveRexAgentStatus?
     public let isCustomLabel: Bool
@@ -125,6 +133,7 @@ final class K9LiveRexMetadataMonitor {
     private var processesByBlock: [BlockKey: RexTerminalProcess] = [:]
     private var pwdsByBlock: [BlockKey: String] = [:]
     private var programStatusesByBlock: [BlockKey: [String: RexProgramStatus]] = [:]
+    private var customLabelsByBlock: [BlockKey: String] = [:]
     private var seenDoneTabIds: Set<String> = []
     private var published: [String: K9LiveRexWindowMeta] = [:]
 
@@ -230,6 +239,7 @@ final class K9LiveRexMetadataMonitor {
         processesByBlock = [:]
         pwdsByBlock = [:]
         programStatusesByBlock = [:]
+        customLabelsByBlock = [:]
         seenDoneTabIds = []
         publish()
     }
@@ -266,6 +276,7 @@ final class K9LiveRexMetadataMonitor {
         processesByBlock = processesByBlock.filter { $0.key.sessionId != sessionId }
         pwdsByBlock = pwdsByBlock.filter { $0.key.sessionId != sessionId }
         programStatusesByBlock = programStatusesByBlock.filter { $0.key.sessionId != sessionId }
+        customLabelsByBlock = customLabelsByBlock.filter { $0.key.sessionId != sessionId }
     }
 
     private func handle(_ event: RexControlEvent, sessionId: String) {
@@ -366,7 +377,16 @@ final class K9LiveRexMetadataMonitor {
         }
         liveWindowsBySession[sessionId] = nextLive
 
-        let allLiveBlocks = Set(RexControlClient.blocks(in: view).compactMap { $0["block_id"] as? String })
+        let viewBlocks = RexControlClient.blocks(in: view)
+        customLabelsByBlock = customLabelsByBlock.filter { $0.key.sessionId != sessionId }
+        for block in viewBlocks {
+            guard let blockId = block["block_id"] as? String,
+                  let label = Self.customBlockLabel(block, blockId: blockId)
+            else { continue }
+            customLabelsByBlock[BlockKey(sessionId: sessionId, blockId: blockId)] = label
+        }
+
+        let allLiveBlocks = Set(viewBlocks.compactMap { $0["block_id"] as? String })
         let keepBlocks = allLiveBlocks.union(activeBlockIds)
         for key in Array(titlesByBlock.keys) where key.sessionId == sessionId && !keepBlocks.contains(key.blockId) {
             titlesByBlock.removeValue(forKey: key)
@@ -537,12 +557,12 @@ final class K9LiveRexMetadataMonitor {
                 let focusedBlockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId)
                 let allBlockIds = resolvedBlockIds(sessionId: sessionId, windowId: windowId, fallbackFocused: snapshot.focusedBlockId)
                 let orderedBlockIds = Self.orderedBlockIds(allBlockIds, focusedBlockId: focusedBlockId)
-                let focusedKey = focusedBlockId.flatMap { $0.isEmpty ? nil : BlockKey(sessionId: sessionId, blockId: $0) }
 
-                let terminalTitle = focusedKey.flatMap { titlesByBlock[$0] }
-                let process = focusedKey.flatMap { processesByBlock[$0] }
-                let pwd = focusedKey.flatMap { pwdsByBlock[$0] }
-                let focusedRecords = focusedKey.flatMap { programStatusesByBlock[$0].map { Array($0.values) } } ?? []
+                var panesByBlockId: [String: K9LiveRexPaneMeta] = [:]
+                for blockId in orderedBlockIds {
+                    panesByBlockId[blockId] = paneMeta(for: BlockKey(sessionId: sessionId, blockId: blockId))
+                }
+                let focusedPane = orderedBlockIds.first.flatMap { panesByBlockId[$0] }
 
                 let allRecords = orderedBlockIds.flatMap { bid -> [RexProgramStatus] in
                     let key = BlockKey(sessionId: sessionId, blockId: bid)
@@ -554,27 +574,12 @@ final class K9LiveRexMetadataMonitor {
                     windowId: windowId,
                     windowLabel: label,
                     sessionLabel: snapshot.sessionLabel,
-                    terminalTitle: terminalTitle,
-                    process: process,
-                    pwd: pwd,
-                    programStatuses: focusedRecords
+                    focusedPane: focusedPane
                 )
 
-                let resolvedPaneKeys: [String?] = orderedBlockIds.map { bid in
-                    let key = BlockKey(sessionId: sessionId, blockId: bid)
-                    let records = programStatusesByBlock[key].map { Array($0.values) } ?? []
-                    return Self.resolveProgramKey(
-                        terminalTitle: titlesByBlock[key],
-                        process: processesByBlock[key],
-                        programStatuses: records
-                    )
-                }
-                let focusedProgramKey = resolvedPaneKeys.first ?? Self.resolveProgramKey(
-                    terminalTitle: terminalTitle,
-                    process: process,
-                    programStatuses: focusedRecords
-                )
-                let paneProgramKeys = resolvedPaneKeys.isEmpty ? [focusedProgramKey] : resolvedPaneKeys
+                let paneProgramKeys: [String?] = orderedBlockIds.isEmpty
+                    ? [nil]
+                    : orderedBlockIds.map { panesByBlockId[$0]?.programKey }
                 let paneCount = max(1, orderedBlockIds.count)
 
                 let isDoneUnread: Bool = {
@@ -588,8 +593,9 @@ final class K9LiveRexMetadataMonitor {
 
                 next[tabId] = K9LiveRexWindowMeta(
                     displayTitle: displayTitle,
-                    programKey: focusedProgramKey,
+                    programKey: focusedPane?.programKey,
                     paneProgramKeys: paneProgramKeys,
+                    panesByBlockId: panesByBlockId,
                     paneCount: paneCount,
                     agentStatus: agentStatus,
                     isCustomLabel: isCustomLabel,
@@ -603,6 +609,29 @@ final class K9LiveRexMetadataMonitor {
         onChange(next)
     }
 
+    private func paneMeta(for key: BlockKey) -> K9LiveRexPaneMeta {
+        let terminalTitle = titlesByBlock[key]
+        let process = processesByBlock[key]
+        let programStatuses = programStatusesByBlock[key].map { Array($0.values) } ?? []
+        let title = Self.resolvePaneTitle(
+            customLabel: customLabelsByBlock[key],
+            terminalTitle: terminalTitle,
+            process: process,
+            pwd: pwdsByBlock[key],
+            programStatuses: programStatuses
+        )
+        return K9LiveRexPaneMeta(
+            name: title?.name,
+            detail: title?.detail,
+            programKey: Self.resolveProgramKey(
+                terminalTitle: terminalTitle,
+                process: process,
+                programStatuses: programStatuses
+            ),
+            agentStatus: K9LiveRexAgentStatus.aggregate(programStatuses)
+        )
+    }
+
     private static func tabId(sessionId: String, windowId: String) -> String {
         "rex:\(sessionId):\(windowId)"
     }
@@ -611,14 +640,27 @@ final class K9LiveRexMetadataMonitor {
         windowId: String,
         windowLabel: String,
         sessionLabel: String,
-        terminalTitle: RexTerminalTitle?,
-        process: RexTerminalProcess?,
-        pwd: String?,
-        programStatuses: [RexProgramStatus]
+        focusedPane: K9LiveRexPaneMeta?
     ) -> (title: String, isCustomLabel: Bool) {
         let trimmedLabel = windowLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedLabel.isEmpty && !isDefaultWindowLabel(trimmedLabel, windowId: windowId) {
             return (trimmedLabel, true)
+        }
+        if let name = focusedPane?.name {
+            return ([name, focusedPane?.detail].compactMap { $0 }.joined(separator: " "), false)
+        }
+        return (trimmedLabel.isEmpty ? sessionLabel : trimmedLabel, false)
+    }
+
+    static func resolvePaneTitle(
+        customLabel: String?,
+        terminalTitle: RexTerminalTitle?,
+        process: RexTerminalProcess?,
+        pwd: String?,
+        programStatuses: [RexProgramStatus]
+    ) -> (name: String, detail: String?)? {
+        if let customLabel {
+            return (customLabel, nil)
         }
 
         let activeStatusWithTitle = programStatuses
@@ -632,32 +674,24 @@ final class K9LiveRexMetadataMonitor {
             }
             .first
         if let activeStatusWithTitle {
-            return (activeStatusWithTitle, false)
+            return (activeStatusWithTitle, nil)
         }
 
         if let rawTitle = terminalTitle?.title.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty {
             let ownerName = terminalTitle?.owner?.name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let ownerIsShell = ownerName.map { shellNames.contains($0) } ?? false
             if !ownerIsShell {
-                return (rawTitle, false)
+                return (rawTitle, nil)
             }
         }
 
         let procLabel = resolvedProcessLabel(from: process)
         let shortPwd = shortenedPwd(process: process, pwd: pwd)
 
-        if let procLabel, let shortPwd {
-            return ("\(procLabel) \(shortPwd)", false)
-        }
         if let procLabel {
-            return (procLabel, false)
+            return (procLabel, shortPwd)
         }
-        if let shortPwd {
-            return (shortPwd, false)
-        }
-
-        let fallback = trimmedLabel.isEmpty ? sessionLabel : trimmedLabel
-        return (fallback, false)
+        return shortPwd.map { ($0, nil) }
     }
 
     static func resolveProgramKey(
@@ -707,6 +741,18 @@ final class K9LiveRexMetadataMonitor {
     private static func isDefaultWindowLabel(_ label: String, windowId: String) -> Bool {
         let suffix = String(windowId.suffix(8))
         return label == "Window \(suffix)"
+    }
+
+    private static func customBlockLabel(_ block: [String: Any], blockId: String) -> String? {
+        guard let label = (block["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !label.isEmpty,
+              label != "Block \(blockId.suffix(8))"
+        else {
+            return nil
+        }
+        let flavor = block["flavor"] as? String ?? ""
+        let flavorName = flavor.split(separator: ".").last.map(String.init)
+        return label == flavor || label == flavorName ? nil : label
     }
 
     private static func resolvedProcessLabel(from process: RexTerminalProcess?) -> String? {
@@ -775,16 +821,7 @@ final class K9LiveRexMetadataMonitor {
         guard let normalizedPath = rawCandidates.compactMap({ K9TerminalPathNormalizer.normalizeWorkingDirectory($0) }).first else {
             return nil
         }
-        let home = K9TerminalPathNormalizer.normalizeWorkingDirectory(process?.home)
-            ?? K9TerminalPathNormalizer.normalizeWorkingDirectory(NSHomeDirectory())
-            ?? NSHomeDirectory()
-        if normalizedPath == home {
-            return "~"
-        }
-        if normalizedPath.hasPrefix(home + "/") {
-            return "~" + String(normalizedPath.dropFirst(home.count))
-        }
-        return normalizedPath
+        return K9TerminalPathNormalizer.abbreviatingHome(in: normalizedPath, home: process?.home)
     }
 }
 

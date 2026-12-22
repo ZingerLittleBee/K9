@@ -409,6 +409,19 @@ enum K9TerminalPathNormalizer {
         return extractedPath
     }
 
+    static func abbreviatingHome(in path: String, home rawHome: String? = nil) -> String {
+        let home = normalizeWorkingDirectory(rawHome)
+            ?? normalizeWorkingDirectory(NSHomeDirectory())
+            ?? NSHomeDirectory()
+        if path == home {
+            return "~"
+        }
+        if path.hasPrefix(home + "/") {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
+    }
+
     static func normalizeLocalDirectory(_ raw: String?) -> String? {
         guard let path = normalizeWorkingDirectory(raw) else { return nil }
         var isDirectory: ObjCBool = false

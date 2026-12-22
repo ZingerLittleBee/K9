@@ -23,8 +23,8 @@ struct LiveRexView: View {
         viewWidth < 700
     }
 
-    private var isCompactHeader: Bool {
-        viewWidth < 560
+    private var isTerminalListHidden: Bool {
+        usesCompactRail || manager.isRailCollapsed
     }
 
     private var manager: K9TerminalManager {
@@ -153,8 +153,7 @@ struct LiveRexView: View {
                         .frame(width: 0.5)
                 }
 
-                terminalWorkspace
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                terminalCanvas
             }
 
             if usesCompactRail && isCompactRailPresented {
@@ -259,6 +258,12 @@ struct LiveRexView: View {
         }
     }
 
+    private func toggleTerminalList() {
+        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+            store.toggleSecondarySidebar()
+        }
+    }
+
     private func handleVisibilityChanged(_ visible: Bool) {
         manager.setLiveRexTabVisible(visible)
         store.syncLiveRexMetadata(isActive: visible, activeTabId: visible ? manager.activeTabId : nil)
@@ -316,9 +321,18 @@ struct LiveRexView: View {
                 .help(String(localized: "Refresh Rex Sessions"))
 
                 newTerminalMenu
+
+                Button(action: toggleTerminalList) {
+                    Image(systemName: "list.bullet")
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(String(localized: "Hide Terminal List"))
+                .help(String(localized: "Hide Terminal List (⌘B)"))
             }
             .padding(.horizontal, 12)
-            .frame(height: 40)
+            .frame(height: LiveRexPaneHeader.scaledHeight)
 
             Divider()
 
@@ -600,144 +614,6 @@ struct LiveRexView: View {
         )
     }
 
-    private var terminalWorkspace: some View {
-        VStack(spacing: 0) {
-            workspaceHeader
-            Divider()
-            terminalCanvas
-        }
-    }
-
-    private var workspaceHeader: some View {
-        let descriptor = activeDescriptor
-        let session = activeFocusedSession
-        let linkedTask = descriptor?.matchedTaskId.flatMap { store.task(for: $0) }
-
-        return HStack(spacing: isCompactHeader ? 6 : 8) {
-            if usesCompactRail {
-                Button {
-                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                        isCompactRailPresented.toggle()
-                    }
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .font(.k9Icon(11.5, weight: .medium))
-                        .foregroundStyle(isCompactRailPresented ? Color.primary : K9TextColor.secondary)
-                        .frame(width: 26, height: 24, alignment: .center)
-                        .background(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .fill(K9Surface.subtleFill(colorScheme))
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "Show Terminal List (⌘B)"))
-                .accessibilityLabel(String(localized: "Show Terminal List"))
-            }
-
-            if let descriptor {
-                let windowMeta = store.liveRexWindowMeta(for: descriptor.id)
-                let linkedTaskIndicator = descriptor.matchedTaskId.flatMap { store.agentIndicator(for: $0) }
-                let headerPaneCount: Int = {
-                    if descriptor.kind.isLocalShell {
-                        return max(1, manager.layout(forTabId: descriptor.id).paneCount)
-                    }
-                    return max(1, windowMeta?.paneCount ?? manager.layout(forTabId: descriptor.id).paneCount)
-                }()
-                if let session {
-                    LiveRexHeaderMetaView(
-                        descriptor: descriptor,
-                        windowMeta: windowMeta,
-                        paneCount: headerPaneCount,
-                        linkedTaskIndicator: linkedTaskIndicator,
-                        session: session,
-                        viewState: session.viewState,
-                        compact: isCompactHeader
-                    )
-                } else {
-                    HStack(spacing: 6) {
-                        LiveRexProgramBadge(
-                            programKey: windowMeta?.programKey,
-                            isLocalShell: descriptor.kind.isLocalShell,
-                            isSelected: false,
-                            size: 18
-                        )
-                        Text(windowMeta?.displayTitle ?? descriptor.title)
-                            .font(.k9(.body, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                }
-
-                if let linkedTask {
-                    Button {
-                        store.jumpToTaskDetail(linkedTask)
-                    } label: {
-                        if isCompactHeader {
-                            Image(systemName: "arrow.uturn.left")
-                                .font(.k9Icon(10.5, weight: .semibold))
-                                .frame(width: 14, height: 14)
-                        } else {
-                            K9ActionButtonLabel(
-                                title: String(localized: "View Task"),
-                                symbolName: "arrow.uturn.left",
-                                iconSize: 10,
-                                textStyle: .meta
-                            )
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help(String(localized: "View Task"))
-                }
-            } else {
-                Text("Live Rex Terminal")
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 6)
-
-            if let session, let descriptor {
-                if descriptor.kind.isRex {
-                    LiveRexSessionControls(
-                        session: session,
-                        descriptor: descriptor,
-                        manager: manager,
-                        store: store,
-                        compact: isCompactHeader
-                    )
-                } else {
-                    Button {
-                        Task { await manager.closeTab(descriptor, store: store) }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.k9Icon(11, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(String(localized: "Close Terminal Tab"))
-                }
-            }
-
-            if !usesCompactRail {
-                K9FocusExpandButton(
-                    isCollapsed: manager.isRailCollapsed,
-                    expandHelp: String(localized: "Expand Terminal (⌘B)"),
-                    restoreHelp: String(localized: "Show Terminal List (⌘B)"),
-                    expandAccessibilityLabel: String(localized: "Expand Terminal"),
-                    restoreAccessibilityLabel: String(localized: "Show Terminal List")
-                ) {
-                    store.toggleSecondarySidebar()
-                }
-            }
-        }
-        .padding(.horizontal, isCompactHeader ? 10 : 12)
-        .frame(height: 40)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-    }
-
     private var terminalCanvas: some View {
         let emptyCanvasBg = colorScheme == .dark
             ? Color(red: 0.078, green: 0.086, blue: 0.106)
@@ -754,9 +630,12 @@ struct LiveRexView: View {
                 ForEach(mountedTabIds, id: \.self) { tabId in
                     let isActive = tabId == manager.activeTabId
                     LiveRexSplitView(
+                        store: store,
                         manager: manager,
                         tabId: tabId,
-                        isActiveTab: isActive
+                        descriptor: allDescriptors.first { $0.id == tabId },
+                        isActiveTab: isActive,
+                        onToggleTerminalList: isTerminalListHidden ? toggleTerminalList : nil
                     )
                     .opacity(isActive ? 1 : 0)
                     .allowsHitTesting(isActive)
@@ -767,6 +646,18 @@ struct LiveRexView: View {
                 ZStack {
                     emptyCanvasBg
                     emptyCanvasState
+                }
+                .overlay(alignment: .topLeading) {
+                    if isTerminalListHidden {
+                        LiveRexPaneToolButton(
+                            symbolName: "list.bullet",
+                            help: String(localized: "Show Terminal List (⌘B)"),
+                            ink: .primary,
+                            action: toggleTerminalList
+                        )
+                        .padding(.leading, 7)
+                        .padding(.top, 6)
+                    }
                 }
             }
         }
@@ -828,17 +719,18 @@ struct LiveRexView: View {
     }
 }
 
-private enum LiveRexTrailingStatus: Equatable {
+enum LiveRexTrailingStatus: Equatable {
     case working(app: String?, message: String?, progress: Int?)
     case blocked(app: String?, kind: String?, message: String?)
     case error(app: String?, message: String?)
     case done(app: String?, message: String?)
 
     static func resolve(
-        meta: K9LiveRexWindowMeta?,
+        agentStatus: K9LiveRexAgentStatus?,
+        isDoneUnread: Bool,
         linkedTaskIndicator: K9AgentIndicator?
     ) -> LiveRexTrailingStatus? {
-        if let status = meta?.agentStatus {
+        if let status = agentStatus {
             switch status.state {
             case .working:
                 return .working(app: status.app, message: status.message, progress: status.progress)
@@ -847,7 +739,7 @@ private enum LiveRexTrailingStatus: Equatable {
             case .error:
                 return .error(app: status.app, message: status.message)
             case .done:
-                if meta?.isDoneUnread == true {
+                if isDoneUnread {
                     return .done(app: status.app, message: status.message)
                 }
                 return nil
@@ -876,7 +768,7 @@ private enum LiveRexTrailingStatus: Equatable {
     }
 }
 
-private struct LiveRexAgentStatusIndicatorView: View {
+struct LiveRexAgentStatusIndicatorView: View {
     let status: LiveRexTrailingStatus
     let inverted: Bool
 
@@ -993,12 +885,6 @@ private struct LiveRexProgramBadge: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    private enum ToolStyle {
-        case packageManager
-        case tool(symbol: String, hue: K9Hue)
-        case shell
-    }
-
     var body: some View {
         let corner = (size * 0.27).rounded()
         if let artwork = K9HarnessMark.artwork(for: programKey) {
@@ -1038,7 +924,7 @@ private struct LiveRexProgramBadge: View {
 
     @ViewBuilder
     private func nonAgentBadge(corner: CGFloat) -> some View {
-        switch classify(programKey) {
+        switch LiveRexProgramStyle(programKey: programKey) {
         case .packageManager:
             ZStack {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -1104,40 +990,6 @@ private struct LiveRexProgramBadge: View {
             return K9Hue.cyan.symbolColor
         }
         return Color.white
-    }
-
-    private func classify(_ raw: String?) -> ToolStyle {
-        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !normalized.isEmpty
-        else {
-            return .shell
-        }
-        switch normalized {
-        case "pnpm", "npm", "yarn", "bun", "npx", "pnpx", "corepack", "vite", "next", "turbo":
-            return .packageManager
-        case "node", "nodejs", "deno", "tsx", "ts-node":
-            return .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .green)
-        case "python", "python3", "uv", "pytest", "ipython", "pip", "pip3":
-            return .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .blue)
-        case "cargo", "rustc", "rustup":
-            return .tool(symbol: "hammer.fill", hue: .amber)
-        case "go":
-            return .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .cyan)
-        case "docker", "orb", "orbstack", "podman", "kubectl", "k9s":
-            return .tool(symbol: "cube.fill", hue: .blue)
-        case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs":
-            return .tool(symbol: "doc.text.fill", hue: .green)
-        case "git", "lazygit", "gh", "tig", "jj":
-            return .tool(symbol: "arrow.triangle.branch", hue: .red)
-        case "ssh", "mosh", "mosh-client":
-            return .tool(symbol: "network", hue: .indigo)
-        case "make", "cmake", "xcodebuild", "swift", "gradle", "mvn":
-            return .tool(symbol: "wrench.and.screwdriver.fill", hue: .indigo)
-        case "sqlite3", "psql", "mysql", "redis-cli", "mongosh":
-            return .tool(symbol: "cylinder.fill", hue: .cyan)
-        default:
-            return .shell
-        }
     }
 }
 
@@ -1275,148 +1127,6 @@ private struct LiveRexStackedProgramBadge: View {
     }
 }
 
-private struct LiveRexHeaderMetaView: View {
-    let descriptor: K9TerminalDescriptor
-    let windowMeta: K9LiveRexWindowMeta?
-    let paneCount: Int
-    let linkedTaskIndicator: K9AgentIndicator?
-    @ObservedObject var session: K9TerminalSession
-    @ObservedObject var viewState: TerminalViewState
-    var compact: Bool = false
-
-    private var displayTitle: String {
-        windowMeta?.displayTitle ?? descriptor.title
-    }
-
-    private var trailingStatus: LiveRexTrailingStatus? {
-        LiveRexTrailingStatus.resolve(meta: windowMeta, linkedTaskIndicator: linkedTaskIndicator)
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            LiveRexProgramBadge(
-                programKey: windowMeta?.programKey,
-                isLocalShell: descriptor.kind.isLocalShell,
-                isSelected: false,
-                size: 18
-            )
-
-            Text(displayTitle)
-                .font(.k9(.body, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            if let trailingStatus {
-                LiveRexAgentStatusIndicatorView(
-                    status: trailingStatus,
-                    inverted: false
-                )
-            }
-
-            if paneCount > 1 && !compact {
-                K9MetaTag(
-                    text: String(paneCount),
-                    symbolName: "rectangle.split.2x1",
-                    monospaced: true
-                )
-            }
-
-            if descriptor.kind.isRex, session.isSizeControlledElsewhere {
-                Image(systemName: "rectangle.on.rectangle")
-                    .font(.k9Icon(10.5, weight: .medium))
-                    .foregroundStyle(K9Hue.indigo.symbolColor)
-                    .help(String(localized: "Size controlled by another Rex client"))
-            }
-
-            if !compact {
-                K9MetaTag(
-                    text: descriptor.kind.isLocalShell
-                        ? String(localized: "Ghostty PTY")
-                        : "Rex · \(descriptor.sessionLabel)",
-                    symbolName: descriptor.kind.isLocalShell ? "bolt.fill" : "terminal",
-                    monospaced: true
-                )
-            }
-
-            if descriptor.kind.isRex, session.hasExited {
-                K9MetaTag(text: String(localized: "Process exited"), symbolName: "stop.circle")
-            }
-
-            if !compact, let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
-                Text("\(String(size.columns))×\(String(size.rows))")
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-        }
-    }
-}
-
-private struct LiveRexSessionControls: View {
-    @ObservedObject var session: K9TerminalSession
-    let descriptor: K9TerminalDescriptor
-    @Bindable var manager: K9TerminalManager
-    @Bindable var store: K9Store
-    var compact: Bool = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
-                Button {
-                    session.resync()
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.k9Icon(11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .disabled(session.hasExited)
-                .accessibilityLabel(String(localized: "Resync Terminal"))
-                .help(String(localized: "Resync Terminal"))
-
-                Button {
-                    Task {
-                        let resolvedLabel = store.liveRexWindowMeta(for: descriptor.id)?.displayTitle ?? descriptor.title
-                        await store.openRexWindowInExternalApp(
-                            sessionId: sessionId,
-                            windowId: windowId,
-                            label: resolvedLabel
-                        )
-                    }
-                } label: {
-                    if compact {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.k9Icon(10.5, weight: .medium))
-                            .frame(width: 14, height: 14)
-                    } else {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Rex.app"),
-                            symbolName: "arrow.up.forward.app",
-                            iconSize: 10,
-                            textStyle: .meta
-                        )
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .help(String(localized: "Focus this tab in external Rex.app"))
-            }
-
-            if descriptor.isK9Session {
-                Button {
-                    Task { await manager.closeTab(descriptor, store: store) }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.k9Icon(11, weight: .semibold))
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Close Rex Window"))
-            }
-        }
-    }
-}
-
 struct LiveRexCanvasBackground: View {
     @ObservedObject var viewState: TerminalViewState
 
@@ -1489,7 +1199,11 @@ private struct LiveRexRailRowView: View {
     }
 
     private var trailingStatus: LiveRexTrailingStatus? {
-        LiveRexTrailingStatus.resolve(meta: windowMeta, linkedTaskIndicator: linkedTaskIndicator)
+        LiveRexTrailingStatus.resolve(
+            agentStatus: windowMeta?.agentStatus,
+            isDoneUnread: windowMeta?.isDoneUnread == true,
+            linkedTaskIndicator: linkedTaskIndicator
+        )
     }
 
     private var rowSubtitle: String? {

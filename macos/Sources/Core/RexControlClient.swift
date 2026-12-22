@@ -525,6 +525,14 @@ final class RexControlClient: @unchecked Sendable {
         )
     }
 
+    func zoomBlock(sessionId: String, blockId: String, zoom: Bool) async throws {
+        _ = try await callAttachedAsync(
+            sessionId,
+            "session.zoom_block",
+            ["session_id": sessionId, "block_id": blockId, "zoom": zoom]
+        )
+    }
+
     func closeBlock(sessionId: String, blockId: String) async throws {
         _ = try await callAttachedAsync(
             sessionId,
