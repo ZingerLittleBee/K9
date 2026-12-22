@@ -113,6 +113,12 @@ struct K9App: App {
                 .keyboardShortcut("b", modifiers: [.command])
                 .disabled(!store.canToggleSecondarySidebar)
 
+                Button("Switch Project or Repository…") {
+                    store.requestToggleScopeSwitcher()
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+                .disabled(!store.canOpenScopeSwitcher)
+
                 Divider()
 
                 Button("Back") {

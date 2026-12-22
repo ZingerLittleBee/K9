@@ -130,6 +130,11 @@ public final class K9Store {
     public private(set) var projectScopeId: String?
     public private(set) var repoFilterKey: String?
     public private(set) var hasMultipleRepos = false
+    public private(set) var activeTaskCountByRepo: [String: Int] = [:]
+    public private(set) var activeTaskCountByProject: [String: Int] = [:]
+    public private(set) var totalActiveTaskCount: Int = 0
+    public var scopeSwitcherToggleRequestId: Int = 0
+    public var pendingScopeSwitcherOpen: Bool = false
     public private(set) var draftCountByTaskId: [String: Int] = [:]
     public private(set) var linkedIssuesByPrKey: [String: [TaskRecord]] = [:]
     public private(set) var prFilterCounts: [K9FilterMode: Int] = [:]
@@ -581,7 +586,24 @@ public final class K9Store {
     public var showsProjectSwitcher: Bool { projects.count >= 2 }
     public var scopeProject: ProjectSummary? { projects.first { $0.id == projectScopeId } }
     public var scopeRepos: [RepoSummary] { scopeProject?.repos ?? allRepos }
+    public var canOpenScopeSwitcher: Bool { showsProjectSwitcher || scopeRepos.count > 1 }
     public var hasIOSRepo: Bool { allRepos.contains(where: \.isIOS) }
+
+    public func requestToggleScopeSwitcher() {
+        guard canOpenScopeSwitcher else { return }
+        scopeSwitcherToggleRequestId += 1
+    }
+
+    public func activeTaskCount(forRepoKey key: String) -> Int {
+        activeTaskCountByRepo[key] ?? 0
+    }
+
+    public var activeTaskCountInCurrentProjectScope: Int {
+        if let projectScopeId {
+            return activeTaskCountByProject[projectScopeId] ?? 0
+        }
+        return totalActiveTaskCount
+    }
 
     public var scopeHasIOSRepo: Bool { scopeHasRepo(where: \.isIOS) }
     public var scopeHasWebRepo: Bool { scopeHasRepo(where: \.isWeb) }
@@ -1366,6 +1388,22 @@ public final class K9Store {
         recomputeScopedPreviews()
         closeStaleSidePanels()
         adjustSelectionQuietly { ensureValidSelection() }
+    }
+
+    public func selectRepoScope(_ repo: RepoSummary) {
+        if let projectScopeId, !repo.projectId.isEmpty, projectScopeId != repo.projectId {
+            performNavigationTransaction {
+                applyScope(showsProjectSwitcher ? repo.projectId : nil)
+                repoFilterKey = scopeRepos.count > 1 ? repo.key : nil
+                recomputeScopedLists()
+                recomputeScopedPreviews()
+                closeStaleSidePanels()
+                ensureValidSelection()
+                noteNavigationChange()
+            }
+        } else {
+            setRepoFilter(scopeRepos.count > 1 ? repo.key : nil)
+        }
     }
 
     private func clearWorkbenchSelectionIfOutOfScope() {
@@ -4993,8 +5031,15 @@ public final class K9Store {
     private func rebuildGlobalTaskIndexes(for newTasks: [TaskRecord]) {
         var byId: [String: TaskRecord] = [:]
         byId.reserveCapacity(newTasks.count)
+        let repoProjectByKey = Dictionary(
+            allRepos.map { ($0.key, $0.projectId) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var running = 0
         var awaiting = 0
+        var activeByRepo: [String: Int] = [:]
+        var activeByProject: [String: Int] = [:]
+        var totalActive = 0
         for task in newTasks {
             byId[task.id] = task
             if task.status == .running || task.status == .awaitingInput {
@@ -5003,6 +5048,23 @@ public final class K9Store {
             if task.status == .awaitingInput {
                 awaiting += 1
             }
+            if K9FilterMode.active.matches(task) {
+                totalActive += 1
+                if let repoKey = task.repoKey, !repoKey.isEmpty {
+                    activeByRepo[repoKey, default: 0] += 1
+                }
+                let resolvedProjectId: String?
+                if let projectId = task.projectId, !projectId.isEmpty {
+                    resolvedProjectId = projectId
+                } else if let repoKey = task.repoKey {
+                    resolvedProjectId = repoProjectByKey[repoKey]
+                } else {
+                    resolvedProjectId = nil
+                }
+                if let resolvedProjectId, !resolvedProjectId.isEmpty {
+                    activeByProject[resolvedProjectId, default: 0] += 1
+                }
+            }
         }
         tasksById = byId
         if runningCount != running {
@@ -5010,6 +5072,15 @@ public final class K9Store {
         }
         if allAwaitingInputCount != awaiting {
             allAwaitingInputCount = awaiting
+        }
+        if activeTaskCountByRepo != activeByRepo {
+            activeTaskCountByRepo = activeByRepo
+        }
+        if activeTaskCountByProject != activeByProject {
+            activeTaskCountByProject = activeByProject
+        }
+        if totalActiveTaskCount != totalActive {
+            totalActiveTaskCount = totalActive
         }
     }
 

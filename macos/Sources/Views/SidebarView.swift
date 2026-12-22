@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: K9Store
+    var showsTopWordmark: Bool = false
     var onSelectNavigation: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,19 +18,26 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            K9WindowDragArea()
-                .frame(height: K9Surface.topChromeHeight)
-
-            workspaceHeader
-                .padding(.horizontal, 14)
-                .padding(.top, 2)
-                .padding(.bottom, showsRepoFilter ? 4 : 10)
-
-            if showsRepoFilter {
-                repoFilterMenu
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
+            ZStack(alignment: .leading) {
+                K9WindowDragArea()
+                if showsTopWordmark {
+                    Text("K9")
+                        .font(.k9(.micro, weight: .bold))
+                        .tracking(-0.2)
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .padding(.leading, 112)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(height: K9Surface.topChromeHeight)
+
+            SidebarScopeSwitcher(
+                store: store,
+                onSelectNavigation: onSelectNavigation
+            )
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
+            .padding(.bottom, 10)
 
             let previews = visiblePreviews
             VStack(alignment: .leading, spacing: 18) {
@@ -83,140 +91,6 @@ struct SidebarView: View {
             .padding(.bottom, 8)
         }
         .background(K9Surface.sidebarBackground(colorScheme))
-    }
-
-    private var workspaceHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text("K9")
-                .font(.k9(.headline, weight: .bold))
-                .tracking(-0.2)
-                .foregroundStyle(.primary)
-            if store.showsProjectSwitcher {
-                projectSwitcher
-            } else {
-                scopeTitleText
-            }
-            Spacer(minLength: 4)
-            if store.scopeHasGitHubRepo && store.serverPaused == true {
-                Text("Paused")
-                    .font(.k9(.micro, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(K9Hue.amber.softFillColor))
-            }
-        }
-        .frame(height: 22)
-    }
-
-    private var scopeTitleText: some View {
-        Text(store.scopeTitle ?? shortRepoName)
-            .font(.k9(.caption, weight: .regular))
-            .foregroundStyle(K9TextColor.tertiary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-    }
-
-    private var showsRepoFilter: Bool {
-        store.scopeRepos.count > 1
-    }
-
-    private var projectSwitcher: some View {
-        K9PopoverMenu {
-            HStack(alignment: .center, spacing: 3) {
-                scopeTitleText
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.k9Icon(8, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-        } content: { dismiss in
-            K9PopoverMenuRow(
-                title: String(localized: "All Projects"),
-                subtitle: repositoryCountText(store.allRepos.count),
-                symbolName: "square.stack",
-                isSelected: store.projectScopeId == nil
-            ) {
-                store.setProjectScope(nil)
-                dismiss()
-            }
-
-            ForEach(store.projects) { project in
-                K9PopoverMenuRow(
-                    title: project.name,
-                    subtitle: repositoryCountText(project.repos.count),
-                    symbolName: "folder",
-                    isSelected: store.projectScopeId == project.id
-                ) {
-                    store.setProjectScope(project.id)
-                    dismiss()
-                }
-            }
-
-            K9PopoverMenuDivider()
-
-            K9PopoverMenuRow(
-                title: String(localized: "Manage Projects…"),
-                symbolName: "gearshape"
-            ) {
-                store.selectTab(.settings)
-                dismiss()
-                onSelectNavigation?()
-            }
-        }
-    }
-
-    private func repositoryCountText(_ count: Int) -> String {
-        count == 1
-            ? String(localized: "1 repository")
-            : String(localized: "\(String(count)) repositories")
-    }
-
-    private var repoFilterMenu: some View {
-        K9PopoverMenu(width: 260) {
-            HStack(alignment: .center, spacing: 4) {
-                Image(systemName: "shippingbox")
-                    .font(.k9Icon(9.5, weight: .medium))
-                Text(store.repoFilterKey ?? String(localized: "All Repositories"))
-                    .font(.k9(.caption, weight: .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.k9Icon(8, weight: .semibold))
-            }
-            .foregroundStyle(K9TextColor.tertiary)
-        } content: { dismiss in
-            K9PopoverMenuRow(
-                title: String(localized: "All Repositories"),
-                isSelected: store.repoFilterKey == nil
-            ) {
-                store.setRepoFilter(nil)
-                dismiss()
-            }
-
-            if store.showsProjectSwitcher && store.scopeProject == nil {
-                ForEach(store.projects.filter { !$0.repos.isEmpty }) { project in
-                    K9PopoverMenuSectionHeader(title: project.name)
-                    ForEach(project.repos) { repo in
-                        repoFilterItem(repo, dismiss: dismiss)
-                    }
-                }
-            } else {
-                K9PopoverMenuDivider()
-                ForEach(store.scopeRepos) { repo in
-                    repoFilterItem(repo, dismiss: dismiss)
-                }
-            }
-        }
-    }
-
-    private func repoFilterItem(_ repo: RepoSummary, dismiss: @escaping () -> Void) -> some View {
-        K9PopoverMenuRow(
-            title: repo.key,
-            isSelected: store.repoFilterKey == repo.key
-        ) {
-            store.setRepoFilter(repo.key)
-            dismiss()
-        }
     }
 
     private var queuesSection: some View {
@@ -496,13 +370,6 @@ struct SidebarView: View {
                 .equatable()
             }
         }
-    }
-
-    private var shortRepoName: String {
-        guard !store.repoName.isEmpty else {
-            return "k9"
-        }
-        return store.repoName.split(separator: "/").last.map(String.init) ?? store.repoName
     }
 
     private func count(for tab: K9Tab) -> Int {

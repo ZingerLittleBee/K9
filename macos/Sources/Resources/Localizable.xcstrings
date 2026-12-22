@@ -1664,6 +1664,23 @@
         }
       }
     },
+    "All %@ repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All %@ repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部 %@ 个仓库"
+          }
+        }
+      }
+    },
     "All Caught Up": {
       "extractionState": "manual",
       "localizations": {
@@ -4965,6 +4982,23 @@
         }
       }
     },
+    "Clear repository filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear repository filter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清除仓库筛选"
+          }
+        }
+      }
+    },
     "Clear Search": {
       "extractionState": "manual",
       "localizations": {
@@ -7702,6 +7736,23 @@
         }
       }
     },
+    "No matching projects or repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching projects or repositories"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到匹配的项目或仓库"
+          }
+        }
+      }
+    },
     "No model connected": {
       "extractionState": "manual",
       "localizations": {
@@ -7715,6 +7766,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未连接模型"
+          }
+        }
+      }
+    },
+    "No repositories in this project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No repositories in this project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前项目暂无仓库"
           }
         }
       }
@@ -8178,6 +8246,23 @@
         }
       }
     },
+    "Repositories · filters tasks & previews (Workbench stays project-scoped)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositories · filters tasks & previews (Workbench stays project-scoped)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库 · 仅筛选任务与预览（工作台保持项目级）"
+          }
+        }
+      }
+    },
     "Required": {
       "extractionState": "manual",
       "localizations": {
@@ -8395,6 +8480,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "先筛查每个新 PR，在 worktree 里跑 QA，质量门通过后再推送小修复。"
+          }
+        }
+      }
+    },
+    "Search projects or repositories…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search projects or repositories…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索项目或仓库…"
           }
         }
       }
@@ -8786,6 +8888,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "订阅"
+          }
+        }
+      }
+    },
+    "Switch Project or Repository…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Project or Repository…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换项目或仓库…"
           }
         }
       }

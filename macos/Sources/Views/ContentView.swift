@@ -96,7 +96,7 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
                     if showsInlineSidebar {
-                        SidebarView(store: store)
+                        SidebarView(store: store, showsTopWordmark: true)
                             .frame(width: Self.sidebarWidth)
                             .transition(.move(edge: .leading).combined(with: .opacity))
 
@@ -202,6 +202,22 @@ struct ContentView: View {
                 isSidebarDrawerPresented.toggle()
             }
         }
+        .onChange(of: store.scopeSwitcherToggleRequestId) { _, _ in
+            guard store.canOpenScopeSwitcher else { return }
+            if usesInlineSidebar {
+                if store.isSidebarCollapsed {
+                    store.pendingScopeSwitcherOpen = true
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        store.isSidebarCollapsed = false
+                    }
+                }
+            } else if !isSidebarDrawerPresented {
+                store.pendingScopeSwitcherOpen = true
+                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                    isSidebarDrawerPresented = true
+                }
+            }
+        }
         .sheet(isPresented: $isEnqueueSheetPresented) {
             EnqueueTaskSheet(store: store, initialTab: store.selectedTab)
                 .focusEffectDisabled()
@@ -291,7 +307,7 @@ struct ContentView: View {
                 .transition(.opacity)
 
             HStack(spacing: 0) {
-                SidebarView(store: store) {
+                SidebarView(store: store, showsTopWordmark: false) {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         isSidebarDrawerPresented = false
                     }
