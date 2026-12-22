@@ -400,6 +400,7 @@ public final class K9Store {
 
     @ObservationIgnored internal var tasksVersion: Int = 0
     @ObservationIgnored internal var rexSessionsVersion: Int = 0
+    @ObservationIgnored private var closedRexTabIds: Set<String> = []
     @ObservationIgnored private let snapshotCoalescer = K9SnapshotCoalescer()
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var didRestartOutdatedServer = false
@@ -1852,7 +1853,7 @@ public final class K9Store {
                     if let sid = response.data?["sessionId"]?.stringValue,
                        let wid = response.data?["windowId"]?.stringValue
                     {
-                        let targetId = "rex:\(sid):\(wid)"
+                        let targetId = K9TerminalTabKind.rexTabId(sessionId: sid, windowId: wid)
                         if let existing = terminalManager.descriptors(from: self).first(where: { $0.id == targetId }) {
                             _ = terminalManager.ensureSession(for: existing)
                             return existing
@@ -5283,16 +5284,10 @@ public final class K9Store {
         if previews != incoming.previews {
             previews = incoming.previews
         }
-        if rexSessions != incoming.rexSessions {
-            rexSessions = incoming.rexSessions
-            rexSessionsVersion += 1
-            let k9Windows = incoming.rexSessions
-                .filter { $0.label == "k9" }
-                .reduce(0) { $0 + $1.windowList.count }
-            if k9RexWindowCount != k9Windows {
-                k9RexWindowCount = k9Windows
-            }
+        if !closedRexTabIds.isEmpty {
+            closedRexTabIds.formIntersection(incoming.rexSessions.flatMap(\.tabIds))
         }
+        updateRexSessions(incoming.rexSessions)
         if openRunsList != incoming.openRuns {
             openRunsList = incoming.openRuns
             var groupedRuns: [String: [OpenRun]] = [:]
@@ -5322,6 +5317,24 @@ public final class K9Store {
                 incoming.workbench.sessions.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+        }
+    }
+
+    func hideClosedRexTabs(_ tabIds: Set<String>) {
+        closedRexTabIds.formUnion(tabIds)
+        updateRexSessions(rexSessions)
+    }
+
+    private func updateRexSessions(_ sessions: [RexSessionInfo]) {
+        let next = closedRexTabIds.isEmpty ? sessions : sessions.map { $0.removingTabs(closedRexTabIds) }
+        guard rexSessions != next else { return }
+        rexSessions = next
+        rexSessionsVersion += 1
+        let k9Windows = next
+            .filter { $0.label == "k9" }
+            .reduce(0) { $0 + $1.windowList.count }
+        if k9RexWindowCount != k9Windows {
+            k9RexWindowCount = k9Windows
         }
     }
 

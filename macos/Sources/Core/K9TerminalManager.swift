@@ -11,10 +11,14 @@ public enum K9TerminalTabKind: Hashable, Sendable {
     public var id: String {
         switch self {
         case .rex(let sessionId, _, let windowId, _):
-            return "rex:\(sessionId):\(windowId)"
+            return Self.rexTabId(sessionId: sessionId, windowId: windowId)
         case .localShell(let id, _):
             return "local:\(id)"
         }
+    }
+
+    static func rexTabId(sessionId: String, windowId: String) -> String {
+        "rex:\(sessionId):\(windowId)"
     }
 
     public var isRex: Bool {
@@ -1527,14 +1531,35 @@ public final class K9TerminalManager {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
             }
-            cleanupTab(tabId: descriptor.id)
-            if activeTabId == descriptor.id {
-                activeTabId = nil
+            var isClosed = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
+            if !isClosed {
+                isClosed = await isRexWindowGone(sessionId: sessionId, windowId: windowId)
             }
-            syncLayoutWatchers()
-            _ = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
-            await store.refreshSnapshot()
-            syncWithStore(store)
+            guard isClosed else { return }
+            removeClosedRexTabs([descriptor.id], store: store)
+        }
+    }
+
+    func removeClosedRexTabs(_ tabIds: Set<String>, store: K9Store) {
+        let previous = descriptors(from: store)
+        let closesActiveTab = activeTabId.map(tabIds.contains) ?? false
+        store.hideClosedRexTabs(tabIds)
+        if closesActiveTab, let closedTabId = activeTabId {
+            activeTabId = Self.neighborDescriptor(forTabId: closedTabId, in: previous, excluding: tabIds)?.id
+        }
+        syncWithStore(store)
+        if closesActiveTab, isLiveRexTabVisible {
+            activeSession?.focusTerminal()
+        }
+    }
+
+    private func isRexWindowGone(sessionId: String, windowId: String) async -> Bool {
+        do {
+            let view = try await rexControl.fetchSessionView(sessionId: sessionId)
+            applyRexSessionView(view, sessionId: sessionId)
+            return !RexControlClient.windowExists(in: view, windowId: windowId)
+        } catch {
+            return (error as? RexCallError)?.isGone == true
         }
     }
 
@@ -1837,7 +1862,11 @@ public final class K9TerminalManager {
             if currentLayout.paneCount > 1 {
                 closeLocalPane(tabId: tabId, paneId: currentLayout.focusedPaneId)
             } else {
-                let neighbor = neighborDescriptor(forTabId: tabId, in: store)
+                let neighbor = Self.neighborDescriptor(
+                    forTabId: tabId,
+                    in: descriptors(from: store),
+                    excluding: [tabId]
+                )
                 closeLocalTab(id: tabId)
                 if let neighbor {
                     selectDescriptor(neighbor)
@@ -1860,44 +1889,22 @@ public final class K9TerminalManager {
                     blockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
                 }
             }
-            guard let blockId, !blockId.isEmpty else { return }
-
-            let neighbor = neighborDescriptor(forTabId: tabId, in: store)
-
-            do {
-                try await rexControl.closeBlock(sessionId: sessionId, blockId: blockId)
-            } catch let error as RexCallError where error.isGone {
-                break
-            } catch let error as RexCallError {
-                store.errorMessage = error.message
-                return
-            } catch {
-                store.errorMessage = error.localizedDescription
-                return
-            }
-
-            if let view = try? await rexControl.fetchSessionView(sessionId: sessionId),
-               RexControlClient.windowExists(in: view, windowId: windowId),
-               RexControlClient.windowLayout(in: view, windowId: windowId) != nil
-            {
-                applyRexSessionView(view, sessionId: sessionId)
-                return
-            }
-
-            cleanupTab(tabId: tabId)
-            if activeTabId == tabId {
-                activeTabId = neighbor?.id
-                if let neighbor {
-                    _ = ensureSession(for: neighbor)
+            if let blockId, !blockId.isEmpty {
+                do {
+                    try await rexControl.closeBlock(sessionId: sessionId, blockId: blockId)
+                } catch let error as RexCallError {
+                    guard error.isGone else {
+                        store.errorMessage = error.message
+                        return
+                    }
+                } catch {
+                    store.errorMessage = error.localizedDescription
+                    return
                 }
             }
-            syncLayoutWatchers()
-            updateSurfaceVisibility()
-            await store.refreshSnapshot()
-            syncWithStore(store)
-            if let nextId = activeTabId, isLiveRexTabVisible {
-                focusedSession(forTabId: nextId)?.focusTerminal()
-            }
+
+            guard await isRexWindowGone(sessionId: sessionId, windowId: windowId) else { return }
+            removeClosedRexTabs([tabId], store: store)
         }
     }
 
@@ -2011,18 +2018,14 @@ public final class K9TerminalManager {
         return String(localized: "Agent")
     }
 
-    private func neighborDescriptor(forTabId tabId: String, in store: K9Store) -> K9TerminalDescriptor? {
-        let all = descriptors(from: store)
-        guard let idx = all.firstIndex(where: { $0.id == tabId }) else {
-            return all.first(where: { $0.id != tabId })
-        }
-        if idx + 1 < all.count {
-            return all[idx + 1]
-        }
-        if idx > 0 {
-            return all[idx - 1]
-        }
-        return nil
+    private static func neighborDescriptor(
+        forTabId tabId: String,
+        in all: [K9TerminalDescriptor],
+        excluding excludedIds: Set<String>
+    ) -> K9TerminalDescriptor? {
+        let idx = all.firstIndex(where: { $0.id == tabId }) ?? all.startIndex
+        return all[idx...].first(where: { !excludedIds.contains($0.id) })
+            ?? all[..<idx].last(where: { !excludedIds.contains($0.id) })
     }
 
     private func handleLocalPaneExited(tabId: String, paneId: String) {

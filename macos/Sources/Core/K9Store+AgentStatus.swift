@@ -84,9 +84,16 @@ extension K9Store {
         guard !K9DemoMode.isEnabled else { return }
         if liveRexMetadataMonitor == nil {
             guard isActive else { return }
-            liveRexMetadataMonitor = K9LiveRexMetadataMonitor(control: terminalManager.rexControl) { [weak self] metaByTabId in
-                self?.liveRexWindowMetaByTabId = metaByTabId
-            }
+            liveRexMetadataMonitor = K9LiveRexMetadataMonitor(
+                control: terminalManager.rexControl,
+                onChange: { [weak self] metaByTabId in
+                    self?.liveRexWindowMetaByTabId = metaByTabId
+                },
+                onTabsClosed: { [weak self] tabIds in
+                    guard let self else { return }
+                    terminalManager.removeClosedRexTabs(tabIds, store: self)
+                }
+            )
         }
         liveRexMetadataMonitor?.sync(
             sessions: rexSessions,

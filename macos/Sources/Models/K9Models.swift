@@ -2618,12 +2618,26 @@ public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
 
     public var id: String { sessionId }
     public var windowList: [RexWindowInfo] { windows ?? [] }
+    var tabIds: [String] {
+        windowList.map { K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: $0.windowId) }
+    }
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
         case label
         case activeWindowId = "active_window_id"
         case windows
+    }
+
+    func removingTabs(_ closedTabIds: Set<String>) -> RexSessionInfo {
+        RexSessionInfo(
+            sessionId: sessionId,
+            label: label,
+            activeWindowId: activeWindowId,
+            windows: windows?.filter {
+                !closedTabIds.contains(K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: $0.windowId))
+            }
+        )
     }
 }
 
