@@ -1,0 +1,731 @@
+import Foundation
+
+public struct K9LiveRexAgentStatus: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case working
+        case blocked
+        case error
+        case done
+        case idle
+    }
+
+    public let state: State
+    public let kind: String?
+    public let app: String?
+    public let title: String?
+    public let message: String?
+    public let progress: Int?
+
+    public var isActive: Bool {
+        state == .working || state == .blocked
+    }
+
+    static func aggregate(_ records: [RexProgramStatus]) -> K9LiveRexAgentStatus? {
+        guard !records.isEmpty else { return nil }
+        let ranked = records.max { lhs, rhs in
+            let lRank = rank(lhs.state)
+            let rRank = rank(rhs.state)
+            if lRank != rRank {
+                return lRank < rRank
+            }
+            return lhs.id > rhs.id
+        } ?? records[0]
+        let app = trimmedNonEmpty(ranked.app)
+            ?? records.compactMap { trimmedNonEmpty($0.app) }.first
+            ?? trimmedNonEmpty(ranked.owner?.name)
+        let title = trimmedNonEmpty(ranked.title)
+            ?? records.compactMap { trimmedNonEmpty($0.title) }.first
+        let message = trimmedNonEmpty(ranked.message)
+        return K9LiveRexAgentStatus(
+            state: mapState(ranked.state),
+            kind: trimmedNonEmpty(ranked.kind),
+            app: app,
+            title: title,
+            message: message,
+            progress: ranked.progress
+        )
+    }
+
+    static func rank(_ state: RexProgramStatus.State) -> Int {
+        switch state {
+        case .blocked: return 4
+        case .working: return 3
+        case .error: return 2
+        case .done: return 1
+        case .idle: return 0
+        }
+    }
+
+    private static func mapState(_ state: RexProgramStatus.State) -> State {
+        switch state {
+        case .blocked: return .blocked
+        case .working: return .working
+        case .error: return .error
+        case .done: return .done
+        case .idle: return .idle
+        }
+    }
+
+    private static func trimmedNonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+public struct K9LiveRexWindowMeta: Equatable, Sendable {
+    public let displayTitle: String
+    public let programKey: String?
+    public let agentStatus: K9LiveRexAgentStatus?
+    public let isCustomLabel: Bool
+    public let isDoneUnread: Bool
+}
+
+@MainActor
+final class K9LiveRexMetadataMonitor {
+    private struct BlockKey: Hashable, Sendable {
+        let sessionId: String
+        let blockId: String
+    }
+
+    private struct WindowSnapshot: Equatable {
+        let sessionId: String
+        let sessionLabel: String
+        let windowId: String
+        let label: String
+        let focusedBlockId: String?
+    }
+
+    private struct LiveWindowState: Equatable {
+        let label: String
+        let focusedBlockId: String?
+    }
+
+    private static let shellNames: Set<String> = [
+        "fish", "zsh", "bash", "sh", "nu", "tcsh", "dash", "ksh", "csh", "login", "tmux",
+    ]
+
+    private let control: RexControlClient
+    private let onChange: @MainActor ([String: K9LiveRexWindowMeta]) -> Void
+
+    private var isActive = false
+    private var activeTabId: String?
+    private var snapshotWindowsBySession: [String: [String: WindowSnapshot]] = [:]
+    private var liveWindowsBySession: [String: [String: LiveWindowState]] = [:]
+    private var watchers: [String: K9LiveRexSessionWatcher] = [:]
+    private var viewRevisions: [String: Int] = [:]
+    private var viewRefreshTasks: [String: Task<Void, Never>] = [:]
+    private var blockFetchTasks: [BlockKey: Task<Void, Never>] = [:]
+    private var fetchedBlocks: Set<BlockKey> = []
+    private var titlesByBlock: [BlockKey: RexTerminalTitle] = [:]
+    private var processesByBlock: [BlockKey: RexTerminalProcess] = [:]
+    private var pwdsByBlock: [BlockKey: String] = [:]
+    private var programStatusesByBlock: [BlockKey: [String: RexProgramStatus]] = [:]
+    private var seenDoneTabIds: Set<String> = []
+    private var published: [String: K9LiveRexWindowMeta] = [:]
+
+    init(
+        control: RexControlClient,
+        onChange: @escaping @MainActor ([String: K9LiveRexWindowMeta]) -> Void
+    ) {
+        self.control = control
+        self.onChange = onChange
+    }
+
+    func sync(sessions: [RexSessionInfo], isActive: Bool, activeTabId: String?) {
+        self.activeTabId = activeTabId
+        self.isActive = isActive
+
+        var nextSnapshots: [String: [String: WindowSnapshot]] = [:]
+        var validTabIds: Set<String> = []
+        for session in sessions {
+            var windows: [String: WindowSnapshot] = [:]
+            for window in session.windowList {
+                windows[window.windowId] = WindowSnapshot(
+                    sessionId: session.sessionId,
+                    sessionLabel: session.label,
+                    windowId: window.windowId,
+                    label: window.label,
+                    focusedBlockId: window.focusedBlockId
+                )
+                validTabIds.insert(Self.tabId(sessionId: session.sessionId, windowId: window.windowId))
+            }
+            if !windows.isEmpty {
+                nextSnapshots[session.sessionId] = windows
+            }
+        }
+        snapshotWindowsBySession = nextSnapshots
+        seenDoneTabIds.formIntersection(validTabIds)
+
+        let targetSessionIds = Set(nextSnapshots.keys)
+        for sessionId in Array(liveWindowsBySession.keys) where !targetSessionIds.contains(sessionId) {
+            forgetSessionData(sessionId)
+        }
+
+        if !isActive {
+            stopWatchersAndTasks()
+            if let activeTabId {
+                markDoneSeenIfNeeded(tabId: activeTabId)
+            }
+            publish()
+            return
+        }
+
+        for (sessionId, watcher) in watchers where !targetSessionIds.contains(sessionId) {
+            watcher.stop()
+            watchers.removeValue(forKey: sessionId)
+            cancelTasks(for: sessionId)
+            forgetSessionData(sessionId)
+        }
+
+        for sessionId in targetSessionIds {
+            if watchers[sessionId] == nil {
+                let watcher = K9LiveRexSessionWatcher(sessionId: sessionId, control: control) { [weak self] event in
+                    self?.handle(event, sessionId: sessionId)
+                }
+                watchers[sessionId] = watcher
+                watcher.start()
+            } else {
+                fetchMissingBlocks(for: sessionId)
+            }
+        }
+
+        if let activeTabId {
+            markDoneSeenIfNeeded(tabId: activeTabId)
+        }
+        publish()
+    }
+
+    func markTabSeen(_ tabId: String?) {
+        activeTabId = tabId
+        guard let tabId else { return }
+        if markDoneSeenIfNeeded(tabId: tabId) {
+            publish()
+        }
+    }
+
+    func stop() {
+        isActive = false
+        activeTabId = nil
+        stopWatchersAndTasks()
+        snapshotWindowsBySession = [:]
+        liveWindowsBySession = [:]
+        viewRevisions = [:]
+        titlesByBlock = [:]
+        processesByBlock = [:]
+        pwdsByBlock = [:]
+        programStatusesByBlock = [:]
+        seenDoneTabIds = []
+        publish()
+    }
+
+    private func stopWatchersAndTasks() {
+        for watcher in watchers.values {
+            watcher.stop()
+        }
+        watchers = [:]
+        for task in viewRefreshTasks.values {
+            task.cancel()
+        }
+        viewRefreshTasks = [:]
+        for task in blockFetchTasks.values {
+            task.cancel()
+        }
+        blockFetchTasks = [:]
+        fetchedBlocks = []
+    }
+
+    private func cancelTasks(for sessionId: String) {
+        viewRefreshTasks.removeValue(forKey: sessionId)?.cancel()
+        for key in Array(blockFetchTasks.keys) where key.sessionId == sessionId {
+            blockFetchTasks.removeValue(forKey: key)?.cancel()
+        }
+        fetchedBlocks = fetchedBlocks.filter { $0.sessionId != sessionId }
+    }
+
+    private func forgetSessionData(_ sessionId: String) {
+        liveWindowsBySession.removeValue(forKey: sessionId)
+        viewRevisions.removeValue(forKey: sessionId)
+        fetchedBlocks = fetchedBlocks.filter { $0.sessionId != sessionId }
+        titlesByBlock = titlesByBlock.filter { $0.key.sessionId != sessionId }
+        processesByBlock = processesByBlock.filter { $0.key.sessionId != sessionId }
+        pwdsByBlock = pwdsByBlock.filter { $0.key.sessionId != sessionId }
+        programStatusesByBlock = programStatusesByBlock.filter { $0.key.sessionId != sessionId }
+    }
+
+    private func handle(_ event: RexControlEvent, sessionId: String) {
+        guard isActive, watchers[sessionId] != nil else { return }
+        switch event {
+        case .linkUp:
+            viewRevisions.removeValue(forKey: sessionId)
+            fetchedBlocks = fetchedBlocks.filter { $0.sessionId != sessionId }
+            fetchMissingBlocks(for: sessionId)
+            scheduleViewRefresh(sessionId, delay: .zero)
+        case .linkDown, .incompatible:
+            cancelTasks(for: sessionId)
+        case .sessionDestroyed:
+            cancelTasks(for: sessionId)
+            forgetSessionData(sessionId)
+            publish()
+        case .viewChanged(let revision):
+            let current = viewRevisions[sessionId] ?? -1
+            guard revision > current else { return }
+            scheduleViewRefresh(sessionId, delay: .milliseconds(150))
+        case .windowClosed, .blockClosed:
+            scheduleViewRefresh(sessionId, delay: .milliseconds(150))
+        case .titleChanged(let eventSessionId, let blockId, let title):
+            let key = BlockKey(sessionId: eventSessionId, blockId: blockId)
+            titlesByBlock[key] = title
+            publish()
+        case .processChanged(let eventSessionId, let blockId, let foreground, let ancestors):
+            let key = BlockKey(sessionId: eventSessionId, blockId: blockId)
+            let existing = processesByBlock[key]
+            processesByBlock[key] = RexTerminalProcess(
+                foreground: foreground,
+                child: existing?.child,
+                ancestors: ancestors,
+                home: existing?.home
+            )
+            publish()
+        case .pwdChanged(let eventSessionId, let blockId, let pwd):
+            let key = BlockKey(sessionId: eventSessionId, blockId: blockId)
+            pwdsByBlock[key] = K9TerminalPathNormalizer.normalizeWorkingDirectory(pwd) ?? pwd
+            publish()
+        case .programStatusChanged(let blockId, let status):
+            let key = BlockKey(sessionId: sessionId, blockId: blockId)
+            programStatusesByBlock[key, default: [:]][status.id] = status
+            updateSeenStateForBlock(key)
+            publish()
+        case .programStatusRemoved(let blockId, let ids):
+            let key = BlockKey(sessionId: sessionId, blockId: blockId)
+            for id in ids {
+                programStatusesByBlock[key]?.removeValue(forKey: id)
+            }
+            updateSeenStateForBlock(key)
+            publish()
+        case .ownerChanged, .childExited:
+            break
+        }
+    }
+
+    private func scheduleViewRefresh(_ sessionId: String, delay: Duration) {
+        viewRefreshTasks[sessionId]?.cancel()
+        viewRefreshTasks[sessionId] = Task { @MainActor [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
+            await self?.refreshSessionView(sessionId)
+        }
+    }
+
+    private func refreshSessionView(_ sessionId: String) async {
+        guard isActive, watchers[sessionId] != nil else { return }
+        guard let view = try? await control.fetchSessionView(sessionId: sessionId) else { return }
+        guard isActive, watchers[sessionId] != nil else { return }
+
+        if let revision = RexJSON.int(view["revision"]) {
+            viewRevisions[sessionId] = max(revision, viewRevisions[sessionId] ?? -1)
+        }
+
+        var nextLive: [String: LiveWindowState] = [:]
+        var activeBlockIds: Set<String> = []
+        for window in view["windows"] as? [[String: Any]] ?? [] {
+            guard let windowId = window["window_id"] as? String else { continue }
+            let label = window["label"] as? String ?? ""
+            let focusedBlockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
+            nextLive[windowId] = LiveWindowState(label: label, focusedBlockId: focusedBlockId)
+            if let focusedBlockId, !focusedBlockId.isEmpty {
+                activeBlockIds.insert(focusedBlockId)
+            }
+        }
+        liveWindowsBySession[sessionId] = nextLive
+
+        let allLiveBlocks = Set(RexControlClient.blocks(in: view).compactMap { $0["block_id"] as? String })
+        let keepBlocks = allLiveBlocks.union(activeBlockIds)
+        for key in Array(titlesByBlock.keys) where key.sessionId == sessionId && !keepBlocks.contains(key.blockId) {
+            titlesByBlock.removeValue(forKey: key)
+        }
+        for key in Array(processesByBlock.keys) where key.sessionId == sessionId && !keepBlocks.contains(key.blockId) {
+            processesByBlock.removeValue(forKey: key)
+        }
+        for key in Array(pwdsByBlock.keys) where key.sessionId == sessionId && !keepBlocks.contains(key.blockId) {
+            pwdsByBlock.removeValue(forKey: key)
+        }
+        for key in Array(programStatusesByBlock.keys) where key.sessionId == sessionId && !keepBlocks.contains(key.blockId) {
+            programStatusesByBlock.removeValue(forKey: key)
+        }
+        fetchedBlocks = fetchedBlocks.filter { $0.sessionId != sessionId || keepBlocks.contains($0.blockId) }
+
+        fetchMissingBlocks(for: sessionId)
+        publish()
+    }
+
+    private func fetchMissingBlocks(for sessionId: String) {
+        guard isActive, watchers[sessionId] != nil else { return }
+        var blockIds: Set<String> = []
+        if let windows = snapshotWindowsBySession[sessionId] {
+            for (windowId, snapshot) in windows {
+                if let blockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId),
+                   !blockId.isEmpty
+                {
+                    blockIds.insert(blockId)
+                }
+            }
+        }
+        if let liveWindows = liveWindowsBySession[sessionId] {
+            for state in liveWindows.values {
+                if let blockId = state.focusedBlockId, !blockId.isEmpty {
+                    blockIds.insert(blockId)
+                }
+            }
+        }
+
+        for blockId in blockIds {
+            let key = BlockKey(sessionId: sessionId, blockId: blockId)
+            guard !fetchedBlocks.contains(key), blockFetchTasks[key] == nil else { continue }
+            blockFetchTasks[key] = Task { @MainActor [weak self] in
+                await self?.fetchBlockMetadata(sessionId: sessionId, blockId: blockId)
+            }
+        }
+    }
+
+    private func fetchBlockMetadata(sessionId: String, blockId: String) async {
+        let key = BlockKey(sessionId: sessionId, blockId: blockId)
+        defer {
+            blockFetchTasks.removeValue(forKey: key)
+        }
+        guard isActive, watchers[sessionId] != nil else { return }
+
+        async let titleResult = control.queryTerminalTitle(sessionId: sessionId, blockId: blockId)
+        async let processResult = control.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
+        async let pwdResult = control.queryTerminalPwd(sessionId: sessionId, blockId: blockId)
+        async let statusResult = control.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
+
+        let (title, process, pwd, statuses) = await (titleResult, processResult, pwdResult, statusResult)
+        guard !Task.isCancelled, isActive, watchers[sessionId] != nil else { return }
+
+        if let title {
+            titlesByBlock[key] = title
+        }
+        if let process {
+            processesByBlock[key] = process
+        }
+        if let pwd {
+            pwdsByBlock[key] = pwd
+        }
+        var statusMap: [String: RexProgramStatus] = [:]
+        for status in statuses {
+            statusMap[status.id] = status
+        }
+        programStatusesByBlock[key] = statusMap
+        fetchedBlocks.insert(key)
+        updateSeenStateForBlock(key)
+        publish()
+    }
+
+    private func resolvedFocusedBlockId(sessionId: String, windowId: String, fallback: String?) -> String? {
+        if let live = liveWindowsBySession[sessionId]?[windowId]?.focusedBlockId, !live.isEmpty {
+            return live
+        }
+        return fallback
+    }
+
+    private func resolvedWindowLabel(sessionId: String, windowId: String, fallback: String) -> String {
+        if let live = liveWindowsBySession[sessionId]?[windowId]?.label {
+            return live
+        }
+        return fallback
+    }
+
+    private func updateSeenStateForBlock(_ blockKey: BlockKey) {
+        guard let windows = snapshotWindowsBySession[blockKey.sessionId] else { return }
+        for (windowId, snapshot) in windows {
+            guard resolvedFocusedBlockId(sessionId: blockKey.sessionId, windowId: windowId, fallback: snapshot.focusedBlockId) == blockKey.blockId else {
+                continue
+            }
+            let tabId = Self.tabId(sessionId: blockKey.sessionId, windowId: windowId)
+            let statuses = programStatusesByBlock[blockKey].map { Array($0.values) } ?? []
+            let aggregated = K9LiveRexAgentStatus.aggregate(statuses)
+            if aggregated?.state == .done {
+                if isActive && activeTabId == tabId {
+                    seenDoneTabIds.insert(tabId)
+                }
+            } else {
+                seenDoneTabIds.remove(tabId)
+            }
+        }
+    }
+
+    @discardableResult
+    private func markDoneSeenIfNeeded(tabId: String) -> Bool {
+        guard let current = published[tabId], current.agentStatus?.state == .done else {
+            return false
+        }
+        return seenDoneTabIds.insert(tabId).inserted
+    }
+
+    private func publish() {
+        var next: [String: K9LiveRexWindowMeta] = [:]
+        for (sessionId, windows) in snapshotWindowsBySession {
+            for (windowId, snapshot) in windows {
+                let tabId = Self.tabId(sessionId: sessionId, windowId: windowId)
+                let label = resolvedWindowLabel(sessionId: sessionId, windowId: windowId, fallback: snapshot.label)
+                let blockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId)
+                let blockKey = blockId.flatMap { $0.isEmpty ? nil : BlockKey(sessionId: sessionId, blockId: $0) }
+
+                let terminalTitle = blockKey.flatMap { titlesByBlock[$0] }
+                let process = blockKey.flatMap { processesByBlock[$0] }
+                let pwd = blockKey.flatMap { pwdsByBlock[$0] }
+                let records = blockKey.flatMap { programStatusesByBlock[$0].map { Array($0.values) } } ?? []
+                let agentStatus = K9LiveRexAgentStatus.aggregate(records)
+
+                let (displayTitle, isCustomLabel) = Self.resolveDisplayTitle(
+                    windowId: windowId,
+                    windowLabel: label,
+                    sessionLabel: snapshot.sessionLabel,
+                    terminalTitle: terminalTitle,
+                    process: process,
+                    pwd: pwd,
+                    programStatuses: records
+                )
+                let programKey = Self.resolveProgramKey(
+                    terminalTitle: terminalTitle,
+                    process: process,
+                    programStatuses: records
+                )
+                let isDoneUnread: Bool = {
+                    guard agentStatus?.state == .done else { return false }
+                    if isActive && activeTabId == tabId {
+                        seenDoneTabIds.insert(tabId)
+                        return false
+                    }
+                    return !seenDoneTabIds.contains(tabId)
+                }()
+
+                next[tabId] = K9LiveRexWindowMeta(
+                    displayTitle: displayTitle,
+                    programKey: programKey,
+                    agentStatus: agentStatus,
+                    isCustomLabel: isCustomLabel,
+                    isDoneUnread: isDoneUnread
+                )
+            }
+        }
+
+        guard next != published else { return }
+        published = next
+        onChange(next)
+    }
+
+    private static func tabId(sessionId: String, windowId: String) -> String {
+        "rex:\(sessionId):\(windowId)"
+    }
+
+    static func resolveDisplayTitle(
+        windowId: String,
+        windowLabel: String,
+        sessionLabel: String,
+        terminalTitle: RexTerminalTitle?,
+        process: RexTerminalProcess?,
+        pwd: String?,
+        programStatuses: [RexProgramStatus]
+    ) -> (title: String, isCustomLabel: Bool) {
+        let trimmedLabel = windowLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLabel.isEmpty && !isDefaultWindowLabel(trimmedLabel, windowId: windowId) {
+            return (trimmedLabel, true)
+        }
+
+        let activeStatusWithTitle = programStatuses
+            .filter { $0.state != .idle }
+            .sorted { K9LiveRexAgentStatus.rank($0.state) > K9LiveRexAgentStatus.rank($1.state) }
+            .compactMap { status -> String? in
+                guard let t = status.title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else {
+                    return nil
+                }
+                return t
+            }
+            .first
+        if let activeStatusWithTitle {
+            return (activeStatusWithTitle, false)
+        }
+
+        if let rawTitle = terminalTitle?.title.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty {
+            let ownerName = terminalTitle?.owner?.name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let ownerIsShell = ownerName.map { shellNames.contains($0) } ?? false
+            if !ownerIsShell {
+                return (rawTitle, false)
+            }
+        }
+
+        let procLabel = resolvedProcessLabel(from: process)
+        let shortPwd = shortenedPwd(process: process, pwd: pwd)
+
+        if let procLabel, let shortPwd {
+            return ("\(procLabel) \(shortPwd)", false)
+        }
+        if let procLabel {
+            return (procLabel, false)
+        }
+        if let shortPwd {
+            return (shortPwd, false)
+        }
+
+        let fallback = trimmedLabel.isEmpty ? sessionLabel : trimmedLabel
+        return (fallback, false)
+    }
+
+    static func resolveProgramKey(
+        terminalTitle: RexTerminalTitle?,
+        process: RexTerminalProcess?,
+        programStatuses: [RexProgramStatus]
+    ) -> String? {
+        if !programStatuses.isEmpty {
+            let sorted = programStatuses.sorted {
+                K9LiveRexAgentStatus.rank($0.state) > K9LiveRexAgentStatus.rank($1.state)
+            }
+            if let app = sorted.compactMap({ $0.app?.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+                return app
+            }
+        }
+
+        if let ownerName = terminalTitle?.owner?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ownerName.isEmpty,
+           K9HarnessMark.artwork(for: ownerName) != nil
+        {
+            return ownerName
+        }
+
+        if let foreground = process?.foreground {
+            for candidate in processCandidates(from: foreground) {
+                if K9HarnessMark.artwork(for: candidate) != nil {
+                    return candidate
+                }
+            }
+        }
+
+        return resolvedProcessLabel(from: process)
+    }
+
+    private static func isDefaultWindowLabel(_ label: String, windowId: String) -> Bool {
+        let suffix = String(windowId.suffix(8))
+        return label == "Window \(suffix)"
+    }
+
+    private static func resolvedProcessLabel(from process: RexTerminalProcess?) -> String? {
+        guard let process else { return nil }
+        if let label = processLabel(from: process.foreground) {
+            return label
+        }
+        if let label = processLabel(from: process.child) {
+            return label
+        }
+        for ancestor in process.ancestors {
+            if let label = processLabel(from: ancestor) {
+                return label
+            }
+        }
+        return nil
+    }
+
+    private static func processCandidates(from info: RexProcessInfo) -> [String] {
+        var result: [String] = []
+        if let script = basename(of: info.script) {
+            result.append(script)
+        }
+        if let argv0 = basename(of: stripLeadingDash(info.argv0)) {
+            result.append(argv0)
+        }
+        if let name = basename(of: info.name) {
+            result.append(name)
+        }
+        return result
+    }
+
+    private static func processLabel(from info: RexProcessInfo?) -> String? {
+        guard let info else { return nil }
+        return processCandidates(from: info).first
+    }
+
+    private static func stripLeadingDash(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.hasPrefix("-") {
+            let stripped = String(trimmed.dropFirst())
+            return stripped.isEmpty ? nil : stripped
+        }
+        return trimmed
+    }
+
+    private static func basename(of raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let component = (trimmed as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return component.isEmpty ? nil : component
+    }
+
+    private static func shortenedPwd(process: RexTerminalProcess?, pwd: String?) -> String? {
+        var rawCandidates: [String?] = [
+            process?.foreground?.cwd,
+            pwd,
+            process?.child?.cwd,
+        ]
+        if let ancestors = process?.ancestors {
+            rawCandidates.append(contentsOf: ancestors.map(\.cwd))
+        }
+        guard let normalizedPath = rawCandidates.compactMap({ K9TerminalPathNormalizer.normalizeWorkingDirectory($0) }).first else {
+            return nil
+        }
+        let home = K9TerminalPathNormalizer.normalizeWorkingDirectory(process?.home)
+            ?? K9TerminalPathNormalizer.normalizeWorkingDirectory(NSHomeDirectory())
+            ?? NSHomeDirectory()
+        if normalizedPath == home {
+            return "~"
+        }
+        if normalizedPath.hasPrefix(home + "/") {
+            return "~" + String(normalizedPath.dropFirst(home.count))
+        }
+        return normalizedPath
+    }
+}
+
+private final class K9LiveRexSessionWatcher: RexControlListener, @unchecked Sendable {
+    let sessionId: String
+    private let control: RexControlClient
+    private let handler: @MainActor (RexControlEvent) -> Void
+    private var active = false
+
+    init(
+        sessionId: String,
+        control: RexControlClient,
+        handler: @escaping @MainActor (RexControlEvent) -> Void
+    ) {
+        self.sessionId = sessionId
+        self.control = control
+        self.handler = handler
+    }
+
+    func start() {
+        guard !active else { return }
+        active = true
+        control.addListener(self, sessionId: sessionId)
+        control.retainSession(sessionId)
+    }
+
+    func stop() {
+        guard active else { return }
+        active = false
+        control.removeListener(self)
+        control.releaseSession(sessionId)
+    }
+
+    func rexControl(_ event: RexControlEvent) {
+        let handler = handler
+        Task { @MainActor in
+            handler(event)
+        }
+    }
+}

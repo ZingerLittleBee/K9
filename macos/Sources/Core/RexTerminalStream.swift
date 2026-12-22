@@ -1431,7 +1431,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         case .childExited(let exitedBlock):
             guard exitedBlock == blockId else { return }
             markExited()
-        case .programStatusChanged, .programStatusRemoved, .viewChanged:
+        case .programStatusChanged, .programStatusRemoved, .titleChanged, .processChanged, .pwdChanged, .viewChanged:
             break
         }
     }

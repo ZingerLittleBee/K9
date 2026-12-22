@@ -79,4 +79,27 @@ extension K9Store {
     var hasAgentReplyInScope: Bool {
         unreadAgentTaskIds.contains { scopedTasksById[$0] != nil }
     }
+
+    func syncLiveRexMetadata(isActive: Bool, activeTabId: String?) {
+        guard !K9DemoMode.isEnabled else { return }
+        if liveRexMetadataMonitor == nil {
+            guard isActive else { return }
+            liveRexMetadataMonitor = K9LiveRexMetadataMonitor(control: terminalManager.rexControl) { [weak self] metaByTabId in
+                self?.liveRexWindowMetaByTabId = metaByTabId
+            }
+        }
+        liveRexMetadataMonitor?.sync(
+            sessions: rexSessions,
+            isActive: isActive,
+            activeTabId: activeTabId
+        )
+    }
+
+    func markLiveRexTabSeen(_ tabId: String?) {
+        liveRexMetadataMonitor?.markTabSeen(tabId)
+    }
+
+    func liveRexWindowMeta(for tabId: String) -> K9LiveRexWindowMeta? {
+        liveRexWindowMetaByTabId[tabId]
+    }
 }

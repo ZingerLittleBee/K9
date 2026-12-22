@@ -44,6 +44,157 @@ enum RexBlockOwner: Equatable {
     case other
 }
 
+struct RexProgramOwner: Equatable, Decodable, Sendable {
+    let pid: Int?
+    let name: String?
+
+    init(pid: Int?, name: String?) {
+        self.pid = pid
+        self.name = name
+    }
+
+    init?(_ object: [String: Any]?) {
+        guard let object else { return nil }
+        let pid = RexJSON.int(object["pid"])
+        let rawName = (object["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = rawName?.isEmpty == false ? rawName : nil
+        guard pid != nil || name != nil else { return nil }
+        self.pid = pid
+        self.name = name
+    }
+}
+
+struct RexTerminalTitle: Equatable, Decodable, Sendable {
+    let title: String
+    let owner: RexProgramOwner?
+
+    init(title: String, owner: RexProgramOwner?) {
+        self.title = title
+        self.owner = owner
+    }
+
+    init?(_ object: [String: Any]) {
+        guard let title = object["title"] as? String else { return nil }
+        self.title = title
+        self.owner = RexProgramOwner(object["owner"] as? [String: Any])
+    }
+}
+
+struct RexProcessInfo: Equatable, Decodable, Sendable {
+    let pid: Int?
+    let name: String?
+    let path: String?
+    let invokedPath: String?
+    let argv0: String?
+    let script: String?
+    let cwd: String?
+
+    enum CodingKeys: String, CodingKey {
+        case pid
+        case name
+        case path
+        case invokedPath = "invoked_path"
+        case argv0
+        case script
+        case cwd
+    }
+
+    init(
+        pid: Int?,
+        name: String?,
+        path: String?,
+        invokedPath: String?,
+        argv0: String?,
+        script: String?,
+        cwd: String?
+    ) {
+        self.pid = pid
+        self.name = name
+        self.path = path
+        self.invokedPath = invokedPath
+        self.argv0 = argv0
+        self.script = script
+        self.cwd = cwd
+    }
+
+    init?(_ object: [String: Any]) {
+        let pid = RexJSON.int(object["pid"])
+        let name = object["name"] as? String
+        let path = object["path"] as? String
+        let invokedPath = object["invoked_path"] as? String
+        let argv0 = object["argv0"] as? String
+        let script = object["script"] as? String
+        let cwd = object["cwd"] as? String
+        guard pid != nil || name != nil || path != nil || invokedPath != nil || argv0 != nil || script != nil || cwd != nil else {
+            return nil
+        }
+        self.pid = pid
+        self.name = name
+        self.path = path
+        self.invokedPath = invokedPath
+        self.argv0 = argv0
+        self.script = script
+        self.cwd = cwd
+    }
+}
+
+struct RexTerminalProcess: Equatable, Decodable, Sendable {
+    let foreground: RexProcessInfo?
+    let child: RexProcessInfo?
+    let ancestors: [RexProcessInfo]
+    let home: String?
+
+    init(
+        foreground: RexProcessInfo?,
+        child: RexProcessInfo?,
+        ancestors: [RexProcessInfo],
+        home: String?
+    ) {
+        self.foreground = foreground
+        self.child = child
+        self.ancestors = ancestors
+        self.home = home
+    }
+
+    init(_ object: [String: Any]) {
+        self.foreground = (object["foreground"] as? [String: Any]).flatMap(RexProcessInfo.init)
+        self.child = (object["child"] as? [String: Any]).flatMap(RexProcessInfo.init)
+        self.ancestors = (object["ancestors"] as? [[String: Any]] ?? []).compactMap(RexProcessInfo.init)
+        self.home = object["home"] as? String
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case foreground
+        case child
+        case ancestors
+        case home
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.foreground = try container.decodeIfPresent(RexProcessInfo.self, forKey: .foreground)
+        self.child = try container.decodeIfPresent(RexProcessInfo.self, forKey: .child)
+        self.ancestors = try container.decodeIfPresent([RexProcessInfo].self, forKey: .ancestors) ?? []
+        self.home = try container.decodeIfPresent(String.self, forKey: .home)
+    }
+}
+
+struct RexTerminalPwd: Equatable, Decodable, Sendable {
+    let pwd: String
+    let owner: RexProgramOwner?
+
+    init(pwd: String, owner: RexProgramOwner?) {
+        self.pwd = pwd
+        self.owner = owner
+    }
+
+    init?(_ object: [String: Any]) {
+        guard let pwd = object["pwd"] as? String else { return nil }
+        self.pwd = pwd
+        self.owner = RexProgramOwner(object["owner"] as? [String: Any])
+    }
+}
+
 struct RexProgramStatus: Equatable, Sendable {
     enum State: String, Sendable {
         case idle
@@ -59,15 +210,22 @@ struct RexProgramStatus: Equatable, Sendable {
     let app: String?
     let title: String?
     let message: String?
+    let progress: Int?
+    let owner: RexProgramOwner?
 
     init?(_ object: [String: Any], id: String? = nil) {
         guard let rawState = object["state"] as? String else { return nil }
         self.id = id ?? object["id"] as? String ?? ""
         self.state = State(rawValue: rawState) ?? .idle
         self.kind = object["kind"] as? String
-        self.app = object["effective_app"] as? String ?? object["app"] as? String
+        let effectiveApp = (object["effective_app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawApp = (object["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.app = (effectiveApp?.isEmpty == false ? effectiveApp : nil)
+            ?? (rawApp?.isEmpty == false ? rawApp : nil)
         self.title = object["title"] as? String
         self.message = object["msg"] as? String
+        self.progress = RexJSON.int(object["progress"])
+        self.owner = RexProgramOwner(object["owner"] as? [String: Any])
     }
 }
 
@@ -82,6 +240,9 @@ enum RexControlEvent: Sendable {
     case childExited(blockId: String)
     case programStatusChanged(blockId: String, status: RexProgramStatus)
     case programStatusRemoved(blockId: String, ids: [String])
+    case titleChanged(sessionId: String, blockId: String, title: RexTerminalTitle)
+    case processChanged(sessionId: String, blockId: String, foreground: RexProcessInfo?, ancestors: [RexProcessInfo])
+    case pwdChanged(sessionId: String, blockId: String, pwd: String)
     case viewChanged(revision: Int)
 }
 
@@ -379,6 +540,42 @@ final class RexControlClient: @unchecked Sendable {
             "ratio": K9TerminalSplitNode.clampRatio(ratio),
         ]
         _ = try await callAttachedAsync(sessionId, "session.resize_pane", payload)
+    }
+
+    func queryTerminalTitle(sessionId: String, blockId: String) async -> RexTerminalTitle? {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "block_id": blockId,
+            "args": [:],
+        ]
+        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.title", payload) else {
+            return nil
+        }
+        return RexTerminalTitle(response.object)
+    }
+
+    func queryTerminalProcess(sessionId: String, blockId: String) async -> RexTerminalProcess? {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "block_id": blockId,
+            "args": [:],
+        ]
+        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.process", payload) else {
+            return nil
+        }
+        return RexTerminalProcess(response.object)
+    }
+
+    func queryTerminalProgramStatus(sessionId: String, blockId: String) async -> [RexProgramStatus] {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "block_id": blockId,
+            "args": [:],
+        ]
+        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.program_status", payload) else {
+            return []
+        }
+        return (response.object["records"] as? [[String: Any]] ?? []).compactMap { RexProgramStatus($0) }
     }
 
     func queryTerminalPwd(sessionId: String, blockId: String) async -> String? {
@@ -1331,6 +1528,19 @@ final class RexControlClient: @unchecked Sendable {
                 dispatch(.programStatusChanged(blockId: blockId, status: status), sessionId: sessionId)
             case "program_status_removed":
                 dispatch(.programStatusRemoved(blockId: blockId, ids: payload["ids"] as? [String] ?? []), sessionId: sessionId)
+            case "title_changed":
+                guard let title = RexTerminalTitle(payload) else { return }
+                dispatch(.titleChanged(sessionId: sessionId, blockId: blockId, title: title), sessionId: sessionId)
+            case "process_changed":
+                let foreground = (payload["foreground"] as? [String: Any]).flatMap(RexProcessInfo.init)
+                let ancestors = (payload["ancestors"] as? [[String: Any]] ?? []).compactMap(RexProcessInfo.init)
+                dispatch(
+                    .processChanged(sessionId: sessionId, blockId: blockId, foreground: foreground, ancestors: ancestors),
+                    sessionId: sessionId
+                )
+            case "pwd_changed":
+                guard let pwd = payload["pwd"] as? String else { return }
+                dispatch(.pwdChanged(sessionId: sessionId, blockId: blockId, pwd: pwd), sessionId: sessionId)
             default:
                 break
             }

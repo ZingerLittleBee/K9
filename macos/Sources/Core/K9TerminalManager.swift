@@ -1683,7 +1683,7 @@ public final class K9TerminalManager {
             requestRexViewSync(sessionId: sessionId)
         case .sessionDestroyed:
             sessionViewRevisions.removeValue(forKey: sessionId)
-        case .linkDown, .incompatible, .ownerChanged, .childExited, .programStatusChanged, .programStatusRemoved:
+        case .linkDown, .incompatible, .ownerChanged, .childExited, .programStatusChanged, .programStatusRemoved, .titleChanged, .processChanged, .pwdChanged:
             break
         }
     }

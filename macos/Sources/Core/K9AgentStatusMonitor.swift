@@ -131,7 +131,7 @@ final class K9AgentStatusMonitor {
                 records[blockId]?.removeValue(forKey: id)
             }
             publish()
-        case .ownerChanged, .childExited:
+        case .ownerChanged, .childExited, .titleChanged, .processChanged, .pwdChanged:
             break
         }
     }

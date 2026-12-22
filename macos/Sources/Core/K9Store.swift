@@ -210,7 +210,9 @@ public final class K9Store {
     }
     public internal(set) var agentStatuses: [String: K9AgentStatus] = [:]
     public internal(set) var unreadAgentTaskIds: Set<String> = []
+    public internal(set) var liveRexWindowMetaByTabId: [String: K9LiveRexWindowMeta] = [:]
     @ObservationIgnored var agentStatusMonitor: K9AgentStatusMonitor?
+    @ObservationIgnored var liveRexMetadataMonitor: K9LiveRexMetadataMonitor?
     public var noticeMessage: String?
     public var outdatedServer: K9OutdatedServer?
     public var errorMessage: String?
@@ -1247,6 +1249,8 @@ public final class K9Store {
     public func stop() {
         agentStatusMonitor?.stop()
         agentStatusMonitor = nil
+        liveRexMetadataMonitor?.stop()
+        liveRexMetadataMonitor = nil
         snapshotCoalescer.clear()
         refreshTaskDebounceTask?.cancel()
         refreshTaskDebounceTask = nil
