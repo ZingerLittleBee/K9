@@ -302,47 +302,6 @@ struct InspectorLiveRexPane: View {
 
     private func headerControls(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            if !compact, activeSession != nil {
-                HStack(spacing: 1) {
-                    Button {
-                        manager.zoomOut()
-                    } label: {
-                        Image(systemName: "minus")
-                            .font(.k9Icon(10, weight: .semibold))
-                            .frame(width: 20, height: 22)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(String(localized: "Decrease Terminal Font Size"))
-
-                    Button {
-                        manager.resetZoom()
-                    } label: {
-                        Text("\(String(manager.appearance.fontSize))pt")
-                            .font(.k9(.meta, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(K9TextColor.secondary)
-                            .frame(width: 34, height: 22, alignment: .center)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(String(localized: "Reset Terminal Font Size"))
-
-                    Button {
-                        manager.zoomIn()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.k9Icon(10, weight: .semibold))
-                            .frame(width: 20, height: 22)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(String(localized: "Increase Terminal Font Size"))
-                }
-                .padding(.horizontal, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
-            }
-
             Button {
                 Task {
                     if let session = activeSession, !session.hasExited {
