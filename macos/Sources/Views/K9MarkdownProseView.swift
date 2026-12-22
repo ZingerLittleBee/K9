@@ -33,6 +33,7 @@ struct K9MarkdownProseView: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.heightTracksTextView = false
         textView.layoutManager?.allowsNonContiguousLayout = false
+        textView.layoutManager?.delegate = textView
         textView.isAutomaticLinkDetectionEnabled = false
         textView.isAutomaticDataDetectionEnabled = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
@@ -80,7 +81,8 @@ struct K9MarkdownProseView: NSViewRepresentable {
         let attributed = K9MarkdownProseBuilder.build(
             blocks: blocks,
             textScalePercent: textScalePercent,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            layoutManager: textView.layoutManager
         )
 
         let previousString = textView.string as NSString
@@ -147,11 +149,30 @@ struct K9MarkdownProseView: NSViewRepresentable {
     }
 }
 
-final class K9MarkdownProseTextView: NSTextView {
+final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
     var quoteBarColor: NSColor = K9Surface.strongBorderNSColor(.dark)
+    private var outsideClickMonitor: Any?
+
+    deinit {
+        removeOutsideClickMonitor()
+    }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateOutsideClickMonitor()
+    }
+
+    override func setSelectedRanges(
+        _ ranges: [NSValue],
+        affinity: NSSelectionAffinity,
+        stillSelecting stillSelectingFlag: Bool
+    ) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
+        updateOutsideClickMonitor()
     }
 
     override func resignFirstResponder() -> Bool {
@@ -252,6 +273,80 @@ final class K9MarkdownProseTextView: NSTextView {
         }
     }
 
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>,
+        in textContainer: NSTextContainer,
+        forGlyphRange glyphRange: NSRange
+    ) -> Bool {
+        guard let textStorage = layoutManager.textStorage, glyphRange.length > 0 else {
+            return false
+        }
+        let charRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        let clampedRange = NSIntersectionRange(charRange, NSRange(location: 0, length: textStorage.length))
+        guard clampedRange.length > 0 else { return false }
+
+        var dominantFont: NSFont?
+        textStorage.enumerateAttribute(.font, in: clampedRange, options: []) { value, _, _ in
+            guard let font = value as? NSFont else { return }
+            if dominantFont == nil || font.pointSize > dominantFont!.pointSize {
+                dominantFont = font
+            }
+        }
+        guard let font = dominantFont else { return false }
+
+        let usedTopOffset = lineFragmentUsedRect.pointee.minY - lineFragmentRect.pointee.minY
+        let usedHeight = lineFragmentUsedRect.pointee.height
+        let minInUsed = font.ascender
+        let maxInUsed = usedHeight + font.descender
+        guard minInUsed <= maxInUsed else { return false }
+
+        let centeredInUsed = (usedHeight + font.capHeight) * 0.5
+        let clampedInUsed = min(max(centeredInUsed, minInUsed), maxInUsed)
+        let targetBaseline = usedTopOffset + (clampedInUsed * 2).rounded() / 2
+        guard abs(targetBaseline - baselineOffset.pointee) > 0.01 else {
+            return false
+        }
+        baselineOffset.pointee = targetBaseline
+        return true
+    }
+
+    private func updateOutsideClickMonitor() {
+        guard window != nil, selectedRange().length > 0 else {
+            removeOutsideClickMonitor()
+            return
+        }
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self,
+                  let window = self.window,
+                  event.window === window,
+                  self.selectedRange().length > 0
+            else {
+                return event
+            }
+            let point = self.convert(event.locationInWindow, from: nil)
+            if !self.bounds.contains(point) || !self.visibleRect.contains(point) {
+                self.setSelectedRange(NSRange(location: 0, length: 0))
+                if window.firstResponder === self {
+                    window.makeFirstResponder(nil)
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
+    }
+
     private func syncTextContainerWidth(_ width: CGFloat) {
         guard width.isFinite, width > 0, let textContainer else { return }
         let targetWidth = max(1, width - textContainerInset.width * 2)
@@ -313,7 +408,8 @@ private enum K9MarkdownProseBuilder {
     static func build(
         blocks: [K9MarkdownBlock],
         textScalePercent: Int,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        layoutManager: NSLayoutManager?
     ) -> NSAttributedString {
         let key = CacheKey(
             blocks: blocks,
@@ -327,6 +423,9 @@ private enum K9MarkdownProseBuilder {
         let result = NSMutableAttributedString()
         let bodySize = K9TextStyle.body.pointSize
         let bodyFont = NSFont.systemFont(ofSize: bodySize, weight: .regular)
+        let defaultBodyLineHeight = layoutManager?.defaultLineHeight(for: bodyFont)
+            ?? ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
+        let bodyLineHeight = defaultBodyLineHeight + bodyLineSpacing
         let primaryColor = NSColor.labelColor
         let secondaryColor = K9TextColor.secondaryNSColor
 
@@ -371,7 +470,7 @@ private enum K9MarkdownProseBuilder {
                 let makeStyle: (Bool, Bool) -> NSParagraphStyle = { _, isLastParagraph in
                     let paragraph = NSMutableParagraphStyle()
                     paragraph.lineBreakMode = .byWordWrapping
-                    paragraph.lineSpacing = bodyLineSpacing
+                    paragraph.minimumLineHeight = bodyLineHeight
                     paragraph.paragraphSpacing = isLastParagraph ? trailingSpacing : 0
                     return paragraph
                 }
@@ -405,7 +504,7 @@ private enum K9MarkdownProseBuilder {
                 let makeStyle: (Bool, Bool) -> NSParagraphStyle = { isFirstParagraph, isLastParagraph in
                     let paragraph = NSMutableParagraphStyle()
                     paragraph.lineBreakMode = .byWordWrapping
-                    paragraph.lineSpacing = bodyLineSpacing
+                    paragraph.minimumLineHeight = bodyLineHeight
                     paragraph.firstLineHeadIndent = isFirstParagraph ? markerStart : textIndent
                     paragraph.headIndent = textIndent
                     paragraph.tabStops = [NSTextTab(textAlignment: .left, location: textIndent)]
@@ -427,7 +526,7 @@ private enum K9MarkdownProseBuilder {
                 let makeStyle: (Bool, Bool) -> NSParagraphStyle = { _, isLastParagraph in
                     let paragraph = NSMutableParagraphStyle()
                     paragraph.lineBreakMode = .byWordWrapping
-                    paragraph.lineSpacing = bodyLineSpacing
+                    paragraph.minimumLineHeight = bodyLineHeight
                     paragraph.firstLineHeadIndent = quoteIndent
                     paragraph.headIndent = quoteIndent
                     paragraph.paragraphSpacing = isLastParagraph ? trailingSpacing : 0
