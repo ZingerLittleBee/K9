@@ -1,0 +1,30 @@
+import type { K9Database } from "./db";
+import { overMemoryBudget, type MemoryHost } from "./memory-agent";
+import { auditDue, auditMemory } from "./memory-audit";
+import { dueWindow, learnMemory, MEMORY_UNDONE } from "./memory-curator";
+import { describeMemoryBatch, summarizeMemoryBatch } from "./memory-report";
+import type { K9Config, MemoryBatch, MemoryUndo, ProjectConfig } from "./types";
+
+async function runNext(config: K9Config, db: K9Database, project: ProjectConfig, host: MemoryHost): Promise<MemoryBatch | null> {
+  const now = Date.now();
+  const span = await dueWindow(config, db, project, now);
+  if (span) {
+    return learnMemory(config, db, project, span, now, host);
+  }
+  return auditDue(db, project, now) ? auditMemory(config, db, project, now, host) : null;
+}
+
+export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {
+  for (const project of overMemoryBudget(db) ? [] : config.projects) {
+    const batch = await runNext(config, db, project, host);
+    if (batch) {
+      host.log(`Memory batch ${batch.id} (${project.id}): ${describeMemoryBatch(summarizeMemoryBatch(db, batch))}`);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function undoMemoryBatch(db: K9Database, id: number): MemoryUndo {
+  return db.undoMemoryBatch(id, new Date().toISOString(), MEMORY_UNDONE);
+}

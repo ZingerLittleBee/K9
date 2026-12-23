@@ -89,8 +89,8 @@ import { getCanonicalRepoSlug } from "./github";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
-import { runDueMemoryBatch, undoMemoryBatch } from "./memory-curator";
 import { memoryReport } from "./memory-report";
+import { runDueMemoryBatch, undoMemoryBatch } from "./memory-schedule";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,

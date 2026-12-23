@@ -32,7 +32,7 @@ export function memoryReport(config: K9Config, db: K9Database): MemoryReport {
 }
 
 export function describeMemoryBatch(batch: MemoryBatchSummary): string {
-  const read = `read ${batch.episodes} failed commands and ${batch.lines} typed lines`;
+  const read = batch.kind === "audit" ? "audit" : `read ${batch.episodes} failed commands and ${batch.lines} typed lines`;
   const applied = batch.changes.filter((change) => !change.refused);
   const count = (op: string, status?: string) =>
     applied.filter((change) => change.op === op && (!status || change.status === status)).length;
@@ -76,7 +76,7 @@ export function printMemoryReport(report: MemoryReport, all: boolean): void {
     const batches = project.batches.slice(0, all ? undefined : 1);
     console.log(batches.length > 0 ? (all ? "Batches:" : "Last batch:") : "Nothing learned yet");
     for (const batch of batches) {
-      console.log(`  ${batch.id}  ${localTime(batch.created_at)}  ${batch.kind}, ${describeMemoryBatch(batch)}${batch.undone_at ? ", undone" : ""}`);
+      console.log(`  ${batch.id}  ${localTime(batch.created_at)}  ${describeMemoryBatch(batch)}${batch.undone_at ? ", undone" : ""}`);
     }
   }
 }

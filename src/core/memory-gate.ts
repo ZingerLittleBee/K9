@@ -1,12 +1,13 @@
 import { resolveMainRef } from "./disk-audit";
 import { runCommand } from "./exec";
 import type { MemoryEpisode, MemoryLine } from "./memory-evidence";
+import { RepoReaderError } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
 import type { MemoryChange, MemoryEntry, MemoryEvidence, MemoryOp, ProjectConfig, RepoConfig } from "./types";
 
 export type LineVerdict = "standing" | "once" | "case" | "documented";
 
-export interface CuratorOp {
+export interface MemoryAnswerOp {
   op: MemoryOp;
   id: number | null;
   topic: string | null;
@@ -18,12 +19,14 @@ export interface CuratorOp {
   episodes: string[];
   lines: string[];
   dropped: string[];
+  same_as: number | null;
+  quote: string;
   reason: string;
 }
 
-export interface CuratorAnswer {
+export interface MemoryAnswer {
   verdicts: Map<string, LineVerdict>;
-  ops: CuratorOp[];
+  ops: MemoryAnswerOp[];
 }
 
 export interface GateInput {
@@ -34,6 +37,8 @@ export interface GateInput {
   episodes: MemoryEpisode[];
   lines: MemoryLine[];
 }
+
+type NoteContent = Pick<MemoryEntry, "text" | "detail" | "trap" | "topic" | "how_to" | "repo_key">;
 
 interface Citation {
   evidence: MemoryEvidence[];
@@ -50,6 +55,9 @@ const EVIDENCE_TEXT_CHARS = 300;
 const EVIDENCE_COMMAND_CHARS = 180;
 const OPS_LIMIT = 40;
 const WATCH_LIMIT = 60;
+const QUOTE_MIN_CHARS = 10;
+const QUOTE_MAX_CHARS = 300;
+const INEFFECTIVE_RUNS = 2;
 const SAME_TEXT_OVERLAP = 0.6;
 const DEFAULT_TOPIC = "general";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
@@ -75,12 +83,21 @@ function optionalText(value: unknown): string | null {
   return typeof value === "string" ? value.trim() : null;
 }
 
-export function parseCuratorAnswer(raw: string): CuratorAnswer {
+function noteId(value: unknown): number | null {
+  return Number(String(value ?? "").match(/^m?(\d+)$/)?.[1] ?? 0) || null;
+}
+
+export function parseMemoryAnswer(raw: string): MemoryAnswer {
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
-  const parsed = JSON.parse(start >= 0 && end > start ? raw.slice(start, end + 1) : raw) as Record<string, unknown>;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(start >= 0 && end > start ? raw.slice(start, end + 1) : raw) as Record<string, unknown>;
+  } catch (err) {
+    throw new RepoReaderError("budget", err instanceof Error ? err.message : String(err));
+  }
   if (!Array.isArray(parsed.ops)) {
-    throw new Error('the answer has no "ops" list');
+    throw new RepoReaderError("budget", 'the answer has no "ops" list');
   }
   const verdicts = new Map<string, LineVerdict>();
   for (const item of Array.isArray(parsed.lines) ? (parsed.lines as Record<string, unknown>[]) : []) {
@@ -92,9 +109,9 @@ export function parseCuratorAnswer(raw: string): CuratorAnswer {
     .filter((item) => item && typeof item === "object" && OPS.has(String(item.op)))
     .slice(0, OPS_LIMIT)
     .map(
-      (item): CuratorOp => ({
+      (item): MemoryAnswerOp => ({
         op: item.op as MemoryOp,
-        id: Number(String(item.id ?? "").match(/^m?(\d+)$/)?.[1] ?? 0) || null,
+        id: noteId(item.id),
         topic: optionalText(item.topic),
         text: optionalText(item.text),
         detail: optionalText(item.detail),
@@ -104,6 +121,8 @@ export function parseCuratorAnswer(raw: string): CuratorAnswer {
         episodes: strings(item.episodes),
         lines: strings(item.lines),
         dropped: strings(item.dropped),
+        same_as: noteId(item.same_as),
+        quote: optionalText(item.quote) ?? "",
         reason: optionalText(item.reason) ?? "",
       })
     );
@@ -149,58 +168,122 @@ function flagInCommands(token: string, episodes: MemoryEpisode[]): boolean {
     : episodes.some((episode) => episode.command.includes(token));
 }
 
+function lostTokens(from: Pick<MemoryEntry, "text" | "detail">, to: Pick<MemoryEntry, "text" | "detail">, dropped: string[]): string[] {
+  const kept = memoryTokens(`${to.text}\n${to.detail}`);
+  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !kept.has(token) && !dropped.includes(token));
+}
+
+function losing(tokens: string[]): string {
+  return `it loses ${tokens.join(", ")} without listing it in "dropped"`;
+}
+
+function lengthHolds({ text, detail }: Pick<MemoryEntry, "text" | "detail">): string[] {
+  const holds: string[] = [];
+  if (text.length > MEMORY_TEXT_MAX_CHARS) {
+    holds.push(`the text has ${text.length} characters, the limit is ${MEMORY_TEXT_MAX_CHARS}`);
+  }
+  if (detail.length > MEMORY_DETAIL_MAX_CHARS) {
+    holds.push(`the detail has ${detail.length} characters, the limit is ${MEMORY_DETAIL_MAX_CHARS}`);
+  }
+  return holds;
+}
+
 function clip(text: string, max = EVIDENCE_TEXT_CHARS): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-export class MemoryGate {
-  private touched = new Set<number>();
+export class DefaultBranches {
   private refs = new Map<string, Promise<string | null>>();
   private files = new Map<string, Promise<string>>();
+
+  constructor(private repos: RepoConfig[]) {}
+
+  async missing(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">, known: (token: string) => boolean = () => false): Promise<string[]> {
+    const missing: string[] = [];
+    for (const token of memoryTokens(`${entry.text}\n${entry.detail}`)) {
+      if (!known(token) && !(await this.contain(token, entry.repo_key))) missing.push(token);
+    }
+    return missing;
+  }
+
+  async contain(text: string, repoKey: string | null): Promise<boolean> {
+    const repos = this.repos.filter((repo) => repoKey === null || repo.key === repoKey);
+    return (await Promise.all(repos.map((repo) => this.inRepo(repo, text)))).includes(true);
+  }
+
+  private async inRepo(repo: RepoConfig, text: string): Promise<boolean> {
+    const ref = await remember(this.refs, repo.key, () => resolveMainRef(repo.repo_path, repo.base_branch));
+    if (!ref) {
+      return false;
+    }
+    const git = (...args: string[]) =>
+      runCommand(["git", "-C", repo.repo_path, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() });
+    const found = await git("grep", "-qF", "-e", text, ref);
+    if (found.exitCode === 0) {
+      return true;
+    }
+    const files = await remember(this.files, repo.key, async () => (await git("ls-tree", "-r", "--name-only", ref)).stdout);
+    const name = text.replace(/^(?:\.\/|\/)+/, "");
+    return files.split("\n").some((file) => file === name || file.endsWith(`/${name}`));
+  }
+}
+
+export class MemoryGate {
+  private touched = new Set<number>();
+  private branches: DefaultBranches;
   private entries: Map<number, MemoryEntry>;
 
   constructor(
     private input: GateInput,
     private verdicts: Map<string, LineVerdict>
   ) {
+    this.branches = new DefaultBranches(input.project.repos);
     this.entries = new Map(input.entries.map((entry) => [entry.id, entry]));
   }
 
-  async review(op: CuratorOp): Promise<MemoryChange> {
-    const before = op.op === "add" ? null : (this.entries.get(op.id ?? 0) ?? null);
-    const refuse = (reason: string): MemoryChange => ({
-      op: op.op,
-      memory_id: before?.id ?? null,
-      refused: true,
-      reason: op.text ? `${reason}: ${clip(op.text)}` : reason,
-      before,
-      after: null,
-    });
-    if (op.op !== "add" && !before) {
-      return refuse(`there is no note m${op.id}`);
-    }
-    if (before && this.touched.has(before.id)) {
-      return refuse(`m${before.id} was already changed in this batch`);
-    }
-    const cited = this.cite(op);
-    if (cited.unknown) {
-      return refuse(`${cited.unknown} is not part of this batch`);
-    }
-    if (before?.source === "maintainer" && op.op !== "seen" && cited.lines.length === 0) {
-      return refuse(`only the maintainer's words can change m${before.id}`);
-    }
-    const result = await this.apply(op, before, cited);
-    if (typeof result === "string") {
-      return refuse(result);
-    }
-    if (before) {
-      this.touched.add(before.id);
-    }
-    return { op: op.op, memory_id: before?.id ?? null, refused: false, reason: op.reason, before, after: result };
+  async review(op: MemoryAnswerOp): Promise<MemoryChange> {
+    return this.decide(op, (before) => this.learned(op, before));
   }
 
-  private async apply(op: CuratorOp, before: MemoryEntry | null, cited: Citation): Promise<MemoryEntry | string> {
+  async audit(op: MemoryAnswerOp, documents: string): Promise<MemoryChange> {
+    return this.decide(op, (before) => (before ? this.audited(op, before, documents) : "an audit adds no notes"));
+  }
+
+  private async decide(
+    op: MemoryAnswerOp,
+    judge: (before: MemoryEntry | null) => Promise<MemoryEntry | string> | string
+  ): Promise<MemoryChange> {
+    const before = op.op === "add" ? null : (this.entries.get(op.id ?? 0) ?? null);
+    const result =
+      op.op !== "add" && !before
+        ? `there is no note m${op.id}`
+        : before && this.touched.has(before.id)
+          ? `m${before.id} was already changed in this batch`
+          : await judge(before);
+    const refused = typeof result === "string";
+    if (before && !refused) {
+      this.touched.add(before.id);
+      this.entries.set(before.id, result);
+    }
+    return {
+      op: op.op,
+      memory_id: before?.id ?? null,
+      refused,
+      reason: refused ? (op.text ? `${result}: ${clip(op.text)}` : result) : op.reason,
+      before,
+      after: refused ? null : result,
+    };
+  }
+
+  private async learned(op: MemoryAnswerOp, before: MemoryEntry | null): Promise<MemoryEntry | string> {
     const { now } = this.input;
+    const cited = this.cite(op);
+    if (cited.unknown) {
+      return `${cited.unknown} is not part of this batch`;
+    }
+    if (before?.source === "maintainer" && op.op !== "seen" && cited.lines.length === 0) {
+      return `only the maintainer's words can change m${before.id}`;
+    }
     const evidence = [...(before?.evidence ?? []), ...cited.evidence].slice(-EVIDENCE_LIMIT);
     if (before && op.op === "seen") {
       return cited.evidence.length > 0 ? { ...before, evidence, updated_at: now } : "it cites no evidence";
@@ -218,19 +301,18 @@ export class MemoryGate {
     if (before?.status === "active" && !proves(cited.evidence)) {
       return `nothing in this batch proves the change to m${before.id}`;
     }
-    const holds: string[] = [];
+    const holds = lengthHolds(content);
     if (!proves(evidence)) {
       holds.push(cited.episodes.length > 0 ? "seen in one task, and nothing worked afterwards" : "the maintainer said it once");
     }
-    if (content.text.length > MEMORY_TEXT_MAX_CHARS) {
-      holds.push(`the text has ${content.text.length} characters, the limit is ${MEMORY_TEXT_MAX_CHARS}`);
-    }
-    if (content.detail.length > MEMORY_DETAIL_MAX_CHARS) {
-      holds.push(`the detail has ${content.detail.length} characters, the limit is ${MEMORY_DETAIL_MAX_CHARS}`);
-    }
-    const unknown = await this.unknownTokens(content, before, cited);
-    if (unknown.length > 0) {
-      holds.push(`not on the default branch: ${unknown.join(", ")}`);
+    const heard = cited.lines.map((line) => line.text).join("\n");
+    const kept = memoryTokens(before?.status === "active" ? `${before.text}\n${before.detail}` : "");
+    const missing = await this.branches.missing(
+      content,
+      (token) => kept.has(token) || heard.includes(token) || flagInCommands(token, cited.episodes)
+    );
+    if (missing.length > 0) {
+      holds.push(`not on the default branch: ${missing.join(", ")}`);
     }
     if (holds.length > 0 && before?.status === "active") {
       return holds.join("; ");
@@ -241,13 +323,13 @@ export class MemoryGate {
     const status = holds.length > 0 ? "watch" : "active";
     const reworded = !before || before.status !== "active" || before.text !== content.text;
     const standing = cited.lines.some((line) => this.verdicts.get(line.id) === "standing");
-    const heard = evidence.some((item) => item.kind === "line");
+    const fromLines = evidence.some((item) => item.kind === "line") && cited.episodes.length === 0;
     return {
       id: before?.id ?? 0,
       project_id: this.input.project.id,
       ...content,
       status,
-      source: before?.source === "maintainer" || standing || (heard && cited.episodes.length === 0) ? "maintainer" : "episode",
+      source: before?.source === "maintainer" || standing || fromLines ? "maintainer" : "episode",
       hold: holds.join("; "),
       evidence,
       active_since: status === "active" ? (reworded ? now : before.active_since) : null,
@@ -258,11 +340,53 @@ export class MemoryGate {
     };
   }
 
-  private content(
-    op: CuratorOp,
-    before: MemoryEntry | null,
-    cited: Citation
-  ): Pick<MemoryEntry, "text" | "detail" | "trap" | "topic" | "how_to" | "repo_key"> | string {
+  private async audited(op: MemoryAnswerOp, before: MemoryEntry, documents: string): Promise<MemoryEntry | string> {
+    const { now } = this.input;
+    const twin = op.same_as === null ? null : (this.entries.get(op.same_as) ?? null);
+    if (op.same_as !== null && (!twin || twin === before || twin.status !== before.status)) {
+      return `m${op.same_as} is not another note of the same standing`;
+    }
+    const inDocuments = documents.includes(op.quote);
+    if (op.quote) {
+      const usable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
+      if (!usable || (!inDocuments && !(await this.branches.contain(op.quote, before.repo_key)))) {
+        return `the quote for m${before.id} is not in a document or on the default branch`;
+      }
+    }
+    if (before.source === "maintainer" && twin?.source !== "maintainer" && !(op.op === "retire" && op.quote && inDocuments)) {
+      return `only the maintainer's words can change m${before.id}`;
+    }
+    const doubtful = before.status === "watch" || before.recurred >= INEFFECTIVE_RUNS || (await this.branches.missing(before)).length > 0;
+    if (!op.quote && !twin && !(op.op === "retire" && doubtful)) {
+      return `nothing proves the change to m${before.id}`;
+    }
+    if (op.op === "retire") {
+      const lost = twin ? lostTokens(before, twin, op.dropped) : [];
+      return lost.length > 0 ? losing(lost) : { ...before, status: "retired", updated_at: now };
+    }
+    if (op.op !== "update") {
+      return "an audit only updates and retires notes";
+    }
+    const content = this.content(op, before, null);
+    if (typeof content === "string") {
+      return content;
+    }
+    const known = memoryTokens([before, twin].map((entry) => `${entry?.text ?? ""}\n${entry?.detail ?? ""}`).join("\n"));
+    const missing = await this.branches.missing(content, (token) => known.has(token));
+    const holds = [...lengthHolds(content), ...(missing.length > 0 ? [`not on the default branch: ${missing.join(", ")}`] : [])];
+    const reworded = before.text !== content.text || before.detail !== content.detail;
+    return holds.length > 0
+      ? holds.join("; ")
+      : {
+          ...before,
+          ...content,
+          evidence: [...(twin?.evidence ?? []), ...before.evidence].slice(-EVIDENCE_LIMIT),
+          ...(reworded ? { shown: 0, recurred: 0, active_since: before.active_since && now } : {}),
+          updated_at: now,
+        };
+  }
+
+  private content(op: MemoryAnswerOp, before: MemoryEntry | null, cited: Citation | null): NoteContent | string {
     const text = (op.text ?? before?.text ?? "").replace(/\s+/g, " ").trim();
     const detail = op.detail ?? before?.detail ?? "";
     if (!text) {
@@ -276,19 +400,15 @@ export class MemoryGate {
     if (redactSecrets(both).count > 0) {
       return "it contains what looks like a secret";
     }
-    if (before) {
-      const kept = memoryTokens(both);
-      const lost = [...memoryTokens(`${before.text}\n${before.detail}`)].filter(
-        (token) => !kept.has(token) && !op.dropped.includes(token)
-      );
-      if (lost.length > 0) {
-        return `it loses ${lost.join(", ")} without listing it in "dropped"`;
-      }
-    } else if (cited.lines.length === 0 && this.input.undone.some((old) => overlap(old, text) >= SAME_TEXT_OVERLAP)) {
+    const lost = before ? lostTokens(before, { text, detail }, op.dropped) : [];
+    if (lost.length > 0) {
+      return losing(lost);
+    }
+    if (!before && !cited?.lines.length && this.input.undone.some((old) => overlap(old, text) >= SAME_TEXT_OVERLAP)) {
       return "the maintainer removed this note";
     }
     const trap = (op.trap ?? before?.trap ?? "").slice(0, TRAP_MAX_CHARS);
-    const trapSeen = trap === before?.trap || cited.episodes.some((episode) => episode.output.includes(trap));
+    const trapSeen = trap === before?.trap || cited?.episodes.some((episode) => episode.output.includes(trap));
     return {
       text,
       detail,
@@ -299,7 +419,7 @@ export class MemoryGate {
     };
   }
 
-  private scope(op: CuratorOp, before: MemoryEntry | null, cited: Citation): string | null {
+  private scope(op: MemoryAnswerOp, before: MemoryEntry | null, cited: Citation | null): string | null {
     const keys = this.input.project.repos.map((repo) => repo.key);
     if (op.repo === null || (typeof op.repo === "string" && keys.includes(op.repo))) {
       return op.repo;
@@ -307,11 +427,11 @@ export class MemoryGate {
     if (before) {
       return before.repo_key;
     }
-    const seen = new Set(cited.episodes.map((episode) => episode.repo_key));
-    return cited.lines.length === 0 && seen.size === 1 ? [...seen][0] : null;
+    const seen = new Set(cited?.episodes.map((episode) => episode.repo_key));
+    return !cited?.lines.length && seen.size === 1 ? [...seen][0] : null;
   }
 
-  private cite(op: CuratorOp): Citation {
+  private cite(op: MemoryAnswerOp): Citation {
     const lines: MemoryLine[] = [];
     const episodes: MemoryEpisode[] = [];
     let unknown: string | null = null;
@@ -349,39 +469,6 @@ export class MemoryGate {
         ),
       ],
     };
-  }
-
-  private async unknownTokens(
-    content: Pick<MemoryEntry, "text" | "detail" | "repo_key">,
-    before: MemoryEntry | null,
-    cited: Citation
-  ): Promise<string[]> {
-    const heard = cited.lines.map((line) => line.text).join("\n");
-    const kept = memoryTokens(before?.status === "active" ? `${before.text}\n${before.detail}` : "");
-    const repos = this.input.project.repos.filter((repo) => content.repo_key === null || repo.key === content.repo_key);
-    const missing: string[] = [];
-    for (const token of memoryTokens(`${content.text}\n${content.detail}`)) {
-      if (kept.has(token) || heard.includes(token) || flagInCommands(token, cited.episodes)) continue;
-      const found = await Promise.all(repos.map((repo) => this.onDefaultBranch(repo, token)));
-      if (!found.includes(true)) missing.push(token);
-    }
-    return missing;
-  }
-
-  private async onDefaultBranch(repo: RepoConfig, token: string): Promise<boolean> {
-    const ref = await remember(this.refs, repo.key, () => resolveMainRef(repo.repo_path, repo.base_branch));
-    if (!ref) {
-      return false;
-    }
-    const git = (...args: string[]) =>
-      runCommand(["git", "-C", repo.repo_path, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() });
-    const found = await git("grep", "-qF", "-e", token, ref);
-    if (found.exitCode === 0) {
-      return true;
-    }
-    const files = await remember(this.files, repo.key, async () => (await git("ls-tree", "-r", "--name-only", ref)).stdout);
-    const name = token.replace(/^(?:\.\/|\/)+/, "");
-    return files.split("\n").some((file) => file === name || file.endsWith(`/${name}`));
   }
 }
 
