@@ -69,6 +69,7 @@ const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
 const AGY_TASK_RESULT = /Task id "[^"]*\/task-(\d+)" (?:finished|was canceled) with result:\n/;
 const AGY_EXIT_CODE = /^Command exited with code (-?\d+)\.?$/m;
 const AGY_OUTPUT_MARKER = "Command output:\n";
+const ANY_INSTRUCTION = "/PROMPT.md carefully";
 
 const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;
@@ -300,7 +301,7 @@ async function startsClosestToRun(db: K9Database, run: RunRecord, path: string):
   if (!run.started_at || !Number.isFinite(startMs)) {
     return false;
   }
-  const at = await matchTranscriptStart(path, startMs, runInstructions(db, run, run.started_at));
+  const at = await matchTranscriptStart(path, startMs, runInstructions(db, run));
   if (at === null) {
     return false;
   }
@@ -311,8 +312,8 @@ async function startsClosestToRun(db: K9Database, run: RunRecord, path: string):
   });
 }
 
-function runInstructions(db: K9Database, run: RunRecord, startedAt: string): string[] {
-  return [run.task_id, ...db.listRunTaskIdsStartedAt(startedAt, run.kind, run.task_id)].map(promptInstruction);
+function runInstructions(db: K9Database, run: RunRecord): string[] {
+  return [run.task_id, ...db.listRunTaskIdsStartedAt(run.started_at ?? "", run.kind, run.task_id)].map(promptInstruction);
 }
 
 function realPathOf(path: string): string {
@@ -429,7 +430,7 @@ async function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): 
     if (!Number.isFinite(startMs)) {
       return null;
     }
-    const instructions = runInstructions(db, run, startedAt);
+    const instructions = runInstructions(db, run);
     const preferred = agentSessionKind(run.engine ? config.executor.engines[run.engine]?.command : undefined);
     const engines: TranscriptEngine[] = preferred === "claude" ? ["claude", "agy"] : ["agy", "claude"];
     for (const engine of engines) {
@@ -453,7 +454,7 @@ async function locateRunFile(config: K9Config, db: K9Database, run: RunRecord): 
 }
 
 function promptInstruction(taskId: string): string {
-  return `Read ${join(RUNS_DIR, taskId, "PROMPT.md")} carefully`;
+  return `Read ${join(RUNS_DIR, taskId)}${ANY_INSTRUCTION}`;
 }
 
 async function runSegmentStart(
@@ -466,6 +467,7 @@ async function runSegmentStart(
   if (!session?.resumed) {
     return 0;
   }
+  const instructions = runInstructions(db, run);
   const previousRunId = Number(session.resumed_from_run_id);
   const candidate = Number.isSafeInteger(previousRunId) && previousRunId > 0 ? db.getRun(previousRunId) : null;
   const previous = candidate && candidate.task_id === run.task_id && candidate.id !== run.id ? candidate : null;
@@ -484,7 +486,7 @@ async function runSegmentStart(
       from: previousStart,
       after: previousStart,
       matches: (at) => at >= floorToSecond(afterMs),
-      instructions: [promptInstruction(run.task_id)],
+      instructions,
     });
   }
   const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
@@ -497,7 +499,7 @@ async function runSegmentStart(
     from: previousStart ?? 0,
     after: previousStart ?? -1,
     matches: (at) => at >= startMs - START_SLACK_MS && at <= startMs + START_WINDOW_MS,
-    instructions: [promptInstruction(run.task_id)],
+    instructions,
   });
 }
 
@@ -521,7 +523,7 @@ async function runSegmentEnd(
     from: start,
     after: start,
     matches: (at) => at >= floorToSecond(finishedMs),
-    instructions: runInstructions(db, run, run.started_at ?? ""),
+    instructions: [ANY_INSTRUCTION],
   });
 }
 
@@ -589,7 +591,11 @@ async function findInstructionLine(
       while (newline >= 0) {
         const lineOffset = carryStart + lineStart;
         const line = data.subarray(lineStart, newline);
-        if (lineOffset > after && needles.some((needle) => line.includes(needle)) && matches(lineStamp(line.toString("utf8")))) {
+        if (
+          lineOffset > after &&
+          needles.some((needle) => line.includes(needle)) &&
+          matches(instructedAt(line.toString("utf8"), instructions))
+        ) {
           return lineOffset;
         }
         lineStart = newline + 1;
@@ -609,9 +615,17 @@ async function findInstructionLine(
   }
 }
 
-function lineStamp(line: string): number {
-  const stamp = line.match(/"(?:created_at|timestamp)"\s*:\s*"([^"]+)"/)?.[1];
-  return stamp ? Date.parse(stamp) : Number.NaN;
+function instructedAt(line: string, instructions: string[]): number {
+  const record: Record<string, unknown> = parseRecords(line)[0] ?? {};
+  const sent =
+    record.type === "USER_INPUT"
+      ? (str(record.content) ?? "")
+      : record.type === "user" && !isClaudeAside(record)
+        ? claudeResultText((record.message as { content?: unknown } | undefined)?.content)
+        : "";
+  return instructions.some((instruction) => sent.includes(instruction))
+    ? Date.parse(str(record.created_at) ?? str(record.timestamp) ?? "")
+    : Number.NaN;
 }
 
 async function mapBatched<T, R>(items: T[], batchSize: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -1131,6 +1145,15 @@ function claudeReducer(
   };
 }
 
+function isClaudeAside(record: Record<string, unknown>): boolean {
+  return (
+    record.isSidechain === true ||
+    record.isMeta === true ||
+    record.isCompactSummary === true ||
+    record.isVisibleInTranscriptOnly === true
+  );
+}
+
 function pushClaudeRecord(
   state: ClaudeReducerState,
   record: Record<string, unknown>,
@@ -1138,15 +1161,7 @@ function pushClaudeRecord(
 ): void {
   const { rows, toolIndexById } = state;
   const type = str(record.type);
-  if (type !== "user" && type !== "assistant" && type !== "attachment") return;
-  if (
-    record.isSidechain === true ||
-    record.isMeta === true ||
-    record.isCompactSummary === true ||
-    record.isVisibleInTranscriptOnly === true
-  ) {
-    return;
-  }
+  if ((type !== "user" && type !== "assistant" && type !== "attachment") || isClaudeAside(record)) return;
   const message = (record.message && typeof record.message === "object" ? record.message : {}) as Record<string, unknown>;
   const at = str(record.timestamp);
   const uuid = str(record.uuid) || String(rows.length);
