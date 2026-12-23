@@ -93,6 +93,9 @@ export function printMemoryUndo(undo: MemoryUndo): void {
   ] as Array<[number[], string]>;
   const outcome = parts.filter(([ids]) => ids.length > 0).map(([ids, what]) => `${ids.map((id) => `m${id}`).join(", ")} ${what}`);
   console.log(`Undid batch ${undo.batch_id}: ${outcome.join("; ") || "it had changed nothing"}`);
+  for (const { memory_id, batch_id } of undo.kept) {
+    console.log(`Kept m${memory_id}, which batch ${batch_id} changed again. Undo batch ${batch_id}, then batch ${undo.batch_id} once more, to take it back too.`);
+  }
 }
 
 export function printMemoryEntry(report: MemoryReport, id: number): boolean {

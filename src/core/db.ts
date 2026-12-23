@@ -887,13 +887,13 @@ export class K9Database {
     return this.db
       .transaction(() => {
         const row = this.db.query("SELECT * FROM memory_batches WHERE id = ?").get(id) as MemoryBatchRow | null;
-        if (!row || row.undone_at) {
-          throw new Error(row ? `Memory batch ${id} is already undone` : `There is no memory batch ${id}`);
+        if (!row) {
+          throw new Error(`There is no memory batch ${id}`);
         }
-        const undo: MemoryUndo = { batch_id: id, restored: [], removed: [] };
+        const undo: MemoryUndo = { batch_id: id, restored: [], removed: [], kept: [] };
         for (const { op, after, before } of memoryBatch(row).changes) {
           const current = after && op !== "seen" ? this.getMemory(after.id) : null;
-          if (!current || (current.status === "retired" && current.hold === hold)) continue;
+          if (!current || current.hold === hold || current.updated_at === before?.updated_at) continue;
           const later = this.listMemoryBatchesOf(current.id).find(
             (batch) =>
               batch.id > id &&
@@ -906,7 +906,8 @@ export class K9Database {
               )
           );
           if (later) {
-            throw new Error(`batch ${later.id} changed m${current.id} again, undo that batch first`);
+            undo.kept.push({ memory_id: current.id, batch_id: later.id });
+            continue;
           }
           const counted = before?.active_since === current.active_since ? { shown: current.shown, recurred: current.recurred } : {};
           this.updateMemory(
@@ -916,6 +917,12 @@ export class K9Database {
             current.updated_at
           );
           (before ? undo.restored : undo.removed).push(current.id);
+        }
+        const [kept] = undo.kept;
+        if (undo.restored.length + undo.removed.length === 0 && (kept || row.undone_at)) {
+          throw new Error(
+            kept ? `batch ${kept.batch_id} changed m${kept.memory_id} again, undo that batch first` : `Memory batch ${id} is already undone`
+          );
         }
         this.db.query("UPDATE memory_batches SET undone_at = ? WHERE id = ?").run(now, id);
         return undo;
