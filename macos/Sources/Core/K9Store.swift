@@ -453,6 +453,7 @@ public final class K9Store {
     public var settings: SettingsPayload?
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
+    var settingsScrollRequest: SettingsScrollTarget?
     public var editingDocumentProject: ProjectSummary?
     public var setupGuidePresented = false
     public var setupGuideStep: SetupGuideStep = .welcome
@@ -1646,6 +1647,11 @@ public final class K9Store {
         performNavigationTransaction {
             selectedTab = tab
         }
+    }
+
+    func openSettings(at target: SettingsScrollTarget) {
+        settingsScrollRequest = target
+        selectTab(.settings)
     }
 
     public func selectTask(_ taskId: String?) {
@@ -4791,6 +4797,9 @@ public final class K9Store {
     @discardableResult
     public func applySettings(_ changes: [String: JSONValue]) async -> Bool {
         guard !changes.isEmpty else { return true }
+        if changes.keys.contains(where: { $0.hasPrefix("memory.") }) {
+            setupCenter.markMemoryNoticeSeen()
+        }
         let entries: [JSONValue] = changes.keys.sorted().map { key in
             .object(["key": .string(key), "value": changes[key] ?? .null])
         }

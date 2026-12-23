@@ -379,6 +379,7 @@ final class SettingsFilterCache {
 enum SettingsScrollTarget: Hashable {
     case top
     case section(SettingsSection)
+    case card(SettingsCardKind)
 }
 
 @MainActor
@@ -492,7 +493,12 @@ struct SettingsView: View {
     @State private var lastRemoval: SettingsRemoval?
     @State private var interfaceLanguage: K9InterfaceLanguage = K9InterfaceLanguage.currentSelection()
     @State private var systemLocalization: String = K9InterfaceLanguage.systemPreferredLocalization()
-    @State private var viewWidth: CGFloat = 960
+    @State private var viewWidth: CGFloat
+
+    init(store: K9Store, initialWidth: CGFloat) {
+        self.store = store
+        _viewWidth = State(initialValue: initialWidth)
+    }
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -915,10 +921,27 @@ struct SettingsView: View {
             }
         )
         .onChange(of: trimmedQuery) { _, _ in
+            guard !scrollToRequest() else { return }
             scrollController.scroll(to: .top, animated: false)
             spy.lockedUntil = .distantPast
             spy.activeSection = visibleSections.first
         }
+        .onChange(of: store.settingsScrollRequest, initial: true) { _, request in
+            guard request != nil else { return }
+            if trimmedQuery.isEmpty {
+                scrollToRequest()
+            } else {
+                query = ""
+            }
+        }
+    }
+
+    @discardableResult
+    private func scrollToRequest() -> Bool {
+        guard let target = store.settingsScrollRequest else { return false }
+        store.settingsScrollRequest = nil
+        scrollController.scroll(to: target)
+        return true
     }
 
     private func estimatedHeight(for item: SettingsContentItem) -> CGFloat {
@@ -2821,6 +2844,11 @@ enum SettingsSlotID: Hashable {
     case banner
     case item(SettingsContentItem.ID)
     case emptySearch
+
+    var card: SettingsCardKind? {
+        guard case .item(let item) = self else { return nil }
+        return item.card
+    }
 }
 
 struct SettingsSlotEntry: Equatable {
@@ -3267,6 +3295,7 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         private var prewarmWorkItem: DispatchWorkItem?
         private var lastFingerprint: SettingsRenderFingerprint?
         private var isActive: Bool = true
+        private var pendingTarget: SettingsScrollTarget?
 
         init(spy: SettingsScrollSpy, colorScheme: ColorScheme, reduceMotion: Bool) {
             self.spy = spy
@@ -3634,13 +3663,24 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         func scroll(to target: SettingsScrollTarget, animated: Bool) {
             guard let scrollView else { return }
             let clipView = scrollView.contentView
-            let rawY: CGFloat
+            guard clipView.bounds.width > 0 else {
+                pendingTarget = target
+                return
+            }
+            let targetIdx: Int?
             switch target {
             case .top:
-                rawY = 0
+                targetIdx = nil
             case .section(let section):
                 guard let headerIdx = rows.firstIndex(where: { $0.isHeader && $0.section == section }) else { return }
-                for idx in 0...headerIdx {
+                targetIdx = headerIdx
+            case .card(let kind):
+                guard let cardIdx = rows.firstIndex(where: { $0.id.card == kind }) else { return }
+                targetIdx = cardIdx
+            }
+            var rawY: CGFloat = 0
+            if let targetIdx {
+                for idx in 0...targetIdx {
                     let row = rows[idx]
                     let needsWarm: Bool
                     if let slot = slots[row.id] {
@@ -3654,7 +3694,7 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
                         _ = ensureSlot(for: row.id, refreshIfStale: true)
                     }
                 }
-                rawY = rows[headerIdx].y - Self.topPadding
+                rawY = rows[targetIdx].y - Self.topPadding
             }
             let viewportHeight = clipView.bounds.height
             let documentHeight = max(totalContentHeight, scrollView.documentView?.frame.height ?? 0)
@@ -3692,6 +3732,10 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
             notifyScroll()
             if contentWidthChanged {
                 schedulePrewarmIfNeeded()
+            }
+            if let target = pendingTarget {
+                pendingTarget = nil
+                scroll(to: target, animated: false)
             }
         }
 

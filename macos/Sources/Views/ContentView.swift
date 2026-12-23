@@ -1516,6 +1516,10 @@ private struct ContentStatusBannersView: View {
         !isServerStopped && store.outdatedServer != nil
     }
 
+    private var memoryNotice: AgentMemoryNotice? {
+        isServerStopped || store.outdatedServer != nil ? nil : store.memoryNotice
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if showsServerStoppedBanner {
@@ -1541,9 +1545,22 @@ private struct ContentStatusBannersView: View {
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
             }
+
+            if let memoryNotice {
+                AgentMemoryNoticeBanner(store: store, notice: memoryNotice)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .top).combined(with: .opacity)
+                    )
+                Rectangle()
+                    .fill(K9Surface.columnSeam(colorScheme))
+                    .frame(height: 0.5)
+            }
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsOutdatedServerBanner)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: memoryNotice != nil)
     }
 
     private var serverStoppedBanner: some View {
@@ -1707,7 +1724,7 @@ private struct ContentTabHostView: View {
             }
 
             if hasSettingsPane {
-                SettingsView(store: store)
+                SettingsView(store: store, initialWidth: rightPaneWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(activeTab == .settings ? 1 : 0)
                     .allowsHitTesting(activeTab == .settings)

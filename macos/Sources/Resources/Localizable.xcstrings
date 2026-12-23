@@ -39728,6 +39728,74 @@
         }
       }
     },
+    "Agent memory is on. K9 learns from your messages and from failed commands, so that later runs repeat fewer mistakes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent memory is on. K9 learns from your messages and from failed commands, so that later runs repeat fewer mistakes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 记忆已开启。K9 会从你的消息和失败的命令中学习，让之后的运行少犯同样的错误。"
+          }
+        }
+      }
+    },
+    "This uses the K9 Agent's model and is billed to your API key, with a daily spending limit of $%@. You can change the limit or turn agent memory off in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This uses the K9 Agent's model and is billed to your API key, with a daily spending limit of $%@. You can change the limit or turn agent memory off in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "学习时使用 K9 Agent 的模型，按 API key 用量计费，每日花费上限为 $%@。可以在设置中调整上限，或关闭 Agent 记忆。"
+          }
+        }
+      }
+    },
+    "This uses the K9 Agent's model and counts toward your ChatGPT plan, up to a daily limit. You can change the limit or turn agent memory off in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This uses the K9 Agent's model and counts toward your ChatGPT plan, up to a daily limit. You can change the limit or turn agent memory off in Settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "学习时使用 K9 Agent 的模型，计入你的 ChatGPT 套餐额度，每天有上限。可以在设置中调整上限，或关闭 Agent 记忆。"
+          }
+        }
+      }
+    },
+    "Dismiss notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss notice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭提示"
+          }
+        }
+      }
+    },
     "Reached today": {
       "extractionState": "manual",
       "localizations": {

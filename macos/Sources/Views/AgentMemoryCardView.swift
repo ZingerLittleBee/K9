@@ -79,7 +79,7 @@ struct AgentMemoryCardView: View {
             }
             if !report.enabled || pause != nil {
                 SettingsLinkButton(title: String(localized: "Open Settings"), symbolName: K9Tab.settings.symbolName) {
-                    store.selectTab(.settings)
+                    store.openSettings(at: pause == .model || pause == .budget ? .section(.providers) : .card(.memory))
                 }
             }
             if let lastBatch {

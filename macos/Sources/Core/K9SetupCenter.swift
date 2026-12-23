@@ -26,6 +26,7 @@ public enum SetupGuideStep: Int, CaseIterable, Identifiable, Hashable, Sendable 
 @MainActor
 public final class K9SetupCenter {
     public private(set) var completed = false
+    public private(set) var memoryNoticeSeen = false
     public private(set) var environment: SetupEnvironment?
     public internal(set) var isCheckingEnvironment = false
     public private(set) var logins: [SubscriptionLoginFlow] = []
@@ -39,23 +40,39 @@ public final class K9SetupCenter {
     @ObservationIgnored private var observedServer: String?
 
     private static let completedDefaultsKey = "k9.setupGuide.completed.v1"
+    private static let memoryNoticeDefaultsKey = "k9.memoryNotice.seen.v1"
 
     init(homePath: String) {
         self.homePath = homePath
         guard !K9DemoMode.isEnabled else { return }
-        let map = UserDefaults.standard.dictionary(forKey: Self.completedDefaultsKey) as? [String: Bool]
-        completed = map?[homePath] ?? false
+        completed = storedFlag(Self.completedDefaultsKey)
+        memoryNoticeSeen = storedFlag(Self.memoryNoticeDefaultsKey)
     }
 
     func markCompleted() {
         if !completed {
             completed = true
         }
+        storeFlag(Self.completedDefaultsKey)
+    }
+
+    func markMemoryNoticeSeen() {
+        guard !memoryNoticeSeen else { return }
+        memoryNoticeSeen = true
+        storeFlag(Self.memoryNoticeDefaultsKey)
+    }
+
+    private func storedFlag(_ key: String) -> Bool {
+        let map = UserDefaults.standard.dictionary(forKey: key) as? [String: Bool]
+        return map?[homePath] ?? false
+    }
+
+    private func storeFlag(_ key: String) {
         guard !K9DemoMode.isEnabled else { return }
-        var map = (UserDefaults.standard.dictionary(forKey: Self.completedDefaultsKey) as? [String: Bool]) ?? [:]
+        var map = (UserDefaults.standard.dictionary(forKey: key) as? [String: Bool]) ?? [:]
         guard map[homePath] != true else { return }
         map[homePath] = true
-        UserDefaults.standard.set(map, forKey: Self.completedDefaultsKey)
+        UserDefaults.standard.set(map, forKey: key)
     }
 
     func shouldAutoPresent(after settings: SettingsPayload) -> Bool {
