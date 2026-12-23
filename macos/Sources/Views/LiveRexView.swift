@@ -215,6 +215,7 @@ struct LiveRexView: View {
         .onChange(of: store.rexSessions) {
             guard isLiveRexActive else { return }
             manager.syncWithStore(store)
+            ensureActiveRexSessionExpanded()
             store.syncLiveRexMetadata(isActive: true, activeTabId: manager.activeTabId)
         }
         .onChange(of: isLiveRexActive ? activeDescriptor?.matchedTaskId : nil, initial: true) { _, taskId in
@@ -385,16 +386,24 @@ struct LiveRexView: View {
         Menu {
             Button {
                 Task {
-                    let label = "Shell \(k9Descriptors.count + 1)"
-                    await manager.createNewRexTab(
-                        label: label,
-                        workingDirectory: defaultWorkingDirectory,
-                        store: store
+                    await manager.createNewTabInCurrentSession(
+                        store: store,
+                        fallbackLocalWorkingDirectory: defaultWorkingDirectory
                     )
                 }
             } label: {
-                Label("New Rex Tab (k9)", systemImage: "rectangle.badge.plus")
+                Label("New Tab", systemImage: "rectangle.badge.plus")
             }
+            .disabled(manager.isCreatingTab)
+
+            Button {
+                Task {
+                    await manager.createNewRexSession(store: store)
+                }
+            } label: {
+                Label("New Session", systemImage: "plus.rectangle.on.rectangle")
+            }
+            .disabled(manager.isCreatingTab)
 
             Button {
                 manager.openLocalShell(
@@ -684,21 +693,33 @@ struct LiveRexView: View {
             K9FlowLayout(spacing: 10, lineSpacing: 8) {
                 Button {
                     Task {
-                        await manager.createNewRexTab(
-                            label: "Shell 1",
-                            workingDirectory: defaultWorkingDirectory,
-                            store: store
+                        await manager.createNewTabInCurrentSession(
+                            store: store,
+                            fallbackLocalWorkingDirectory: defaultWorkingDirectory
                         )
                     }
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "New Rex Tab (k9)"),
+                        title: String(localized: "New Tab"),
                         symbolName: "rectangle.badge.plus",
                         weight: .semibold,
                         isLoading: manager.isCreatingTab
                     )
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(manager.isCreatingTab)
+
+                Button {
+                    Task {
+                        await manager.createNewRexSession(store: store)
+                    }
+                } label: {
+                    K9ActionButtonLabel(
+                        title: String(localized: "New Session"),
+                        symbolName: "plus.rectangle.on.rectangle"
+                    )
+                }
+                .buttonStyle(.bordered)
                 .disabled(manager.isCreatingTab)
 
                 Button {

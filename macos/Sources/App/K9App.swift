@@ -217,6 +217,29 @@ struct K9App: App {
             }
 
             CommandMenu("Terminal") {
+                Button("New Tab") {
+                    store.terminalManager.requestNewTab()
+                }
+                .keyboardShortcut("t", modifiers: [.command])
+                .disabled(
+                    store.selectedTab != .liveRex
+                        || isEnqueueSheetPresented
+                        || store.setupGuidePresented
+                        || store.editingDocumentProject != nil
+                )
+
+                Button("New Session") {
+                    store.terminalManager.requestNewSession()
+                }
+                .disabled(
+                    store.selectedTab != .liveRex
+                        || isEnqueueSheetPresented
+                        || store.setupGuidePresented
+                        || store.editingDocumentProject != nil
+                )
+
+                Divider()
+
                 Button("Split Right") {
                     guard NSApp.keyWindow?.attachedSheet == nil,
                           NSApp.keyWindow?.sheetParent == nil,

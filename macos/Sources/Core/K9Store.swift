@@ -400,6 +400,8 @@ public final class K9Store {
 
     @ObservationIgnored internal var tasksVersion: Int = 0
     @ObservationIgnored internal var rexSessionsVersion: Int = 0
+    @ObservationIgnored private var snapshotRexSessions: [RexSessionInfo] = []
+    @ObservationIgnored private var optimisticRexSessions: [RexSessionInfo] = []
     @ObservationIgnored private var closedRexTabIds: Set<String> = []
     @ObservationIgnored private let snapshotCoalescer = K9SnapshotCoalescer()
     @ObservationIgnored private var hasStarted = false
@@ -5284,10 +5286,18 @@ public final class K9Store {
         if previews != incoming.previews {
             previews = incoming.previews
         }
+        snapshotRexSessions = incoming.rexSessions
+        let snapshotTabIds = Set(incoming.rexSessions.flatMap(\.tabIds))
         if !closedRexTabIds.isEmpty {
-            closedRexTabIds.formIntersection(incoming.rexSessions.flatMap(\.tabIds))
+            closedRexTabIds.formIntersection(snapshotTabIds)
         }
-        updateRexSessions(incoming.rexSessions)
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                let remaining = session.removingTabs(snapshotTabIds)
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        recomputeRexSessions()
         if openRunsList != incoming.openRuns {
             openRunsList = incoming.openRuns
             var groupedRuns: [String: [OpenRun]] = [:]
@@ -5320,13 +5330,64 @@ public final class K9Store {
         }
     }
 
-    func hideClosedRexTabs(_ tabIds: Set<String>) {
-        closedRexTabIds.formUnion(tabIds)
-        updateRexSessions(rexSessions)
+    func upsertRexWindow(
+        sessionId: String,
+        sessionLabel: String,
+        windowId: String,
+        windowLabel: String,
+        focusedBlockId: String?
+    ) {
+        let tabId = K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId)
+        closedRexTabIds.remove(tabId)
+        let window = RexWindowInfo(
+            windowId: windowId,
+            label: windowLabel,
+            focusedBlockId: focusedBlockId
+        )
+        if let idx = optimisticRexSessions.firstIndex(where: { $0.sessionId == sessionId }) {
+            let existing = optimisticRexSessions[idx]
+            let effectiveLabel = sessionLabel.isEmpty ? existing.label : sessionLabel
+            let updatedWindows = existing.windowList.filter { $0.windowId != windowId } + [window]
+            optimisticRexSessions[idx] = RexSessionInfo(
+                sessionId: sessionId,
+                label: effectiveLabel,
+                activeWindowId: windowId,
+                windows: updatedWindows
+            )
+        } else {
+            optimisticRexSessions.append(
+                RexSessionInfo(
+                    sessionId: sessionId,
+                    label: sessionLabel,
+                    activeWindowId: windowId,
+                    windows: [window]
+                )
+            )
+        }
+        recomputeRexSessions()
     }
 
-    private func updateRexSessions(_ sessions: [RexSessionInfo]) {
-        let next = closedRexTabIds.isEmpty ? sessions : sessions.map { $0.removingTabs(closedRexTabIds) }
+    func hideClosedRexTabs(_ tabIds: Set<String>) {
+        closedRexTabIds.formUnion(tabIds)
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                let remaining = session.removingTabs(tabIds)
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        recomputeRexSessions()
+    }
+
+    private func recomputeRexSessions() {
+        var merged = snapshotRexSessions
+        for opt in optimisticRexSessions {
+            if let idx = merged.firstIndex(where: { $0.sessionId == opt.sessionId }) {
+                merged[idx] = merged[idx].mergingWindows(opt.windowList, activeWindowId: opt.activeWindowId)
+            } else {
+                merged.append(opt)
+            }
+        }
+        let next = closedRexTabIds.isEmpty ? merged : merged.map { $0.removingTabs(closedRexTabIds) }
         guard rexSessions != next else { return }
         rexSessions = next
         rexSessionsVersion += 1

@@ -292,6 +292,18 @@ struct ContentView: View {
             guard canHandleLiveRexCloseShortcut else { return }
             requestCloseActiveTerminal()
         }
+        .onChange(of: store.terminalManager.newTabRequestNonce) { _, _ in
+            guard canHandleLiveRexCreationShortcut else { return }
+            Task { @MainActor in
+                await store.terminalManager.createNewTabInCurrentSession(store: store)
+            }
+        }
+        .onChange(of: store.terminalManager.newSessionRequestNonce) { _, _ in
+            guard canHandleLiveRexCreationShortcut else { return }
+            Task { @MainActor in
+                await store.terminalManager.createNewRexSession(store: store)
+            }
+        }
     }
 
     private var sidebarDrawerOverlay: some View {
@@ -458,6 +470,48 @@ struct ContentView: View {
             }
             let shortcutModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if !event.isARepeat,
+               shortcutModifiers == [.command],
+               keyChar == "t" || keyChar == "n"
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let isNewTab = keyChar == "t"
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet
+                        else {
+                            return false
+                        }
+                        if isNewTab {
+                            Task { @MainActor in
+                                await store.terminalManager.createNewTabInCurrentSession(store: store)
+                            }
+                        } else {
+                            Task { @MainActor in
+                                await store.terminalManager.createNewRexSession(store: store)
+                            }
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
                keyChar == "w",
                shortcutModifiers == [.command]
             {
@@ -551,6 +605,32 @@ struct ContentView: View {
             || closeTaskContext != nil
             || rejectEvalContext != nil
             || forceApproveEvalContext != nil
+    }
+
+    private var hasMarkedTextInFirstResponder: Bool {
+        guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+            return false
+        }
+        return textClient.hasMarkedText()
+    }
+
+    private var canHandleLiveRexCreationShortcut: Bool {
+        guard store.selectedTab == .liveRex,
+              !hasSwiftUIPresentedSheet,
+              NSApp.modalWindow == nil,
+              NSApp.keyWindow?.attachedSheet == nil,
+              NSApp.keyWindow?.sheetParent == nil,
+              NSApp.mainWindow?.attachedSheet == nil,
+              !hasMarkedTextInFirstResponder
+        else {
+            return false
+        }
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSText || responder is NSTextField
+        {
+            return false
+        }
+        return true
     }
 
     private var canHandleLiveRexCloseShortcut: Bool {

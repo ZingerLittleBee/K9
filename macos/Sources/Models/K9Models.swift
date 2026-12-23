@@ -2639,6 +2639,20 @@ public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
             }
         )
     }
+
+    func mergingWindows(_ extraWindows: [RexWindowInfo], activeWindowId: String? = nil) -> RexSessionInfo {
+        var merged = windowList
+        var existingIds = Set(merged.map(\.windowId))
+        for window in extraWindows where existingIds.insert(window.windowId).inserted {
+            merged.append(window)
+        }
+        return RexSessionInfo(
+            sessionId: sessionId,
+            label: label,
+            activeWindowId: activeWindowId ?? self.activeWindowId,
+            windows: merged
+        )
+    }
 }
 
 public struct TaskRexConversation: Codable, Identifiable, Hashable, Sendable {

@@ -150,88 +150,6 @@ public enum RexCLIRunner {
         }
     }
 
-    public static func inspectSessionFirstBlock(
-        sessionId: String,
-        windowId: String
-    ) async -> String? {
-        let res = await run(["session", "inspect", sessionId, "--json"], timeoutSeconds: 6.0)
-        guard res.exitCode == 0,
-              let obj = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-              let windows = obj["windows"] as? [[String: Any]]
-        else {
-            return nil
-        }
-        for win in windows {
-            if let wid = win["window_id"] as? String, wid == windowId {
-                return win["focused_block_id"] as? String
-            }
-        }
-        return nil
-    }
-
-    public static func createK9Window(
-        label: String,
-        workingDirectory: String
-    ) async -> (sessionId: String, windowId: String, blockId: String)? {
-        let lsRes = await run(["session", "ls", "--json"], timeoutSeconds: 6.0)
-        var k9SessionId: String?
-        if lsRes.exitCode == 0,
-           let obj = try? JSONSerialization.jsonObject(with: lsRes.stdout) as? [String: Any],
-           let sessions = obj["sessions"] as? [[String: Any]]
-        {
-            for item in sessions {
-                if (item["label"] as? String) == "k9", let sid = item["session_id"] as? String {
-                    k9SessionId = sid
-                    break
-                }
-            }
-        }
-
-        if let k9SessionId {
-            let res = await run(
-                ["window", "new", "-s", k9SessionId, label, "--cwd", workingDirectory, "--json"],
-                timeoutSeconds: 10.0
-            )
-            if res.exitCode == 0,
-               let parsed = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-               let wid = (parsed["window_id"] as? String) ?? (parsed["id"] as? String)
-            {
-                var bid = (parsed["focused_block_id"] as? String)
-                    ?? (parsed["block_id"] as? String)
-                if bid == nil {
-                    bid = await inspectSessionFirstBlock(sessionId: k9SessionId, windowId: wid)
-                }
-                if let bid {
-                    return (k9SessionId, wid, bid)
-                }
-            }
-            return nil
-        }
-
-        let res = await run(
-            ["new", "k9", "--cwd", workingDirectory, "--json"],
-            timeoutSeconds: 10.0
-        )
-        if res.exitCode == 0,
-           let parsed = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-           let sid = (parsed["session_id"] as? String) ?? (parsed["id"] as? String)
-        {
-            let wid = (parsed["window_id"] as? String) ?? (parsed["active_window_id"] as? String)
-            let inspectRes = await run(["session", "inspect", sid, "--json"], timeoutSeconds: 6.0)
-            if inspectRes.exitCode == 0,
-               let inspected = try? JSONSerialization.jsonObject(with: inspectRes.stdout) as? [String: Any],
-               let windows = inspected["windows"] as? [[String: Any]],
-               let first = windows.first,
-               let finalWid = wid ?? (first["window_id"] as? String),
-               let finalBid = (first["focused_block_id"] as? String)
-            {
-                _ = await run(["window", "rename", "-s", sid, finalWid, label], timeoutSeconds: 4.0)
-                return (sid, finalWid, finalBid)
-            }
-        }
-        return nil
-    }
-
     public static func closeWindow(sessionId: String, windowId: String) async -> Bool {
         let res = await run(["window", "close", "-s", sessionId, windowId], timeoutSeconds: 6.0)
         return res.exitCode == 0
@@ -894,6 +812,8 @@ public final class K9TerminalManager {
     public private(set) var pendingFocusPaneId: String? = nil
     public private(set) var focusRequestNonce: Int = 0
     public private(set) var closeActivePaneRequestNonce: Int = 0
+    public private(set) var newTabRequestNonce: Int = 0
+    public private(set) var newSessionRequestNonce: Int = 0
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored let rexControl = RexControlClient()
@@ -973,6 +893,14 @@ public final class K9TerminalManager {
 
     public func requestCloseActivePane() {
         closeActivePaneRequestNonce += 1
+    }
+
+    public func requestNewTab() {
+        newTabRequestNonce += 1
+    }
+
+    public func requestNewSession() {
+        newSessionRequestNonce += 1
     }
 
     public func claimActiveRexSessionsIfNeeded(force: Bool = false) {
@@ -1489,12 +1417,102 @@ public final class K9TerminalManager {
         }
     }
 
-    public func createNewRexTab(
-        label: String,
-        workingDirectory: String,
+    public func createNewTabInCurrentSession(
         store: K9Store,
-        matchedTaskId: String? = nil
+        fallbackLocalWorkingDirectory: String? = nil
     ) async {
+        if let tabId = activeTabId {
+            if let focused = focusedSession(forTabId: tabId) {
+                switch focused.kind {
+                case .localShell(_, let initialWorkingDirectory):
+                    let resolvedDir = K9TerminalPathNormalizer.normalizeLocalDirectory(focused.viewState.workingDirectory)
+                        ?? K9TerminalPathNormalizer.normalizeLocalDirectory(initialWorkingDirectory)
+                        ?? fallbackLocalWorkingDirectory
+                        ?? Self.defaultLocalWorkingDirectory(from: store)
+                    let descriptor = openLocalShell(title: nil, workingDirectory: resolvedDir)
+                    requestPaneFocus(descriptor.id)
+                    return
+
+                case .rex(let sessionId, let sessionLabel, _, _):
+                    guard !K9DemoMode.isEnabled else {
+                        store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                        return
+                    }
+                    guard !isCreatingTab else { return }
+                    isCreatingTab = true
+                    defer { isCreatingTab = false }
+
+                    let currentLayout = layout(forTabId: tabId)
+                    let focusedBlockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
+                    let inheritedCwd = await resolveInheritedWorkingDirectory(
+                        sessionId: sessionId,
+                        blockId: focusedBlockId,
+                        focusedSession: focused,
+                        store: store
+                    )
+                    let initialSize: RexGrid? = {
+                        guard currentLayout.paneCount == 1,
+                              let size = focused.viewState.surfaceSize,
+                              size.columns > 0,
+                              size.rows > 0
+                        else {
+                            return nil
+                        }
+                        return RexGrid(
+                            columns: Int(size.columns),
+                            rows: Int(size.rows),
+                            cellWidth: Int(size.cellWidthPixels),
+                            cellHeight: Int(size.cellHeightPixels)
+                        )
+                    }()
+                    await createRexWindow(
+                        inSessionId: sessionId,
+                        sessionLabel: sessionLabel,
+                        cwd: inheritedCwd,
+                        size: initialSize,
+                        store: store
+                    )
+                    return
+                }
+            }
+
+            if let descriptor = descriptors(from: store).first(where: { $0.id == tabId }) {
+                switch descriptor.kind {
+                case .localShell(_, let workingDirectory):
+                    let resolvedDir = K9TerminalPathNormalizer.normalizeLocalDirectory(workingDirectory)
+                        ?? fallbackLocalWorkingDirectory
+                        ?? Self.defaultLocalWorkingDirectory(from: store)
+                    let created = openLocalShell(title: nil, workingDirectory: resolvedDir)
+                    requestPaneFocus(created.id)
+                    return
+
+                case .rex(let sessionId, let sessionLabel, _, let blockId):
+                    guard !K9DemoMode.isEnabled else {
+                        store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                        return
+                    }
+                    guard !isCreatingTab else { return }
+                    isCreatingTab = true
+                    defer { isCreatingTab = false }
+
+                    let inheritedCwd = await resolveInheritedWorkingDirectory(
+                        sessionId: sessionId,
+                        blockId: blockId.isEmpty ? nil : blockId,
+                        focusedSession: nil,
+                        store: store
+                    )
+                    await createRexWindow(
+                        inSessionId: sessionId,
+                        sessionLabel: sessionLabel,
+                        cwd: inheritedCwd,
+                        size: nil,
+                        store: store
+                    )
+                    return
+                }
+            }
+        }
+
         guard !K9DemoMode.isEnabled else {
             store.errorMessage = K9DemoMode.unavailableMessage("Rex")
             return
@@ -1503,23 +1521,209 @@ public final class K9TerminalManager {
         isCreatingTab = true
         defer { isCreatingTab = false }
 
-        let dir = FileManager.default.fileExists(atPath: workingDirectory)
-            ? workingDirectory
-            : NSHomeDirectory()
+        if let existing = store.rexSessions.first(where: { $0.label == "k9" }) ?? store.rexSessions.first {
+            await createRexWindow(
+                inSessionId: existing.sessionId,
+                sessionLabel: existing.label,
+                cwd: nil,
+                size: nil,
+                store: store
+            )
+            return
+        }
 
-        if let created = await RexCLIRunner.createK9Window(label: label, workingDirectory: dir) {
+        rexControl.allowAutostart()
+        if let listed = try? await rexControl.listSessions(),
+           let remote = listed.first(where: { $0.label == "k9" }) ?? listed.first
+        {
+            await createRexWindow(
+                inSessionId: remote.sessionId,
+                sessionLabel: remote.label,
+                cwd: nil,
+                size: nil,
+                store: store
+            )
+            return
+        }
+
+        await performCreateRexSession(store: store)
+    }
+
+    public func createNewRexSession(store: K9Store) async {
+        guard !K9DemoMode.isEnabled else {
+            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            return
+        }
+        guard !isCreatingTab else { return }
+        isCreatingTab = true
+        defer { isCreatingTab = false }
+
+        await performCreateRexSession(store: store)
+    }
+
+    private func createRexWindow(
+        inSessionId sessionId: String,
+        sessionLabel: String,
+        cwd: String?,
+        size: RexGrid?,
+        store: K9Store
+    ) async {
+        observeAppAppearance()
+        rexControl.allowAutostart()
+        let themeArgs = appearance.requestedColors(dark: prefersDarkColors)?.rexThemeArgs()
+        do {
+            let created = try await rexControl.newWindow(
+                sessionId: sessionId,
+                windowLabel: nil,
+                cwd: cwd,
+                size: size,
+                theme: themeArgs,
+                focus: true
+            )
+            if !created.blockIds.isEmpty {
+                try? await rexControl.ownBlocks(sessionId, blockIds: created.blockIds)
+            }
+            let blockId = created.blockIds.first ?? ""
+            let defaultWindowLabel = "Window \(created.windowId.suffix(8))"
+            store.upsertRexWindow(
+                sessionId: sessionId,
+                sessionLabel: sessionLabel,
+                windowId: created.windowId,
+                windowLabel: defaultWindowLabel,
+                focusedBlockId: blockId.isEmpty ? nil : blockId
+            )
+            selectRexWindow(
+                sessionId: sessionId,
+                sessionLabel: sessionLabel,
+                windowId: created.windowId,
+                blockId: blockId,
+                label: defaultWindowLabel
+            )
+            let newTabId = K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: created.windowId)
+            let newPaneId = blockId.isEmpty ? newTabId : Self.rexPaneId(tabId: newTabId, blockId: blockId)
+            requestPaneFocus(newPaneId)
+        } catch let error as RexCallError {
+            store.errorMessage = error.message
+        } catch {
+            store.errorMessage = error.localizedDescription
+        }
+    }
+
+    private func performCreateRexSession(store: K9Store) async {
+        observeAppAppearance()
+        rexControl.allowAutostart()
+        let themeArgs = appearance.requestedColors(dark: prefersDarkColors)?.rexThemeArgs()
+        do {
+            let created = try await rexControl.createSession(
+                label: nil,
+                windowLabel: nil,
+                cwd: nil,
+                size: nil,
+                theme: themeArgs
+            )
+            guard let firstWindow = created.initialWindows.first else {
+                store.errorMessage = String(localized: "Failed to create Rex session")
+                return
+            }
+            let blockId = firstWindow.blockIds.first ?? ""
+            let defaultWindowLabel = "Window \(firstWindow.windowId.suffix(8))"
+            store.upsertRexWindow(
+                sessionId: created.sessionId,
+                sessionLabel: created.label,
+                windowId: firstWindow.windowId,
+                windowLabel: defaultWindowLabel,
+                focusedBlockId: blockId.isEmpty ? nil : blockId
+            )
             selectRexWindow(
                 sessionId: created.sessionId,
-                sessionLabel: "k9",
-                windowId: created.windowId,
-                blockId: created.blockId,
-                label: label,
-                matchedTaskId: matchedTaskId
+                sessionLabel: created.label,
+                windowId: firstWindow.windowId,
+                blockId: blockId,
+                label: defaultWindowLabel
             )
-            await store.refreshSnapshot()
-        } else {
-            store.errorMessage = String(localized: "Failed to create Rex terminal tab")
+            let newTabId = K9TerminalTabKind.rexTabId(sessionId: created.sessionId, windowId: firstWindow.windowId)
+            let newPaneId = blockId.isEmpty ? newTabId : Self.rexPaneId(tabId: newTabId, blockId: blockId)
+            requestPaneFocus(newPaneId)
+        } catch let error as RexCallError {
+            store.errorMessage = error.message
+        } catch {
+            store.errorMessage = error.localizedDescription
         }
+    }
+
+    private func resolveInheritedWorkingDirectory(
+        sessionId: String,
+        blockId: String?,
+        focusedSession: K9TerminalSession?,
+        store: K9Store
+    ) async -> String? {
+        if let blockId, !blockId.isEmpty {
+            if let livePwd = await rexControl.queryTerminalPwd(
+                sessionId: sessionId,
+                blockId: blockId,
+                timeoutSeconds: 0.5
+            ) {
+                return livePwd
+            }
+            if let liveProcessCwd = await rexControl.queryTerminalProcessCwd(
+                sessionId: sessionId,
+                blockId: blockId,
+                timeoutSeconds: 0.4
+            ) {
+                return liveProcessCwd
+            }
+        }
+        if let surfaceCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(focusedSession?.viewState.workingDirectory) {
+            return surfaceCwd
+        }
+        if let blockId,
+           !blockId.isEmpty,
+           let cachedProcess = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId),
+           let cachedCwd = Self.workingDirectory(from: cachedProcess)
+        {
+            return cachedCwd
+        }
+        return nil
+    }
+
+    private static func workingDirectory(from process: RexTerminalProcess) -> String? {
+        let skippedNames: Set<String> = ["ssh", "mosh-client"]
+        if let foreground = process.foreground {
+            let name = foreground.name?.lowercased() ?? ""
+            if !skippedNames.contains(name),
+               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground.cwd)
+            {
+                return cwd
+            }
+        }
+        for ancestor in process.ancestors {
+            let name = ancestor.name?.lowercased() ?? ""
+            if skippedNames.contains(name) {
+                continue
+            }
+            if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor.cwd) {
+                return cwd
+            }
+        }
+        if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(process.child?.cwd) {
+            return cwd
+        }
+        return nil
+    }
+
+    private static func defaultLocalWorkingDirectory(from store: K9Store) -> String {
+        if let task = store.selectedTask,
+           let wt = task.worktreePath,
+           FileManager.default.fileExists(atPath: wt)
+        {
+            return wt
+        }
+        let repoPath = store.scopeRepos.first?.repoPath ?? store.settings?.values.repoPath ?? ""
+        let expandedRepoPath = (repoPath as NSString).expandingTildeInPath
+        if !repoPath.isEmpty, FileManager.default.fileExists(atPath: expandedRepoPath) {
+            return expandedRepoPath
+        }
+        return NSHomeDirectory()
     }
 
     public func closeTab(_ descriptor: K9TerminalDescriptor, store: K9Store) async {
