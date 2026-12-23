@@ -1070,6 +1070,13 @@ export interface MemoryBatchSummary extends Omit<MemoryBatch, "changes"> {
   changes: Array<Pick<MemoryChange, "op" | "memory_id" | "refused" | "reason"> & { status: MemoryStatus | null; text: string }>;
 }
 
+export interface MemoryUndo {
+  batch_id: number;
+  restored: number[];
+  removed: number[];
+  kept: number[];
+}
+
 export interface MemoryReport {
   enabled: boolean;
   projects: Array<{ id: string; name: string; entries: MemoryEntry[]; batches: MemoryBatchSummary[] }>;
@@ -1261,6 +1268,7 @@ export const IPC_ACTIONS = [
   "get_api_usage",
   "get_task_api_usage",
   "memory_list",
+  "memory_undo",
   "get_task_comments",
   "get_comment_feed",
   "translate_comments",

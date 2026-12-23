@@ -36,6 +36,7 @@ export interface OwnRun {
   id: number;
   repo_key: string;
   started_at: string;
+  memory_ids: number[];
 }
 
 export interface MemoryWindow {
@@ -374,7 +375,12 @@ export async function collectMemoryWindow(
     }
     previous = run.finished_at;
     if (!runsOwnCode(source.config, db, task)) continue;
-    runs.push({ id: run.id, repo_key: source.config.repo_key, started_at: run.started_at });
+    runs.push({
+      id: run.id,
+      repo_key: source.config.repo_key,
+      started_at: run.started_at,
+      memory_ids: JSON.parse(run.memory_ids ?? "[]") as number[],
+    });
     const transcript = await readRunTranscript(config, db, task, run.id, 0);
     for (const episode of runEpisodes(source, transcript?.rows ?? [], runScrubber(source))) {
       episodes.push({ ...episode, id: `E${episodes.length + 1}` });

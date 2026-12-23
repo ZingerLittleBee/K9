@@ -20,7 +20,7 @@ import {
   type RepoReaderToolName,
 } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv } from "./secret-guard";
-import type { K9Config, MemoryBatch, MemoryChange, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
+import type { K9Config, MemoryBatch, MemoryChange, MemoryEntry, MemoryUndo, ProjectConfig, RepoConfig } from "./types";
 import { dayStart, formatUsd } from "./usage";
 
 export interface MemoryHost {
@@ -29,7 +29,7 @@ export interface MemoryHost {
   signal: AbortSignal;
 }
 
-export const MEMORY_UNDONE = "undone";
+const MEMORY_UNDONE = "undone";
 const QUIET_MS = 10 * 60_000;
 const MIN_GAP_MS = 2 * 60 * 60_000;
 const MAX_GAP_MS = 12 * 60 * 60_000;
@@ -129,7 +129,7 @@ function noteLine(entry: MemoryEntry): string {
     entry.how_to ? "how-to" : "",
     entry.source === "maintainer" ? "from the maintainer" : "from runs",
     `${entry.evidence.length} sightings`,
-    entry.active_since ? `in use since ${entry.active_since.slice(0, 10)}, ${entry.shown} runs on own code since` : "",
+    entry.active_since ? `in use since ${entry.active_since.slice(0, 10)}, given to ${entry.shown} runs on own code` : "",
     entry.trap ? `trap "${entry.trap}" came back in ${entry.recurred} of them` : "",
     entry.hold ? `held back: ${entry.hold}` : "",
   ].filter(Boolean);
@@ -257,9 +257,7 @@ function counters(entries: MemoryEntry[], window: MemoryWindow): Map<number, { s
   for (const entry of entries) {
     const since = entry.active_since;
     if (entry.status !== "active" || !since) continue;
-    const runs = window.runs.filter(
-      (run) => run.started_at >= since && (entry.repo_key === null || entry.repo_key === run.repo_key)
-    );
+    const runs = window.runs.filter((run) => run.started_at >= since && run.memory_ids.includes(entry.id));
     const trapped = new Set(
       window.episodes.filter((episode) => entry.trap && episode.output.includes(entry.trap)).map((episode) => episode.run_id)
     );
@@ -365,6 +363,10 @@ async function learn(
     },
     error === null ? counters(entries, window) : new Map()
   );
+}
+
+export function undoMemoryBatch(db: K9Database, id: number): MemoryUndo {
+  return db.undoMemoryBatch(id, new Date().toISOString(), MEMORY_UNDONE);
 }
 
 export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {

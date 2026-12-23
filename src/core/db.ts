@@ -18,6 +18,7 @@ import type {
   MemoryChange,
   MemoryEntry,
   MemoryEvidence,
+  MemoryUndo,
   MergeableStatus,
   OpenRunSummary,
   RelatedPRRecord,
@@ -108,6 +109,7 @@ function countPendingActionsInMessagesJson(raw: string | null): number {
 export type FinishedRunRow = Pick<RunRecord, "id" | "task_id" | "kind" | "engine"> & {
   started_at: string;
   finished_at: string;
+  memory_ids: string | null;
 };
 
 type MemoryRow = Omit<MemoryEntry, "how_to" | "evidence"> & { how_to: number; evidence_json: string };
@@ -847,10 +849,31 @@ export class K9Database {
             batch.read_until,
             batch.episodes,
             batch.lines,
-            JSON.stringify(changes),
+            JSON.stringify(changes.map((change) => ({ ...change, after: change.after && { ...change.after, evidence: [] } }))),
             batch.error
           ) as MemoryBatchRow;
         return memoryBatch(row);
+      })
+      .immediate();
+  }
+
+  undoMemoryBatch(id: number, now: string, hold: string): MemoryUndo {
+    return this.db
+      .transaction(() => {
+        const row = this.db.query("SELECT * FROM memory_batches WHERE id = ?").get(id) as MemoryBatchRow | null;
+        if (!row || row.undone_at) {
+          throw new Error(row ? `Memory batch ${id} is already undone` : `There is no memory batch ${id}`);
+        }
+        const undo: MemoryUndo = { batch_id: id, restored: [], removed: [], kept: [] };
+        for (const { after, before } of memoryBatch(row).changes) {
+          const current = after ? this.getMemory(after.id) : null;
+          if (!after || !current) continue;
+          const target = before ?? { ...current, status: "retired" as const, hold, active_since: null, updated_at: now };
+          const written = this.updateMemory(target, after.updated_at);
+          (written ? (before ? undo.restored : undo.removed) : undo.kept).push(current.id);
+        }
+        this.db.query("UPDATE memory_batches SET undone_at = ? WHERE id = ?").run(now, id);
+        return undo;
       })
       .immediate();
   }
@@ -860,47 +883,52 @@ export class K9Database {
     if (change.refused || !after) {
       return change;
     }
-    const values = [
-      after.repo_key,
-      after.status,
-      after.source,
-      after.topic,
-      after.how_to ? 1 : 0,
-      after.text,
-      after.detail,
-      after.trap,
-      after.hold,
-      JSON.stringify(after.evidence),
-      after.active_since,
-      after.shown,
-      after.recurred,
-      after.updated_at,
-    ];
     if (!before) {
       const row = this.db
-        .query(
-          `INSERT INTO memories (repo_key, status, source, topic, how_to, text, detail, trap, hold, evidence_json, active_since, shown, recurred, updated_at, project_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
-        )
-        .get(...values, after.project_id, after.created_at) as { id: number };
-      return { ...change, memory_id: row.id, after: { ...after, id: row.id } };
+        .query("INSERT INTO memories (project_id, status, source, topic, text, created_at, updated_at) VALUES (?, '', '', '', '', ?, '') RETURNING id")
+        .get(after.project_id, after.created_at) as { id: number };
+      const added = { ...after, id: row.id };
+      this.updateMemory(added, "");
+      return { ...change, memory_id: added.id, after: added };
     }
+    return this.updateMemory(after, before.updated_at)
+      ? change
+      : { ...change, refused: true, reason: "the entry changed while the batch ran", after: null };
+  }
+
+  private updateMemory(entry: MemoryEntry, expectedUpdatedAt: string): boolean {
     const result = this.db
       .query(
         `UPDATE memories SET repo_key = ?, status = ?, source = ?, topic = ?, how_to = ?, text = ?, detail = ?, trap = ?, hold = ?,
            evidence_json = ?, active_since = ?, shown = ?, recurred = ?, updated_at = ?
          WHERE id = ? AND updated_at = ?`
       )
-      .run(...values, before.id, before.updated_at);
-    return Number(result.changes) > 0
-      ? change
-      : { ...change, refused: true, reason: "the entry changed while the batch ran", after: null };
+      .run(
+        entry.repo_key,
+        entry.status,
+        entry.source,
+        entry.topic,
+        entry.how_to ? 1 : 0,
+        entry.text,
+        entry.detail,
+        entry.trap,
+        entry.hold,
+        JSON.stringify(entry.evidence),
+        entry.active_since,
+        entry.shown,
+        entry.recurred,
+        entry.updated_at,
+        entry.id,
+        expectedUpdatedAt
+      );
+    return Number(result.changes) > 0;
   }
 
   listFinishedRuns(since: string, until: string): FinishedRunRow[] {
     return this.db
       .query(
-        `SELECT id, task_id, kind, engine, started_at, finished_at FROM runs
+        `SELECT id, task_id, kind, engine, started_at, finished_at,
+                CASE WHEN json_valid(request_json) THEN json_extract(request_json, '$.memory_ids') END AS memory_ids FROM runs
          WHERE started_at IS NOT NULL AND finished_at > ? AND finished_at <= ? ORDER BY finished_at, id`
       )
       .all(since, until) as FinishedRunRow[];

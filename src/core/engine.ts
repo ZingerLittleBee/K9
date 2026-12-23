@@ -111,6 +111,7 @@ import {
   newComments,
   visibleComments,
 } from "./discussion";
+import { prepareRunMemory } from "./memory-prompt";
 import { notifyMacOS } from "./notify";
 import { RUNS_DIR } from "./paths";
 import {
@@ -4501,6 +4502,8 @@ async function dispatchQueuedTasksOnce(
         task.kind === "feature_eval" && task.number <= 0
           ? `Feature Evaluation: ${task.title}`
           : rawTargetLabel;
+      const memory = prepareRunMemory(config, db, task.id, isAdhocMode && adhocSpec ? "adhoc-task.md" : templateName, log);
+      const promptOptions = { ...templateFallbackReporter(task.id, run, log), memory: memory.block };
       const promptPath =
         isAdhocMode && adhocSpec
           ? renderAdhocPromptFile(
@@ -4521,7 +4524,7 @@ async function dispatchQueuedTasksOnce(
                 ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
                 ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
               },
-              templateFallbackReporter(task.id, run, log)
+              promptOptions
             )
           : renderPromptFile(
               config,
@@ -4571,7 +4574,7 @@ async function dispatchQueuedTasksOnce(
                 SCREENSHOT_CONTEXT: screenshotContext,
                 DECISION_AFTER_RUN_NOTE: decisionAfterRunNote(task, config.platform),
               },
-              templateFallbackReporter(task.id, run, log)
+              promptOptions
             );
 
       const { launchConfig, preferredEngine: resolvedPreferredEngine } = resolveLaunchConfigForAgent(
@@ -4687,7 +4690,7 @@ async function dispatchQueuedTasksOnce(
         status: "running",
         engine: rex.engine,
         started_at: nowIso,
-        request_json: JSON.stringify({ ...launchedRequest, agent_session: agentSession }),
+        request_json: JSON.stringify({ ...launchedRequest, memory_ids: memory.ids, agent_session: agentSession }),
       });
       launched = true;
       recountUnreadComments(db, task.id);
@@ -5457,6 +5460,7 @@ interface RunRequestPayload {
   auto_pr_draft?: boolean;
   before_review?: { kind: RunKind; engine: string | null; requested_by: RunRequester };
   agent_session?: AgentSessionRecord;
+  memory_ids?: number[];
   launch_failures?: number;
   resume_interrupted?: boolean;
   stale_base?: string;
@@ -16764,6 +16768,7 @@ export async function dispatchAdhocTaskAction(
       const iosPaths = iosPromptPaths(config, simUdid);
       const webPreviewVars =
         config.platform === "web" ? previewPromptVars(config, await leasePreviewPort(db, taskId)) : null;
+      const memory = prepareRunMemory(config, db, taskId, "adhoc-task.md", log);
       const promptPath = renderAdhocPromptFile(
         config,
         {
@@ -16779,7 +16784,7 @@ export async function dispatchAdhocTaskAction(
           ...(iosPaths ? { simulatorUdid: simUdid, ...iosPaths } : {}),
           ...(webPreviewVars ? { previewVars: webPreviewVars } : {}),
         },
-        templateFallbackReporter(taskId, run, log)
+        { ...templateFallbackReporter(taskId, run, log), memory: memory.block }
       );
 
       const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
@@ -16824,6 +16829,7 @@ export async function dispatchAdhocTaskAction(
         started_at: nowIso,
         request_json: JSON.stringify({
           ...parseJsonSafe<RunRequestPayload>(run.request_json, {}),
+          memory_ids: memory.ids,
           agent_session: agentSession,
         }),
       });

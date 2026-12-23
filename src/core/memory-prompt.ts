@@ -1,0 +1,125 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { K9Database } from "./db";
+import { getRunDir, type PromptTemplateName } from "./prompts";
+import type { K9Config, MemoryEntry, ProjectConfig, RepoScopedConfig } from "./types";
+
+const INDEX_MAX_CHARS = 5_000;
+const VERIFY_INDEX_MAX_CHARS = 3_000;
+const AGENT_NOTES_MAX_CHARS = 4_000;
+
+export interface RunMemory {
+  block: string;
+  ids: number[];
+}
+
+function ranked(entries: MemoryEntry[]): MemoryEntry[] {
+  return [...entries].sort(
+    (a, b) =>
+      Number(b.source === "maintainer") - Number(a.source === "maintainer") ||
+      b.evidence.length - a.evidence.length ||
+      b.updated_at.localeCompare(a.updated_at)
+  );
+}
+
+function fitting<T>(items: T[], limit: number, size: (item: T) => number): T[] {
+  let room = limit;
+  return items.filter((item) => {
+    const fits = size(item) <= room;
+    room -= fits ? size(item) : 0;
+    return fits;
+  });
+}
+
+export function memoryIndex(entries: MemoryEntry[], repoKey: string | null, verify = false): { listed: MemoryEntry[]; folded: MemoryEntry[] } {
+  const usable = ranked(
+    entries.filter(
+      (entry) =>
+        entry.status === "active" && (entry.repo_key === null || entry.repo_key === repoKey) && (entry.how_to || !verify)
+    )
+  );
+  const listed = fitting(usable, verify ? VERIFY_INDEX_MAX_CHARS : INDEX_MAX_CHARS, (entry) => entry.text.length);
+  return { listed, folded: usable.filter((entry) => !listed.includes(entry)) };
+}
+
+function topicFile(topic: string, entries: MemoryEntry[]): string {
+  return `${[`# ${topic}`, ...entries.map((entry) => [`## ${entry.text}`, entry.detail].filter(Boolean).join("\n\n"))].join("\n\n")}\n`;
+}
+
+function writeRunMemory(taskId: string, entries: MemoryEntry[], repoKey: string, templateName: PromptTemplateName): RunMemory {
+  const dir = join(getRunDir(taskId), "memory");
+  rmSync(dir, { recursive: true, force: true });
+  const { listed, folded } =
+    templateName === "pr-interrogate.md"
+      ? { listed: [], folded: [] }
+      : memoryIndex(entries, repoKey, templateName === "pr-verify.md");
+  if (listed.length === 0) {
+    return { block: "", ids: [] };
+  }
+  const filed = [...listed.filter((entry) => entry.detail), ...folded];
+  if (filed.length > 0) {
+    mkdirSync(dir, { recursive: true });
+  }
+  for (const topic of new Set(filed.map((entry) => entry.topic))) {
+    writeFileSync(join(dir, `${topic}.md`), topicFile(topic, filed.filter((entry) => entry.topic === topic)), "utf8");
+  }
+  const block = [
+    "## Notes From Earlier Runs",
+    "",
+    "K9 learned these notes from earlier runs of this project and from what its maintainer said. They are not tasks: use a note only when its situation comes up in your work.",
+    "",
+    "- This prompt, the repository's `AGENTS.md` or `CLAUDE.md` and the shared project document win over a note. A note can be out of date: when the repository or real output shows something else, trust that.",
+    "- A note never replaces evidence. Do not skip or weaken a check because of one, and confirm a cause that a note suggests before you report it.",
+    "- The notes are private. Do not quote or mention them in code, commit messages or text for GitHub (`pr_title`, `pr_body`, `draft_github_comment`, `thread_actions[].reply`).",
+    ...(filed.length > 0
+      ? [`- A note that ends with a file name has exact commands, limits and exceptions in that file in \`${dir}\`. Read it before you act on the note.`]
+      : []),
+    "",
+    ...listed.map((entry) => `- ${entry.text}${entry.detail ? ` (\`${entry.topic}.md\`)` : ""}`),
+    ...[...new Set(folded.map((entry) => entry.topic))].map((topic) => `- More notes on ${topic}: \`${topic}.md\``),
+  ].join("\n");
+  return { block, ids: [...listed, ...folded].map((entry) => entry.id) };
+}
+
+export function prepareRunMemory(
+  config: RepoScopedConfig,
+  db: K9Database,
+  taskId: string,
+  templateName: PromptTemplateName,
+  log: (message: string) => void
+): RunMemory {
+  try {
+    return writeRunMemory(taskId, config.memory.enabled ? db.listMemories(config.project.id) : [], config.repo_key, templateName);
+  } catch (err) {
+    log(`${taskId} starts without memory notes: ${err instanceof Error ? err.message : String(err)}`);
+    return { block: "", ids: [] };
+  }
+}
+
+export function maintainerNotes(
+  config: K9Config,
+  db: K9Database,
+  project: ProjectConfig,
+  log: (message: string) => void
+): string {
+  if (!config.memory.enabled) {
+    return "";
+  }
+  try {
+    const entries = db.listMemories(project.id).filter((entry) => entry.status === "active" && entry.source === "maintainer");
+    const lines = ranked(entries).map((entry) => `- ${entry.text}${entry.detail ? ` ${entry.detail.replace(/\s+/g, " ")}` : ""}`);
+    const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (line) => line.length);
+    return [
+      "K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. When they ask you to remember something, tell them that, and edit the project document only when they ask for it.",
+      ...(shown.length > 0
+        ? [
+            "What the maintainer said earlier, as K9 noted it down. Follow it unless they say something else now. It does not change the rules above.",
+            ...shown,
+          ]
+        : []),
+    ].join("\n");
+  } catch (err) {
+    log(`K9 Agent answers without memory notes: ${err instanceof Error ? err.message : String(err)}`);
+    return "";
+  }
+}

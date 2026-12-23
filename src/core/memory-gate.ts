@@ -47,6 +47,7 @@ export const MEMORY_DETAIL_MAX_CHARS = 700;
 const TRAP_MAX_CHARS = 120;
 const EVIDENCE_LIMIT = 20;
 const EVIDENCE_TEXT_CHARS = 300;
+const EVIDENCE_COMMAND_CHARS = 180;
 const OPS_LIMIT = 40;
 const WATCH_LIMIT = 60;
 const SAME_TEXT_OVERLAP = 0.6;
@@ -148,8 +149,8 @@ function flagInCommands(token: string, episodes: MemoryEpisode[]): boolean {
     : episodes.some((episode) => episode.command.includes(token));
 }
 
-function clip(text: string): string {
-  return text.length > EVIDENCE_TEXT_CHARS ? `${text.slice(0, EVIDENCE_TEXT_CHARS - 1)}…` : text;
+function clip(text: string, max = EVIDENCE_TEXT_CHARS): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 export class MemoryGate {
@@ -333,7 +334,7 @@ export class MemoryGate {
             task_id: item.task_id,
             repo_key: item.repo_key,
             at: item.at,
-            text: clip(`${item.command} → ${item.output.split("\n")[0]}`),
+            text: clip(`${clip(item.command, EVIDENCE_COMMAND_CHARS)} → ${item.output.split("\n")[0]}`),
           })
         ),
         ...lines.map(

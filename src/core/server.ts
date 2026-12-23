@@ -89,7 +89,7 @@ import { getCanonicalRepoSlug } from "./github";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
-import { runDueMemoryBatch } from "./memory-curator";
+import { runDueMemoryBatch, undoMemoryBatch } from "./memory-curator";
 import { memoryReport } from "./memory-report";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
 import {
@@ -2323,6 +2323,12 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "memory_list": {
               sendResp(true, { report: memoryReport(loadConfig(), db) });
+              break;
+            }
+            case "memory_undo": {
+              const undo = undoMemoryBatch(db, Number(req.payload?.batch_id));
+              log(`Memory batch ${undo.batch_id} undone`);
+              sendResp(true, { undo });
               break;
             }
             case "workbench_send": {

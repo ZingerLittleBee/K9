@@ -194,6 +194,7 @@ export function simulatorCaptureSetup(simulatorUdid: string | null | undefined, 
 
 export interface RenderPromptOptions {
   onTemplateFallback?: (message: string) => void;
+  memory?: string;
 }
 
 export interface AdhocPromptInput {
@@ -404,8 +405,11 @@ export function renderPromptFile(
     );
     parts = fallback;
   }
-  const block = renderProjectContext(config);
-  const content = `${substituteTemplateText(parts.head, values)}${block ? `${block}\n\n` : ""}${substituteTemplateText(parts.tail, values)}`;
+  const context = [renderProjectContext(config), options.memory ?? ""]
+    .filter(Boolean)
+    .map((block) => `${block}\n\n`)
+    .join("");
+  const content = `${substituteTemplateText(parts.head, values)}${context}${substituteTemplateText(parts.tail, values)}`;
   const promptPath = getPromptPath(taskId);
   writeFileSync(promptPath, content, "utf8");
   return promptPath;

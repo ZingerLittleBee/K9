@@ -75,6 +75,7 @@ import {
 } from "./engine";
 import { runCommand } from "./exec";
 import { getPR, getWorkflowRunDetails, listWorkflowRuns } from "./github";
+import { maintainerNotes } from "./memory-prompt";
 import { collapseHome, expandHome, LOG_PATH } from "./paths";
 import { previewSnapshots, startPreview, stopPreview } from "./preview";
 import {
@@ -4581,7 +4582,7 @@ export function repoToolSpec(name: "list_repo_files" | "read_repo_file" | "searc
   return { description: tool.description, parameters: tool.parameters };
 }
 
-function projectScopeBlock(config: K9Config, project: ProjectConfig | null): string {
+function projectScopeBlock(config: K9Config, project: ProjectConfig | null, notes: string): string {
   if (config.projects.length === 0) {
     return "No projects are configured yet. When the maintainer gives a local folder path or wants K9 to work on repositories, use discover_git_repos to inspect the path, upsert_project to create the project, and add_repositories or upsert_repository to add the repositories.";
   }
@@ -4591,6 +4592,7 @@ function projectScopeBlock(config: K9Config, project: ProjectConfig | null): str
       "This conversation belongs to the project below. Tools with a repo parameter default to its repositories. Tasks of every project are visible; each task row carries its repository.",
       "",
       renderProjectBrief(project),
+      ...(notes ? ["", notes] : []),
       ...(others.length > 0
         ? [
             "",
@@ -4600,7 +4602,7 @@ function projectScopeBlock(config: K9Config, project: ProjectConfig | null): str
     ].join("\n");
   }
   if (config.projects.length === 1) {
-    return ["K9 manages the project below.", "", renderProjectBrief(config.projects[0])].join("\n");
+    return ["K9 manages the project below.", "", renderProjectBrief(config.projects[0]), ...(notes ? ["", notes] : [])].join("\n");
   }
   return [
     "This conversation is not bound to a project. K9 manages the projects below. Their shared documents are left out here; read one with get_project_context.",
@@ -4609,7 +4611,7 @@ function projectScopeBlock(config: K9Config, project: ProjectConfig | null): str
   ].join("\n");
 }
 
-function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): string {
+function buildSystemPrompt(config: K9Config, project: ProjectConfig | null, notes: string): string {
   const confirmed = TOOLS.filter((tool) => tool.confirm === true).map((tool) => tool.name).join(", ");
   const guarded = TOOLS.filter((tool) => typeof tool.confirm === "function").map((tool) => tool.name).join(", ");
   return [
@@ -4651,7 +4653,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line. Images the maintainer attached are shown with the message and listed under [Attached images] with their file paths; when you dispatch or follow up on work that depends on them, pass those paths in image_paths so the coding agent can open them.",
     "",
     "Project context:",
-    projectScopeBlock(config, project),
+    projectScopeBlock(config, project, notes),
   ].join("\n");
 }
 
@@ -5035,7 +5037,8 @@ async function execute(run: LiveRun): Promise<void> {
     config = run.host.currentConfig();
     choice = resolveAgentModel(config);
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
-    systemPrompt = buildSystemPrompt(config, run.project);
+    const subject = run.project ?? (config.projects.length === 1 ? config.projects[0] : null);
+    systemPrompt = buildSystemPrompt(config, run.project, subject ? maintainerNotes(config, run.host.db, subject, run.host.log) : "");
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));

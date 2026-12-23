@@ -1,5 +1,5 @@
 import type { K9Database } from "./db";
-import type { K9Config, MemoryBatch, MemoryBatchSummary, MemoryEntry, MemoryReport } from "./types";
+import type { K9Config, MemoryBatch, MemoryBatchSummary, MemoryEntry, MemoryReport, MemoryUndo } from "./types";
 import { formatUsd } from "./usage";
 
 const BATCHES_SHOWN = 30;
@@ -76,9 +76,19 @@ export function printMemoryReport(report: MemoryReport, all: boolean): void {
     const batches = project.batches.slice(0, all ? undefined : 1);
     console.log(batches.length > 0 ? (all ? "Batches:" : "Last batch:") : "Nothing learned yet");
     for (const batch of batches) {
-      console.log(`  ${batch.id}  ${localTime(batch.created_at)}  ${batch.kind}, ${describeMemoryBatch(batch)}`);
+      console.log(`  ${batch.id}  ${localTime(batch.created_at)}  ${batch.kind}, ${describeMemoryBatch(batch)}${batch.undone_at ? ", undone" : ""}`);
     }
   }
+}
+
+export function printMemoryUndo(undo: MemoryUndo): void {
+  const parts = [
+    [undo.removed, "removed"],
+    [undo.restored, "restored"],
+    [undo.kept, "left as they are, because a later batch changed them"],
+  ] as Array<[number[], string]>;
+  const outcome = parts.filter(([ids]) => ids.length > 0).map(([ids, what]) => `${ids.map((id) => `m${id}`).join(", ")} ${what}`);
+  console.log(`Undid batch ${undo.batch_id}: ${outcome.join("; ") || "it had changed nothing"}`);
 }
 
 export function printMemoryEntry(report: MemoryReport, id: number): boolean {

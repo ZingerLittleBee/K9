@@ -23,7 +23,7 @@ import {
   startServerDetached,
   stopServer,
 } from "./core/ipc";
-import { printMemoryEntry, printMemoryReport } from "./core/memory-report";
+import { printMemoryEntry, printMemoryReport, printMemoryUndo } from "./core/memory-report";
 import {
   APP_BUNDLE_PATH,
   AUTH_PATH,
@@ -60,7 +60,7 @@ import {
   requireSubscription,
   type SubscriptionDef,
 } from "./core/subscriptions";
-import type { K9Config, MemoryReport, ProjectConfig, RepoScopedConfig, SetupCheck } from "./core/types";
+import type { K9Config, MemoryReport, MemoryUndo, ProjectConfig, RepoScopedConfig, SetupCheck } from "./core/types";
 import { K9_VERSION } from "./core/version";
 import { DEFAULT_DEMO_HOME, runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
@@ -104,6 +104,7 @@ Usage:
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
   k9 memory show <id>             Show one learned note with its evidence
+  k9 memory undo <batch>          Take back everything one memory batch changed
   k9 login [chatgpt] [--activate]  Sign in with ChatGPT (Plus or Pro) for the API channel
   k9 logout [chatgpt]             Sign out of ChatGPT
   k9 doctor                       Check this Mac's tools, the API channel and repositories
@@ -1123,14 +1124,19 @@ async function main(): Promise<void> {
   if (cmd === "memory") {
     const [sub, target] = args.slice(1);
     const id = Number(target?.match(/^m?(\d+)$/)?.[1] ?? 0);
-    if (sub !== "list" && !(sub === "show" && id > 0)) {
-      console.error("Usage: k9 memory list [--all] | k9 memory show <id>");
+    if (sub !== "list" && !((sub === "show" || sub === "undo") && id > 0)) {
+      console.error("Usage: k9 memory list [--all] | k9 memory show <id> | k9 memory undo <batch>");
       process.exit(1);
     }
-    const res = await sendIpcRequest("memory_list").catch((err: Error) => ({ ok: false, error: err.message, data: null }));
+    const request = sub === "undo" ? sendIpcRequest("memory_undo", { batch_id: id }) : sendIpcRequest("memory_list");
+    const res = await request.catch((err: Error) => ({ ok: false, error: err.message, data: null }));
     if (!res.ok) {
-      console.error(`Memory is not available: ${res.error}`);
+      console.error(sub === "undo" ? `Failed to undo batch ${id}: ${res.error}` : `Memory is not available: ${res.error}`);
       process.exit(1);
+    }
+    if (sub === "undo") {
+      printMemoryUndo((res.data as { undo: MemoryUndo }).undo);
+      return;
     }
     const { report } = res.data as { report: MemoryReport };
     if (sub === "list") {

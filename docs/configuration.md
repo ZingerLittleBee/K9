@@ -82,9 +82,9 @@ model = "gpt-6.1-sol"
 | `.env` | API keys (mode 600). A key you save in K9.app, in the Setup Guide or a channel's editor, replaces that variable's line here and keeps every other line. Never passed to agent runs. |
 | `auth.json` | The ChatGPT sign-in credential (mode 600), written by `k9 login`, the Setup Guide, and Settings > API Providers. Created at the first sign-in. Never passed to agent runs. |
 | `installation-id` | A random id for this K9 installation (mode 600), created at the first sign-in and sent as the device id whenever you sign in with ChatGPT |
-| `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, and the API usage ledger |
+| `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, notes K9 learned, and the API usage ledger |
 | `projects/<id>/PROJECT.md` | Shared project documents |
-| `runs/<task_id>/` | `PROMPT.md`, `result.json`, `progress.json`, screenshots, `screenshots.json` (the screenshots, before and after pairs, and checks that K9.app and the report show), attachments, earlier runs and their screenshots under `history/`, and the `index.html` report |
+| `runs/<task_id>/` | `PROMPT.md`, `memory/` (details of the notes a run got, with `[memory]` on), `result.json`, `progress.json`, screenshots, `screenshots.json` (the screenshots, before and after pairs, and checks that K9.app and the report show), attachments, earlier runs and their screenshots under `history/`, and the `index.html` report |
 | `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |
 | `worktrees/<key>/` | Default worktree root for each repository |
 | `workbench/images/` | Images attached to K9 Agent sessions |
