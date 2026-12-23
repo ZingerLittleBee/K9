@@ -10,7 +10,7 @@ import {
   type RepoReaderLimits,
   type RepoReaderToolName,
 } from "./repo-reader";
-import { GIT_TIMEOUT_MS, gitEnv } from "./secret-guard";
+import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
 import type { K9Config, MemoryBatch, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
 import { dayStart, formatUsd } from "./usage";
 
@@ -60,7 +60,7 @@ export function iso(ms: number): string {
 }
 
 export function section(title: string, body: string): string {
-  return `# ${title}\n${body.trim() || "(none)"}`;
+  return `# ${title}\n${redactSecrets(body).text.trim() || "(none)"}`;
 }
 
 export function noteLine(entry: MemoryEntry, settled: TakenBack[], doubt = ""): string {
