@@ -5039,8 +5039,9 @@ async function execute(run: LiveRun): Promise<void> {
     config = run.host.currentConfig();
     choice = resolveAgentModel(config);
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
-    const subject = run.project ?? (config.projects.length === 1 ? config.projects[0] : null);
-    systemPrompt = buildSystemPrompt(config, run.project, maintainerNotes(config, subject, run.host));
+    const only = config.projects.length === 1 ? config.projects[0] : null;
+    const isRead = run.conversation.projectId ? run.project !== null : only !== null;
+    systemPrompt = buildSystemPrompt(config, run.project, maintainerNotes(config, run.project ?? only, isRead, run.host));
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));

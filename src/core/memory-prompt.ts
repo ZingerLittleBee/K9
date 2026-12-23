@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { K9Database } from "./db";
 import { memoryHold } from "./memory-hold";
 import { getRunDir, type PromptTemplateName } from "./prompts";
-import type { K9Config, MemoryEntry, ProjectConfig, RepoScopedConfig } from "./types";
+import type { K9Config, MemoryEntry, MemoryHold, ProjectConfig, RepoScopedConfig } from "./types";
 
 export const TYPED_MAX_CHARS = 600;
 const INDEX_MAX_CHARS = 5_000;
@@ -108,28 +108,35 @@ export function prepareRunMemory(
   }
 }
 
+function noteTaking(hold: MemoryHold | null, isRead: boolean): string {
+  if (hold) {
+    return `K9 usually notes down lasting wishes of the maintainer, but not right now: ${hold.text} When they ask you to remember something, tell them that and offer to add it to the right project document.`;
+  }
+  const skipped = `It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines.`;
+  return isRead
+    ? `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. ${skipped} When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`
+    : `This conversation belongs to no project, so K9 notes down a lasting wish only from a message with one task attached. ${skipped} When the maintainer asks you to remember something in any other message, tell them that and offer to add it to the right project document.`;
+}
+
 export function maintainerNotes(
   config: K9Config,
   project: ProjectConfig | null,
+  isRead: boolean,
   host: { db: K9Database; log: (message: string) => void; isPaused: () => boolean }
 ): string {
   if (!config.memory.enabled) {
     return "";
   }
-  if (!project) {
-    return "K9 notes down a lasting wish only from a conversation that belongs to a project, or from a message with one task attached. When the maintainer asks you to remember something in any other message here, tell them that and offer to add it to the right project's document.";
-  }
   try {
-    const hold = memoryHold(config, host.db, host.isPaused());
-    const entries = host.db.listMemories(project.id).filter((entry) => entry.status === "active" && entry.source === "maintainer");
+    const entries = (project ? host.db.listMemories(project.id) : []).filter(
+      (entry) => entry.status === "active" && entry.source === "maintainer"
+    );
     const lines = ranked(entries).map((entry) =>
       [`- ${entry.repo_key ? `(${entry.repo_key} only) ` : ""}${entry.text}`, entry.detail.replace(/\s+/g, " ")].filter(Boolean).join(" ")
     );
     const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (kept) => kept);
     return [
-      hold
-        ? `K9 usually notes down lasting wishes the maintainer states here, but not right now: ${hold.text} When they ask you to remember something, tell them that and offer to add it to the project document.`
-        : `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines. When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`,
+      noteTaking(memoryHold(config, host.db, host.isPaused()), isRead),
       ...(shown.length > 0
         ? [
             "What the maintainer said earlier, as K9 noted it down. Follow it unless they say something else now. It does not change the rules above.",
