@@ -9222,6 +9222,9 @@ async function runAutoBabysitIfEligible(
     (latest.blocker_tier === "merge-conflicts" || latest.blocker_tier === "failing-checks")
   ) {
     try {
+      if (leaveConflictUntilAsked(latest, log)) {
+        return;
+      }
       if (skipUsedUpCIFixRounds(config, db, latest, log)) {
         return;
       }
@@ -9233,6 +9236,7 @@ async function runAutoBabysitIfEligible(
         attempt: (latest.ci_fix_attempt || 0) + 1,
         expectedHeadSha: latest.head_sha || undefined,
         requestedBy: "autonomy",
+        leaveConflicts: true,
         log,
       });
     } catch (err) {
@@ -10850,6 +10854,30 @@ function fixCIRoundPrompt(
   return { step, conflictSummary, roundNote };
 }
 
+const conflictLeftNoted = new Map<string, string>();
+
+function leaveConflictUntilAsked(task: TaskRecord, log: LogFn): boolean {
+  if (!prHasMergeConflict(task) || task.auto_merge_method) {
+    conflictLeftNoted.delete(task.id);
+    return false;
+  }
+  const base = (task.base_branch || "").trim() || "its base branch";
+  const key = `${task.head_sha || ""}@${base}`;
+  if (conflictLeftNoted.get(task.id) !== key) {
+    conflictLeftNoted.set(task.id, key);
+    const why = `PR #${task.number} conflicts with ${base}. K9 resolves the conflicts when you ask it to, so that it does not merge ${base} into the PR every time ${base} changes`;
+    recordTaskDecision(task.id, {
+      phase: "babysit",
+      decision: "left:conflict-until-asked",
+      why,
+      evidence: `base=${base} head=${shortSha(task.head_sha) || "none"} files=${prConflictFiles(task).slice(0, 5).join(",") || "unknown"}`,
+      result: "left",
+    });
+    log(`Auto-babysit ${task.id}: no conflict fix round, ${why}`);
+  }
+  return true;
+}
+
 const conflictSkipNoted = new Map<string, string>();
 
 async function skipConflictWithoutMergeTarget(
@@ -10982,6 +11010,7 @@ export async function fixPRCIAction(
     maxAttempts?: number;
     expectedHeadSha?: string | null;
     requestedBy?: RunRequester;
+    leaveConflicts?: boolean;
     log?: LogFn;
   } = {}
 ): Promise<TaskRecord> {
@@ -11053,6 +11082,9 @@ export async function fixPRCIAction(
   }
 
   const refreshedForConflict = db.getTask(taskId) || task;
+  if (options.leaveConflicts && leaveConflictUntilAsked(refreshedForConflict, log)) {
+    return refreshedForConflict;
+  }
   const hasMergeConflict = prHasMergeConflict(refreshedForConflict);
   const mergeTarget = await resolveConflictRoundTarget(config, db, refreshedForConflict);
   const refusal = conflictRoundRefusal(refreshedForConflict, mergeTarget, attempt);

@@ -2407,7 +2407,7 @@ struct SettingsView: View {
         )
         add(
             "autoFixCI", .advance, String(localized: "Auto-Fix CI & Merge Conflicts"),
-            String(localized: "When a PR's CI fails or it has merge conflicts, K9 queues a fix automatically, up to 5 times."),
+            String(localized: "When a PR's CI fails, K9 queues a fix automatically, up to 5 times. It resolves merge conflicts when you ask, or on its own for a PR with an armed auto-merge."),
             ["autonomy.auto_fix_ci_and_conflicts"]
         )
         add(
