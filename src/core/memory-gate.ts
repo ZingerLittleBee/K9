@@ -299,15 +299,17 @@ export class DefaultBranches {
   private refs = new Map<string, Promise<string>>();
   private files = new Map<string, Promise<string>>();
   private repos: RepoConfig[];
-  private unread: Set<string | null>;
 
   constructor(project: ProjectConfig, { guides }: ProjectDocuments) {
     this.repos = project.repos.filter((repo) => guides.has(repo.key));
-    this.unread = new Set(project.repos.filter((repo) => !guides.has(repo.key)).map((repo) => repo.key));
   }
 
   couldNotRead(repoKey: string | null): boolean {
-    return this.unread.has(repoKey);
+    return repoKey !== null && !this.repos.some((repo) => repo.key === repoKey);
+  }
+
+  async notFound(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">): Promise<string[]> {
+    return this.repos.length > 0 ? this.missing(entry) : [];
   }
 
   async missing(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">, known: (token: string) => boolean = () => false): Promise<string[]> {
@@ -514,7 +516,7 @@ export class MemoryGate {
     if (before.source === "maintainer" && before.status === "active" && !covered) {
       return `only the maintainer's words can change m${before.id}`;
     }
-    const doubtful = before.status === "watch" || before.recurred >= INEFFECTIVE_RUNS || (await this.branches.missing(before)).length > 0;
+    const doubtful = before.status === "watch" || before.recurred >= INEFFECTIVE_RUNS || (await this.branches.notFound(before)).length > 0;
     if (!op.quote && !twin && !(op.op === "retire" && doubtful)) {
       return `nothing proves the change to m${before.id}`;
     }

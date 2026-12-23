@@ -60,7 +60,7 @@ async function auditorInput(
   const branches = new DefaultBranches(project, documents);
   const lines: Record<MemoryEntry["status"], string[]> = { active: [], watch: [], retired: [] };
   for (const entry of entries) {
-    const missing = await branches.missing(entry);
+    const missing = await branches.notFound(entry);
     const doubt = branches.couldNotRead(entry.repo_key)
       ? "its repository could not be read, so leave it as it is"
       : missing.length > 0
