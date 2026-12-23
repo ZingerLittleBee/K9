@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import type { FinishedRunRow, K9Database } from "./db";
 import { getFollowupHistory, isSelfAuthoredPR } from "./engine";
+import { TYPED_MAX_CHARS } from "./memory-prompt";
 import { tryScopeConfigForTask } from "./projects";
 import { parseRelatedPRs } from "./prompts";
 import { scrubOutput } from "./repo-reader";
@@ -64,7 +65,6 @@ const COMMAND_CHARS = 400;
 const OUTPUT_CHARS = 700;
 const OUTPUT_LINE_CHARS = 220;
 const REMARK_CHARS = 260;
-const TYPED_MAX_CHARS = 600;
 const CONTEXT_CHARS = 300;
 
 const MASKED_EXIT = /[|;\n]/;

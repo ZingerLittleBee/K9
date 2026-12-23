@@ -4,6 +4,7 @@ import type { K9Database } from "./db";
 import { getRunDir, type PromptTemplateName } from "./prompts";
 import type { K9Config, MemoryEntry, ProjectConfig, RepoScopedConfig } from "./types";
 
+export const TYPED_MAX_CHARS = 600;
 const INDEX_MAX_CHARS = 5_000;
 const VERIFY_INDEX_MAX_CHARS = 3_000;
 const AGENT_NOTES_MAX_CHARS = 4_000;
@@ -122,7 +123,7 @@ export function maintainerNotes(
     );
     const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (kept) => kept);
     return [
-      "K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. When they ask you to remember something, tell them that, and edit the project document only when they ask for it.",
+      `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines. When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`,
       ...(shown.length > 0
         ? [
             "What the maintainer said earlier, as K9 noted it down. Follow it unless they say something else now. It does not change the rules above.",
