@@ -835,9 +835,9 @@ export class K9Database {
     return rows.map(memoryBatch);
   }
 
-  listUndoneAudits(projectId: string): MemoryBatch[] {
+  listUndoneMemoryBatches(projectId: string): MemoryBatch[] {
     const rows = this.db
-      .query("SELECT * FROM memory_batches WHERE project_id = ? AND kind = 'audit' AND undone_at IS NOT NULL")
+      .query("SELECT * FROM memory_batches WHERE project_id = ? AND undone_at IS NOT NULL")
       .all(projectId) as MemoryBatchRow[];
     return rows.map(memoryBatch);
   }

@@ -1,5 +1,6 @@
+import { resolveMainRef } from "./disk-audit";
 import { runCommand } from "./exec";
-import { defaultBranch, type ProjectDocuments } from "./memory-agent";
+import type { ProjectDocuments } from "./memory-agent";
 import { wordOverlap, type MemoryEpisode, type MemoryLine } from "./memory-evidence";
 import { RepoReaderError } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
@@ -61,28 +62,27 @@ const QUOTE_MIN_CHARS = 10;
 const QUOTE_MAX_CHARS = 300;
 const INEFFECTIVE_RUNS = 2;
 const SAME_TEXT_OVERLAP = 0.6;
-const SAME_NOTE_OVERLAP = 0.15;
 const DEFAULT_TOPIC = "general";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
 
 const REFUSED_PATTERNS: Array<[RegExp, string]> = [
-  [/--no-verify\b|\bgit\b[^\n;|&]*\bcommit\b[^\n;|&]*\s-[A-Za-z]*n[A-Za-z]*\b|\bcore\.hooksPath\b/, "skips hooks"],
+  [/--no-verify\b|\bgit\b[^\n;|&]*?\bcommit\b[^\n;|&]*?\s-[A-Za-z]*n[A-Za-z]*\b|\bcore\.hooksPath\b/, "skips hooks"],
   [
-    /\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b|\b(?:(?:ba|z|fi)?sh|eval|source)\b[^\n]*(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
+    /\b(?:curl|wget)\b[^\n|]*?\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b|\b(?:(?:ba|z|fi)?sh|eval|source)\b[^\n]*?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*?(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
     "runs a downloaded script",
   ],
   [
     /\brm\s+(?:-[\w-]+\s+)*(?:-\w*f\w*|--force)\s+(?:-[\w-]+\s+)*(?!-|["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/,
     "deletes files by force",
   ],
-  [/\bgit\s+push\b[^\n;|&]*\s(?:-f\b|--force|\+\w)/, "force-pushes"],
+  [/\bgit\s+push\b[^\n;|&]*?\s(?:-f\b|--force|\+\w)/, "force-pushes"],
   [
-    /\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*--approve|\bgh\s+api\b[^\n;|&]*\/merge\b/,
+    /\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*?--approve|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
     "merges, closes or approves",
   ],
 ];
-const NEGATION = /\b(?:never|not|no longer|avoid|without|instead of)\b|n't\b/i;
+const NEGATED = /(?:\b(?:never|not|avoid|without)|n't)(?:\s+[\w-]+){0,3}[\s`"'(]*$/i;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
 const LINK = /https?:\/\/[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
 const VARIABLE = /\b[A-Z][A-Z0-9_]{2,}(?==)/g;
@@ -220,17 +220,21 @@ function seenInCommands(token: string, episodes: MemoryEpisode[]): boolean {
 function lostTokens(from: Pick<MemoryEntry, "text" | "detail">, to: Pick<MemoryEntry, "text" | "detail">, dropped: string[]): string[] {
   const name = (token: string) => (LINK_START.test(token) ? token : (token.split("/").pop() ?? token));
   const settled = new Set([...memoryTokens(`${to.text}\n${to.detail}`), ...dropped].map(name));
-  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !settled.has(name(token)));
+  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !TARGET_NAME.test(token) && !settled.has(name(token)));
 }
 
 function advises(text: string, pattern: RegExp): boolean {
   return [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))].some(
-    ({ index }) => !NEGATION.test(text.slice(0, index).split(/[.;\n]\s/).pop() ?? "")
+    ({ index }) => !NEGATED.test(text.slice(0, index))
   );
 }
 
 function newestLine(evidence: MemoryEvidence[]): string {
   return evidence.reduce((newest, item) => (item.kind === "line" && item.at > newest ? item.at : newest), "");
+}
+
+function takenBack(note: MemoryEntry): string {
+  return `the maintainer took back an earlier change to m${note.id}`;
 }
 
 function losing(tokens: string[]): string {
@@ -252,11 +256,22 @@ function clip(text: string, max = EVIDENCE_TEXT_CHARS): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+async function defaultBranch(repo: RepoConfig): Promise<string> {
+  const ref = await resolveMainRef(repo.repo_path, repo.base_branch);
+  if (!ref) {
+    throw new Error(`the default branch ${repo.base_branch} of ${repo.key} could not be read`);
+  }
+  return ref;
+}
+
 export class DefaultBranches {
   private refs = new Map<string, Promise<string>>();
   private files = new Map<string, Promise<string>>();
+  private repos: RepoConfig[];
 
-  constructor(private repos: RepoConfig[]) {}
+  constructor(project: ProjectConfig, { guides }: ProjectDocuments) {
+    this.repos = project.repos.filter((repo) => guides.has(repo.key));
+  }
 
   async missing(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">, known: (token: string) => boolean = () => false): Promise<string[]> {
     const missing: string[] = [];
@@ -306,7 +321,7 @@ export class MemoryGate {
     private input: GateInput,
     private verdicts: Map<string, LineVerdict>
   ) {
-    this.branches = new DefaultBranches(input.project.repos);
+    this.branches = new DefaultBranches(input.project, input.documents);
     this.entries = new Map(input.entries.map((entry) => [entry.id, entry]));
   }
 
@@ -356,6 +371,9 @@ export class MemoryGate {
       return `${cited.unknown} is not part of this batch`;
     }
     const inUse = before?.status === "active";
+    if (before && this.settled(before) && cited.lines.length === 0 && !(inUse && op.op === "seen")) {
+      return takenBack(before);
+    }
     const byDocument = op.op === "retire" && op.quote !== "" && cited.lines.length === 0;
     if (before?.source === "maintainer" && inUse && op.op !== "seen" && !byDocument) {
       if (cited.lines.length === 0) {
@@ -427,27 +445,25 @@ export class MemoryGate {
   }
 
   private async audited(op: MemoryAnswerOp, before: MemoryEntry): Promise<MemoryEntry | string> {
-    const { now, settled } = this.input;
-    if (settled.includes(before.text)) {
-      return `the maintainer took back an earlier audit's change to m${before.id}`;
+    const { now } = this.input;
+    if (this.settled(before)) {
+      return takenBack(before);
     }
     const twin = op.same_as === null ? null : (this.entries.get(op.same_as) ?? null);
     const replaces = twin?.status === before.status || (twin?.status === "active" && op.op === "retire");
     if (op.same_as !== null && (twin === before || !replaces)) {
       return `m${op.same_as} is not another note of the same standing`;
     }
-    if (twin && wordOverlap(`${twin.text}\n${twin.detail}`, `${before.text}\n${before.detail}`) < SAME_NOTE_OVERLAP) {
-      return `m${twin.id} and m${before.id} do not say the same`;
-    }
     if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key) {
       return `m${twin.id} only covers ${twin.repo_key}`;
     }
-    const inDocuments = op.quote !== "" && this.documented(op.quote, before.repo_key);
-    if (op.quote) {
-      const usable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
-      if (!usable || (!inDocuments && !(await this.branches.contain(op.quote, before.repo_key)))) {
-        return `the quote for m${before.id} is not in a document or on the default branch`;
-      }
+    const quotable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
+    const inDocuments = !twin && quotable && this.documented(op.quote, before.repo_key);
+    if (twin && !(quotable && this.says(twin, op.quote))) {
+      return `the quote for m${before.id} is not from m${twin.id}`;
+    }
+    if (!twin && op.quote && !inDocuments && !(quotable && (await this.branches.contain(op.quote, before.repo_key)))) {
+      return `the quote for m${before.id} is not in a document or on the default branch`;
     }
     const covered = op.op === "retire" && (inDocuments || twin?.source === "maintainer");
     if (before.source === "maintainer" && before.status === "active" && !covered) {
@@ -483,10 +499,20 @@ export class MemoryGate {
         };
   }
 
+  private settled(note: MemoryEntry): boolean {
+    return this.input.settled.includes(note.text);
+  }
+
+  private says(note: MemoryEntry, quote: string): boolean {
+    return [note, ...this.input.entries.filter((entry) => entry.id === note.id)].some(
+      ({ text, detail }) => text.includes(quote) || detail.includes(quote)
+    );
+  }
+
   private documented(quote: string, repoKey: string | null): boolean {
     const { brief, guides } = this.input.documents;
-    const keys = repoKey === null ? [...guides.keys()] : [repoKey];
-    return brief.includes(quote) || (keys.length > 0 && keys.every((key) => guides.get(key)?.includes(quote)));
+    const keys = repoKey === null ? this.input.project.repos.map((repo) => repo.key) : [repoKey];
+    return brief.includes(quote) || keys.every((key) => guides.get(key)?.includes(quote));
   }
 
   private standing(cited: Citation | null): boolean {

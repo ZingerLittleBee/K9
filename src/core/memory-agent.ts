@@ -44,6 +44,7 @@ const LIMITS: RepoReaderLimits = {
 const FINAL_PROMPT = "K9: stop reading now. Reply with only the JSON object, and nothing else.";
 const NUDGE_PROMPT = "K9: your last reply was empty. Reply with only the JSON object.";
 const LINK_TARGET = /^\S+\.md$/;
+const TAKEN_BACK = "the maintainer took back an earlier change to this note, so only their newer words change it";
 
 export function overMemoryBudget(db: K9Database): boolean {
   const { cost_usd, unpriced_calls } = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart().toISOString());
@@ -58,7 +59,7 @@ export function section(title: string, body: string): string {
   return `# ${title}\n${body.trim() || "(none)"}`;
 }
 
-export function noteLine(entry: MemoryEntry, remarks: string[] = []): string {
+export function noteLine(entry: MemoryEntry, settled: string[], missing: string[] = []): string {
   const tasks = [...new Set(entry.evidence.map((item) => item.task_id).filter(Boolean))];
   const facts = [
     entry.topic,
@@ -69,7 +70,8 @@ export function noteLine(entry: MemoryEntry, remarks: string[] = []): string {
     entry.active_since ? `in use since ${entry.active_since.slice(0, 10)}, given to ${entry.shown} runs on own code` : "",
     entry.trap ? `trap "${entry.trap}" came back in ${entry.recurred} of them` : "",
     entry.hold ? `held back: ${entry.hold}` : "",
-    ...remarks,
+    missing.length > 0 ? `not found on the default branch: ${missing.join(", ")}` : "",
+    settled.includes(entry.text) ? TAKEN_BACK : "",
   ].filter(Boolean);
   const heard = entry.evidence
     .filter((item) => item.kind === "line")
@@ -77,18 +79,13 @@ export function noteLine(entry: MemoryEntry, remarks: string[] = []): string {
   return `m${entry.id} [${facts.join("; ")}]\n  ${entry.text}${entry.detail ? `\n  detail: ${entry.detail}` : ""}${heard.join("")}`;
 }
 
-export async function defaultBranch(repo: RepoConfig): Promise<string> {
-  const ref = await resolveMainRef(repo.repo_path, repo.base_branch);
-  if (!ref) {
-    throw new Error(`The default branch ${repo.base_branch} of ${repo.key} could not be read`);
-  }
-  return ref;
-}
-
-async function repoGuide(repo: RepoConfig): Promise<string> {
+async function repoGuide(repo: RepoConfig): Promise<string | null> {
   const git = (...args: string[]) =>
     runCommand(["git", "-C", repo.repo_path, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() });
-  const ref = await defaultBranch(repo);
+  const ref = await resolveMainRef(repo.repo_path, repo.base_branch);
+  if (!ref) {
+    return null;
+  }
   const [ahead, behind] = (await git("rev-list", "--left-right", "--count", `HEAD...${ref}`)).stdout.trim().split(/\s+/);
   const lines = [`The tools read the maintainer's checkout, which is ${ahead || "?"} commits ahead of the default branch and ${behind || "?"} behind it.`];
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
@@ -102,13 +99,20 @@ async function repoGuide(repo: RepoConfig): Promise<string> {
 }
 
 export async function projectDocuments(project: ProjectConfig): Promise<ProjectDocuments> {
-  const guides = await Promise.all(project.repos.map(async (repo): Promise<[string, string]> => [repo.key, await repoGuide(repo)]));
-  return { brief: section("Project", renderProjectBrief(project)), guides: new Map(guides) };
+  const guides = new Map<string, string>();
+  for (const repo of project.repos) {
+    const guide = await repoGuide(repo);
+    if (guide !== null) guides.set(repo.key, guide);
+  }
+  if (guides.size === 0) {
+    throw new Error(`No default branch of ${project.name} could be read`);
+  }
+  return { brief: section("Project", renderProjectBrief(project)), guides };
 }
 
 export function settledTexts(db: K9Database, project: ProjectConfig): string[] {
-  const changes = db.listUndoneAudits(project.id).flatMap((batch) => batch.changes);
-  return changes.flatMap((change) => (change.before && !change.refused ? [change.before.text] : []));
+  const changes = db.listUndoneMemoryBatches(project.id).flatMap((batch) => batch.changes);
+  return changes.flatMap(({ op, before, refused }) => (before && op !== "seen" && !refused ? [before.text] : []));
 }
 
 export async function askMemoryAgent(
@@ -121,7 +125,6 @@ export async function askMemoryAgent(
   signal: AbortSignal
 ): Promise<string> {
   const overBudget = new AbortController();
-  let answeredAt = Date.now();
   const result = await runRepoReaderAgent({
     config: guardInstanceConfig({ ...config, projects: [project] }),
     project,
@@ -136,7 +139,6 @@ export async function askMemoryAgent(
     limits: LIMITS,
     signal: AbortSignal.any([signal, overBudget.signal, AbortSignal.timeout(HARD_DEADLINE_MS)]),
     onActivity: (activity) => {
-      answeredAt = Date.now();
       if (activity.phase === "thinking" && overMemoryBudget(db)) {
         overBudget.abort();
       }
@@ -145,11 +147,9 @@ export async function askMemoryAgent(
     if (!(err instanceof RepoReaderAborted) || signal.aborted) {
       throw err;
     }
-    if (overBudget.signal.aborted) {
-      throw new Error(`stopped at the daily limit of ${formatUsd(DAILY_LIMIT_USD)}`);
-    }
-    const stalled = Date.now() - answeredAt > LIMITS.requestTimeoutMs;
-    throw new RepoReaderError(stalled ? "provider" : "budget", `no answer within ${HARD_DEADLINE_MS / 60_000} minutes`);
+    throw overBudget.signal.aborted
+      ? new Error(`stopped at the daily limit of ${formatUsd(DAILY_LIMIT_USD)}`)
+      : new RepoReaderError("budget", `no answer within ${HARD_DEADLINE_MS / 60_000} minutes`);
   });
   if (result.stopReason === "length") {
     throw new RepoReaderError("budget", "the answer was cut off");
