@@ -37,7 +37,6 @@ export const RUNS_DIR = join(K9_HOME, "runs");
 export const PROJECTS_DIR = join(K9_HOME, "projects");
 export const WORKTREES_DIR = join(K9_HOME, "worktrees");
 export const WORKBENCH_IMAGES_DIR = join(K9_HOME, "workbench", "images");
-export const LESSONS_PATH = join(K9_HOME, "lessons.json");
 export const IS_STANDALONE = Bun.isStandaloneExecutable;
 export const EXECUTABLE_PATH = realpathSync(process.execPath);
 export const SOURCE_ROOT = IS_STANDALONE ? null : resolve(import.meta.dir, "..", "..");

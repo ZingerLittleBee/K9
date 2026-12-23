@@ -86,4 +86,3 @@ model = "gpt-6.1-sol"
 | `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |
 | `worktrees/<key>/` | Default worktree root for each repository |
 | `workbench/images/` | Images attached to K9 Agent sessions |
-| `lessons.json` | Lessons written by `k9 reflect` |

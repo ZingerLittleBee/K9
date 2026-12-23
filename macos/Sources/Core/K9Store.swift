@@ -58,10 +58,6 @@ private struct TaskApiUsageEnvelope: Decodable, Sendable {
     let usage: TaskApiUsage?
 }
 
-private struct ReflectReportEnvelope: Decodable, Sendable {
-    let report: ReflectReport?
-}
-
 private struct TaskPatchEnvelope: Decodable, Sendable {
     let task: TaskRecord?
     let refreshed: Bool?
@@ -327,7 +323,6 @@ public final class K9Store {
     public private(set) var loadingDecisionLogTaskId: String?
     public private(set) var isAuditingDisk: Bool = false
     public private(set) var isCleaningDisk: Bool = false
-    public private(set) var isRunningReflect: Bool = false
     public var decisionLogByTaskId: [String: [DecisionLogEntry]] = [:]
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public internal(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
@@ -383,7 +378,6 @@ public final class K9Store {
     public var followupComposerFocusRequestTaskId: String?
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
-    public var reflectReport: ReflectReport?
     public var settings: SettingsPayload?
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
@@ -4236,51 +4230,6 @@ public final class K9Store {
         }
     }
 
-    public func loadReflectLessons() async {
-        guard connectionState.isConnected else { return }
-        do {
-            let response = try await client.send(
-                action: .getReflectLessons,
-                payload: [:],
-                timeoutSeconds: 20.0,
-                decoding: ReflectReportEnvelope.self
-            )
-            if response.ok == true, let report = response.data?.report {
-                reflectReport = report
-            }
-        } catch {}
-    }
-
-    @discardableResult
-    public func runReflect() async -> Bool {
-        guard connectionState.isConnected else { return false }
-        errorMessage = nil
-        isRunningReflect = true
-        defer {
-            isRunningReflect = false
-        }
-
-        do {
-            let response = try await client.send(
-                action: .runReflect,
-                payload: [:],
-                timeoutSeconds: 60.0,
-                decoding: ReflectReportEnvelope.self
-            )
-            if response.ok == true, let report = response.data?.report {
-                reflectReport = report
-                noticeMessage = String(localized: "Distilled \(String(report.summary.totalLessons)) lessons from \(String(report.tasksAnalyzed)) tasks")
-                return true
-            } else {
-                errorMessage = response.error ?? String(localized: "Failed to run lessons reflection")
-                return false
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-    }
-
     public func openInRex(for task: TaskRecord) {
         guard task.canOpenInRex else {
             errorMessage = String(localized: "No active Rex tab or local worktree for \(task.rexDisplayTabLabel)")
@@ -5114,9 +5063,6 @@ public final class K9Store {
         if settings != nil, wasChannelReady != setupCenter.apiChannelReady {
             lastSettingsLoadedAt = nil
             Task { [weak self] in await self?.loadSettings(force: true) }
-        }
-        if reflectReport != nil, let previous = snapshot, previous.autonomy.commentGate != incoming.autonomy.commentGate {
-            Task { [weak self] in await self?.loadReflectLessons() }
         }
         if snapshot != incoming {
             snapshot = incoming

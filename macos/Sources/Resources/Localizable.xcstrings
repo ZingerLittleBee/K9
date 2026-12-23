@@ -24546,22 +24546,6 @@
         }
       }
     },
-    "%@ decision rows": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ decision rows"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 条决策记录"
-          }
-        }
-      }
-    },
     "%@ devices": {
       "localizations": {
         "en": {
@@ -24754,22 +24738,6 @@
         }
       }
     },
-    "Architecture": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Architecture"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "架构层"
-          }
-        }
-      }
-    },
     "Auto-Advance Reproduced Issues": {
       "localizations": {
         "en": {
@@ -24927,54 +24895,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "影响面"
-          }
-        }
-      }
-    },
-    "CI / Invariant": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI / Invariant"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI / 不变量"
-          }
-        }
-      }
-    },
-    "Candidate": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Candidate"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "候选"
-          }
-        }
-      }
-    },
-    "Candidate: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Candidate: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "候选: %@"
           }
         }
       }
@@ -25284,22 +25204,6 @@
         }
       }
     },
-    "Distill recurring failures, CI retries, and review findings into actionable architecture, CI invariant, or test lessons.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Distill recurring failures, CI retries, and review findings into actionable architecture, CI invariant, or test lessons."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从历史失败、CI 重试与评审意见中提炼可落地的架构、CI 不变量或测试经验。"
-          }
-        }
-      }
-    },
     "Enqueue Local Branch": {
       "localizations": {
         "en": {
@@ -25504,22 +25408,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "级联 Restack 失败"
-          }
-        }
-      }
-    },
-    "Failed to run lessons reflection": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to run lessons reflection"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行经验沉淀失败"
           }
         }
       }
@@ -25796,22 +25684,6 @@
         }
       }
     },
-    "Lessons Distillation (Reflect)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lessons Distillation (Reflect)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "经验沉淀 (Reflect)"
-          }
-        }
-      }
-    },
     "Loading decisions.tsv...": {
       "localizations": {
         "en": {
@@ -25968,22 +25840,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已扫描 %@ 个文件，未发现违规注释或规则屏蔽。"
-          }
-        }
-      }
-    },
-    "No recurring failure patterns clustered yet. Run more tasks or trigger Reflect after new runs.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recurring failure patterns clustered yet. Run more tasks or trigger Reflect after new runs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂未聚类出重复失败模式。完成更多任务后可再次运行 Reflect。"
           }
         }
       }
@@ -26286,22 +26142,6 @@
         }
       }
     },
-    "Prompt Prose": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prompt Prose"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "提示词规范"
-          }
-        }
-      }
-    },
     "Providers": {
       "extractionState": "manual",
       "localizations": {
@@ -26479,54 +26319,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已安全释放 %@"
-          }
-        }
-      }
-    },
-    "Recommended: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "建议措施: %@"
-          }
-        }
-      }
-    },
-    "Recurring": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recurring"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重复出现"
-          }
-        }
-      }
-    },
-    "Recurring: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recurring: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重复: %@"
           }
         }
       }
@@ -26756,22 +26548,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在发 PR 前对本地 Git 分支执行模拟器 QA 与质量门禁检查。"
-          }
-        }
-      }
-    },
-    "Run Reflect": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Run Reflect"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行经验沉淀"
           }
         }
       }
@@ -27101,38 +26877,6 @@
         }
       }
     },
-    "Strong": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strong"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "强信号"
-          }
-        }
-      }
-    },
-    "Strong: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strong: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "强信号: %@"
-          }
-        }
-      }
-    },
     "Task Autonomy Level": {
       "localizations": {
         "en": {
@@ -27145,22 +26889,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "单任务自治级别"
-          }
-        }
-      }
-    },
-    "Test": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "测试层"
           }
         }
       }
@@ -27486,38 +27214,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "例如：feat/stacked-pr-qa"
-          }
-        }
-      }
-    },
-    "%@ lessons · %@ tasks": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ lessons · %2$@ tasks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 条经验 · %2$@ 个任务"
-          }
-        }
-      }
-    },
-    "Distilled %@ lessons from %@ tasks": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Distilled %1$@ lessons from %2$@ tasks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已从 %2$@ 个任务中提炼 %1$@ 条经验"
           }
         }
       }

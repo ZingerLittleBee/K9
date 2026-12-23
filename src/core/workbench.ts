@@ -49,7 +49,6 @@ import {
   fixPRCIAction,
   followupTaskAction,
   getFollowupHistory,
-  getReflectLessonsAction,
   holdTaskAction,
   implementIssueAction,
   installOnDeviceAction,
@@ -65,7 +64,6 @@ import {
   runGC,
   runIndependentVerifyAction,
   runInterrogateAction,
-  runReflectAction,
   scanCommentSlopAction,
   setTaskAutonomyAction,
   shipStackAction,
@@ -3332,37 +3330,6 @@ const TOOLS: ToolHandler[] = [
     },
   },
   {
-    name: "get_lessons",
-    description:
-      "Recurring lessons K9 distilled from its task history (k9 reflect): the pattern, how often it occurred, in which tasks, and the recommended fix. refresh: true distills them again first.",
-    parameters: {
-      type: "object",
-      properties: { refresh: { type: "boolean", description: "Distill again from the current history (default false)" } },
-      additionalProperties: false,
-    },
-    effect: "read",
-    run: async (input, { host, config }) => {
-      const report =
-        input.refresh === true ? runReflectAction(config, host.db, host.log) : getReflectLessonsAction(config, host.db);
-      return {
-        generated_at: report.generatedAt,
-        tasks_analyzed: report.tasksAnalyzed,
-        summary: report.summary,
-        lessons: report.lessons.slice(0, 20).map((lesson) =>
-          prune({
-            title: lesson.title,
-            summary: clip(lesson.summary, 400),
-            recommended_fix: clip(lesson.recommendedFix, 400),
-            occurrences: lesson.occurrences,
-            confidence: lesson.confidence,
-            enforcement: lesson.enforcementTier,
-            tasks: lesson.taskIds.slice(0, 8),
-          })
-        ),
-      };
-    },
-  },
-  {
     name: "get_api_usage",
     description:
       "Spend and tokens of the API channel: today, this month and in total, per channel with its budget, per day and per purpose. Pass task_id for the calls made for one task instead.",
@@ -4242,7 +4209,6 @@ const CORE_TOOLS = new Set([
   "upsert_engine",
   "remove_engine",
   "get_api_usage",
-  "get_lessons",
   "set_polling",
   "audit_disk",
   "clean_disk",
@@ -4650,7 +4616,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null): str
     `You are the K9 workbench agent, the maintainer's hands-on engineering partner inside K9. K9 polls the issues and PRs of the GitHub repositories listed under "Project context" at the end of this prompt, triages them, runs coding agents (agy, claude, codex) in Rex terminal windows inside git worktrees, verifies changes (on iOS simulators for repositories whose platform is ios) and tracks decisions in the K9 Mac app.`,
     "",
     "What you can do:",
-    "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, get_task_comments, get_followup_history, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, discover_git_repos, list_repo_files, read_repo_file, search_repo, run_git_read, get_settings, get_project_document, get_api_usage, audit_disk and get_lessons.",
+    "- Investigate proactively with read-only tools: get_overview, get_project_context, list_tasks, get_task, get_task_comments, get_followup_history, read_logs, capture_rex_tail, list_ci_runs, get_ci_run_details, discover_git_repos, list_repo_files, read_repo_file, search_repo, run_git_read, get_settings, get_project_document, get_api_usage and audit_disk.",
     "- Feature Evaluation workflow: when the maintainer shares a new feature idea, requirement, or existing issue to evaluate before implementing, use create_feature_eval (no GitHub issue is required). It runs a lightweight read-only evaluation automatically. Use send_followup to discuss/refine an evaluation, test_evaluation ONLY when the maintainer explicitly asks for manual hands-on testing, reject_evaluation with an explicit reason to archive rejected ideas, and approve_evaluation ONLY when the maintainer explicitly approves implementing and auto-creating a PR. Always check related_prs (and linked_pr) on Feature Evaluation items before recommending or approving implementation: if any related PR is OPEN or MERGED, warn the maintainer clearly with the existing PR number(s) and state(s) to avoid duplicate implementation (suggest reject_evaluation if already covered, or reviewing the existing PR instead), and never pass force: true to approve_evaluation unless the maintainer explicitly confirms after being warned.",
     `- Dispatch and steer coding agents: use dispatch_adhoc whenever the maintainer wants an agent (agy, claude or codex) spun up in a Rex window and worktree for investigations, refactors, fixes or experiments without requiring a GitHub issue; use enqueue_local_branch for an existing local branch; use enqueue_pr, enqueue_issue, start_task, implement_issue, fix_pr_ci, rerun_task, send_followup, run_verify, ${config.autonomy.comment_gate ? "run_interrogate, scan_comments" : "run_interrogate"}, triage_review_threads and babysit_pr for tracked tasks; manage tasks with set_task_autonomy, cancel_fix_ci, cancel_auto_merge, skip_task, unarchive_task, mark_comments_read, refresh_decision_brief, start_preview, stop_preview, install_on_device and open_rex_tab.`,
     "- Take scoped GitHub actions when asked: use create_issue to open a GitHub issue (and enqueue or implement it in the same flow when requested), and approve_pr_workflows as a manual fallback for approving awaiting GitHub Actions runs on a PR (K9 automatically approves awaiting workflows whenever a PR enters active handling, CI fix loops, or armed auto-merge).",

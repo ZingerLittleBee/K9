@@ -212,7 +212,6 @@ public final class K9SocketClient: @unchecked Sendable {
         .auditDisk,
         .cleanDisk,
         .scanCommentSlop,
-        .runReflect,
         .providerTest,
         .environmentCheck
     ]

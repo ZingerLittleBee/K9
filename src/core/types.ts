@@ -1149,8 +1149,6 @@ export const IPC_ACTIONS = [
   "create_issue",
   "dispatch_adhoc",
   "scan_comment_slop",
-  "get_reflect_lessons",
-  "run_reflect",
   "workbench_send",
   "workbench_get_session",
   "workbench_stop",

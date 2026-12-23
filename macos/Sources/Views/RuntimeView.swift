@@ -43,7 +43,6 @@ struct RuntimeView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 DiskAuditCardView(store: store)
-                ReflectLessonsCardView(store: store)
                 logsConsoleCard
             }
             .padding(.horizontal, horizontalPadding)

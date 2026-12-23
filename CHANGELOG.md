@@ -18,6 +18,10 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - Live Rex no longer scrolls to the bottom when you type while scrolled back through a terminal's history.
 - In Live Rex, every pane has its own title bar with its program, title and folder, as in Rex, in place of one toolbar shared by all panes. The title bar of the active pane, or of the pane under the pointer, shows buttons to split right or down, open the tab in Rex.app, zoom the pane and close it, plus View Task when the tab belongs to a task. The buttons are dimmer while the terminal has no keyboard focus, and the zoom button turns blue while the pane is zoomed. Resync Terminal is in the title bar's right-click menu, and the button that hides the terminal list (⌘B) moved to the top of the list.
 
+### Removed
+
+- `k9 reflect`, the Lessons Distillation card in Runtime & Logs and the K9 Agent's lessons tool. They counted past failures by fixed categories, and no run ever saw the result. `~/.k9/lessons.json` is no longer used and can be deleted.
+
 ### Fixed
 
 - Rows in the overview's Your Turn groups keep their place: they are ordered by PR or issue number, newest first, like the other groups, instead of jumping to the top whenever K9 touched the task, for example when its Rex tab opened or closed or a poll refreshed it.

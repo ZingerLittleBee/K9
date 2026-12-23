@@ -112,7 +112,7 @@ import {
   visibleComments,
 } from "./discussion";
 import { notifyMacOS } from "./notify";
-import { LESSONS_PATH, RUNS_DIR } from "./paths";
+import { RUNS_DIR } from "./paths";
 import {
   adhocTaskId,
   featureEvalTaskId,
@@ -158,13 +158,11 @@ import {
   type RenderPromptOptions,
 } from "./prompts";
 import {
-  distillLessons,
   scanDiffForCommentSlop,
   scanDiffForGateLoosening,
   type CommentSlopFinding,
   type CommentSlopReport,
   type GateLooseningFinding,
-  type ReflectReport,
 } from "./quality-gates";
 import { renderHtmlReport } from "./report";
 import {
@@ -16330,48 +16328,6 @@ export async function scanCommentSlopAction(
   refreshTaskDecisionBrief(config, db, taskId);
   log(`Scanned comment slop for ${taskId}: ${report.mustKillCount} finding(s)`);
   return { task: db.getTask(taskId) || task, report };
-}
-
-export function runReflectAction(config: K9Config, db: K9Database, log: LogFn = () => {}): ReflectReport {
-  const allTasks = db.listTasks(true);
-  const enriched = allTasks.map((t) => {
-    const resultPath = getResultPath(t.id);
-    let resultJson: string | null = null;
-    if (existsSync(resultPath)) {
-      try {
-        resultJson = readFileSync(resultPath, "utf8");
-      } catch {}
-    }
-    return {
-      id: t.id,
-      title: t.title,
-      status: t.status,
-      last_error: t.last_error,
-      result_json: resultJson,
-      retry_count: t.retry_count,
-      comment_slop_json: t.comment_slop_json,
-    };
-  });
-  const report = distillLessons({
-    tasks: enriched,
-    runsDir: RUNS_DIR,
-    lessonsPath: LESSONS_PATH,
-    commentGate: config.autonomy.comment_gate,
-  });
-  log(`Distilled ${report.summary.totalLessons} recurring lesson(s) across ${report.tasksAnalyzed} task(s)`);
-  return report;
-}
-
-export function getReflectLessonsAction(config: K9Config, db: K9Database): ReflectReport {
-  if (existsSync(LESSONS_PATH)) {
-    try {
-      const cached = JSON.parse(readFileSync(LESSONS_PATH, "utf8")) as ReflectReport;
-      if (cached.commentGate === config.autonomy.comment_gate) {
-        return cached;
-      }
-    } catch {}
-  }
-  return runReflectAction(config, db);
 }
 
 export interface AdhocTaskSpec {

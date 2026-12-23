@@ -19,7 +19,6 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 projects [--json]` | List projects, repositories, document paths, and config problems |
 | `k9 gc` | Archive merged and closed items and remove their worktrees and Rex tabs (works without the server) |
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
-| `k9 reflect` | Distill recurring lessons from task history into `~/.k9/lessons.json` |
 | `k9 config` | Print config and secrets paths, projects, each API channel with its readiness (as in `k9 doctor`), engines, and build cache paths |
 | `k9 doctor` | Check this Mac and the API channels (see below). Exits 1 when a required item is missing or no channel is ready. |
 | `k9 login [chatgpt] [--activate]` | Sign in with ChatGPT (ChatGPT Plus or Pro) and set up its channel ([Configuration](configuration.md)). Works without the server. |

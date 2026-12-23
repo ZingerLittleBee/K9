@@ -101,7 +101,6 @@ Usage:
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
-  k9 reflect                      Distill recurring lessons from task history
   k9 login [chatgpt] [--activate]  Sign in with ChatGPT (Plus or Pro) for the API channel
   k9 logout [chatgpt]             Sign out of ChatGPT
   k9 doctor                       Check this Mac's tools, the API channel and repositories
@@ -1112,17 +1111,6 @@ async function main(): Promise<void> {
     const res = await sendIpcRequest("audit_disk", undefined, 60000);
     if (!res.ok) {
       console.error(`Disk audit failed: ${res.error}`);
-      process.exit(1);
-    }
-    console.log(JSON.stringify(res.data, null, 2));
-    return;
-  }
-
-  if (cmd === "reflect") {
-    await startServerDetached();
-    const res = await sendIpcRequest("run_reflect", undefined, 60000);
-    if (!res.ok) {
-      console.error(`Reflect failed: ${res.error}`);
       process.exit(1);
     }
     console.log(JSON.stringify(res.data, null, 2));

@@ -317,7 +317,6 @@ export function subscribeToServer(handlers: {
     "enqueue_local_branch",
     "dispatch_adhoc",
     "scan_comment_slop",
-    "run_reflect",
     "provider_test",
     "environment_check",
   ]);

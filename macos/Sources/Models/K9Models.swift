@@ -970,61 +970,6 @@ public struct DiskCleanupResult: Codable, Hashable, Sendable {
     public let errors: [String]
 }
 
-public struct LessonCandidate: Codable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public let patternKey: String
-    public let title: String
-    public let summary: String
-    public let recommendedFix: String
-    public let occurrences: Int
-    public let taskIds: [String]
-    public let confidence: String
-    public let enforcementTier: String
-    public let evidence: [String]
-
-    public var confidenceTone: K9StatusTone {
-        switch confidence.lowercased() {
-        case "strong": return .red
-        case "recurring": return .amber
-        default: return .blue
-        }
-    }
-
-    public var confidenceLabel: String {
-        switch confidence.lowercased() {
-        case "strong": return String(localized: "Strong")
-        case "recurring": return String(localized: "Recurring")
-        default: return String(localized: "Candidate")
-        }
-    }
-
-    public var tierLabel: String {
-        switch enforcementTier.lowercased() {
-        case "architecture": return String(localized: "Architecture")
-        case "ci_or_invariant": return String(localized: "CI / Invariant")
-        case "test": return String(localized: "Test")
-        default: return String(localized: "Prompt Prose")
-        }
-    }
-}
-
-public struct ReflectReportSummary: Codable, Hashable, Sendable {
-    public let totalLessons: Int
-    public let strongCount: Int
-    public let recurringCount: Int
-    public let candidateCount: Int
-    public let byEnforcementTier: [String: Int]
-}
-
-public struct ReflectReport: Codable, Hashable, Sendable {
-    public let generatedAt: String
-    public let tasksAnalyzed: Int
-    public let decisionRowsAnalyzed: Int
-    public let lessonsPath: String
-    public let summary: ReflectReportSummary
-    public let lessons: [LessonCandidate]
-}
-
 public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case queued = "queued"
     case triaging = "triaging"
@@ -5261,8 +5206,6 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case enqueueLocalBranch = "enqueue_local_branch"
     case dispatchAdhoc = "dispatch_adhoc"
     case scanCommentSlop = "scan_comment_slop"
-    case getReflectLessons = "get_reflect_lessons"
-    case runReflect = "run_reflect"
     case workbenchSend = "workbench_send"
     case workbenchGetSession = "workbench_get_session"
     case workbenchStop = "workbench_stop"

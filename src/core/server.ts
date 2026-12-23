@@ -48,7 +48,6 @@ import {
   fixPRCIAction,
   followupTaskAction,
   getDecisionLogAction,
-  getReflectLessonsAction,
   holdTaskAction,
   implementIssueAction,
   installOnDeviceAction,
@@ -73,7 +72,6 @@ import {
   runGC,
   runIndependentVerifyAction,
   runInterrogateAction,
-  runReflectAction,
   runTick,
   scanCommentSlopAction,
   setTaskAutonomyAction,
@@ -206,7 +204,6 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "get_task_rex_conversations",
   "get_followup_transcript",
   "get_decision_log",
-  "get_reflect_lessons",
   "get_api_usage",
   "get_task_api_usage",
   "get_task_comments",
@@ -234,7 +231,6 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "set_project_document",
   "stop_project_document_draft",
   "dismiss_project_document_draft",
-  "run_reflect",
 ]);
 
 export async function runServerDaemon(): Promise<void> {
@@ -2287,11 +2283,6 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, result, undefined, snapshot);
               break;
             }
-            case "get_reflect_lessons": {
-              const report = getReflectLessonsAction(loadConfig(), db);
-              sendResp(true, { report });
-              break;
-            }
             case "get_api_usage": {
               const cfg = loadConfig();
               sendResp(true, { report: buildApiUsageReport(db, cfg) });
@@ -2304,11 +2295,6 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error("task_id is required");
               }
               sendResp(true, { usage: taskApiUsage(db, taskId) });
-              break;
-            }
-            case "run_reflect": {
-              const report = runReflectAction(loadConfig(), db, log);
-              sendResp(true, { report });
               break;
             }
             case "workbench_send": {
