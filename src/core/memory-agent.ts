@@ -1,4 +1,4 @@
-import { resolveAgentModel } from "./agent-model";
+import { currentConfig, resolveAgentModel } from "./agent-model";
 import type { K9Database } from "./db";
 import { resolveMainRef } from "./disk-audit";
 import { runCommand } from "./exec";
@@ -12,7 +12,7 @@ import {
 } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
 import type { K9Config, MemoryBatch, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
-import { dayStart, formatUsd } from "./usage";
+import { formatUsd, memoryLimitReached } from "./usage";
 
 export interface ProjectDocuments {
   brief: string;
@@ -31,8 +31,6 @@ export interface MemoryHost {
 }
 
 const HARD_DEADLINE_MS = 10 * 60_000;
-const DAILY_LIMIT_USD = 3;
-const UNPRICED_CALL_USD = 0.1;
 const GUIDE_MAX_CHARS = 16_000;
 const TOOLS: readonly RepoReaderToolName[] = ["list_repo_files", "read_repo_file", "search_repo"];
 const LIMITS: RepoReaderLimits = {
@@ -49,11 +47,6 @@ const LIMITS: RepoReaderLimits = {
 const FINAL_PROMPT = "K9: stop reading now. Reply with only the JSON object, and nothing else.";
 const NUDGE_PROMPT = "K9: your last reply was empty. Reply with only the JSON object.";
 const LINK_TARGET = /^\S+\.md$/;
-
-export function overMemoryBudget(db: K9Database): boolean {
-  const spent = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart().toISOString());
-  return spent.cost_usd + (spent.unpriced_calls + spent.subscription_calls) * UNPRICED_CALL_USD >= DAILY_LIMIT_USD;
-}
 
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -141,7 +134,7 @@ export async function askMemoryAgent(
   prompt: string,
   signal: AbortSignal
 ): Promise<string> {
-  const overBudget = new AbortController();
+  const overLimit = new AbortController();
   const result = await runRepoReaderAgent({
     config: guardInstanceConfig({ ...config, projects: [project] }),
     project,
@@ -154,18 +147,18 @@ export async function askMemoryAgent(
     nudgePrompt: NUDGE_PROMPT,
     tools: TOOLS,
     limits: LIMITS,
-    signal: AbortSignal.any([signal, overBudget.signal, AbortSignal.timeout(HARD_DEADLINE_MS)]),
+    signal: AbortSignal.any([signal, overLimit.signal, AbortSignal.timeout(HARD_DEADLINE_MS)]),
     onActivity: (activity) => {
-      if (activity.phase === "thinking" && overMemoryBudget(db)) {
-        overBudget.abort();
+      if (activity.phase === "thinking" && memoryLimitReached(currentConfig(config), db)) {
+        overLimit.abort();
       }
     },
   }).catch((err) => {
     if (!(err instanceof RepoReaderAborted) || signal.aborted) {
       throw err;
     }
-    throw overBudget.signal.aborted
-      ? new Error(`stopped at the daily limit of ${formatUsd(DAILY_LIMIT_USD)}`)
+    throw overLimit.signal.aborted
+      ? new Error(`stopped at the daily limit of ${formatUsd(currentConfig(config).memory.daily_limit_usd)}`)
       : new RepoReaderError("budget", `no answer within ${HARD_DEADLINE_MS / 60_000} minutes`);
   });
   if (result.stopReason === "length") {

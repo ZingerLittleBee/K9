@@ -43,6 +43,7 @@ const CATALOG_PROVIDER_IDS: Record<ProviderType, string> = {
 };
 
 const BUDGET_ALERT_LEVELS = [1, 0.8];
+const UNPRICED_MEMORY_CALL_USD = 0.1;
 const REPORT_DAYS = 30;
 
 const priceCatalog = createModels({ identity: { attribution: null } });
@@ -251,6 +252,12 @@ export function aheadOfBudget(config: K9Config, db: K9Database, channel: string,
   const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const elapsed = (now.getTime() - start.getTime()) / (end.getTime() - start.getTime());
   return db.apiUsageCostSince(channel, start.toISOString()) > budget * Math.min(...BUDGET_ALERT_LEVELS) * elapsed;
+}
+
+export function memoryLimitReached(config: K9Config, db: K9Database, now = new Date()): boolean {
+  const spent = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart(now).toISOString());
+  const unpriced = (spent.unpriced_calls + spent.subscription_calls) * UNPRICED_MEMORY_CALL_USD;
+  return spent.cost_usd + unpriced >= config.memory.daily_limit_usd;
 }
 
 export function recordApiUsage(

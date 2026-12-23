@@ -387,7 +387,7 @@ const ACTION_RESULT_LIMIT = 2400;
 const ACTION_INTERRUPTED = "K9 stopped while this was running. Check the item before asking again.";
 const CONFIRM_NOTE = "It waits for the maintainer's confirmation in the app instead of running when called.";
 const GUARDED_SETTING =
-  /^(pr_policy|autonomy)\.|^(draft_only|auto_poll_github|memory\.enabled|repo_path|dispatcher\.(active_provider|fallback_providers)|executor\.(active_engine|fallback_engines))$/;
+  /^(pr_policy|autonomy|memory)\.|^(draft_only|auto_poll_github|repo_path|dispatcher\.(active_provider|fallback_providers)|executor\.(active_engine|fallback_engines))$/;
 const UNACCEPTED_PR_STATUSES = new Set<TaskStatus>(["needs_decision", "security_blocked", "close_recommended", "on_hold"]);
 const ACTION_ALREADY: Record<Exclude<WorkbenchActionState, "pending">, string> = {
   running: "This action is already running",
@@ -1268,11 +1268,12 @@ function toolProject(ctx: RepoToolContext, input: Record<string, unknown>, field
 }
 
 const SETTING_KEYS_HELP =
-  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), github_language (the language K9 writes the maintainer's GitHub comments in: en, zh-CN, zh-TW, ja, ko, es, fr, de, pt-BR or ru), notifications.macos_popup, memory.enabled (K9 learns notes from its runs and the maintainer's messages and gives them to later runs), pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), simulators.max_in_use (1-32, Simulators tasks hold at once; unset follows max_concurrency), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
+  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), github_language (the language K9 writes the maintainer's GitHub comments in: en, zh-CN, zh-TW, ja, ko, es, fr, de, pt-BR or ru), notifications.macos_popup, memory.enabled (K9 learns notes from its runs and the maintainer's messages and gives them to later runs), memory.daily_limit_usd (1-100, whole US dollars; learning stops once it has cost this much in a day, and goes on the next day), pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), simulators.max_in_use (1-32, Simulators tasks hold at once; unset follows max_concurrency), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
 
 const SETTING_KEY_NAMES: Record<string, string> = {
   macos_popup: "notifications.macos_popup",
   memory_enabled: "memory.enabled",
+  memory_daily_limit_usd: "memory.daily_limit_usd",
   self_authors: "pr_policy.self_authors",
   self_pr_mode: "pr_policy.self_pr_mode",
   active_provider: "dispatcher.active_provider",
@@ -3370,7 +3371,7 @@ const TOOLS: ToolHandler[] = [
   },
   {
     name: "update_settings",
-    description: `Change K9 settings, as Settings in the app does; the server checks every value and applies all changes or none. A null value resets a key to its default (not active_provider, active_engine or the legacy repo folders). Changes to pr_policy, autonomy, draft_only, auto_poll_github, memory.enabled, repo_path or the active and fallback providers and engines wait for the maintainer's confirmation in the app, together with the rest of the list. Keys: ${SETTING_KEYS_HELP}`,
+    description: `Change K9 settings, as Settings in the app does; the server checks every value and applies all changes or none. A null value resets a key to its default (not active_provider, active_engine or the legacy repo folders). Changes to pr_policy, autonomy, memory, draft_only, auto_poll_github, repo_path or the active and fallback providers and engines wait for the maintainer's confirmation in the app, together with the rest of the list. Keys: ${SETTING_KEYS_HELP}`,
     parameters: {
       type: "object",
       properties: {

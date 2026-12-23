@@ -89,6 +89,8 @@ export const DEFAULT_WEB_CONFIG: WebConsoleConfig = {
   port: 9099,
 };
 
+const DEFAULT_MEMORY_LIMIT_USD = 3;
+
 const DEFAULT_CONFIG_TOML = `max_concurrency = 2
 poll_interval_seconds = 120
 stall_timeout_minutes = 30
@@ -120,6 +122,7 @@ auto_restack_children = true
 
 [memory]
 enabled = true
+daily_limit_usd = 3
 
 [dispatcher]
 active_provider = "claude"
@@ -573,6 +576,15 @@ function parseConfig(raw: string): K9Config {
     }
   }
 
+  const rawMemoryLimit: unknown = parsed.memory?.daily_limit_usd ?? DEFAULT_MEMORY_LIMIT_USD;
+  const memoryLimit =
+    typeof rawMemoryLimit === "number" && !Number.isNaN(rawMemoryLimit)
+      ? Math.min(100, Math.max(1, Math.floor(rawMemoryLimit)))
+      : DEFAULT_MEMORY_LIMIT_USD;
+  if (memoryLimit !== rawMemoryLimit) {
+    problems.push(`[memory]: daily_limit_usd must be a whole number from 1 to 100; using ${memoryLimit}`);
+  }
+
   const maxConcurrency = Math.max(1, Number(parsed.max_concurrency || 2));
 
   return guardInstanceConfig({
@@ -601,6 +613,7 @@ function parseConfig(raw: string): K9Config {
     autonomy,
     memory: {
       enabled: parsed.memory?.enabled !== false,
+      daily_limit_usd: memoryLimit,
     },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",

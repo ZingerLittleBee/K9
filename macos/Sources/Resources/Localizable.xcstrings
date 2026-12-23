@@ -39677,19 +39677,70 @@
         }
       }
     },
-    "Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.": {
+    "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first."
+            "value": "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "学习时使用 K9 Agent 的模型：用 API key 时每天最多花费约 $3，用 ChatGPT 登录时计入套餐额度。K9 会把你在任务和工作台里输入的内容、失败的命令及其输出、Agent 在这些内容前后说的话、项目的共享文档，以及用来核对笔记的仓库文件发给模型，疑似密钥的内容会先去掉。"
+            "value": "学习时使用 K9 Agent 的模型：用 API key 时按用量计费，用 ChatGPT 登录时计入套餐额度。K9 会把你在任务和工作台里输入的内容、失败的命令及其输出、Agent 在这些内容前后说的话、项目的共享文档，以及用来核对笔记的仓库文件发给模型，疑似密钥的内容会先去掉。"
+          }
+        }
+      }
+    },
+    "Daily Spending Limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily Spending Limit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日花费上限"
+          }
+        }
+      }
+    },
+    "Learning stops once it has cost this much in a day, and goes on the next day. A call without a known price, such as one through a ChatGPT sign-in, counts as $0.10.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning stops once it has cost this much in a day, and goes on the next day. A call without a known price, such as one through a ChatGPT sign-in, counts as $0.10."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一天内的学习花费达到这个金额就停止，第二天再继续。没有已知价格的调用（例如用 ChatGPT 登录时）每次按 $0.10 计。"
+          }
+        }
+      }
+    },
+    "USD": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USD"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "美元"
           }
         }
       }

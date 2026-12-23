@@ -163,7 +163,7 @@ function recordAgentUsage(
   );
 }
 
-function currentConfig(fallback: K9Config): K9Config {
+export function currentConfig(fallback: K9Config): K9Config {
   try {
     return loadConfig();
   } catch {

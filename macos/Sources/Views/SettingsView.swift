@@ -1177,12 +1177,31 @@ struct SettingsView: View {
     private func memoryCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let saved = settings.values.memoryEnabled ?? true
         let isOn = boolValue("memory.enabled", saved)
+        let showSwitch = filter.row("agentMemory")
         return SettingsCard(kind: .memory) {
-            row("agentMemory", filter, chips: isOn ? memoryChips(settings) : []) {
-                toggle("memory.enabled", saved, row: "agentMemory", in: filter)
+            if showSwitch {
+                row("agentMemory", filter, chips: isOn ? memoryChips(settings) : []) {
+                    toggle("memory.enabled", saved, row: "agentMemory", in: filter)
+                }
+            }
+            if let savedLimit = settings.values.memoryDailyLimitUsd, filter.row("memoryLimit") {
+                if showSwitch {
+                    SettingsRowDivider()
+                }
+                row("memoryLimit", filter, isDimmed: !isOn, indent: 20) {
+                    SettingsStepperField(
+                        label: filter.title("memoryLimit"),
+                        value: intValue("memory.daily_limit_usd", savedLimit),
+                        range: 1...100,
+                        unit: String(localized: "USD"),
+                        isDisabled: !canWrite || !isOn
+                    ) { newValue in
+                        apply(["memory.daily_limit_usd": .int(newValue)], row: "memoryLimit")
+                    }
+                }
             }
         } note: {
-            Text("Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.")
+            Text("Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.")
             if isOn {
                 SettingsLinkButton(title: String(localized: "Show Notes in Runtime & Logs"), symbolName: K9Tab.runtime.symbolName) {
                     store.selectTab(.runtime)
@@ -2339,6 +2358,13 @@ struct SettingsView: View {
                 "agentMemory", .memory, String(localized: "Learn From Runs and Your Messages"),
                 String(localized: "K9 keeps short notes for each project, such as what works when a command fails or a preference you stated, and gives them to later agent runs. When off, it learns nothing new and runs get no notes. Existing notes are kept. When you turn it on again, K9 also reads what happened in between, up to seven days back."),
                 ["memory.enabled", "k9 memory", "notes", "learn"]
+            )
+        }
+        if values.memoryDailyLimitUsd != nil {
+            add(
+                "memoryLimit", .memory, String(localized: "Daily Spending Limit"),
+                String(localized: "Learning stops once it has cost this much in a day, and goes on the next day. A call without a known price, such as one through a ChatGPT sign-in, counts as $0.10."),
+                ["memory.daily_limit_usd", "k9 memory", "budget", "cost"]
             )
         }
         add(

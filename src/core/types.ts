@@ -240,6 +240,7 @@ export interface AutonomyConfig {
 
 export interface MemoryConfig {
   enabled: boolean;
+  daily_limit_usd: number;
 }
 
 export interface PRPolicyConfig {

@@ -98,6 +98,7 @@ export interface SettingsValues {
   github_language: string;
   macos_popup: boolean;
   memory_enabled: boolean;
+  memory_daily_limit_usd: number;
   self_authors: string[];
   self_pr_mode: SelfPRMode;
   autonomy: AutonomyConfig;
@@ -666,6 +667,7 @@ function settingsValues(config: K9Config): SettingsValues {
     github_language: config.github_language,
     macos_popup: config.notifications.macos_popup,
     memory_enabled: config.memory.enabled,
+    memory_daily_limit_usd: config.memory.daily_limit_usd,
     self_authors: config.pr_policy.self_authors,
     self_pr_mode: config.pr_policy.self_pr_mode,
     autonomy: config.autonomy,
@@ -998,6 +1000,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   github_language: rule(oneOf(Object.keys(GITHUB_LANGUAGES))),
   "notifications.macos_popup": rule(flag),
   "memory.enabled": rule(flag),
+  "memory.daily_limit_usd": rule(wholeNumber(1, 100)),
   "pr_policy.self_authors": rule(githubLogins),
   "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),
   "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),
