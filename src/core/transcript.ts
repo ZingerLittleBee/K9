@@ -1135,7 +1135,7 @@ function pushClaudeRecord(
 ): void {
   const { rows, toolIndexById } = state;
   const type = str(record.type);
-  if (type !== "user" && type !== "assistant") return;
+  if (type !== "user" && type !== "assistant" && type !== "attachment") return;
   if (
     record.isSidechain === true ||
     record.isMeta === true ||
@@ -1147,6 +1147,10 @@ function pushClaudeRecord(
   const message = (record.message && typeof record.message === "object" ? record.message : {}) as Record<string, unknown>;
   const at = str(record.timestamp);
   const uuid = str(record.uuid) || String(rows.length);
+  if (type === "attachment") {
+    pushClaudeUserText(state, uuid, typedWhileWorking(record.attachment), at);
+    return;
+  }
   const blocks: Record<string, unknown>[] =
     typeof message.content === "string"
       ? [{ type: "text", text: message.content }]
@@ -1187,16 +1191,26 @@ function pushClaudeRecord(
         ...outputPreview(body, failed),
       };
     } else if (blockType === "text") {
-      const text = str(block.text)?.trim();
-      if (!text) continue;
-      if (!state.seenInstruction) {
-        state.seenInstruction = true;
-        continue;
-      }
-      if (text.startsWith("<") || text.startsWith("[Request interrupted")) continue;
-      rows.push({ id: `claude:${uuid}:user`, type: "user", text, at });
+      pushClaudeUserText(state, uuid, str(block.text), at);
     }
   }
+}
+
+function pushClaudeUserText(state: ClaudeReducerState, uuid: string, raw: string | undefined, at: string | undefined): void {
+  const text = raw?.trim();
+  if (!text) return;
+  if (!state.seenInstruction) {
+    state.seenInstruction = true;
+    return;
+  }
+  if (text.startsWith("<") || text.startsWith("[Request interrupted")) return;
+  state.rows.push({ id: `claude:${uuid}:user`, type: "user", text, at });
+}
+
+function typedWhileWorking(attachment: unknown): string | undefined {
+  const { type, commandMode, origin, prompt } = (attachment ?? {}) as Record<string, unknown>;
+  const typed = type === "queued_command" && commandMode === "prompt" && (origin as { kind?: unknown } | null)?.kind === "human";
+  return typed ? claudeResultText(prompt) : undefined;
 }
 
 function claudeResultText(content: unknown): string {
