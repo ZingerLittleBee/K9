@@ -969,7 +969,7 @@ export class K9Database {
     let standing = before;
     for (const { before: from, after: to, undone_at } of earlier) {
       if (!undone_at) break;
-      if (from && to?.text === standing.text && to.detail === standing.detail) {
+      if (from && to?.status === standing.status && to.text === standing.text && to.detail === standing.detail) {
         standing = from;
       }
     }
