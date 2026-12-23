@@ -14,6 +14,7 @@ struct LiveRexView: View {
     @State private var isCompactRailPresented: Bool = false
     @State private var availableWorktreeTaskIds: Set<String> = []
     @State private var lastSnapshotRefreshAt: Date?
+    @State private var renamingDescriptor: K9TerminalDescriptor?
 
     private var isLiveRexActive: Bool {
         store.selectedTab == .liveRex
@@ -223,11 +224,38 @@ struct LiveRexView: View {
                 store.markAgentSeen(taskId)
             }
         }
-        .onChange(of: manager.activeTabId, initial: true) { _, nextTabId in
+        .onChange(of: manager.activeTabId, initial: true) { previousTabId, nextTabId in
             ensureActiveRexSessionExpanded()
             if isLiveRexActive {
-                store.markLiveRexTabSeen(nextTabId)
+                if previousTabId != nextTabId {
+                    store.handleLiveRexActiveTabChange(from: previousTabId, to: nextTabId)
+                } else {
+                    store.markLiveRexTabSeen(nextTabId)
+                }
             }
+        }
+        .onChange(of: manager.renameTabRequest) { _, requested in
+            guard let requested else { return }
+            manager.renameTabRequest = nil
+            renamingDescriptor = requested
+        }
+        .sheet(item: $renamingDescriptor) { descriptor in
+            LiveRexRenameTabSheet(
+                descriptor: descriptor,
+                initialTitle: manager.currentEditableTitle(for: descriptor, store: store),
+                onSubmit: { newTitle in
+                    renamingDescriptor = nil
+                    Task {
+                        await manager.renameTab(descriptor, to: newTitle, store: store)
+                        activeFocusedSession?.focusTerminal()
+                    }
+                },
+                onCancel: {
+                    renamingDescriptor = nil
+                    activeFocusedSession?.focusTerminal()
+                }
+            )
+            .focusEffectDisabled()
         }
         .onChange(of: collapsedRexSessionIds) { _, next in
             persistCollapsedRexSessionIds(next)
@@ -591,6 +619,12 @@ struct LiveRexView: View {
             }
             return [windowMeta?.programKey]
         }()
+        let isMuted = store.isLiveRexTabMuted(descriptor.id)
+        let isManuallyUnread = store.isLiveRexTabManuallyUnread(descriptor.id)
+        let isUnread = store.isLiveRexTabUnread(descriptor.id)
+        let canMoveUp = manager.canMoveTabUp(descriptor, store: store)
+        let canMoveDown = manager.canMoveTabDown(descriptor, store: store)
+        let destinationSessions = manager.destinationSessions(for: descriptor, store: store)
         return LiveRexRailRowView(
             descriptor: descriptor,
             windowMeta: windowMeta,
@@ -598,31 +632,55 @@ struct LiveRexView: View {
             paneCount: paneCount,
             linkedTaskIndicator: linkedTaskIndicator,
             isSelected: isSelected,
+            isMuted: isMuted,
+            isManuallyUnread: isManuallyUnread,
+            isUnread: isUnread,
+            canMoveUp: canMoveUp,
+            canMoveDown: canMoveDown,
+            destinationSessions: destinationSessions,
             linkedTask: linkedTask,
             showsSessionLabel: showsSessionLabel,
             onSelect: {
+                let previousTabId = manager.activeTabId
                 manager.selectDescriptor(descriptor)
-                store.markLiveRexTabSeen(descriptor.id)
+                if previousTabId == descriptor.id {
+                    store.markLiveRexTabSeen(descriptor.id)
+                }
                 if usesCompactRail && isCompactRailPresented {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         isCompactRailPresented = false
                     }
                 }
             },
+            onRename: {
+                renamingDescriptor = descriptor
+            },
+            onToggleMute: {
+                store.toggleLiveRexTabMute(descriptor.id)
+            },
+            onToggleUnread: {
+                store.toggleLiveRexTabUnread(descriptor.id, isActiveTab: isSelected)
+            },
+            onMoveUp: {
+                Task {
+                    await manager.moveTabUp(descriptor, store: store)
+                }
+            },
+            onMoveDown: {
+                Task {
+                    await manager.moveTabDown(descriptor, store: store)
+                }
+            },
+            onMoveToSession: { targetSessionId in
+                Task {
+                    await manager.moveTab(descriptor, toSession: targetSessionId, store: store)
+                }
+            },
             onClose: {
-                Task { await manager.closeTab(descriptor, store: store) }
+                manager.requestCloseTab(descriptor)
             },
             onViewTask: { task in
                 store.jumpToTaskDetail(task)
-            },
-            onOpenExternal: { sessionId, windowId, label in
-                Task {
-                    await store.openRexWindowInExternalApp(
-                        sessionId: sessionId,
-                        windowId: windowId,
-                        label: label
-                    )
-                }
             }
         )
     }
@@ -1203,6 +1261,90 @@ private struct LiveRexSessionGroup: Identifiable {
     var id: String { sessionId }
 }
 
+private struct LiveRexUnreadDotView: View {
+    let isSelected: Bool
+    let isManual: Bool
+
+    var body: some View {
+        let side = K9TextScale.shared.scaled(12)
+        let dot = side * 0.68
+        let tooltip = isManual
+            ? String(localized: "You marked this as unread to come back to")
+            : String(localized: "Unread")
+
+        Circle()
+            .fill(isSelected ? Color.white : K9Hue.blue.symbolColor)
+            .frame(width: dot, height: dot)
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .help(tooltip)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(String(localized: "Unread"))
+    }
+}
+
+private struct LiveRexRenameTabSheet: View {
+    let descriptor: K9TerminalDescriptor
+    let initialTitle: String
+    let onSubmit: (String) -> Void
+    let onCancel: () -> Void
+
+    @State private var titleText: String
+    @FocusState private var isFieldFocused: Bool
+
+    init(
+        descriptor: K9TerminalDescriptor,
+        initialTitle: String,
+        onSubmit: @escaping (String) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.descriptor = descriptor
+        self.initialTitle = initialTitle
+        self.onSubmit = onSubmit
+        self.onCancel = onCancel
+        _titleText = State(initialValue: initialTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename Tab")
+                .font(.k9(.headline, weight: .semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(String(localized: "Tab Name"), text: $titleText)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.k9(.body))
+                    .focused($isFieldFocused)
+                    .onSubmit {
+                        onSubmit(titleText)
+                    }
+
+                Text("Leave empty to restore the default title.")
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename") {
+                    onSubmit(titleText)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 360)
+        .onAppear {
+            DispatchQueue.main.async {
+                isFieldFocused = true
+            }
+        }
+    }
+}
+
 private struct LiveRexRailRowView: View {
     let descriptor: K9TerminalDescriptor
     let windowMeta: K9LiveRexWindowMeta?
@@ -1210,12 +1352,23 @@ private struct LiveRexRailRowView: View {
     let paneCount: Int
     let linkedTaskIndicator: K9AgentIndicator?
     let isSelected: Bool
+    let isMuted: Bool
+    let isManuallyUnread: Bool
+    let isUnread: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let destinationSessions: [RexSessionInfo]
     let linkedTask: TaskRecord?
     var showsSessionLabel: Bool = true
     let onSelect: () -> Void
+    let onRename: () -> Void
+    let onToggleMute: () -> Void
+    let onToggleUnread: () -> Void
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
+    let onMoveToSession: (String) -> Void
     let onClose: () -> Void
     let onViewTask: (TaskRecord) -> Void
-    let onOpenExternal: (String, String, String) -> Void
 
     @State private var isHovered = false
 
@@ -1223,12 +1376,35 @@ private struct LiveRexRailRowView: View {
         windowMeta?.displayTitle ?? descriptor.title
     }
 
+    private var effectiveLinkedTaskIndicator: K9AgentIndicator? {
+        guard let linkedTaskIndicator else { return nil }
+        if isMuted, case .replied = linkedTaskIndicator {
+            return nil
+        }
+        return linkedTaskIndicator
+    }
+
     private var trailingStatus: LiveRexTrailingStatus? {
-        LiveRexTrailingStatus.resolve(
+        let resolved = LiveRexTrailingStatus.resolve(
             agentStatus: windowMeta?.agentStatus,
-            isDoneUnread: windowMeta?.isDoneUnread == true,
-            linkedTaskIndicator: linkedTaskIndicator
+            isDoneUnread: !isMuted && windowMeta?.isDoneUnread == true,
+            linkedTaskIndicator: effectiveLinkedTaskIndicator
         )
+        if case .done = resolved, isMuted || isManuallyUnread {
+            return nil
+        }
+        return resolved
+    }
+
+    private var showsUnreadDot: Bool {
+        if isManuallyUnread {
+            return true
+        }
+        guard isUnread else { return false }
+        if case .done = trailingStatus {
+            return false
+        }
+        return true
     }
 
     private var rowSubtitle: String? {
@@ -1239,8 +1415,7 @@ private struct LiveRexRailRowView: View {
     }
 
     var body: some View {
-        let isClosable = descriptor.kind.isLocalShell || descriptor.isK9Session
-        let showsClose = isClosable && isHovered
+        let showsClose = isHovered
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 7) {
@@ -1262,10 +1437,25 @@ private struct LiveRexRailRowView: View {
 
                         Spacer(minLength: 4)
 
+                        if isMuted {
+                            Image(systemName: "speaker.slash")
+                                .font(.k9Icon(10.5, weight: .medium))
+                                .foregroundStyle(isSelected ? Color.white.opacity(0.75) : K9TextColor.secondary)
+                                .help(String(localized: "Muted"))
+                                .accessibilityLabel(String(localized: "Muted"))
+                        }
+
                         if let trailingStatus {
                             LiveRexAgentStatusIndicatorView(
                                 status: trailingStatus,
                                 inverted: isSelected
+                            )
+                        }
+
+                        if showsUnreadDot {
+                            LiveRexUnreadDotView(
+                                isSelected: isSelected,
+                                isManual: isManuallyUnread
                             )
                         }
 
@@ -1313,7 +1503,7 @@ private struct LiveRexRailRowView: View {
             if showsClose {
                 K9RowHoverButton(
                     symbolName: "xmark",
-                    help: String(localized: "Close Terminal Tab"),
+                    help: String(localized: "Close Tab"),
                     isOnAccent: isSelected,
                     action: onClose
                 )
@@ -1326,33 +1516,55 @@ private struct LiveRexRailRowView: View {
             isHovered = hovering
         }
         .accessibilityActions {
-            if isClosable {
-                Button(String(localized: "Close Terminal Tab"), action: onClose)
-            }
+            Button(String(localized: "Close Tab"), action: onClose)
         }
         .contextMenu {
+            Button("Rename Tab…", action: onRename)
+
+            Button(
+                isMuted ? String(localized: "Unmute Tab") : String(localized: "Mute Tab"),
+                action: onToggleMute
+            )
+
+            Button(
+                isUnread ? String(localized: "Mark as Read") : String(localized: "Mark as Unread"),
+                action: onToggleUnread
+            )
+            .keyboardShortcut("u", modifiers: [.option, .command])
+
+            Divider()
+
+            Button("Move Tab Up", action: onMoveUp)
+                .keyboardShortcut(.upArrow, modifiers: [.control, .shift])
+                .disabled(!canMoveUp)
+
+            Button("Move Tab Down", action: onMoveDown)
+                .keyboardShortcut(.downArrow, modifiers: [.control, .shift])
+                .disabled(!canMoveDown)
+
+            if !destinationSessions.isEmpty {
+                Menu("Move to Session") {
+                    ForEach(destinationSessions, id: \.sessionId) { session in
+                        Button {
+                            onMoveToSession(session.sessionId)
+                        } label: {
+                            Text(verbatim: session.label.isEmpty ? session.sessionId : session.label)
+                        }
+                    }
+                }
+            }
+
             if let linkedTask {
-                Button {
-                    onViewTask(linkedTask)
-                } label: {
-                    Label("View Task Details", systemImage: "doc.text")
-                }
-            }
-
-            if case .rex(let sessionId, _, let windowId, _) = descriptor.kind {
-                Button {
-                    onOpenExternal(sessionId, windowId, displayTitle)
-                } label: {
-                    Label("Open in Rex.app", systemImage: "arrow.up.forward.app")
-                }
-            }
-
-            if isClosable {
                 Divider()
-                Button(role: .destructive, action: onClose) {
-                    Label("Close Terminal Tab", systemImage: "xmark.circle")
+                Button("View Task Details") {
+                    onViewTask(linkedTask)
                 }
             }
+
+            Divider()
+
+            Button("Close Tab", action: onClose)
+                .keyboardShortcut("w", modifiers: [.option, .command])
         }
     }
 }

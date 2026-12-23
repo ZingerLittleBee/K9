@@ -120,6 +120,9 @@ final class K9LiveRexMetadataMonitor {
     private let control: RexControlClient
     private let onChange: @MainActor ([String: K9LiveRexWindowMeta]) -> Void
     private let onTabsClosed: @MainActor (Set<String>) -> Void
+    private let isWindowTransferInFlight: @MainActor (String, String) -> Bool
+    private let isTabMuted: @MainActor (String) -> Bool
+    private let onWindowLabelChanged: @MainActor (String, String, String) -> Void
 
     private var isActive = false
     private var activeTabId: String?
@@ -141,11 +144,17 @@ final class K9LiveRexMetadataMonitor {
     init(
         control: RexControlClient,
         onChange: @escaping @MainActor ([String: K9LiveRexWindowMeta]) -> Void,
-        onTabsClosed: @escaping @MainActor (Set<String>) -> Void
+        onTabsClosed: @escaping @MainActor (Set<String>) -> Void,
+        isWindowTransferInFlight: @escaping @MainActor (String, String) -> Bool = { _, _ in false },
+        isTabMuted: @escaping @MainActor (String) -> Bool = { _ in false },
+        onWindowLabelChanged: @escaping @MainActor (String, String, String) -> Void = { _, _, _ in }
     ) {
         self.control = control
         self.onChange = onChange
         self.onTabsClosed = onTabsClosed
+        self.isWindowTransferInFlight = isWindowTransferInFlight
+        self.isTabMuted = isTabMuted
+        self.onWindowLabelChanged = onWindowLabelChanged
     }
 
     func sync(sessions: [RexSessionInfo], isActive: Bool, activeTabId: String?) {
@@ -196,9 +205,19 @@ final class K9LiveRexMetadataMonitor {
 
         for sessionId in targetSessionIds {
             if watchers[sessionId] == nil {
-                let watcher = K9LiveRexSessionWatcher(sessionId: sessionId, control: control) { [weak self] event in
-                    self?.handle(event, sessionId: sessionId)
-                }
+                let watcher = K9LiveRexSessionWatcher(
+                    sessionId: sessionId,
+                    control: control,
+                    handler: { [weak self] event in
+                        self?.handle(event, sessionId: sessionId)
+                    },
+                    onWindowLabelChanged: { [weak self] windowId, label in
+                        self?.handleWindowLabelChanged(sessionId: sessionId, windowId: windowId, label: label)
+                    },
+                    onWindowCreated: { [weak self] windowId in
+                        self?.handleWindowCreated(sessionId: sessionId, windowId: windowId)
+                    }
+                )
                 watchers[sessionId] = watcher
                 watcher.start()
             } else {
@@ -212,11 +231,105 @@ final class K9LiveRexMetadataMonitor {
         publish()
     }
 
+    func syncSessions(_ sessions: [RexSessionInfo]) {
+        sync(sessions: sessions, isActive: isActive, activeTabId: activeTabId)
+    }
+
     func markTabSeen(_ tabId: String?) {
         activeTabId = tabId
         guard let tabId else { return }
         if markDoneSeenIfNeeded(tabId: tabId) {
             publish()
+        }
+    }
+
+    func markTabDoneSeen(_ tabId: String) {
+        if seenDoneTabIds.insert(tabId).inserted {
+            publish()
+        }
+    }
+
+    func refreshPublished() {
+        publish()
+    }
+
+    func applyOptimisticWindowLabel(sessionId: String, windowId: String, label: String) {
+        if let existing = liveWindowsBySession[sessionId]?[windowId] {
+            liveWindowsBySession[sessionId]?[windowId] = LiveWindowState(
+                label: label,
+                focusedBlockId: existing.focusedBlockId,
+                blockIds: existing.blockIds
+            )
+        }
+        if let snapshot = snapshotWindowsBySession[sessionId]?[windowId] {
+            snapshotWindowsBySession[sessionId]?[windowId] = WindowSnapshot(
+                sessionId: snapshot.sessionId,
+                sessionLabel: snapshot.sessionLabel,
+                windowId: snapshot.windowId,
+                label: label,
+                focusedBlockId: snapshot.focusedBlockId
+            )
+        }
+        publish()
+    }
+
+    func migrateTabState(from oldTabId: String, to newTabId: String) {
+        guard oldTabId != newTabId else { return }
+        if seenDoneTabIds.remove(oldTabId) != nil {
+            seenDoneTabIds.insert(newTabId)
+        }
+        if activeTabId == oldTabId {
+            activeTabId = newTabId
+        }
+        if let oldParsed = resolveRexTabParts(oldTabId),
+           let newParsed = resolveRexTabParts(newTabId),
+           oldParsed.sessionId != newParsed.sessionId
+        {
+            let oldSessionId = oldParsed.sessionId
+            let oldWindowId = oldParsed.windowId
+            let newSessionId = newParsed.sessionId
+            let newWindowId = newParsed.windowId
+
+            var blockIdsToMigrate: Set<String> = []
+            if let oldLive = liveWindowsBySession[oldSessionId]?.removeValue(forKey: oldWindowId) {
+                liveWindowsBySession[newSessionId, default: [:]][newWindowId] = oldLive
+                blockIdsToMigrate.formUnion(oldLive.blockIds)
+                if let focused = oldLive.focusedBlockId, !focused.isEmpty {
+                    blockIdsToMigrate.insert(focused)
+                }
+            }
+            if let oldSnapshot = snapshotWindowsBySession[oldSessionId]?[oldWindowId],
+               let focused = oldSnapshot.focusedBlockId, !focused.isEmpty
+            {
+                blockIdsToMigrate.insert(focused)
+            }
+
+            for blockId in blockIdsToMigrate {
+                let oldKey = BlockKey(sessionId: oldSessionId, blockId: blockId)
+                let newKey = BlockKey(sessionId: newSessionId, blockId: blockId)
+                if fetchedBlocks.remove(oldKey) != nil {
+                    fetchedBlocks.insert(newKey)
+                }
+                if let value = titlesByBlock.removeValue(forKey: oldKey) {
+                    titlesByBlock[newKey] = value
+                }
+                if let value = processesByBlock.removeValue(forKey: oldKey) {
+                    processesByBlock[newKey] = value
+                }
+                if let value = pwdsByBlock.removeValue(forKey: oldKey) {
+                    pwdsByBlock[newKey] = value
+                }
+                if let value = programStatusesByBlock.removeValue(forKey: oldKey) {
+                    programStatusesByBlock[newKey] = value
+                }
+                if let value = customLabelsByBlock.removeValue(forKey: oldKey) {
+                    customLabelsByBlock[newKey] = value
+                }
+            }
+        }
+        if let oldMeta = published.removeValue(forKey: oldTabId) {
+            published[newTabId] = oldMeta
+            onChange(published)
         }
     }
 
@@ -302,8 +415,13 @@ final class K9LiveRexMetadataMonitor {
             guard revision > current else { return }
             scheduleViewRefresh(sessionId, delay: .milliseconds(150))
         case .windowClosed(let windowId):
-            scheduleViewRefresh(sessionId, delay: .milliseconds(150))
-            reportClosedWindows([windowId], sessionId: sessionId)
+            if isWindowTransferInFlight(sessionId, windowId) {
+                liveWindowsBySession[sessionId]?.removeValue(forKey: windowId)
+                scheduleViewRefresh(sessionId, delay: .milliseconds(150))
+            } else {
+                scheduleViewRefresh(sessionId, delay: .milliseconds(150))
+                reportClosedWindows([windowId], sessionId: sessionId)
+            }
         case .blockClosed:
             scheduleViewRefresh(sessionId, delay: .milliseconds(150))
         case .titleChanged(let eventSessionId, let blockId, let title):
@@ -339,6 +457,32 @@ final class K9LiveRexMetadataMonitor {
         case .ownerChanged, .childExited:
             break
         }
+    }
+
+    private func handleWindowLabelChanged(sessionId: String, windowId: String, label: String) {
+        guard isActive, watchers[sessionId] != nil else { return }
+        if let existing = liveWindowsBySession[sessionId]?[windowId] {
+            liveWindowsBySession[sessionId]?[windowId] = LiveWindowState(
+                label: label,
+                focusedBlockId: existing.focusedBlockId,
+                blockIds: existing.blockIds
+            )
+        } else {
+            let snapshot = snapshotWindowsBySession[sessionId]?[windowId]
+            let fallbackBlockIds = snapshot?.focusedBlockId.map { [$0] } ?? []
+            liveWindowsBySession[sessionId, default: [:]][windowId] = LiveWindowState(
+                label: label,
+                focusedBlockId: snapshot?.focusedBlockId,
+                blockIds: fallbackBlockIds
+            )
+        }
+        publish()
+        onWindowLabelChanged(sessionId, windowId, label)
+    }
+
+    private func handleWindowCreated(sessionId: String, windowId: String) {
+        guard isActive, watchers[sessionId] != nil else { return }
+        scheduleViewRefresh(sessionId, delay: .milliseconds(50))
     }
 
     private func scheduleViewRefresh(_ sessionId: String, delay: Duration) {
@@ -428,8 +572,32 @@ final class K9LiveRexMetadataMonitor {
     }
 
     private func reportClosedWindows(_ windowIds: Set<String>, sessionId: String) {
-        guard !windowIds.isEmpty else { return }
-        onTabsClosed(Set(windowIds.map { K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: $0) }))
+        let filtered = windowIds.filter { !isWindowTransferInFlight(sessionId, $0) }
+        guard !filtered.isEmpty else { return }
+        onTabsClosed(Set(filtered.map { K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: $0) }))
+    }
+
+    private func resolveRexTabParts(_ tabId: String) -> (sessionId: String, windowId: String)? {
+        guard tabId.hasPrefix("rex:") else { return nil }
+        let rest = tabId.dropFirst(4)
+        if let range = rest.range(of: ":window:") {
+            let sessionId = String(rest[..<range.lowerBound])
+            let windowId = String(rest[rest.index(after: range.lowerBound)...])
+            if !sessionId.isEmpty && !windowId.isEmpty {
+                return (sessionId, windowId)
+            }
+        }
+        for (sessionId, windows) in snapshotWindowsBySession {
+            for windowId in windows.keys where K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId) == tabId {
+                return (sessionId, windowId)
+            }
+        }
+        for (sessionId, windows) in liveWindowsBySession {
+            for windowId in windows.keys where K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId) == tabId {
+                return (sessionId, windowId)
+            }
+        }
+        return nil
     }
 
     private func fetchMissingBlocks(for sessionId: String) {
@@ -557,7 +725,7 @@ final class K9LiveRexMetadataMonitor {
             }
             let aggregated = K9LiveRexAgentStatus.aggregate(statuses)
             if aggregated?.state == .done {
-                if isActive && activeTabId == tabId {
+                if isTabMuted(tabId) || (isActive && activeTabId == tabId) {
                     seenDoneTabIds.insert(tabId)
                 }
             } else {
@@ -610,6 +778,9 @@ final class K9LiveRexMetadataMonitor {
 
                 let isDoneUnread: Bool = {
                     guard agentStatus?.state == .done else { return false }
+                    if isTabMuted(tabId) {
+                        return false
+                    }
                     if isActive && activeTabId == tabId {
                         seenDoneTabIds.insert(tabId)
                         return false
@@ -851,16 +1022,22 @@ private final class K9LiveRexSessionWatcher: RexControlListener, @unchecked Send
     let sessionId: String
     private let control: RexControlClient
     private let handler: @MainActor (RexControlEvent) -> Void
+    private let onWindowLabelChanged: @MainActor (String, String) -> Void
+    private let onWindowCreated: @MainActor (String) -> Void
     private var active = false
 
     init(
         sessionId: String,
         control: RexControlClient,
-        handler: @escaping @MainActor (RexControlEvent) -> Void
+        handler: @escaping @MainActor (RexControlEvent) -> Void,
+        onWindowLabelChanged: @escaping @MainActor (String, String) -> Void,
+        onWindowCreated: @escaping @MainActor (String) -> Void
     ) {
         self.sessionId = sessionId
         self.control = control
         self.handler = handler
+        self.onWindowLabelChanged = onWindowLabelChanged
+        self.onWindowCreated = onWindowCreated
     }
 
     func start() {
@@ -881,6 +1058,20 @@ private final class K9LiveRexSessionWatcher: RexControlListener, @unchecked Send
         let handler = handler
         Task { @MainActor in
             handler(event)
+        }
+    }
+
+    func rexControlWindowLabelChanged(sessionId: String, windowId: String, label: String) {
+        let onWindowLabelChanged = onWindowLabelChanged
+        Task { @MainActor in
+            onWindowLabelChanged(windowId, label)
+        }
+    }
+
+    func rexControlWindowCreated(sessionId: String, windowId: String) {
+        let onWindowCreated = onWindowCreated
+        Task { @MainActor in
+            onWindowCreated(windowId)
         }
     }
 }

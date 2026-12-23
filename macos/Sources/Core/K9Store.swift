@@ -216,6 +216,9 @@ public final class K9Store {
     public internal(set) var agentStatuses: [String: K9AgentStatus] = [:]
     public internal(set) var unreadAgentTaskIds: Set<String> = []
     public internal(set) var liveRexWindowMetaByTabId: [String: K9LiveRexWindowMeta] = [:]
+    public internal(set) var mutedLiveRexTabIds: Set<String> = []
+    public internal(set) var manualUnreadLiveRexTabIds: Set<String> = []
+    public internal(set) var heldUnreadLiveRexTabIds: Set<String> = []
     @ObservationIgnored var agentStatusMonitor: K9AgentStatusMonitor?
     @ObservationIgnored var liveRexMetadataMonitor: K9LiveRexMetadataMonitor?
     public var noticeMessage: String?
@@ -398,11 +401,39 @@ public final class K9Store {
     public let client: K9SocketClient
     public let terminalManager = K9TerminalManager()
 
+    private struct RexWindowKey: Hashable {
+        let sessionId: String
+        let windowId: String
+    }
+
+    private struct PendingRexWindowRename {
+        let expectedLabel: String
+        let isResetToDefault: Bool
+        let expiresAt: Date
+    }
+
+    private struct PendingRexWindowOrder {
+        let orderedWindowIds: [String]
+        let expiresAt: Date
+    }
+
+    private struct PendingRexWindowTransfer {
+        let fromSessionId: String
+        let toSessionId: String
+        let window: RexWindowInfo
+        let expiresAt: Date
+    }
+
     @ObservationIgnored internal var tasksVersion: Int = 0
     @ObservationIgnored internal var rexSessionsVersion: Int = 0
     @ObservationIgnored private var snapshotRexSessions: [RexSessionInfo] = []
     @ObservationIgnored private var optimisticRexSessions: [RexSessionInfo] = []
     @ObservationIgnored private var closedRexTabIds: Set<String> = []
+    @ObservationIgnored private var pendingRexWindowRenames: [RexWindowKey: PendingRexWindowRename] = [:]
+    @ObservationIgnored private var pendingRexWindowOrders: [String: PendingRexWindowOrder] = [:]
+    @ObservationIgnored private var pendingRexWindowTransfers: [String: PendingRexWindowTransfer] = [:]
+    @ObservationIgnored private var inFlightRexWindowTransfers: Set<RexWindowKey> = []
+    @ObservationIgnored private var rexSnapshotRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let snapshotCoalescer = K9SnapshotCoalescer()
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var didRestartOutdatedServer = false
@@ -441,6 +472,10 @@ public final class K9Store {
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
     private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
     private static let commentFilterDefaultsKey = "k9.comments.filter"
+    static let liveRexMutedTabIdsDefaultsKey = "k9.liveRex.mutedTabIds"
+    static let liveRexManualUnreadTabIdsDefaultsKey = "k9.liveRex.manualUnreadTabIds"
+    static let liveRexHeldUnreadTabIdsDefaultsKey = "k9.liveRex.heldUnreadTabIds"
+    private static let optimisticRexOverrideTTL: TimeInterval = 12
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
@@ -459,6 +494,15 @@ public final class K9Store {
         }
         if let savedEngines = UserDefaults.standard.dictionary(forKey: Self.followupDraftEnginesDefaultsKey) as? [String: String] {
             self.followupDraftEngine = savedEngines.filter { !$0.value.isEmpty }
+        }
+        if let savedMuted = UserDefaults.standard.array(forKey: Self.liveRexMutedTabIdsDefaultsKey) as? [String] {
+            self.mutedLiveRexTabIds = Set(savedMuted)
+        }
+        if let savedManualUnread = UserDefaults.standard.array(forKey: Self.liveRexManualUnreadTabIdsDefaultsKey) as? [String] {
+            self.manualUnreadLiveRexTabIds = Set(savedManualUnread)
+        }
+        if let savedHeldUnread = UserDefaults.standard.array(forKey: Self.liveRexHeldUnreadTabIdsDefaultsKey) as? [String] {
+            self.heldUnreadLiveRexTabIds = Set(savedHeldUnread).intersection(self.manualUnreadLiveRexTabIds)
         }
     }
 
@@ -1283,6 +1327,8 @@ public final class K9Store {
         worktreeDiffDebounceTask = nil
         artifactPrefetchTask?.cancel()
         artifactPrefetchTask = nil
+        rexSnapshotRefreshTask?.cancel()
+        rexSnapshotRefreshTask = nil
         terminalManager.shutdownAll()
         client.stopSubscription()
         hasStarted = false
@@ -5297,6 +5343,7 @@ public final class K9Store {
                 return remaining.windowList.isEmpty ? nil : remaining
             }
         }
+        prunePendingRexMutations(against: incoming.rexSessions)
         recomputeRexSessions()
         if openRunsList != incoming.openRuns {
             openRunsList = incoming.openRuns
@@ -5368,14 +5415,272 @@ public final class K9Store {
     }
 
     func hideClosedRexTabs(_ tabIds: Set<String>) {
-        closedRexTabIds.formUnion(tabIds)
+        let filtered = tabIds.filter { !isRexTabTransferInFlight($0) }
+        guard !filtered.isEmpty else { return }
+        closedRexTabIds.formUnion(filtered)
         if !optimisticRexSessions.isEmpty {
             optimisticRexSessions = optimisticRexSessions.compactMap { session in
-                let remaining = session.removingTabs(tabIds)
+                let remaining = session.removingTabs(filtered)
                 return remaining.windowList.isEmpty ? nil : remaining
             }
         }
+        if !pendingRexWindowTransfers.isEmpty {
+            pendingRexWindowTransfers = pendingRexWindowTransfers.filter { windowId, transfer in
+                !filtered.contains(K9TerminalTabKind.rexTabId(sessionId: transfer.toSessionId, windowId: windowId))
+            }
+        }
+        if !pendingRexWindowRenames.isEmpty {
+            pendingRexWindowRenames = pendingRexWindowRenames.filter { key, _ in
+                !filtered.contains(K9TerminalTabKind.rexTabId(sessionId: key.sessionId, windowId: key.windowId))
+            }
+        }
+        let mutedBefore = mutedLiveRexTabIds.count
+        mutedLiveRexTabIds.subtract(filtered)
+        if mutedLiveRexTabIds.count != mutedBefore {
+            persistLiveRexMutedTabIds()
+        }
+        let manualBefore = manualUnreadLiveRexTabIds.count
+        let heldBefore = heldUnreadLiveRexTabIds.count
+        manualUnreadLiveRexTabIds.subtract(filtered)
+        heldUnreadLiveRexTabIds.subtract(filtered)
+        if manualUnreadLiveRexTabIds.count != manualBefore || heldUnreadLiveRexTabIds.count != heldBefore {
+            persistLiveRexUnreadTabIds()
+        }
         recomputeRexSessions()
+    }
+
+    public func optimisticRenameRexWindow(sessionId: String, windowId: String, label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isReset = trimmed.isEmpty
+        let effectiveLabel = isReset ? Self.defaultRexWindowLabel(for: windowId) : trimmed
+        applyPendingRexWindowRename(
+            sessionId: sessionId,
+            windowId: windowId,
+            effectiveLabel: effectiveLabel,
+            isResetToDefault: isReset,
+            notifyMonitor: true,
+            scheduleRefresh: true
+        )
+    }
+
+    func applyLiveRexWindowLabel(sessionId: String, windowId: String, label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isReset = trimmed.isEmpty || trimmed == Self.defaultRexWindowLabel(for: windowId)
+        let effectiveLabel = isReset ? Self.defaultRexWindowLabel(for: windowId) : trimmed
+        if let current = rexSessions
+            .first(where: { $0.sessionId == sessionId })?
+            .windowList
+            .first(where: { $0.windowId == windowId }),
+           current.label == effectiveLabel
+        {
+            return
+        }
+        applyPendingRexWindowRename(
+            sessionId: sessionId,
+            windowId: windowId,
+            effectiveLabel: effectiveLabel,
+            isResetToDefault: isReset,
+            notifyMonitor: false,
+            scheduleRefresh: false
+        )
+    }
+
+    private func applyPendingRexWindowRename(
+        sessionId: String,
+        windowId: String,
+        effectiveLabel: String,
+        isResetToDefault: Bool,
+        notifyMonitor: Bool,
+        scheduleRefresh: Bool
+    ) {
+        pendingRexWindowRenames[RexWindowKey(sessionId: sessionId, windowId: windowId)] = PendingRexWindowRename(
+            expectedLabel: effectiveLabel,
+            isResetToDefault: isResetToDefault,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        if let transfer = pendingRexWindowTransfers[windowId], transfer.toSessionId == sessionId {
+            let updatedWindow = RexWindowInfo(
+                windowId: transfer.window.windowId,
+                label: effectiveLabel,
+                focusedBlockId: transfer.window.focusedBlockId
+            )
+            pendingRexWindowTransfers[windowId] = PendingRexWindowTransfer(
+                fromSessionId: transfer.fromSessionId,
+                toSessionId: transfer.toSessionId,
+                window: updatedWindow,
+                expiresAt: transfer.expiresAt
+            )
+        }
+        if let idx = optimisticRexSessions.firstIndex(where: { $0.sessionId == sessionId }) {
+            let existing = optimisticRexSessions[idx]
+            let updatedWindows = existing.windowList.map { win in
+                win.windowId == windowId
+                    ? RexWindowInfo(windowId: win.windowId, label: effectiveLabel, focusedBlockId: win.focusedBlockId)
+                    : win
+            }
+            optimisticRexSessions[idx] = RexSessionInfo(
+                sessionId: existing.sessionId,
+                label: existing.label,
+                activeWindowId: existing.activeWindowId,
+                windows: updatedWindows
+            )
+        }
+        recomputeRexSessions()
+        if notifyMonitor {
+            liveRexMetadataMonitor?.applyOptimisticWindowLabel(
+                sessionId: sessionId,
+                windowId: windowId,
+                label: effectiveLabel
+            )
+        }
+        if scheduleRefresh {
+            scheduleRexSnapshotRefresh()
+        }
+    }
+
+    public func optimisticMoveRexWindow(sessionId: String, windowId: String, beforeWindowId: String?) {
+        guard beforeWindowId != windowId else { return }
+        guard let session = rexSessions.first(where: { $0.sessionId == sessionId }) else { return }
+        var orderedIds = session.windowList.map(\.windowId)
+        guard let fromIndex = orderedIds.firstIndex(of: windowId) else { return }
+        orderedIds.remove(at: fromIndex)
+        if let beforeWindowId, !beforeWindowId.isEmpty, let targetIndex = orderedIds.firstIndex(of: beforeWindowId) {
+            orderedIds.insert(windowId, at: targetIndex)
+        } else {
+            orderedIds.append(windowId)
+        }
+        pendingRexWindowOrders[sessionId] = PendingRexWindowOrder(
+            orderedWindowIds: orderedIds,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        recomputeRexSessions()
+        scheduleRexSnapshotRefresh()
+    }
+
+    public func optimisticTransferRexWindow(fromSessionId: String, windowId: String, toSessionId: String) {
+        guard fromSessionId != toSessionId else { return }
+        let existingWindow = rexSessions
+            .first(where: { $0.sessionId == fromSessionId })?
+            .windowList
+            .first(where: { $0.windowId == windowId })
+            ?? RexWindowInfo(
+                windowId: windowId,
+                label: Self.defaultRexWindowLabel(for: windowId),
+                focusedBlockId: nil
+            )
+        let oldTabId = K9TerminalTabKind.rexTabId(sessionId: fromSessionId, windowId: windowId)
+        let newTabId = K9TerminalTabKind.rexTabId(sessionId: toSessionId, windowId: windowId)
+        closedRexTabIds.remove(newTabId)
+
+        let oldRenameKey = RexWindowKey(sessionId: fromSessionId, windowId: windowId)
+        if let pendingRename = pendingRexWindowRenames.removeValue(forKey: oldRenameKey) {
+            pendingRexWindowRenames[RexWindowKey(sessionId: toSessionId, windowId: windowId)] = pendingRename
+        }
+        if let sourceOrder = pendingRexWindowOrders[fromSessionId] {
+            let filtered = sourceOrder.orderedWindowIds.filter { $0 != windowId }
+            pendingRexWindowOrders[fromSessionId] = PendingRexWindowOrder(
+                orderedWindowIds: filtered,
+                expiresAt: sourceOrder.expiresAt
+            )
+        }
+        if let destOrder = pendingRexWindowOrders[toSessionId] {
+            var nextIds = destOrder.orderedWindowIds.filter { $0 != windowId }
+            nextIds.append(windowId)
+            pendingRexWindowOrders[toSessionId] = PendingRexWindowOrder(
+                orderedWindowIds: nextIds,
+                expiresAt: destOrder.expiresAt
+            )
+        }
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                guard session.sessionId == fromSessionId else { return session }
+                let remaining = session.removingTabs([oldTabId])
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        pendingRexWindowTransfers[windowId] = PendingRexWindowTransfer(
+            fromSessionId: fromSessionId,
+            toSessionId: toSessionId,
+            window: existingWindow,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        recomputeRexSessions()
+        liveRexMetadataMonitor?.migrateTabState(from: oldTabId, to: newTabId)
+        liveRexMetadataMonitor?.syncSessions(rexSessions)
+        scheduleRexSnapshotRefresh()
+    }
+
+    public func beginRexWindowTransfer(fromSessionId: String, windowId: String) {
+        inFlightRexWindowTransfers.insert(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    public func endRexWindowTransfer(fromSessionId: String, windowId: String) {
+        inFlightRexWindowTransfers.remove(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    public func isRexWindowTransferInFlight(fromSessionId: String, windowId: String) -> Bool {
+        inFlightRexWindowTransfers.contains(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    private func isRexTabTransferInFlight(_ tabId: String) -> Bool {
+        inFlightRexWindowTransfers.contains { key in
+            K9TerminalTabKind.rexTabId(sessionId: key.sessionId, windowId: key.windowId) == tabId
+        }
+    }
+
+    private static func defaultRexWindowLabel(for windowId: String) -> String {
+        "Window \(String(windowId.suffix(8)))"
+    }
+
+    private func scheduleRexSnapshotRefresh() {
+        rexSnapshotRefreshTask?.cancel()
+        rexSnapshotRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await self?.refreshSnapshot()
+        }
+    }
+
+    private func prunePendingRexMutations(against incoming: [RexSessionInfo]) {
+        let now = Date()
+        if !pendingRexWindowTransfers.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowTransfers = pendingRexWindowTransfers.filter { windowId, transfer in
+                guard now < transfer.expiresAt else { return false }
+                let inFrom = sessionsById[transfer.fromSessionId]?.windowList.contains(where: { $0.windowId == windowId }) == true
+                let inTo = sessionsById[transfer.toSessionId]?.windowList.contains(where: { $0.windowId == windowId }) == true
+                if inTo && !inFrom {
+                    return false
+                }
+                return true
+            }
+        }
+        if !pendingRexWindowRenames.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowRenames = pendingRexWindowRenames.filter { key, pending in
+                guard now < pending.expiresAt else { return false }
+                guard let window = sessionsById[key.sessionId]?.windowList.first(where: { $0.windowId == key.windowId }) else {
+                    return true
+                }
+                if pending.isResetToDefault {
+                    return !(window.label.isEmpty || window.label == Self.defaultRexWindowLabel(for: key.windowId))
+                }
+                return window.label != pending.expectedLabel
+            }
+        }
+        if !pendingRexWindowOrders.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowOrders = pendingRexWindowOrders.filter { sessionId, pending in
+                guard now < pending.expiresAt else { return false }
+                guard let session = sessionsById[sessionId] else { return false }
+                let incomingIds = session.windowList.map(\.windowId)
+                let incomingSet = Set(incomingIds)
+                let pendingSet = Set(pending.orderedWindowIds)
+                let expectedCommon = pending.orderedWindowIds.filter { incomingSet.contains($0) }
+                let actualCommon = incomingIds.filter { pendingSet.contains($0) }
+                return expectedCommon != actualCommon
+            }
+        }
     }
 
     private func recomputeRexSessions() {
@@ -5387,7 +5692,61 @@ public final class K9Store {
                 merged.append(opt)
             }
         }
-        let next = closedRexTabIds.isEmpty ? merged : merged.map { $0.removingTabs(closedRexTabIds) }
+        if !pendingRexWindowTransfers.isEmpty {
+            for (windowId, transfer) in pendingRexWindowTransfers {
+                if let fromIdx = merged.firstIndex(where: { $0.sessionId == transfer.fromSessionId }) {
+                    let fromSession = merged[fromIdx]
+                    let remaining = fromSession.windowList.filter { $0.windowId != windowId }
+                    merged[fromIdx] = RexSessionInfo(
+                        sessionId: fromSession.sessionId,
+                        label: fromSession.label,
+                        activeWindowId: fromSession.activeWindowId == windowId ? remaining.first?.windowId : fromSession.activeWindowId,
+                        windows: remaining
+                    )
+                }
+                if let toIdx = merged.firstIndex(where: { $0.sessionId == transfer.toSessionId }) {
+                    merged[toIdx] = merged[toIdx].mergingWindows([transfer.window])
+                }
+            }
+        }
+        var next = closedRexTabIds.isEmpty ? merged : merged.map { $0.removingTabs(closedRexTabIds) }
+        if !pendingRexWindowRenames.isEmpty || !pendingRexWindowOrders.isEmpty {
+            next = next.map { session in
+                var windows = session.windowList
+                if !pendingRexWindowRenames.isEmpty {
+                    windows = windows.map { window in
+                        let key = RexWindowKey(sessionId: session.sessionId, windowId: window.windowId)
+                        guard let rename = pendingRexWindowRenames[key] else { return window }
+                        return RexWindowInfo(
+                            windowId: window.windowId,
+                            label: rename.expectedLabel,
+                            focusedBlockId: window.focusedBlockId
+                        )
+                    }
+                }
+                if let pendingOrder = pendingRexWindowOrders[session.sessionId] {
+                    let byId = Dictionary(windows.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+                    var reordered: [RexWindowInfo] = []
+                    reordered.reserveCapacity(windows.count)
+                    var seen: Set<String> = []
+                    for wid in pendingOrder.orderedWindowIds {
+                        if let window = byId[wid], seen.insert(wid).inserted {
+                            reordered.append(window)
+                        }
+                    }
+                    for window in windows where seen.insert(window.windowId).inserted {
+                        reordered.append(window)
+                    }
+                    windows = reordered
+                }
+                return RexSessionInfo(
+                    sessionId: session.sessionId,
+                    label: session.label,
+                    activeWindowId: session.activeWindowId,
+                    windows: windows
+                )
+            }
+        }
         guard rexSessions != next else { return }
         rexSessions = next
         rexSessionsVersion += 1

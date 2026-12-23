@@ -37,6 +37,13 @@ public enum K9TerminalTabKind: Hashable, Sendable {
         }
         return nil
     }
+
+    public var rexWindowId: String? {
+        if case .rex(_, _, let windowId, _) = self {
+            return windowId
+        }
+        return nil
+    }
 }
 
 public struct K9RunningTerminalAgentInfo: Equatable, Sendable {
@@ -54,6 +61,7 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
     public let sessionLabel: String
     public let matchedTaskId: String?
     public let isK9Session: Bool
+    public let customTitle: String?
 
     public init(
         kind: K9TerminalTabKind,
@@ -61,7 +69,8 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
         subtitle: String,
         sessionLabel: String,
         matchedTaskId: String? = nil,
-        isK9Session: Bool = false
+        isK9Session: Bool = false,
+        customTitle: String? = nil
     ) {
         self.id = kind.id
         self.kind = kind
@@ -70,6 +79,7 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
         self.sessionLabel = sessionLabel
         self.matchedTaskId = matchedTaskId
         self.isK9Session = isK9Session
+        self.customTitle = customTitle
     }
 }
 
@@ -793,6 +803,9 @@ public final class K9TerminalManager {
     public var activeTabId: String? {
         didSet {
             recordRecentTab(activeTabId)
+            if !suppressActiveTabChangeNotification, oldValue != activeTabId, isLiveRexTabVisible {
+                lastStore?.handleLiveRexActiveTabChange(from: oldValue, to: activeTabId)
+            }
         }
     }
     public var isRailCollapsed: Bool = false
@@ -822,8 +835,11 @@ public final class K9TerminalManager {
     public private(set) var pendingFocusPaneId: String? = nil
     public private(set) var focusRequestNonce: Int = 0
     public private(set) var closeActivePaneRequestNonce: Int = 0
+    public private(set) var closeTabRequestNonce: Int = 0
+    public private(set) var pendingCloseTabDescriptor: K9TerminalDescriptor? = nil
     public private(set) var newTabRequestNonce: Int = 0
     public private(set) var newSessionRequestNonce: Int = 0
+    public var renameTabRequest: K9TerminalDescriptor? = nil
     public var isCreatingTab: Bool = false
 
     @ObservationIgnored let rexControl = RexControlClient()
@@ -835,6 +851,7 @@ public final class K9TerminalManager {
     @ObservationIgnored private var inspectorVisibleTabId: String?
     @ObservationIgnored private var inspectorVisibilityOwner: UUID?
     @ObservationIgnored private var localCounter: Int = 0
+    @ObservationIgnored private var localDefaultTitlesByTabId: [String: String] = [:]
     @ObservationIgnored private var recentTabIds: [String] = []
     @ObservationIgnored private var rexSessionLRU: [String] = []
     @ObservationIgnored private var idleTeardownTask: Task<Void, Never>?
@@ -853,6 +870,9 @@ public final class K9TerminalManager {
     @ObservationIgnored private var pendingViewSyncSessions: Set<String> = []
     @ObservationIgnored private var splittingTabIds: Set<String> = []
     @ObservationIgnored private var closingTabIds: Set<String> = []
+    @ObservationIgnored private var transferringTabIds: Set<String> = []
+    @ObservationIgnored private var inFlightTransferTargetTabIds: Set<String> = []
+    @ObservationIgnored private var suppressActiveTabChangeNotification: Bool = false
 
     public init() {
         self.appearance = K9TerminalAppearance.load()
@@ -908,12 +928,37 @@ public final class K9TerminalManager {
         closeActivePaneRequestNonce += 1
     }
 
+    public func requestCloseTab(_ descriptor: K9TerminalDescriptor) {
+        pendingCloseTabDescriptor = descriptor
+        closeTabRequestNonce += 1
+    }
+
+    public func requestCloseActiveTab() {
+        pendingCloseTabDescriptor = nil
+        closeTabRequestNonce += 1
+    }
+
+    public func consumePendingCloseTabDescriptor() -> K9TerminalDescriptor? {
+        let descriptor = pendingCloseTabDescriptor
+        pendingCloseTabDescriptor = nil
+        return descriptor
+    }
+
+    public func requestRenameTab(_ descriptor: K9TerminalDescriptor) {
+        renameTabRequest = descriptor
+    }
+
     public func requestNewTab() {
         newTabRequestNonce += 1
     }
 
     public func requestNewSession() {
         newSessionRequestNonce += 1
+    }
+
+    public func activeDescriptor(in store: K9Store) -> K9TerminalDescriptor? {
+        guard let activeTabId else { return nil }
+        return descriptors(from: store).first(where: { $0.id == activeTabId })
     }
 
     public func claimActiveRexSessionsIfNeeded(force: Bool = false) {
@@ -1056,7 +1101,15 @@ public final class K9TerminalManager {
 
     public func setLiveRexTabVisible(_ visible: Bool) {
         observeAppActivation()
+        let wasVisible = isLiveRexTabVisible
         isLiveRexTabVisible = visible
+        if wasVisible != visible {
+            if visible {
+                lastStore?.handleLiveRexActiveTabChange(from: nil, to: activeTabId)
+            } else {
+                lastStore?.handleLiveRexActiveTabChange(from: activeTabId, to: nil)
+            }
+        }
         if visible {
             cancelIdleTeardown()
             if !K9DemoMode.isEnabled {
@@ -1196,6 +1249,8 @@ public final class K9TerminalManager {
     }
 
     public func syncWithStore(_ store: K9Store) {
+        let hadStore = lastStore != nil
+        let previousActiveTabId = activeTabId
         lastStore = store
         let previous = lastSyncedDescriptors.isEmpty ? cachedDescriptors : lastSyncedDescriptors
         let current = descriptors(from: store)
@@ -1224,15 +1279,21 @@ public final class K9TerminalManager {
             self.activeTabId = first.id
         }
 
+        if !hadStore, isLiveRexTabVisible, activeTabId == previousActiveTabId {
+            store.handleLiveRexActiveTabChange(from: nil, to: activeTabId)
+        }
+
         lastSyncedDescriptors = current
 
         if isLiveRexTabVisible,
            let activeTabId,
+           !inFlightTransferTargetTabIds.contains(activeTabId),
            let descriptor = current.first(where: { $0.id == activeTabId })
         {
             _ = ensureSession(for: descriptor)
         }
         if let inspectorVisibleTabId,
+           !inFlightTransferTargetTabIds.contains(inspectorVisibleTabId),
            let descriptor = current.first(where: { $0.id == inspectorVisibleTabId })
         {
             _ = ensureSession(for: descriptor)
@@ -1431,8 +1492,10 @@ public final class K9TerminalManager {
             subtitle: resolvedDir,
             sessionLabel: String(localized: "Local PTY"),
             matchedTaskId: matchedTaskId,
-            isK9Session: false
+            isK9Session: false,
+            customTitle: nil
         )
+        localDefaultTitlesByTabId[descriptor.id] = displayTitle
         localTabs.append(descriptor)
         if !lastSyncedDescriptors.contains(where: { $0.id == descriptor.id }) {
             lastSyncedDescriptors = Self.railOrderedDescriptors(lastSyncedDescriptors + [descriptor])
@@ -1457,6 +1520,7 @@ public final class K9TerminalManager {
         }
         let closesActiveTab = activeTabId == id
         cleanupTab(tabId: id)
+        localDefaultTitlesByTabId.removeValue(forKey: id)
         localTabs.removeAll { $0.id == id }
         let remaining: [K9TerminalDescriptor]
         if let effectiveStore {
@@ -1803,6 +1867,433 @@ public final class K9TerminalManager {
         return NSHomeDirectory()
     }
 
+    public func currentEditableTitle(for descriptor: K9TerminalDescriptor, store: K9Store) -> String {
+        switch descriptor.kind {
+        case .localShell:
+            if let live = localTabs.first(where: { $0.id == descriptor.id }) {
+                if let custom = live.customTitle, !custom.isEmpty {
+                    return custom
+                }
+                return live.title
+            }
+            if let custom = descriptor.customTitle, !custom.isEmpty {
+                return custom
+            }
+            return descriptor.title
+        case .rex(let sessionId, _, let windowId, _):
+            if let session = store.rexSessions.first(where: { $0.sessionId == sessionId }),
+               let window = session.windowList.first(where: { $0.windowId == windowId })
+            {
+                let trimmed = window.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, !Self.isDefaultRexWindowLabel(trimmed, windowId: windowId) {
+                    return trimmed
+                }
+            }
+            if let meta = store.liveRexWindowMeta(for: descriptor.id), !meta.displayTitle.isEmpty {
+                return meta.displayTitle
+            }
+            return descriptor.title
+        }
+    }
+
+    public func renameTab(_ descriptor: K9TerminalDescriptor, to newTitle: String, store: K9Store) async {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch descriptor.kind {
+        case .localShell:
+            guard let index = localTabs.firstIndex(where: { $0.id == descriptor.id }) else {
+                return
+            }
+            let current = localTabs[index]
+            let defaultTitle = localDefaultTitlesByTabId[descriptor.id] ?? current.title
+            localDefaultTitlesByTabId[descriptor.id] = defaultTitle
+            let customTitle: String? = trimmed.isEmpty ? nil : trimmed
+            localTabs[index] = K9TerminalDescriptor(
+                kind: current.kind,
+                title: customTitle ?? defaultTitle,
+                subtitle: current.subtitle,
+                sessionLabel: current.sessionLabel,
+                matchedTaskId: current.matchedTaskId,
+                isK9Session: current.isK9Session,
+                customTitle: customTitle
+            )
+            lastSyncedDescriptors = descriptors(from: store)
+
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else {
+                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
+            let previousLabel = store.rexSessions
+                .first(where: { $0.sessionId == sessionId })?
+                .windowList
+                .first(where: { $0.windowId == windowId })?
+                .label ?? descriptor.title
+            let rollbackLabel = Self.isDefaultRexWindowLabel(previousLabel, windowId: windowId) ? "" : previousLabel
+            store.optimisticRenameRexWindow(sessionId: sessionId, windowId: windowId, label: trimmed)
+            do {
+                try await rexControl.setWindowLabel(sessionId: sessionId, windowId: windowId, label: trimmed)
+                await store.refreshSnapshot()
+            } catch let error as RexCallError {
+                store.optimisticRenameRexWindow(sessionId: sessionId, windowId: windowId, label: rollbackLabel)
+                store.errorMessage = error.message
+                await store.refreshSnapshot()
+            } catch {
+                store.optimisticRenameRexWindow(sessionId: sessionId, windowId: windowId, label: rollbackLabel)
+                store.errorMessage = error.localizedDescription
+                await store.refreshSnapshot()
+            }
+        }
+    }
+
+    public func canMoveTabUp(_ descriptor: K9TerminalDescriptor, store: K9Store) -> Bool {
+        switch descriptor.kind {
+        case .localShell:
+            guard localTabs.count > 1,
+                  let index = localTabs.firstIndex(where: { $0.id == descriptor.id })
+            else {
+                return false
+            }
+            return index > 0
+        case .rex(let sessionId, _, let windowId, _):
+            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+                  windows.count > 1,
+                  let index = windows.firstIndex(where: { $0.windowId == windowId })
+            else {
+                return false
+            }
+            return index > 0
+        }
+    }
+
+    public func canMoveTabDown(_ descriptor: K9TerminalDescriptor, store: K9Store) -> Bool {
+        switch descriptor.kind {
+        case .localShell:
+            guard localTabs.count > 1,
+                  let index = localTabs.firstIndex(where: { $0.id == descriptor.id })
+            else {
+                return false
+            }
+            return index < localTabs.count - 1
+        case .rex(let sessionId, _, let windowId, _):
+            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+                  windows.count > 1,
+                  let index = windows.firstIndex(where: { $0.windowId == windowId })
+            else {
+                return false
+            }
+            return index < windows.count - 1
+        }
+    }
+
+    public func moveTabUp(_ descriptor: K9TerminalDescriptor, store: K9Store) async {
+        switch descriptor.kind {
+        case .localShell:
+            guard localTabs.count > 1,
+                  let index = localTabs.firstIndex(where: { $0.id == descriptor.id }),
+                  index > 0
+            else {
+                return
+            }
+            localTabs.swapAt(index, index - 1)
+            lastSyncedDescriptors = descriptors(from: store)
+
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else {
+                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
+            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+                  windows.count > 1,
+                  let index = windows.firstIndex(where: { $0.windowId == windowId }),
+                  index > 0
+            else {
+                return
+            }
+            let beforeWindowId = windows[index - 1].windowId
+            let rollbackBeforeWindowId: String? = index + 1 < windows.count ? windows[index + 1].windowId : nil
+            store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
+            do {
+                try await rexControl.moveWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
+                await store.refreshSnapshot()
+            } catch let error as RexCallError {
+                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
+                store.errorMessage = error.message
+                await store.refreshSnapshot()
+            } catch {
+                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
+                store.errorMessage = error.localizedDescription
+                await store.refreshSnapshot()
+            }
+        }
+    }
+
+    public func moveTabDown(_ descriptor: K9TerminalDescriptor, store: K9Store) async {
+        switch descriptor.kind {
+        case .localShell:
+            guard localTabs.count > 1,
+                  let index = localTabs.firstIndex(where: { $0.id == descriptor.id }),
+                  index < localTabs.count - 1
+            else {
+                return
+            }
+            localTabs.swapAt(index, index + 1)
+            lastSyncedDescriptors = descriptors(from: store)
+
+        case .rex(let sessionId, _, let windowId, _):
+            guard !K9DemoMode.isEnabled else {
+                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
+            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+                  windows.count > 1,
+                  let index = windows.firstIndex(where: { $0.windowId == windowId }),
+                  index < windows.count - 1
+            else {
+                return
+            }
+            let beforeWindowId: String? = index + 2 < windows.count ? windows[index + 2].windowId : nil
+            let rollbackBeforeWindowId = windows[index + 1].windowId
+            store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
+            do {
+                try await rexControl.moveWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
+                await store.refreshSnapshot()
+            } catch let error as RexCallError {
+                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
+                store.errorMessage = error.message
+                await store.refreshSnapshot()
+            } catch {
+                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
+                store.errorMessage = error.localizedDescription
+                await store.refreshSnapshot()
+            }
+        }
+    }
+
+    public func destinationSessions(for descriptor: K9TerminalDescriptor, store: K9Store) -> [RexSessionInfo] {
+        guard case .rex(let currentSessionId, _, _, _) = descriptor.kind else {
+            return []
+        }
+        let ordered = store.rexSessions.filter { $0.label == "k9" } + store.rexSessions.filter { $0.label != "k9" }
+        return ordered.filter { $0.sessionId != currentSessionId }
+    }
+
+    public func moveTab(_ descriptor: K9TerminalDescriptor, toSession targetSessionId: String, store: K9Store) async {
+        guard case .rex(let sourceSessionId, _, let windowId, _) = descriptor.kind else {
+            return
+        }
+        guard sourceSessionId != targetSessionId else { return }
+        guard !K9DemoMode.isEnabled else {
+            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            return
+        }
+        guard let targetSession = store.rexSessions.first(where: { $0.sessionId == targetSessionId }) else {
+            return
+        }
+        let oldTabId = descriptor.id
+        let newTabId = K9TerminalTabKind.rexTabId(sessionId: targetSessionId, windowId: windowId)
+        guard !transferringTabIds.contains(oldTabId) else { return }
+
+        let sourceWindows = store.rexSessions.first(where: { $0.sessionId == sourceSessionId })?.windowList ?? []
+        let rollbackBeforeWindowId: String? = {
+            guard let index = sourceWindows.firstIndex(where: { $0.windowId == windowId }),
+                  index + 1 < sourceWindows.count
+            else {
+                return nil
+            }
+            return sourceWindows[index + 1].windowId
+        }()
+
+        let wasActive = activeTabId == oldTabId
+        let wasInspectorVisible = inspectorVisibleTabId == oldTabId
+        let previousLayout = tabLayouts[oldTabId]
+
+        transferringTabIds.insert(oldTabId)
+        inFlightTransferTargetTabIds.insert(newTabId)
+        store.beginRexWindowTransfer(fromSessionId: sourceSessionId, windowId: windowId)
+        defer {
+            store.endRexWindowTransfer(fromSessionId: sourceSessionId, windowId: windowId)
+            transferringTabIds.remove(oldTabId)
+            inFlightTransferTargetTabIds.remove(newTabId)
+        }
+
+        store.optimisticTransferRexWindow(
+            fromSessionId: sourceSessionId,
+            windowId: windowId,
+            toSessionId: targetSessionId
+        )
+        store.migrateLiveRexTabState(from: oldTabId, to: newTabId)
+
+        cleanupTab(tabId: oldTabId)
+        replaceRecentTabId(from: oldTabId, to: newTabId)
+        rexTabMetadataByTabId[newTabId] = RexTabMetadata(
+            sessionId: targetSessionId,
+            sessionLabel: targetSession.label,
+            windowId: windowId
+        )
+        if let previousLayout {
+            tabLayouts[newTabId] = Self.migratedLayout(previousLayout, fromTabId: oldTabId, toTabId: newTabId)
+        }
+        if wasActive {
+            setActiveTabIdWithoutNotification(newTabId)
+        }
+        if wasInspectorVisible {
+            inspectorVisibleTabId = newTabId
+        }
+        lastSyncedDescriptors = descriptors(from: store)
+        syncLayoutWatchers()
+        updateSurfaceVisibility()
+
+        do {
+            try await rexControl.transferWindow(
+                sessionId: sourceSessionId,
+                windowId: windowId,
+                toSessionId: targetSessionId,
+                beforeWindowId: nil,
+                focus: wasActive
+            )
+            inFlightTransferTargetTabIds.remove(newTabId)
+            if let movedDescriptor = descriptors(from: store).first(where: { $0.id == newTabId }) {
+                if activeTabId == newTabId, isLiveRexTabVisible {
+                    _ = ensureSession(for: movedDescriptor)
+                    syncLayoutWatchers()
+                    updateSurfaceVisibility()
+                    if let view = try? await rexControl.fetchSessionView(sessionId: targetSessionId) {
+                        applyRexSessionView(view, sessionId: targetSessionId)
+                    } else {
+                        requestRexViewSync(sessionId: targetSessionId)
+                    }
+                    claimActiveRexSessionsIfNeeded(force: true)
+                    focusedSession(forTabId: newTabId)?.focusTerminal()
+                } else if inspectorVisibleTabId == newTabId {
+                    _ = ensureSession(for: movedDescriptor)
+                    updateSurfaceVisibility()
+                }
+            }
+            if layoutWatchers[sourceSessionId] != nil {
+                requestRexViewSync(sessionId: sourceSessionId)
+            }
+            await store.refreshSnapshot()
+        } catch let error as RexCallError {
+            rollbackFailedTransfer(
+                descriptor: descriptor,
+                sourceSessionId: sourceSessionId,
+                targetSessionId: targetSessionId,
+                windowId: windowId,
+                oldTabId: oldTabId,
+                newTabId: newTabId,
+                rollbackBeforeWindowId: rollbackBeforeWindowId,
+                store: store,
+                errorMessage: error.message
+            )
+            await store.refreshSnapshot()
+        } catch {
+            rollbackFailedTransfer(
+                descriptor: descriptor,
+                sourceSessionId: sourceSessionId,
+                targetSessionId: targetSessionId,
+                windowId: windowId,
+                oldTabId: oldTabId,
+                newTabId: newTabId,
+                rollbackBeforeWindowId: rollbackBeforeWindowId,
+                store: store,
+                errorMessage: error.localizedDescription
+            )
+            await store.refreshSnapshot()
+        }
+    }
+
+    public func closeConfirmationReason(for descriptor: K9TerminalDescriptor, store: K9Store) -> String? {
+        switch descriptor.kind {
+        case .localShell:
+            let paneIds = tabPaneIds[descriptor.id] ?? [descriptor.id]
+            for paneId in paneIds {
+                let session = paneSessionsById[paneId] ?? (paneId == descriptor.id ? sessionsById[descriptor.id] : nil)
+                if let artwork = Self.detectedAgentArtwork(fromTitle: session?.viewState.title) {
+                    return String(localized: "\(artwork.displayName) is still running in this tab.")
+                }
+            }
+
+        case .rex(let sessionId, _, _, let fallbackBlockId):
+            let windowMeta = store.liveRexWindowMeta(for: descriptor.id)
+            var statusesToCheck: [K9LiveRexAgentStatus] = []
+            if let windowStatus = windowMeta?.agentStatus {
+                statusesToCheck.append(windowStatus)
+            }
+            if let panes = windowMeta?.panesByBlockId.values {
+                for pane in panes {
+                    if let status = pane.agentStatus {
+                        statusesToCheck.append(status)
+                    }
+                }
+            }
+            if let blocked = statusesToCheck.first(where: { $0.state == .blocked }) {
+                let name = Self.resolvedAgentDisplayName(app: blocked.app, process: nil)
+                return String(localized: "\(name) is waiting for a response in this tab.")
+            }
+            if let working = statusesToCheck.first(where: { $0.state == .working }) {
+                let name = Self.resolvedAgentDisplayName(app: working.app, process: nil)
+                return String(localized: "\(name) is still working in this tab.")
+            }
+
+            var blockIds: Set<String> = Set(windowMeta?.panesByBlockId.keys ?? [:].keys)
+            if !fallbackBlockId.isEmpty {
+                blockIds.insert(fallbackBlockId)
+            }
+            for paneId in tabPaneIds[descriptor.id] ?? [] {
+                if let resolved = resolveRexBlockId(tabId: descriptor.id, paneId: paneId), !resolved.isEmpty {
+                    blockIds.insert(resolved)
+                }
+            }
+            for blockId in blockIds {
+                if let cachedStatuses = store.liveRexBlockProgramStatuses(sessionId: sessionId, blockId: blockId) {
+                    let active = cachedStatuses.filter { $0.state == .working || $0.state == .blocked }
+                    if let aggregated = K9LiveRexAgentStatus.aggregate(active) {
+                        let process = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId)
+                        let name = Self.resolvedAgentDisplayName(app: aggregated.app, process: process)
+                        if aggregated.state == .blocked {
+                            return String(localized: "\(name) is waiting for a response in this tab.")
+                        }
+                        return String(localized: "\(name) is still working in this tab.")
+                    }
+                }
+                if let process = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId),
+                   let artwork = Self.detectedAgentArtwork(from: process)
+                {
+                    return String(localized: "\(artwork.displayName) is still running in this tab.")
+                }
+            }
+
+            if let taskId = descriptor.matchedTaskId,
+               let task = store.task(for: taskId)
+            {
+                let taskStatus = store.agentStatuses[task.id]
+                if task.status == .awaitingInput || taskStatus?.state == .blocked {
+                    let name = Self.resolvedAgentDisplayName(
+                        app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                        process: nil
+                    )
+                    return String(localized: "\(name) is waiting for a response in this tab.")
+                }
+                if task.isRunningInRex || taskStatus?.isActive == true {
+                    let name = Self.resolvedAgentDisplayName(
+                        app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                        process: nil
+                    )
+                    return String(localized: "\(name) is still working in this tab.")
+                }
+            }
+        }
+
+        if store.isLiveRexTabUnread(descriptor.id) {
+            if store.isLiveRexTabManuallyUnread(descriptor.id) {
+                return String(localized: "You marked this as unread to come back to")
+            }
+            return String(localized: "This tab has an unread response you haven’t seen.")
+        }
+
+        return nil
+    }
+
     public func closeTab(_ descriptor: K9TerminalDescriptor, store: K9Store) async {
         switch descriptor.kind {
         case .localShell:
@@ -1812,13 +2303,123 @@ public final class K9TerminalManager {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
             }
-            var isClosed = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
-            if !isClosed {
-                isClosed = await isRexWindowGone(sessionId: sessionId, windowId: windowId)
+            guard !closingTabIds.contains(descriptor.id) else { return }
+            closingTabIds.insert(descriptor.id)
+            defer { closingTabIds.remove(descriptor.id) }
+
+            var isClosed = false
+            do {
+                try await rexControl.closeWindow(sessionId: sessionId, windowId: windowId)
+                isClosed = true
+            } catch let error as RexCallError where error.isGone {
+                isClosed = true
+            } catch {
+                isClosed = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
+                if !isClosed {
+                    isClosed = await isRexWindowGone(sessionId: sessionId, windowId: windowId)
+                }
+                if !isClosed {
+                    store.errorMessage = (error as? RexCallError)?.message ?? error.localizedDescription
+                    return
+                }
             }
             guard isClosed else { return }
             removeClosedRexTabs([descriptor.id], store: store)
+            await store.refreshSnapshot()
         }
+    }
+
+    private func rollbackFailedTransfer(
+        descriptor: K9TerminalDescriptor,
+        sourceSessionId: String,
+        targetSessionId: String,
+        windowId: String,
+        oldTabId: String,
+        newTabId: String,
+        rollbackBeforeWindowId: String?,
+        store: K9Store,
+        errorMessage: String
+    ) {
+        inFlightTransferTargetTabIds.remove(newTabId)
+        store.optimisticTransferRexWindow(
+            fromSessionId: targetSessionId,
+            windowId: windowId,
+            toSessionId: sourceSessionId
+        )
+        if let rollbackBeforeWindowId {
+            store.optimisticMoveRexWindow(
+                sessionId: sourceSessionId,
+                windowId: windowId,
+                beforeWindowId: rollbackBeforeWindowId
+            )
+        }
+        store.migrateLiveRexTabState(from: newTabId, to: oldTabId)
+        cleanupTab(tabId: newTabId)
+        replaceRecentTabId(from: newTabId, to: oldTabId)
+        if activeTabId == newTabId {
+            setActiveTabIdWithoutNotification(oldTabId)
+        }
+        if inspectorVisibleTabId == newTabId {
+            inspectorVisibleTabId = oldTabId
+        }
+        lastSyncedDescriptors = descriptors(from: store)
+        let restored = lastSyncedDescriptors.first(where: { $0.id == oldTabId }) ?? descriptor
+        if activeTabId == oldTabId, isLiveRexTabVisible {
+            _ = ensureSession(for: restored)
+        } else if inspectorVisibleTabId == oldTabId {
+            _ = ensureSession(for: restored)
+        }
+        syncLayoutWatchers()
+        updateSurfaceVisibility()
+        store.errorMessage = errorMessage
+    }
+
+    private func setActiveTabIdWithoutNotification(_ tabId: String?) {
+        suppressActiveTabChangeNotification = true
+        activeTabId = tabId
+        suppressActiveTabChangeNotification = false
+    }
+
+    private func replaceRecentTabId(from oldTabId: String, to newTabId: String) {
+        var updated: [String] = []
+        updated.reserveCapacity(recentTabIds.count)
+        var seen: Set<String> = []
+        for id in recentTabIds {
+            let mapped = id == oldTabId ? newTabId : id
+            if seen.insert(mapped).inserted {
+                updated.append(mapped)
+            }
+        }
+        recentTabIds = updated
+    }
+
+    private static func isDefaultRexWindowLabel(_ label: String, windowId: String) -> Bool {
+        label == "Window \(windowId.suffix(8))"
+    }
+
+    private static func migratedPaneId(_ paneId: String, fromTabId oldTabId: String, toTabId newTabId: String) -> String {
+        if paneId == oldTabId {
+            return newTabId
+        }
+        let prefix = "\(oldTabId)::block::"
+        if paneId.hasPrefix(prefix) {
+            return "\(newTabId)::block::\(paneId.dropFirst(prefix.count))"
+        }
+        return paneId
+    }
+
+    private static func migratedLayout(
+        _ layout: K9TerminalTabLayout,
+        fromTabId oldTabId: String,
+        toTabId newTabId: String
+    ) -> K9TerminalTabLayout {
+        K9TerminalTabLayout(
+            root: layout.root.mappingLeaves { paneId in
+                migratedPaneId(paneId, fromTabId: oldTabId, toTabId: newTabId)
+            },
+            focusedPaneId: migratedPaneId(layout.focusedPaneId, fromTabId: oldTabId, toTabId: newTabId),
+            zoomedPaneId: layout.zoomedPaneId.map { migratedPaneId($0, fromTabId: oldTabId, toTabId: newTabId) }
+        )
     }
 
     func removeClosedRexTabs(_ tabIds: Set<String>, store: K9Store) {
@@ -1903,13 +2504,18 @@ public final class K9TerminalManager {
         pendingViewSyncSessions.removeAll()
         splittingTabIds.removeAll()
         closingTabIds.removeAll()
+        transferringTabIds.removeAll()
+        inFlightTransferTargetTabIds.removeAll()
         rexSessionLRU.removeAll()
         recentTabIds.removeAll()
         cachedDescriptors.removeAll()
         lastSyncedDescriptors.removeAll()
         cachedDescriptorsKey = nil
+        localDefaultTitlesByTabId.removeAll()
         localTabs.removeAll()
         pendingFocusPaneId = nil
+        pendingCloseTabDescriptor = nil
+        renameTabRequest = nil
         activeTabId = nil
     }
 
@@ -2577,7 +3183,7 @@ public final class K9TerminalManager {
             requestRexViewSync(sessionId: sessionId)
         case .sessionDestroyed:
             sessionViewRevisions.removeValue(forKey: sessionId)
-        case .linkDown, .incompatible, .ownerChanged, .childExited, .programStatusChanged, .programStatusRemoved, .titleChanged, .processChanged, .pwdChanged:
+        default:
             break
         }
     }

@@ -267,6 +267,13 @@ enum RexThemePushOutcome: Equatable {
 
 protocol RexControlListener: AnyObject {
     func rexControl(_ event: RexControlEvent)
+    func rexControlWindowLabelChanged(sessionId: String, windowId: String, label: String)
+    func rexControlWindowCreated(sessionId: String, windowId: String)
+}
+
+extension RexControlListener {
+    func rexControlWindowLabelChanged(sessionId: String, windowId: String, label: String) {}
+    func rexControlWindowCreated(sessionId: String, windowId: String) {}
 }
 
 final class RexOnce: @unchecked Sendable {
@@ -754,6 +761,54 @@ final class RexControlClient: @unchecked Sendable {
             "block.close",
             ["session_id": sessionId, "block_id": blockId]
         )
+    }
+
+    func setWindowLabel(sessionId: String, windowId: String, label: String) async throws {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "label": label,
+        ]
+        _ = try await callAttachedAsync(sessionId, "session.set_window_label", payload)
+    }
+
+    func moveWindow(sessionId: String, windowId: String, beforeWindowId: String?) async throws {
+        var payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+        ]
+        if let beforeWindowId, !beforeWindowId.isEmpty {
+            payload["before_window_id"] = beforeWindowId
+        }
+        _ = try await callAttachedAsync(sessionId, "session.move_window", payload)
+    }
+
+    func transferWindow(
+        sessionId: String,
+        windowId: String,
+        toSessionId: String,
+        beforeWindowId: String? = nil,
+        focus: Bool = false
+    ) async throws {
+        var payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "to_session_id": toSessionId,
+            "focus": focus,
+        ]
+        if let beforeWindowId, !beforeWindowId.isEmpty {
+            payload["before_window_id"] = beforeWindowId
+        }
+        _ = try await callAttachedAsync(sessionId, "session.transfer_window", payload)
+    }
+
+    func closeWindow(sessionId: String, windowId: String, undoable: Bool = false) async throws {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "undoable": undoable,
+        ]
+        _ = try await callAttachedAsync(sessionId, "session.close_window", payload)
     }
 
     func resizePane(
@@ -1764,6 +1819,13 @@ final class RexControlClient: @unchecked Sendable {
         case "window_closed":
             guard let windowId = fields["window_id"] as? String else { return }
             dispatch(.windowClosed(windowId: windowId), sessionId: sessionId)
+        case "window_label_changed":
+            guard let windowId = fields["window_id"] as? String else { return }
+            let label = fields["label"] as? String ?? ""
+            dispatchWindowLabelChanged(sessionId: sessionId, windowId: windowId, label: label)
+        case "window_created":
+            guard let windowId = fields["window_id"] as? String else { return }
+            dispatchWindowCreated(sessionId: sessionId, windowId: windowId)
         case "session_destroyed":
             owners.removeValue(forKey: sessionId)
             wantedOwned.removeValue(forKey: sessionId)
@@ -1817,6 +1879,30 @@ final class RexControlClient: @unchecked Sendable {
             }
             if entry.sessionId == sessionId {
                 listener.rexControl(event)
+            }
+        }
+    }
+
+    private func dispatchWindowLabelChanged(sessionId: String, windowId: String, label: String) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            if entry.sessionId == sessionId {
+                listener.rexControlWindowLabelChanged(sessionId: sessionId, windowId: windowId, label: label)
+            }
+        }
+    }
+
+    private func dispatchWindowCreated(sessionId: String, windowId: String) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            if entry.sessionId == sessionId {
+                listener.rexControlWindowCreated(sessionId: sessionId, windowId: windowId)
             }
         }
     }

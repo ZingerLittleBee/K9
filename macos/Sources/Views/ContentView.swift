@@ -292,6 +292,18 @@ struct ContentView: View {
             guard canHandleLiveRexCloseShortcut else { return }
             requestCloseActiveTerminal()
         }
+        .onChange(of: store.terminalManager.closeTabRequestNonce) { _, _ in
+            let explicitDescriptor = store.terminalManager.consumePendingCloseTabDescriptor()
+            if let explicitDescriptor {
+                guard !isHandlingCloseTerminal else { return }
+                requestCloseTab(explicitDescriptor)
+            } else {
+                guard canHandleLiveRexCloseShortcut,
+                      let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                else { return }
+                requestCloseTab(activeDescriptor)
+            }
+        }
         .onChange(of: store.terminalManager.newTabRequestNonce) { _, _ in
             guard canHandleLiveRexCreationShortcut else { return }
             Task { @MainActor in
@@ -542,6 +554,123 @@ struct ContentView: View {
                 }
             }
             if !event.isARepeat,
+               keyChar == "w",
+               shortcutModifiers == [.option, .command]
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                        else {
+                            return false
+                        }
+                        if !isHandlingCloseTerminal {
+                            requestCloseTab(activeDescriptor)
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               keyChar == "u",
+               shortcutModifiers == [.option, .command]
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeId = store.terminalManager.activeTabId
+                        else {
+                            return false
+                        }
+                        store.toggleLiveRexTabUnread(activeId, isActiveTab: true)
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               shortcutModifiers == [.control, .shift],
+               event.keyCode == 126 || event.keyCode == 125
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let movesUp = event.keyCode == 126
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                        else {
+                            return false
+                        }
+                        if movesUp {
+                            if store.terminalManager.canMoveTabUp(activeDescriptor, store: store) {
+                                Task { @MainActor in
+                                    await store.terminalManager.moveTabUp(activeDescriptor, store: store)
+                                }
+                            }
+                        } else {
+                            if store.terminalManager.canMoveTabDown(activeDescriptor, store: store) {
+                                Task { @MainActor in
+                                    await store.terminalManager.moveTabDown(activeDescriptor, store: store)
+                                }
+                            }
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
                keyChar == "d",
                shortcutModifiers == [.command] || shortcutModifiers == [.command, .shift]
             {
@@ -651,6 +780,53 @@ struct ContentView: View {
             return false
         }
         return true
+    }
+
+    private func requestCloseTab(_ descriptor: K9TerminalDescriptor) {
+        guard !isHandlingCloseTerminal else { return }
+        if let reason = store.terminalManager.closeConfirmationReason(for: descriptor, store: store) {
+            isHandlingCloseTerminal = true
+            presentCloseTabAlert(for: descriptor, reason: reason)
+            return
+        }
+        isHandlingCloseTerminal = true
+        Task { @MainActor in
+            await store.terminalManager.closeTab(descriptor, store: store)
+            isHandlingCloseTerminal = false
+        }
+    }
+
+    private func presentCloseTabAlert(for descriptor: K9TerminalDescriptor, reason: String) {
+        let title = store.terminalManager.currentEditableTitle(for: descriptor, store: store)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title.isEmpty
+            ? String(localized: "Close this tab?")
+            : String(localized: "Close \"\(title)\"?")
+        alert.informativeText = reason
+
+        let closeButton = alert.addButton(withTitle: String(localized: "Close Tab"))
+        closeButton.keyEquivalent = "\r"
+        let cancelButton = alert.addButton(withTitle: String(localized: "Cancel"))
+        cancelButton.keyEquivalent = "\u{1b}"
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn {
+                Task { @MainActor in
+                    await store.terminalManager.closeTab(descriptor, store: store)
+                    isHandlingCloseTerminal = false
+                }
+            } else {
+                isHandlingCloseTerminal = false
+                store.terminalManager.activeSession?.focusTerminal()
+            }
+        }
+
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(alert.runModal())
+        }
     }
 
     private func requestCloseActiveTerminal() {
