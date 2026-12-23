@@ -1081,6 +1081,7 @@ export interface MemoryUndo {
 
 export interface MemoryReport {
   enabled: boolean;
+  waiting: string | null;
   projects: Array<{ id: string; name: string; entries: MemoryEntry[]; batches: MemoryBatchSummary[] }>;
 }
 

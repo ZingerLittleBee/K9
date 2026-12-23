@@ -86,9 +86,16 @@ export function resolveAgentModel(config: K9Config): AgentModelChoice {
   if (scan.choice) {
     return scan.choice;
   }
-  throw new Error(
-    `The K9 agent needs an Anthropic or Gemini API key or a ChatGPT sign-in (${scan.skipped.join(" | ") || "none configured"})`
-  );
+  throw new Error(missingModelMessage(scan));
+}
+
+export function agentModelMissing(config: K9Config): string | null {
+  const scan = scanAgentModels(config);
+  return scan.choice ? null : missingModelMessage(scan);
+}
+
+function missingModelMessage(scan: AgentModelScan): string {
+  return `The K9 agent needs an Anthropic or Gemini API key or a ChatGPT sign-in (${scan.skipped.join(" | ") || "none configured"})`;
 }
 
 function scanAgentModels(config: K9Config): AgentModelScan {

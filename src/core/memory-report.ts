@@ -1,3 +1,4 @@
+import { agentModelMissing } from "./agent-model";
 import type { K9Database } from "./db";
 import type { K9Config, MemoryBatch, MemoryBatchSummary, MemoryEntry, MemoryReport, MemoryUndo } from "./types";
 import { formatUsd } from "./usage";
@@ -23,6 +24,7 @@ export function memoryReport(config: K9Config, db: K9Database, memoryId: number)
   const only = db.getMemory(memoryId);
   return {
     enabled: config.memory.enabled,
+    waiting: config.memory.enabled ? agentModelMissing(config) : null,
     projects: config.projects
       .filter((project) => !memoryId || project.id === only?.project_id)
       .map((project) => ({
@@ -64,6 +66,9 @@ function entryLine(entry: MemoryEntry): string {
 
 export function printMemoryReport(report: MemoryReport, all: boolean): void {
   console.log(`Agent memory is ${report.enabled ? "on" : "off ([memory] enabled = true in the config turns it on)"}`);
+  if (report.waiting) {
+    console.log(`Nothing new is learned for now. ${report.waiting}`);
+  }
   for (const project of report.projects) {
     const listed = (status: MemoryEntry["status"]) => project.entries.filter((entry) => entry.status === status);
     const groups: Array<[string, MemoryEntry[]]> = [

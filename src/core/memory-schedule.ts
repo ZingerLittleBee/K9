@@ -1,3 +1,4 @@
+import { agentModelMissing } from "./agent-model";
 import type { K9Database } from "./db";
 import { overMemoryBudget, type MemoryHost } from "./memory-agent";
 import { auditDue, auditMemory } from "./memory-audit";
@@ -18,7 +19,7 @@ async function runNext(config: K9Config, db: K9Database, project: ProjectConfig,
 
 export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {
   for (const project of config.projects) {
-    if (host.signal.aborted || !host.enabled() || overMemoryBudget(db)) {
+    if (host.signal.aborted || !host.enabled() || overMemoryBudget(db) || agentModelMissing(config) !== null) {
       return false;
     }
     const batch = await runNext(config, db, project, host);
