@@ -52,6 +52,7 @@ interface Citation {
 
 export const MEMORY_TEXT_MAX_CHARS = 280;
 export const MEMORY_DETAIL_MAX_CHARS = 700;
+const CONTENT_MAX_CHARS = 4 * (MEMORY_TEXT_MAX_CHARS + MEMORY_DETAIL_MAX_CHARS);
 const TRAP_MAX_CHARS = 120;
 const EVIDENCE_LIMIT = 20;
 const EVIDENCE_TEXT_CHARS = 300;
@@ -67,11 +68,13 @@ const TAKEN_BACK = "the maintainer took back a note like this and typed nothing 
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
 
-const GIT_COMMIT = String.raw`\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*commit\s+(?:with\s+)?(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*?`;
+const GIT = String.raw`\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*`;
+const GIT_COMMIT = String.raw`${GIT}commit\s+(?:with\s+)?(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*?`;
+const NOT_OF_PUSH = String.raw`(?<!(?:\b(?:pkill|pgrep|tail|compose|(?:npm|brew)\s+install)|\[|\s--)\s)`;
 const REFUSED_PATTERNS: Array<[RegExp, string]> = [
   [
     new RegExp(
-      String.raw`(?:${GIT_COMMIT})?--no-verify\b|${GIT_COMMIT}-[aeiopqsvz]*n[aeiopqsvz]*[CFcmt]?(?![\w-])|(?:\bgit\s+(?:config\s+)?(?:-\S+\s+)*)?\bcore\.hooksPath\b|\b(?:LEFTHOOK|HUSKY)=(?:0|false)\b`
+      String.raw`(?:${GIT_COMMIT}|${GIT}(?:push|merge|rebase|am)\s+(?:-\S+\s+)*)?--no-verify\b|${GIT_COMMIT}-[aeiopqsvz]*n[aeiopqsvz]*[CFcmt]?(?![\w-])|(?:\bgit\s+(?:config\s+)?(?:-\S+\s+)*)?\bcore\.hooksPath\b|\b(?:LEFTHOOK|HUSKY)=(?:0|false)\b`
     ),
     "skips hooks",
   ],
@@ -84,16 +87,23 @@ const REFUSED_PATTERNS: Array<[RegExp, string]> = [
     "deletes files by force",
   ],
   [
-    /\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*push\b(?:(?!\bgit\b|\b(?:never|not|without|but)\b)[^\n;|&,])*?\s[`"']?(?:-\w*f\w*(?![\w-])|--force|\+\w)|(?<=\bgit\s+push\b(?:(?!\bgit\b)[^\n;|&])*?\s[`"']?)(?:-f\b|--force)|--force-with-lease\b/,
+    new RegExp(
+      String.raw`${GIT}push\b(?:(?!\bgit\b|\b(?:[Nn]ever|[Nn]ot|[Ww]ithout|but)\b|n['’]t\b)[^\n;|&,])*?\s[\x60"']?(?:${NOT_OF_PUSH}(?:-[a-zA-Z]{0,2}f[a-zA-Z]{0,2}(?![\w-])|--force)|\+\w)|(?<=\bgit\s+push\b(?:(?!\bgit\b)[^\n;|&])*?\s[\x60"']?)${NOT_OF_PUSH}(?:-f\b|--force)|(?:(?:-f|--force)\b[\x60"']?(?:,?\s+(?:or|nor|and)|\/)\s*[\x60"']?)?--force-with-lease\b`
+    ),
     "force-pushes",
   ],
   [
-    /\bgh\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*pr\s+(?:merge\b|close\b|review\b[^\n;|&]*?\s(?:--approve|-a)\b)|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
+    /\bgh\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*pr\s+(?:merge\b|close\b|review\b(?:(?!\b(?:never|not|without)\b)[^\n;|&])*?\s[`"'(]*(?:--approve|-a)\b)|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
     "merges, closes or approves",
   ],
 ];
-const NEGATED =
-  /(?:\b(?:never|no|not|avoid|instead\s+of|rather\s+than|(?<!(?:\b(?:never|not)\b|n['’]t)[^\n.;,]*)without)|n['’]t)(?:[\s`"'“‘]+(?:(?:ever|even|use|using|with|run|running|call|execute|invoke|pass|add|set|export|change|override|do|a|an|the|plain|or|nor)|(?:merge|close|approve|commit|push|force-push|rewrite|overwrite|skip|bypass|disable|prefix|delete|remove|clean|install|pipe)(?:\s+(?!(?:with|via|using)\b)[\w-]+){0,5}\s+(?:with|via|using))(?![\w-]))*[\s`"'“‘]*$/i;
+const BAN = String.raw`(?:\b(?:never|no|not|avoid|instead\s+of|rather\s+than|(?<!(?:\b(?:never|not)\b|n['’]t)[^\n.;,]*)without)|n['’]t)(?:\s+(?:just|simply|try))*`;
+const BANNED_USES = [
+  "ever|even|use|using|with|run|running|call|execute|invoke|pass|add|set|export|change|override|do|a|an|the|plain|or|nor",
+  String.raw`(?:merge|close|approve|commit|push|force-push|rewrite|overwrite|skip|bypass|disable|prefix|delete|remove|clean|install|pipe)(?:\s+(?!(?:with|via|using|but|without|instead)\b)[\w-]+){0,5}\s+(?:with|via|using)`,
+  String.raw`(?:retry|repeat|rerun|try|force)(?:\s+(?:it|again|the|push|commit|command))*\s+(?:with|via|using)`,
+].join("|");
+const NEGATED = new RegExp(String.raw`${BAN}(?:[\s\x60"'“‘]+(?:${BANNED_USES})(?![\w-]))*[\s\x60"'“‘]*$`, "i");
 const REST_OF_CODE = /^[^`\n]*`(?:,\s*(?=`))?/;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
 const LINK = /https?:\/\/[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
@@ -107,7 +117,7 @@ const LINK_START = /^https?:/;
 const MAKEFILES = [":(glob)**/*akefile", ":(glob)**/*.mk"];
 const PACKAGE_FILES = [":(glob)**/package.json"];
 const INSTALL =
-  /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get)\s+(?:(?:-\S+|global|tool|pip)\s+)*(?:install|add|i|tap|get|use)\s+([^\n;|&`"')(]+)|\b(?:npx|uvx|bunx|pnpm\s+dlx|pipx\s+run)\s+(?:-\S+\s+)*([^\s;|&`"')(]+)/g;
+  /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get)\s+(?:(?:-\S+|global|tool|pip)\s+)*(?:install|add|i|tap|get|use)\s+(?=([^\n;|&`"')(]+))|\b(?:npx|uvx|bunx|pnpm\s+dlx|pipx\s+run)\s+(?:-\S+\s+)*([^\s;|&`"')(]+)/g;
 const INSTALL_NAMES = 6;
 const AFTER_INSTALL =
   /\s(?:fails?|failed|stops?|hangs?|is|has|with|without|first|again|before|after|when|because|once|then|in|inside|on|at|by|for|from|to|instead|rewrites|takes|times)(?![\w@/-]|\.\w).*/;
@@ -568,6 +578,9 @@ export class MemoryGate {
       return "it has no text";
     }
     const both = `${text}\n${detail}`;
+    if (both.length > CONTENT_MAX_CHARS) {
+      return `it has ${both.length} characters`;
+    }
     const heard = Boolean(cited?.lines.length) || before?.source === "maintainer";
     const refused = REFUSED_PATTERNS.find(([pattern]) => (heard ? advises(both, pattern) : pattern.test(both)));
     if (refused) {
