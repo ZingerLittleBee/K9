@@ -17,6 +17,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - The task detail header shows the author's avatar in place of the generic person icon.
 - Live Rex no longer scrolls to the bottom when you type while scrolled back through a terminal's history.
 - In Live Rex, every pane has its own title bar with its program, title and folder, as in Rex, in place of one toolbar shared by all panes. The title bar of the active pane, or of the pane under the pointer, shows buttons to split right or down, open the tab in Rex.app, zoom the pane and close it, plus View Task when the tab belongs to a task. The buttons are dimmer while the terminal has no keyboard focus, and the zoom button turns blue while the pane is zoomed. Resync Terminal is in the title bar's right-click menu, and the button that hides the terminal list (⌘B) moved to the top of the list.
+- K9 no longer merges the base branch into a PR every time the base branch changes. Babysitting used to start a conflict round, and push its merge, as soon as a PR it had already handled conflicted with its base, so a PR that waited for your decision got another merge commit, CI run and verification after each conflicting change on the base. Such a PR now keeps its conflicts until you press Resolve Conflicts, and its decision log says so. A PR with an armed auto-merge still gets its conflicts resolved right away.
 
 ### Fixed
 

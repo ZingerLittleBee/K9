@@ -30017,19 +30017,19 @@
         }
       }
     },
-    "When a PR's CI fails or it has merge conflicts, K9 queues a fix automatically, up to 5 times.": {
+    "When a PR's CI fails, K9 queues a fix automatically, up to 5 times. It resolves merge conflicts when you ask, or on its own for a PR with an armed auto-merge.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When a PR's CI fails or it has merge conflicts, K9 queues a fix automatically, up to 5 times."
+            "value": "When a PR's CI fails, K9 queues a fix automatically, up to 5 times. It resolves merge conflicts when you ask, or on its own for a PR with an armed auto-merge."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "PR 的 CI 失败或出现冲突时自动排队修复，最多 5 次。"
+            "value": "PR 的 CI 失败时自动排队修复，最多 5 次。合并冲突在你要求时解决，已启用自动合并的 PR 则自动解决。"
           }
         }
       }
