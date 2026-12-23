@@ -86,6 +86,8 @@ export type RepoReaderErrorCode = "budget" | "refused" | "provider";
 
 export class RepoReaderAborted extends Error {}
 
+const CONTENT_BLOCK = /refusal|sensitive|content_filter|guardrail|RECITATION|SAFETY|BLOCKLIST|PROHIBITED_CONTENT|SPII/;
+
 export class RepoReaderError extends Error {
   code: RepoReaderErrorCode;
 
@@ -539,7 +541,7 @@ export async function runRepoReaderAgent(request: RepoReaderRequest): Promise<Re
     throw new RepoReaderAborted("The draft was stopped");
   }
   if (last.stopReason === "error") {
-    if (last.rawStopReason === "refusal") {
+    if (CONTENT_BLOCK.test(last.rawStopReason ?? "") || last.errorMessage?.includes("prompt blocked")) {
       throw new RepoReaderError("refused", "The model declined to draft this document");
     }
     throw new RepoReaderError("provider", last.errorMessage || "The model request failed");
