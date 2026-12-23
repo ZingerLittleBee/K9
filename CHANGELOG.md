@@ -36,6 +36,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - Error and success messages at the bottom right of K9.app are only as wide as their text. A message that wrapped or was short used to leave an empty area on the right, with the error's close button stranded in the middle.
 - A task's agent no longer reads K9's own follow-ups as yours. In the conversation K9 passes to the next run, messages K9 sent, such as quality gate findings and new GitHub comments, are labeled K9 instead of Maintainer, and the warning that quoted comments are not instructions comes before the comments, where it is no longer cut off.
 - An agent conversation in K9.app shows messages you typed in Claude Code's terminal while it was still working. They used to be missing.
+- Passwords and tokens that follow an option or a word, such as `--password` and a space, `Bearer`, `curl -u name:` or `sshpass -p`, are now hidden like assignments such as `TOKEN=` before K9 passes text to a model.
 - An agent conversation in K9.app shows the real result of commands that agy moved to the background: they used to appear as done at once, without their output, even when they failed or were canceled. Long output of a failed command now shows its beginning and its end, where the error usually is, instead of only the beginning.
 
 ## [0.2.0] - 2026-12-21

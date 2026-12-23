@@ -51,10 +51,15 @@ const URL_CREDENTIAL_PATTERNS: RegExp[] = [
   /\b(https?:\/\/)[^\s:@\/\\"]+:[^\s@\/\\"]+@/g,
   /\b(https?:\/\/)[A-Za-z0-9._~%-]{20,}@/g,
 ];
+const SECRET_ARGUMENT_PATTERN =
+  /((?<=^|[\s"'`])--?(?:password|passwd|passphrase|token|secret|api-?key|access-?key)\s+["']?|\b(?:Bearer|Basic)\s+|\b(?:password|passwd|passphrase|token)\s+is\s+["']?|(?:密码|口令|令牌)\s*(?:是|为|[:：])\s*["']?|\bcurl\b[^\n;|&]*?\s(?:-u|--user)\s+["']?[\w.@-]+:)([^\s"'<>\\`(),;]{6,})/gim;
+const PASSWORD_OPTION_PATTERN =
+  /(\b(?:sshpass|security\s+(?:unlock-keychain|create-keychain|set-keychain-password|set-key-partition-list|add-(?:generic|internet)-password|import|export))\b[^\n;|&]*?\s-[kpPw]\s*["']?)((?!-)[^\s"'<>\\`(),;]+)/g;
+const APP_PASSWORD = /^[a-z]{4}(?:-[a-z]{4}){3}$/;
 const SECRET_ASSIGNMENT_PATTERN =
-  /\b([\w-]*?(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)[\w-]*)((?:\\?["'])?\s*(?::=|=>|[:=])\s*(?:\\?["'])?)([^\s"'<>\\`(),;]{8,})/gi;
-const ENV_SECRET_NAME = /PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY/;
-const SECRET_NAME_WORDS = new Set(["password", "passwd", "secret", "token", "apikey"]);
+  /\b([\w-]*?(?:password|passwd|passphrase|_pass|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)[\w-]*)((?:\\?["'])?\s*(?::=|=>|[:=])\s*(?:\\?["'])?)([^\s"'<>\\`(),;]{8,})/gi;
+const ENV_SECRET_NAME = /PASSWORD|PASSWD|PASSPHRASE|_PASS$|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY/;
+const SECRET_NAME_WORDS = new Set(["password", "passwd", "passphrase", "secret", "token", "apikey"]);
 const SECRET_NAME_PAIRS = new Set(["api key", "private key", "secret key", "access key"]);
 const IDENTIFIER_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
 const URL_VALUE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
@@ -172,6 +177,15 @@ export function redactSecrets(text: string): { text: string; count: number } {
       return `${scheme}${REDACTED}@`;
     });
   }
+  const redactValue = (match: string, before: string, value: string, looksSecret: boolean) => {
+    if (!looksSecret || isSecretReference(value)) return match;
+    count += 1;
+    return `${before}${REDACTED}`;
+  };
+  out = out.replace(SECRET_ARGUMENT_PATTERN, (match, before: string, value: string) =>
+    redactValue(match, before, value, !URL_VALUE.test(value) && (SECRET_LIKE_CHAR.test(value) || APP_PASSWORD.test(value)))
+  );
+  out = out.replace(PASSWORD_OPTION_PATTERN, (match, before: string, value: string) => redactValue(match, before, value, true));
   const assignments = redactAssignments(out);
   return { text: assignments.text, count: count + assignments.count };
 }
