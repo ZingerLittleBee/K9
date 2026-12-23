@@ -38,6 +38,18 @@ struct RexResponse {
     }
 }
 
+struct RexCreatedWindow: Equatable, Sendable {
+    let windowId: String
+    let blockIds: [String]
+    let revision: Int
+}
+
+struct RexCreatedSession: Equatable, Sendable {
+    let sessionId: String
+    let label: String
+    let initialWindows: [RexCreatedWindow]
+}
+
 enum RexBlockOwner: Equatable {
     case none
     case me
@@ -255,6 +267,13 @@ enum RexThemePushOutcome: Equatable {
 
 protocol RexControlListener: AnyObject {
     func rexControl(_ event: RexControlEvent)
+    func rexControlWindowLabelChanged(sessionId: String, windowId: String, label: String)
+    func rexControlWindowCreated(sessionId: String, windowId: String)
+}
+
+extension RexControlListener {
+    func rexControlWindowLabelChanged(sessionId: String, windowId: String, label: String) {}
+    func rexControlWindowCreated(sessionId: String, windowId: String) {}
 }
 
 final class RexOnce: @unchecked Sendable {
@@ -451,10 +470,31 @@ final class RexControlClient: @unchecked Sendable {
     func call(
         _ method: String,
         _ payload: [String: Any]?,
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds,
         completion: @escaping (Result<RexResponse, RexCallError>) -> Void
     ) {
         queue.async {
-            self.enqueueCall(method, payload, completion: completion)
+            self.enqueueCall(method, payload, timeoutSeconds: timeoutSeconds, completion: completion)
+        }
+    }
+
+    func callAsync(
+        _ method: String,
+        _ payload: [String: Any]?,
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds
+    ) async throws -> RexResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            call(method, payload, timeoutSeconds: timeoutSeconds) { result in
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    func ensureAttachedAsync(_ sessionId: String) async throws -> [String: Any] {
+        try await withCheckedThrowingContinuation { continuation in
+            ensureAttached(sessionId) { result in
+                continuation.resume(with: result)
+            }
         }
     }
 
@@ -462,20 +502,29 @@ final class RexControlClient: @unchecked Sendable {
         _ sessionId: String,
         _ method: String,
         _ payload: [String: Any],
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds,
         completion: @escaping (Result<RexResponse, RexCallError>) -> Void
     ) {
         queue.async {
-            self.callAttachedOnQueue(sessionId, method, payload, retryOnConflict: true, completion: completion)
+            self.callAttachedOnQueue(
+                sessionId,
+                method,
+                payload,
+                timeoutSeconds: timeoutSeconds,
+                retryOnConflict: true,
+                completion: completion
+            )
         }
     }
 
     func callAttachedAsync(
         _ sessionId: String,
         _ method: String,
-        _ payload: [String: Any]
+        _ payload: [String: Any],
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds
     ) async throws -> RexResponse {
         try await withCheckedThrowingContinuation { continuation in
-            callAttached(sessionId, method, payload) { result in
+            callAttached(sessionId, method, payload, timeoutSeconds: timeoutSeconds) { result in
                 continuation.resume(with: result)
             }
         }
@@ -488,6 +537,179 @@ final class RexControlClient: @unchecked Sendable {
             ["session_id": sessionId]
         )
         return response.object
+    }
+
+    func listSessions() async throws -> [(sessionId: String, label: String)] {
+        let response = try await callAsync("session.list", [:])
+        let rawSessions = response.object["sessions"] as? [[String: Any]] ?? []
+        return rawSessions.compactMap { entry in
+            guard let sessionId = entry["session_id"] as? String, !sessionId.isEmpty else {
+                return nil
+            }
+            let label = (entry["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (sessionId, label.isEmpty ? sessionId : label)
+        }
+    }
+
+    private static func shellBlockSpec(
+        cwd: String?,
+        size: RexGrid? = nil,
+        theme: [String: Any]? = nil
+    ) -> [String: Any] {
+        var blockSpec: [String: Any] = [
+            "flavor": "com.superlogical.terminal.shell",
+        ]
+        var options: [String: Any] = [:]
+        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd) {
+            options["cwd"] = normalizedCwd
+        }
+        if let size, size.columns > 0, size.rows > 0 {
+            var sizePayload: [String: Any] = [
+                "columns": size.columns,
+                "rows": size.rows,
+            ]
+            if size.cellWidth > 0, size.cellHeight > 0 {
+                sizePayload["cell_width_px"] = size.cellWidth
+                sizePayload["cell_height_px"] = size.cellHeight
+            }
+            options["size"] = sizePayload
+        }
+        if let theme, !theme.isEmpty {
+            options["theme"] = theme
+        }
+        if !options.isEmpty {
+            blockSpec["options"] = options
+        }
+        return blockSpec
+    }
+
+    func newWindow(
+        sessionId: String,
+        windowLabel: String? = nil,
+        cwd: String? = nil,
+        size: RexGrid? = nil,
+        theme: [String: Any]? = nil,
+        focus: Bool = true
+    ) async throws -> RexCreatedWindow {
+        let blockSpec = Self.shellBlockSpec(cwd: cwd, size: size, theme: theme)
+        var payload: [String: Any] = [
+            "session_id": sessionId,
+            "focus": focus,
+            "layout": ["block": blockSpec],
+        ]
+        if let windowLabel, !windowLabel.isEmpty {
+            payload["window_label"] = windowLabel
+        }
+        let response = try await callAttachedAsync(sessionId, "session.new_window", payload)
+        let object = response.object
+        guard let windowId = object["window_id"] as? String, !windowId.isEmpty else {
+            throw RexCallError(kind: .invalidResponse, message: "missing window_id in session.new_window response")
+        }
+        let blockIds = (object["block_ids"] as? [Any] ?? [])
+            .compactMap { $0 as? String }
+            .filter { !$0.isEmpty }
+        let revision = RexJSON.int(object["revision"]) ?? 0
+        return RexCreatedWindow(windowId: windowId, blockIds: blockIds, revision: revision)
+    }
+
+    func createSession(
+        label: String? = nil,
+        windowLabel: String? = nil,
+        cwd: String? = nil,
+        size: RexGrid? = nil,
+        theme: [String: Any]? = nil
+    ) async throws -> RexCreatedSession {
+        let blockSpec = Self.shellBlockSpec(cwd: cwd, size: size, theme: theme)
+        var initialWindow: [String: Any] = [
+            "layout": ["block": blockSpec],
+        ]
+        if let windowLabel, !windowLabel.isEmpty {
+            initialWindow["window_label"] = windowLabel
+        }
+        var payload: [String: Any] = [
+            "initial_windows": [initialWindow],
+        ]
+        if let label, !label.isEmpty {
+            payload["label"] = label
+        }
+        let response = try await callAsync("session.create", payload)
+        let object = response.object
+        guard let sessionId = object["session_id"] as? String, !sessionId.isEmpty else {
+            throw RexCallError(kind: .invalidResponse, message: "missing session_id in session.create response")
+        }
+        var createdWindows: [RexCreatedWindow] = (object["initial_windows"] as? [[String: Any]] ?? []).compactMap { entry in
+            guard let windowId = entry["window_id"] as? String, !windowId.isEmpty else {
+                return nil
+            }
+            let blockIds = (entry["block_ids"] as? [Any] ?? [])
+                .compactMap { $0 as? String }
+                .filter { !$0.isEmpty }
+            let revision = RexJSON.int(entry["revision"]) ?? 0
+            return RexCreatedWindow(windowId: windowId, blockIds: blockIds, revision: revision)
+        }
+
+        let attachedView = try? await ensureAttachedAsync(sessionId)
+
+        if createdWindows.isEmpty, let attachedView {
+            let viewRevision = RexJSON.int(attachedView["revision"]) ?? 0
+            for win in attachedView["windows"] as? [[String: Any]] ?? [] {
+                guard let wid = win["window_id"] as? String, !wid.isEmpty else { continue }
+                let blockIds = RexWindowLayoutSnapshot.allBlockIds(in: win)
+                createdWindows.append(RexCreatedWindow(windowId: wid, blockIds: blockIds, revision: viewRevision))
+            }
+        }
+
+        var resolvedLabel = (attachedView?["label"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if resolvedLabel.isEmpty {
+            if let sessions = try? await listSessions(),
+               let matched = sessions.first(where: { $0.sessionId == sessionId })
+            {
+                resolvedLabel = matched.label
+            }
+        }
+        if resolvedLabel.isEmpty, let label, !label.isEmpty {
+            resolvedLabel = label
+        }
+        if resolvedLabel.isEmpty {
+            resolvedLabel = sessionId
+        }
+
+        var allBlockIds = createdWindows.flatMap(\.blockIds)
+        if allBlockIds.isEmpty, let attachedView {
+            allBlockIds = Self.blocks(in: attachedView).compactMap { $0["block_id"] as? String }
+        }
+        if !allBlockIds.isEmpty {
+            try? await ownBlocks(sessionId, blockIds: allBlockIds)
+        }
+
+        return RexCreatedSession(
+            sessionId: sessionId,
+            label: resolvedLabel,
+            initialWindows: createdWindows
+        )
+    }
+
+    func ownBlocks(_ sessionId: String, blockIds: [String]) async throws {
+        let uniqueIds = Array(Set(blockIds.filter { !$0.isEmpty }))
+        guard !uniqueIds.isEmpty else { return }
+        let payload: [String: Any] = ["session_id": sessionId, "block_ids": uniqueIds, "mode": "take"]
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                self.wantedOwned[sessionId, default: []].formUnion(uniqueIds)
+                self.callAttachedOnQueue(sessionId, "session.own_block", payload, retryOnConflict: true) { result in
+                    switch result {
+                    case .failure(let error):
+                        continuation.resume(throwing: error)
+                    case .success:
+                        for blockId in uniqueIds {
+                            _ = self.applyOwnershipResult(result, sessionId: sessionId, blockId: blockId)
+                        }
+                        continuation.resume(returning: ())
+                    }
+                }
+            }
+        }
     }
 
     func newSplit(
@@ -539,6 +761,54 @@ final class RexControlClient: @unchecked Sendable {
             "block.close",
             ["session_id": sessionId, "block_id": blockId]
         )
+    }
+
+    func setWindowLabel(sessionId: String, windowId: String, label: String) async throws {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "label": label,
+        ]
+        _ = try await callAttachedAsync(sessionId, "session.set_window_label", payload)
+    }
+
+    func moveWindow(sessionId: String, windowId: String, beforeWindowId: String?) async throws {
+        var payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+        ]
+        if let beforeWindowId, !beforeWindowId.isEmpty {
+            payload["before_window_id"] = beforeWindowId
+        }
+        _ = try await callAttachedAsync(sessionId, "session.move_window", payload)
+    }
+
+    func transferWindow(
+        sessionId: String,
+        windowId: String,
+        toSessionId: String,
+        beforeWindowId: String? = nil,
+        focus: Bool = false
+    ) async throws {
+        var payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "to_session_id": toSessionId,
+            "focus": focus,
+        ]
+        if let beforeWindowId, !beforeWindowId.isEmpty {
+            payload["before_window_id"] = beforeWindowId
+        }
+        _ = try await callAttachedAsync(sessionId, "session.transfer_window", payload)
+    }
+
+    func closeWindow(sessionId: String, windowId: String, undoable: Bool = false) async throws {
+        let payload: [String: Any] = [
+            "session_id": sessionId,
+            "window_id": windowId,
+            "undoable": undoable,
+        ]
+        _ = try await callAttachedAsync(sessionId, "session.close_window", payload)
     }
 
     func resizePane(
@@ -594,25 +864,43 @@ final class RexControlClient: @unchecked Sendable {
         return (response.object["records"] as? [[String: Any]] ?? []).compactMap { RexProgramStatus($0) }
     }
 
-    func queryTerminalPwd(sessionId: String, blockId: String) async -> String? {
+    func queryTerminalPwd(
+        sessionId: String,
+        blockId: String,
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds
+    ) async -> String? {
         let payload: [String: Any] = [
             "session_id": sessionId,
             "block_id": blockId,
             "args": [:],
         ]
-        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.pwd", payload) else {
+        guard let response = try? await callAttachedAsync(
+            sessionId,
+            "com.superlogical.terminal.pwd",
+            payload,
+            timeoutSeconds: timeoutSeconds
+        ) else {
             return nil
         }
         return K9TerminalPathNormalizer.normalizeWorkingDirectory(response.object["pwd"] as? String)
     }
 
-    func queryTerminalProcessCwd(sessionId: String, blockId: String) async -> String? {
+    func queryTerminalProcessCwd(
+        sessionId: String,
+        blockId: String,
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds
+    ) async -> String? {
         let payload: [String: Any] = [
             "session_id": sessionId,
             "block_id": blockId,
             "args": [:],
         ]
-        guard let response = try? await callAttachedAsync(sessionId, "com.superlogical.terminal.process", payload) else {
+        guard let response = try? await callAttachedAsync(
+            sessionId,
+            "com.superlogical.terminal.process",
+            payload,
+            timeoutSeconds: timeoutSeconds
+        ) else {
             return nil
         }
         let object = response.object
@@ -1101,6 +1389,7 @@ final class RexControlClient: @unchecked Sendable {
     private func enqueueCall(
         _ method: String,
         _ payload: [String: Any]?,
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds,
         completion: @escaping (Result<RexResponse, RexCallError>) -> Void
     ) {
         guard link != .incompatible else {
@@ -1128,7 +1417,7 @@ final class RexControlClient: @unchecked Sendable {
         let timeout = DispatchWorkItem { [weak self] in
             self?.expireCall(id)
         }
-        queue.asyncAfter(deadline: .now() + Self.callTimeoutSeconds, execute: timeout)
+        queue.asyncAfter(deadline: .now() + timeoutSeconds, execute: timeout)
         if link == .open, welcomed, let socket {
             pending[id] = PendingCall(completion: completion, timeout: timeout)
             socket.send(body, binary: false)
@@ -1307,6 +1596,7 @@ final class RexControlClient: @unchecked Sendable {
         _ sessionId: String,
         _ method: String,
         _ payload: [String: Any],
+        timeoutSeconds: TimeInterval = RexControlClient.callTimeoutSeconds,
         retryOnConflict: Bool,
         completion: @escaping (Result<RexResponse, RexCallError>) -> Void
     ) {
@@ -1316,11 +1606,18 @@ final class RexControlClient: @unchecked Sendable {
                 completion(.failure(error))
                 return
             }
-            self.enqueueCall(method, payload) { [weak self] result in
+            self.enqueueCall(method, payload, timeoutSeconds: timeoutSeconds) { [weak self] result in
                 guard let self else { return }
                 if case .failure(let error) = result, error.isConflict, retryOnConflict {
                     self.markDetached(sessionId)
-                    self.callAttachedOnQueue(sessionId, method, payload, retryOnConflict: false, completion: completion)
+                    self.callAttachedOnQueue(
+                        sessionId,
+                        method,
+                        payload,
+                        timeoutSeconds: timeoutSeconds,
+                        retryOnConflict: false,
+                        completion: completion
+                    )
                     return
                 }
                 completion(result)
@@ -1522,6 +1819,13 @@ final class RexControlClient: @unchecked Sendable {
         case "window_closed":
             guard let windowId = fields["window_id"] as? String else { return }
             dispatch(.windowClosed(windowId: windowId), sessionId: sessionId)
+        case "window_label_changed":
+            guard let windowId = fields["window_id"] as? String else { return }
+            let label = fields["label"] as? String ?? ""
+            dispatchWindowLabelChanged(sessionId: sessionId, windowId: windowId, label: label)
+        case "window_created":
+            guard let windowId = fields["window_id"] as? String else { return }
+            dispatchWindowCreated(sessionId: sessionId, windowId: windowId)
         case "session_destroyed":
             owners.removeValue(forKey: sessionId)
             wantedOwned.removeValue(forKey: sessionId)
@@ -1575,6 +1879,30 @@ final class RexControlClient: @unchecked Sendable {
             }
             if entry.sessionId == sessionId {
                 listener.rexControl(event)
+            }
+        }
+    }
+
+    private func dispatchWindowLabelChanged(sessionId: String, windowId: String, label: String) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            if entry.sessionId == sessionId {
+                listener.rexControlWindowLabelChanged(sessionId: sessionId, windowId: windowId, label: label)
+            }
+        }
+    }
+
+    private func dispatchWindowCreated(sessionId: String, windowId: String) {
+        for (key, entry) in listeners {
+            guard let listener = entry.listener else {
+                listeners.removeValue(forKey: key)
+                continue
+            }
+            if entry.sessionId == sessionId {
+                listener.rexControlWindowCreated(sessionId: sessionId, windowId: windowId)
             }
         }
     }

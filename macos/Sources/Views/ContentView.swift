@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var shortcutMonitor: Any?
     @State private var isHandlingCloseTerminal = false
     @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
+    @AppStorage("k9.comments.listWidth") private var commentsListWidth: Double = 400
     @State private var windowWidth: CGFloat = 1320
     @State private var windowHeight: CGFloat = 860
     @State private var isSidebarDrawerPresented = false
@@ -62,6 +63,39 @@ struct ContentView: View {
 
     private var showsInlineSidebar: Bool {
         usesInlineSidebar && !store.isSidebarCollapsed
+    }
+
+    private var sidebarOccupiedWidth: CGFloat {
+        showsInlineSidebar ? Self.sidebarWidth + 0.5 : 0
+    }
+
+    private var secondarySidebarOccupiedWidth: CGFloat {
+        switch store.selectedTab {
+        case .liveRex:
+            if rightPaneWidth >= 700 && !store.terminalManager.isRailCollapsed {
+                return 248.5
+            }
+            return 0
+        case .overview, .prs, .issues, .evaluations, .local:
+            let usesSinglePane = layoutMode == .compact || rightPaneWidth < 600
+            let isSecondaryCollapsed = store.isSecondarySidebarCollapsed && store.selectedTask != nil
+            guard !usesSinglePane, !isSecondaryCollapsed else { return 0 }
+            let minListWidth: CGFloat = rightPaneWidth < 760 ? 228 : 260
+            let minDetailWidth: CGFloat = rightPaneWidth < 760 ? 340 : 420
+            let maxAllowedList = max(minListWidth, min(460, rightPaneWidth - minDetailWidth))
+            return min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList) + 1
+        case .comments:
+            guard rightPaneWidth >= 640 else { return 0 }
+            let minList: CGFloat = 300
+            let maxList = max(minList, min(560, rightPaneWidth - 400))
+            return min(max(CGFloat(commentsListWidth), minList), maxList) + 1
+        case .workbench, .runtime, .settings:
+            return 0
+        }
+    }
+
+    private var sideChatStageLeadingWidth: CGFloat {
+        sidebarOccupiedWidth + secondarySidebarOccupiedWidth
     }
 
     private var rightPaneWidth: CGFloat {
@@ -164,9 +198,22 @@ struct ContentView: View {
             }
             .ignoresSafeArea(.all, edges: .top)
 
+            if !store.isSideChatSuppressed {
+                SideChatView(
+                    store: store,
+                    windowWidth: windowWidth,
+                    windowHeight: windowHeight,
+                    sidebarOccupiedWidth: sideChatStageLeadingWidth,
+                    dockedLivePanelWidth: dockedLivePanelWidth,
+                    hasPresentedSheet: hasSwiftUIPresentedSheet
+                )
+                .zIndex(35)
+            }
+
             ContentToastOverlayView(
                 store: store,
                 windowWidth: windowWidth,
+                windowHeight: windowHeight,
                 dockedLivePanelWidth: dockedLivePanelWidth
             )
             .zIndex(40)
@@ -291,6 +338,30 @@ struct ContentView: View {
         .onChange(of: store.terminalManager.closeActivePaneRequestNonce) { _, _ in
             guard canHandleLiveRexCloseShortcut else { return }
             requestCloseActiveTerminal()
+        }
+        .onChange(of: store.terminalManager.closeTabRequestNonce) { _, _ in
+            let explicitDescriptor = store.terminalManager.consumePendingCloseTabDescriptor()
+            if let explicitDescriptor {
+                guard !isHandlingCloseTerminal else { return }
+                requestCloseTab(explicitDescriptor)
+            } else {
+                guard canHandleLiveRexCloseShortcut,
+                      let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                else { return }
+                requestCloseTab(activeDescriptor)
+            }
+        }
+        .onChange(of: store.terminalManager.newTabRequestNonce) { _, _ in
+            guard canHandleLiveRexCreationShortcut else { return }
+            Task { @MainActor in
+                await store.terminalManager.createNewTabInCurrentSession(store: store)
+            }
+        }
+        .onChange(of: store.terminalManager.newSessionRequestNonce) { _, _ in
+            guard canHandleLiveRexCreationShortcut else { return }
+            Task { @MainActor in
+                await store.terminalManager.createNewRexSession(store: store)
+            }
         }
     }
 
@@ -442,21 +513,117 @@ struct ContentView: View {
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let keyChar = event.charactersIgnoringModifiers?.lowercased()
+            let shortcutModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if !event.isARepeat,
+               shortcutModifiers == [.command],
+               keyChar == "j"
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                if !hasModalOrSheet {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard !store.isSideChatSuppressed, !hasSwiftUIPresentedSheet else {
+                            return false
+                        }
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            store.toggleSideChat(focusComposer: true)
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               shortcutModifiers == [.command],
+               keyChar == "."
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                if !hasModalOrSheet {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.isSideChatVisible,
+                              !hasSwiftUIPresentedSheet,
+                              let session = store.sideChatSession,
+                              session.busy
+                        else {
+                            return false
+                        }
+                        Task { await store.stopWorkbench(sessionId: session.id) }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
             if flags.isEmpty, event.keyCode == 53, NSApp.keyWindow?.attachedSheet == nil {
-                let closedDrawer = MainActor.assumeIsolated { () -> Bool in
+                let handledEsc = MainActor.assumeIsolated { () -> Bool in
                     if isSidebarDrawerPresented {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             isSidebarDrawerPresented = false
                         }
                         return true
                     }
+                    if store.isSideChatVisible, !store.isSideChatComposerFocused, !hasSwiftUIPresentedSheet {
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            store.dockSideChat()
+                        }
+                        return true
+                    }
                     return false
                 }
-                if closedDrawer {
+                if handledEsc {
                     return nil
                 }
             }
-            let shortcutModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if !event.isARepeat,
+               shortcutModifiers == [.command],
+               keyChar == "t" || keyChar == "n"
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let isNewTab = keyChar == "t"
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet
+                        else {
+                            return false
+                        }
+                        if isNewTab {
+                            Task { @MainActor in
+                                await store.terminalManager.createNewTabInCurrentSession(store: store)
+                            }
+                        } else {
+                            Task { @MainActor in
+                                await store.terminalManager.createNewRexSession(store: store)
+                            }
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
             if !event.isARepeat,
                keyChar == "w",
                shortcutModifiers == [.command]
@@ -473,12 +640,130 @@ struct ContentView: View {
                     let handled = MainActor.assumeIsolated { () -> Bool in
                         guard store.selectedTab == .liveRex,
                               store.terminalManager.activeTabId != nil,
-                              !hasSwiftUIPresentedSheet
+                              !hasSwiftUIPresentedSheet,
+                              !store.isSideChatFocused
                         else {
                             return false
                         }
                         if !isHandlingCloseTerminal {
                             requestCloseActiveTerminal()
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               keyChar == "w",
+               shortcutModifiers == [.option, .command]
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                        else {
+                            return false
+                        }
+                        if !isHandlingCloseTerminal {
+                            requestCloseTab(activeDescriptor)
+                        }
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               keyChar == "u",
+               shortcutModifiers == [.option, .command]
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeId = store.terminalManager.activeTabId
+                        else {
+                            return false
+                        }
+                        store.toggleLiveRexTabUnread(activeId, isActiveTab: true)
+                        return true
+                    }
+                    if handled {
+                        return nil
+                    }
+                }
+            }
+            if !event.isARepeat,
+               shortcutModifiers == [.control, .shift],
+               event.keyCode == 126 || event.keyCode == 125
+            {
+                let hasModalOrSheet = NSApp.modalWindow != nil
+                    || NSApp.keyWindow?.attachedSheet != nil
+                    || NSApp.keyWindow?.sheetParent != nil
+                    || NSApp.mainWindow?.attachedSheet != nil
+                let isEditingTextField: Bool = {
+                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+                    return responder is NSText || responder is NSTextField
+                }()
+                let hasMarkedText: Bool = {
+                    guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+                        return false
+                    }
+                    return textClient.hasMarkedText()
+                }()
+                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                    let movesUp = event.keyCode == 126
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard store.selectedTab == .liveRex,
+                              !hasSwiftUIPresentedSheet,
+                              let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                        else {
+                            return false
+                        }
+                        if movesUp {
+                            if store.terminalManager.canMoveTabUp(activeDescriptor, store: store) {
+                                Task { @MainActor in
+                                    await store.terminalManager.moveTabUp(activeDescriptor, store: store)
+                                }
+                            }
+                        } else {
+                            if store.terminalManager.canMoveTabDown(activeDescriptor, store: store) {
+                                Task { @MainActor in
+                                    await store.terminalManager.moveTabDown(activeDescriptor, store: store)
+                                }
+                            }
                         }
                         return true
                     }
@@ -518,6 +803,10 @@ struct ContentView: View {
                 guard NSApp.keyWindow?.attachedSheet == nil else {
                     return event
                 }
+                let isSideChatFocused = MainActor.assumeIsolated { store.isSideChatFocused }
+                if isSideChatFocused {
+                    return event
+                }
                 let tab = MainActor.assumeIsolated { store.selectedTab }
                 if tab.showsTaskList || tab == .settings || tab == .comments {
                     MainActor.assumeIsolated {
@@ -553,11 +842,38 @@ struct ContentView: View {
             || forceApproveEvalContext != nil
     }
 
+    private var hasMarkedTextInFirstResponder: Bool {
+        guard let textClient = NSApp.keyWindow?.firstResponder as? any NSTextInputClient else {
+            return false
+        }
+        return textClient.hasMarkedText()
+    }
+
+    private var canHandleLiveRexCreationShortcut: Bool {
+        guard store.selectedTab == .liveRex,
+              !hasSwiftUIPresentedSheet,
+              NSApp.modalWindow == nil,
+              NSApp.keyWindow?.attachedSheet == nil,
+              NSApp.keyWindow?.sheetParent == nil,
+              NSApp.mainWindow?.attachedSheet == nil,
+              !hasMarkedTextInFirstResponder
+        else {
+            return false
+        }
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSText || responder is NSTextField
+        {
+            return false
+        }
+        return true
+    }
+
     private var canHandleLiveRexCloseShortcut: Bool {
         guard store.selectedTab == .liveRex,
               store.terminalManager.activeTabId != nil,
               !hasSwiftUIPresentedSheet,
               !isHandlingCloseTerminal,
+              !store.isSideChatFocused,
               NSApp.modalWindow == nil,
               NSApp.keyWindow?.attachedSheet == nil,
               NSApp.keyWindow?.sheetParent == nil,
@@ -571,6 +887,53 @@ struct ContentView: View {
             return false
         }
         return true
+    }
+
+    private func requestCloseTab(_ descriptor: K9TerminalDescriptor) {
+        guard !isHandlingCloseTerminal else { return }
+        if let reason = store.terminalManager.closeConfirmationReason(for: descriptor, store: store) {
+            isHandlingCloseTerminal = true
+            presentCloseTabAlert(for: descriptor, reason: reason)
+            return
+        }
+        isHandlingCloseTerminal = true
+        Task { @MainActor in
+            await store.terminalManager.closeTab(descriptor, store: store)
+            isHandlingCloseTerminal = false
+        }
+    }
+
+    private func presentCloseTabAlert(for descriptor: K9TerminalDescriptor, reason: String) {
+        let title = store.terminalManager.currentEditableTitle(for: descriptor, store: store)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title.isEmpty
+            ? String(localized: "Close this tab?")
+            : String(localized: "Close \"\(title)\"?")
+        alert.informativeText = reason
+
+        let closeButton = alert.addButton(withTitle: String(localized: "Close Tab"))
+        closeButton.keyEquivalent = "\r"
+        let cancelButton = alert.addButton(withTitle: String(localized: "Cancel"))
+        cancelButton.keyEquivalent = "\u{1b}"
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            if response == .alertFirstButtonReturn {
+                Task { @MainActor in
+                    await store.terminalManager.closeTab(descriptor, store: store)
+                    isHandlingCloseTerminal = false
+                }
+            } else {
+                isHandlingCloseTerminal = false
+                store.terminalManager.activeSession?.focusTerminal()
+            }
+        }
+
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+            handleResponse(alert.runModal())
+        }
     }
 
     private func requestCloseActiveTerminal() {
@@ -1358,6 +1721,7 @@ private struct ContentTabHostView: View {
             visitedTabs.insert(newTab)
             if oldTab != newTab {
                 if !(oldTab.showsTaskList && newTab.showsTaskList),
+                   !(store.isSideChatComposerFocused && newTab != .workbench),
                    let window = NSApp.keyWindow,
                    window.firstResponder is NSView {
                     window.makeFirstResponder(nil)
@@ -1567,6 +1931,7 @@ private struct ContentTaskSplitPane: View {
 private struct ContentToastOverlayView: View {
     @Bindable var store: K9Store
     let windowWidth: CGFloat
+    let windowHeight: CGFloat
     let dockedLivePanelWidth: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1574,7 +1939,25 @@ private struct ContentToastOverlayView: View {
 
     var body: some View {
         let toastMaxWidth = min(380, max(220, windowWidth - 28))
-        let toastTrailing: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 18 : 14
+        let baseTrailing: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 18 : 14
+        let isSideChatOnRight = !store.isSideChatSuppressed && store.sideChatDockSide == .right
+        let sideChatFloatingW = min(max(320, CGFloat(store.sideChatFloatingWidth)), max(320, windowWidth - dockedLivePanelWidth - 48))
+        let sideChatFloatingH = min(max(340, CGFloat(store.sideChatFloatingHeight)), max(340, windowHeight - K9Surface.topChromeHeight - 48))
+        let fitsBesideExpanded = (windowWidth - dockedLivePanelWidth - sideChatFloatingW - 44) >= 260
+        let toastTrailing: CGFloat = {
+            if isSideChatOnRight && store.isSideChatExpanded && fitsBesideExpanded {
+                return dockedLivePanelWidth + sideChatFloatingW + 24
+            }
+            return baseTrailing
+        }()
+        let toastBottom: CGFloat = {
+            guard isSideChatOnRight else { return 58 }
+            if store.isSideChatExpanded {
+                return fitsBesideExpanded ? 18 : sideChatFloatingH + 22
+            }
+            let islandBaseBottom: CGFloat = (store.selectedTab.showsTaskList && store.activeInspectorTask != nil) ? 64 : 12
+            return max(58, islandBaseBottom + CGFloat(store.sideChatDockVerticalOffset) + 46)
+        }()
 
         VStack(alignment: .trailing, spacing: 8) {
             if let error = store.errorMessage {
@@ -1643,7 +2026,7 @@ private struct ContentToastOverlayView: View {
             }
         }
         .padding(.trailing, toastTrailing)
-        .padding(.bottom, 58)
+        .padding(.bottom, toastBottom)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.errorMessage)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.noticeMessage)
         .task(id: store.noticeMessage) {

@@ -18,15 +18,10 @@ struct ProjectDocumentDraftPanel: View {
     let onStop: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @FocusState private var isNotesFocused: Bool
-    @State private var measuredNotesHeight: CGFloat = 0
+    @State private var isNotesFocused = false
 
     private var notesTooLong: Bool {
         ProjectDraftCenter.notesTooLong(notes)
-    }
-
-    private var notesHeight: CGFloat {
-        min(max(measuredNotesHeight, 96), 160)
     }
 
     private var providerTarget: String {
@@ -114,46 +109,15 @@ struct ProjectDocumentDraftPanel: View {
     }
 
     private var notesEditor: some View {
-        TextEditor(text: $notes)
-            .font(.k9(.body))
-            .scrollContentBackground(.hidden)
-            .focused($isNotesFocused)
-            .padding(8)
-            .accessibilityLabel(String(localized: "Notes for the agent"))
-            .frame(height: notesHeight)
-            .background(alignment: .topLeading) {
-                Text(verbatim: notes + " ")
-                    .font(.k9(.body))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .hidden()
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.height
-                    } action: { height in
-                        measuredNotesHeight = height
-                    }
-            }
-            .overlay(alignment: .topLeading) {
-                if notes.isEmpty {
-                    Text("What should the agent know? What the product does, who uses it, how the repositories work together, anything the code does not show…")
-                        .font(.k9(.body))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-            )
+        K9GrowingTextEditor(
+            text: $notes,
+            placeholder: String(localized: "What should the agent know? What the product does, who uses it, how the repositories work together, anything the code does not show…"),
+            accessibilityLabel: String(localized: "Notes for the agent"),
+            minHeight: 96,
+            maxHeight: 160,
+            isFocused: isNotesFocused,
+            onFocusChange: { isNotesFocused = $0 }
+        )
     }
 
     private var repositories: some View {

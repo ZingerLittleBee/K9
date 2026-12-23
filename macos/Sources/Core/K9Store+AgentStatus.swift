@@ -36,11 +36,25 @@ extension K9Store {
             guard agentStatuses[taskId]?.isActive == true,
                   let task = tasksById[taskId],
                   !Self.agentRunStatuses.contains(task.status),
-                  !isWatchingAgent(taskId)
+                  !isWatchingAgent(taskId),
+                  !isTaskLiveRexTabMuted(taskId)
             else { continue }
             unreadAgentTaskIds.insert(taskId)
         }
         agentStatuses = statuses
+    }
+
+    private func liveRexTabId(forTaskId taskId: String) -> String? {
+        guard let task = tasksById[taskId],
+              let sessionId = task.rexSessionId, !sessionId.isEmpty,
+              let windowId = task.rexWindowId, !windowId.isEmpty
+        else { return nil }
+        return K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId)
+    }
+
+    private func isTaskLiveRexTabMuted(_ taskId: String) -> Bool {
+        guard let tabId = liveRexTabId(forTaskId: taskId) else { return false }
+        return mutedLiveRexTabIds.contains(tabId)
     }
 
     private func isWatchingAgent(_ taskId: String) -> Bool {
@@ -65,11 +79,18 @@ extension K9Store {
         if let status, status.state == .working {
             return .working(status)
         }
-        return unreadAgentTaskIds.contains(taskId) ? .replied(status) : nil
+        if unreadAgentTaskIds.contains(taskId), !isTaskLiveRexTabMuted(taskId) {
+            return .replied(status)
+        }
+        return nil
     }
 
     var hasBlockedAgentInScope: Bool {
-        agentStatuses.contains { $0.value.state == .blocked && scopedTasksById[$0.key] != nil }
+        agentStatuses.contains {
+            $0.value.state == .blocked
+                && scopedTasksById[$0.key] != nil
+                && !isTaskLiveRexTabMuted($0.key)
+        }
     }
 
     var hasWorkingAgentInScope: Bool {
@@ -77,7 +98,9 @@ extension K9Store {
     }
 
     var hasAgentReplyInScope: Bool {
-        unreadAgentTaskIds.contains { scopedTasksById[$0] != nil }
+        unreadAgentTaskIds.contains {
+            scopedTasksById[$0] != nil && !isTaskLiveRexTabMuted($0)
+        }
     }
 
     func syncLiveRexMetadata(isActive: Bool, activeTabId: String?) {
@@ -92,6 +115,15 @@ extension K9Store {
                 onTabsClosed: { [weak self] tabIds in
                     guard let self else { return }
                     terminalManager.removeClosedRexTabs(tabIds, store: self)
+                },
+                isWindowTransferInFlight: { [weak self] sessionId, windowId in
+                    self?.isRexWindowTransferInFlight(fromSessionId: sessionId, windowId: windowId) ?? false
+                },
+                isTabMuted: { [weak self] tabId in
+                    self?.isLiveRexTabMuted(tabId) ?? false
+                },
+                onWindowLabelChanged: { [weak self] sessionId, windowId, label in
+                    self?.applyLiveRexWindowLabel(sessionId: sessionId, windowId: windowId, label: label)
                 }
             )
         }
@@ -103,7 +135,127 @@ extension K9Store {
     }
 
     func markLiveRexTabSeen(_ tabId: String?) {
+        if let tabId,
+           manualUnreadLiveRexTabIds.contains(tabId),
+           !heldUnreadLiveRexTabIds.contains(tabId)
+        {
+            manualUnreadLiveRexTabIds.remove(tabId)
+            persistLiveRexUnreadTabIds()
+        }
         liveRexMetadataMonitor?.markTabSeen(tabId)
+    }
+
+    public func isLiveRexTabMuted(_ tabId: String) -> Bool {
+        mutedLiveRexTabIds.contains(tabId)
+    }
+
+    public func toggleLiveRexTabMute(_ tabId: String) {
+        if mutedLiveRexTabIds.contains(tabId) {
+            mutedLiveRexTabIds.remove(tabId)
+        } else {
+            mutedLiveRexTabIds.insert(tabId)
+        }
+        persistLiveRexMutedTabIds()
+        liveRexMetadataMonitor?.refreshPublished()
+    }
+
+    public func isLiveRexTabManuallyUnread(_ tabId: String) -> Bool {
+        manualUnreadLiveRexTabIds.contains(tabId)
+    }
+
+    public func isLiveRexTabUnread(_ tabId: String) -> Bool {
+        if manualUnreadLiveRexTabIds.contains(tabId) {
+            return true
+        }
+        if mutedLiveRexTabIds.contains(tabId) {
+            return false
+        }
+        return liveRexWindowMetaByTabId[tabId]?.isDoneUnread == true
+    }
+
+    public func toggleLiveRexTabUnread(_ tabId: String, isActiveTab: Bool) {
+        if isLiveRexTabUnread(tabId) {
+            manualUnreadLiveRexTabIds.remove(tabId)
+            heldUnreadLiveRexTabIds.remove(tabId)
+            liveRexMetadataMonitor?.markTabDoneSeen(tabId)
+        } else {
+            manualUnreadLiveRexTabIds.insert(tabId)
+            if isActiveTab {
+                heldUnreadLiveRexTabIds.insert(tabId)
+            } else {
+                heldUnreadLiveRexTabIds.remove(tabId)
+            }
+        }
+        persistLiveRexUnreadTabIds()
+    }
+
+    public func handleLiveRexActiveTabChange(from previousTabId: String?, to nextTabId: String?) {
+        var unreadChanged = false
+        if previousTabId != nextTabId,
+           let previousTabId,
+           heldUnreadLiveRexTabIds.remove(previousTabId) != nil
+        {
+            unreadChanged = true
+        }
+        if let nextTabId,
+           manualUnreadLiveRexTabIds.contains(nextTabId),
+           !heldUnreadLiveRexTabIds.contains(nextTabId)
+        {
+            manualUnreadLiveRexTabIds.remove(nextTabId)
+            unreadChanged = true
+        }
+        if unreadChanged {
+            persistLiveRexUnreadTabIds()
+        }
+        liveRexMetadataMonitor?.markTabSeen(nextTabId)
+    }
+
+    public func migrateLiveRexTabState(from oldTabId: String, to newTabId: String) {
+        guard oldTabId != newTabId else { return }
+        var muteChanged = false
+        if mutedLiveRexTabIds.remove(oldTabId) != nil {
+            mutedLiveRexTabIds.insert(newTabId)
+            muteChanged = true
+        }
+        var unreadChanged = false
+        if manualUnreadLiveRexTabIds.remove(oldTabId) != nil {
+            manualUnreadLiveRexTabIds.insert(newTabId)
+            unreadChanged = true
+        }
+        if heldUnreadLiveRexTabIds.remove(oldTabId) != nil {
+            heldUnreadLiveRexTabIds.insert(newTabId)
+            unreadChanged = true
+        }
+        if muteChanged {
+            persistLiveRexMutedTabIds()
+        }
+        if unreadChanged {
+            persistLiveRexUnreadTabIds()
+        }
+        if let oldMeta = liveRexWindowMetaByTabId.removeValue(forKey: oldTabId) {
+            liveRexWindowMetaByTabId[newTabId] = oldMeta
+        }
+        liveRexMetadataMonitor?.migrateTabState(from: oldTabId, to: newTabId)
+    }
+
+    func persistLiveRexMutedTabIds() {
+        guard !K9DemoMode.isEnabled else { return }
+        UserDefaults.standard.set(
+            Array(mutedLiveRexTabIds).sorted(),
+            forKey: Self.liveRexMutedTabIdsDefaultsKey
+        )
+    }
+
+    func persistLiveRexUnreadTabIds() {
+        guard !K9DemoMode.isEnabled else { return }
+        UserDefaults.standard.set(
+            Array(manualUnreadLiveRexTabIds).sorted(),
+            forKey: Self.liveRexManualUnreadTabIdsDefaultsKey
+        )
+        UserDefaults.standard.set(
+            Array(heldUnreadLiveRexTabIds).sorted(),
+            forKey: Self.liveRexHeldUnreadTabIdsDefaultsKey
+        )
     }
 
     func liveRexWindowMeta(for tabId: String) -> K9LiveRexWindowMeta? {

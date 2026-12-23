@@ -70,7 +70,71 @@ final class WorkbenchTextView: NSTextView {
     var onDropFiles: ((NSPasteboard) -> Bool)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    var onMarkedTextChange: ((Bool) -> Void)?
+    var onMarkedTextLayoutChange: (() -> Void)?
+    var isUpdatingFromSwiftUI = false
     private var lastMeasuredWidth: CGFloat = 0
+    private var lastReportedHasMarkedText = false
+
+    func syncMarkedTextState(deferred: Bool = false) {
+        let marked = hasMarkedText()
+        guard marked != lastReportedHasMarkedText else { return }
+        lastReportedHasMarkedText = marked
+        if deferred {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onMarkedTextChange?(self.hasMarkedText())
+            }
+        } else {
+            onMarkedTextChange?(marked)
+        }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        syncMarkedTextState()
+    }
+
+    override func doCommand(by selector: Selector) {
+        super.doCommand(by: selector)
+        syncMarkedTextState()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            onFocusChange?(true)
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            syncMarkedTextState(deferred: isUpdatingFromSwiftUI)
+            if isUpdatingFromSwiftUI {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onFocusChange?(false)
+                }
+            } else {
+                onFocusChange?(false)
+            }
+        }
+        return resigned
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -149,6 +213,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let accessibilityLabel: String
     let isEditable: Bool
     let fontSize: CGFloat
+    var maxHeight: CGFloat = WorkbenchTextEditor.maxHeight
     let onTrigger: (WorkbenchComposerTrigger?) -> Void
     let onKey: (WorkbenchEditorKey) -> Bool
     let onSubmit: () -> Void
@@ -156,6 +221,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onPasteFiles: (NSPasteboard) -> Bool
     let onDropFiles: (NSPasteboard) -> Bool
     let onDropTargetChange: (Bool) -> Void
+    var onFocusChange: ((Bool) -> Void)? = nil
+    var onMarkedTextChange: ((Bool) -> Void)? = nil
 
     static let verticalInset: CGFloat = 3
     static let minHeight: CGFloat = 22
@@ -218,12 +285,17 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? WorkbenchTextView else { return }
+        textView.isUpdatingFromSwiftUI = true
+        defer { textView.isUpdatingFromSwiftUI = false }
         let coordinator = context.coordinator
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
         textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
+        textView.onFocusChange = { coordinator.parent.onFocusChange?($0) }
+        textView.onMarkedTextChange = { coordinator.parent.onMarkedTextChange?($0) }
+        textView.onMarkedTextLayoutChange = { coordinator.recalculateHeight() }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
         textView.isSelectable = enabled
@@ -247,6 +319,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
                 coordinator.updateTrigger()
             }
         }
+        textView.syncMarkedTextState(deferred: true)
         if abs(textView.bounds.width - coordinator.lastMeasuredWidth) > 0.5 {
             needsHeightRecalc = true
         }
@@ -272,6 +345,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             if parent.text != textView.string {
                 parent.text = textView.string
             }
+            (textView as? WorkbenchTextView)?.syncMarkedTextState()
             recalculateHeight()
             updateTrigger()
         }
@@ -320,8 +394,9 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             layoutManager.ensureLayout(for: container)
             let used = ceil(layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2)
             let measured = max(used, singleLineHeight)
-            let next = min(max(measured, WorkbenchTextEditor.minHeight), WorkbenchTextEditor.maxHeight)
-            let shouldScroll = measured > WorkbenchTextEditor.maxHeight + 1
+            let cap = parent.maxHeight
+            let next = min(max(measured, WorkbenchTextEditor.minHeight), cap)
+            let shouldScroll = measured > cap + 1
             if let scrollView, scrollView.hasVerticalScroller != shouldScroll {
                 scrollView.hasVerticalScroller = shouldScroll
             }
@@ -432,8 +507,17 @@ struct WorkbenchComposer: View {
     let isBusy: Bool
     let history: [String]
     let focusRequest: Int
+    var autoFocus: Bool = true
+    var compact: Bool = false
     var externalDrop: WorkbenchDropBatch? = nil
     var onConsumeExternalDrop: (() -> Void)? = nil
+    var onNewConversation: (() -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
+    var onUserInteraction: (() -> Void)? = nil
+    var onEscapeWhenIdle: (() -> Void)? = nil
+    var contextPrefix: String? = nil
+    var contextTaskId: String? = nil
+    var onDidSend: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -445,6 +529,7 @@ struct WorkbenchComposer: View {
     @State private var previewAttachmentId: UUID?
     @State private var controller = WorkbenchEditorController()
     @State private var isDropTargeted = false
+    @State private var hasMarkedText = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
     @State private var composerWidth: CGFloat = 680
 
@@ -472,6 +557,7 @@ struct WorkbenchComposer: View {
                     historyIndex = nil
                 }
                 updateDraft { $0.text = value }
+                onUserInteraction?()
             }
         )
     }
@@ -514,7 +600,9 @@ struct WorkbenchComposer: View {
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: suggestions.map(\.id))
         .onChange(of: focusRequest) {
-            controller.focus()
+            if focusRequest > 0 {
+                controller.focus()
+            }
         }
         .onChange(of: trigger) {
             highlighted = 0
@@ -523,13 +611,17 @@ struct WorkbenchComposer: View {
             historyIndex = nil
             trigger = nil
             dismissedTrigger = nil
-            DispatchQueue.main.async {
-                controller.focus()
+            if autoFocus {
+                DispatchQueue.main.async {
+                    controller.focus()
+                }
             }
         }
         .onAppear {
-            DispatchQueue.main.async {
-                controller.focus()
+            if autoFocus {
+                DispatchQueue.main.async {
+                    controller.focus()
+                }
             }
         }
         .onChange(of: externalDrop?.id, initial: true) {
@@ -554,12 +646,12 @@ struct WorkbenchComposer: View {
                     .transition(.opacity)
             }
             editor
-                .padding(.horizontal, 14)
-                .padding(.top, 11)
-                .padding(.bottom, 6)
+                .padding(.horizontal, compact ? 11 : 14)
+                .padding(.top, compact ? 9 : 11)
+                .padding(.bottom, compact ? 4 : 6)
             toolbar
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .padding(.horizontal, compact ? 6 : 8)
+                .padding(.bottom, compact ? 6 : 8)
         }
         .background(
             ZStack {
@@ -601,9 +693,9 @@ struct WorkbenchComposer: View {
 
     private var editor: some View {
         ZStack(alignment: .topLeading) {
-            if draft.text.isEmpty {
+            if draft.text.isEmpty && !hasMarkedText {
                 Text(placeholder)
-                    .font(.k9(.body))
+                    .font(.k9(compact ? .caption : .body))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.top, 3)
                     .allowsHitTesting(false)
@@ -615,7 +707,8 @@ struct WorkbenchComposer: View {
                 controller: controller,
                 accessibilityLabel: String(localized: "Message to K9 Agent"),
                 isEditable: store.connectionState.isConnected,
-                fontSize: K9TextStyle.body.pointSize,
+                fontSize: (compact ? K9TextStyle.caption : K9TextStyle.body).pointSize,
+                maxHeight: compact ? 116 : WorkbenchTextEditor.maxHeight,
                 onTrigger: { next in
                     if trigger != next {
                         trigger = next
@@ -628,6 +721,14 @@ struct WorkbenchComposer: View {
                 onDropFiles: { receivePasteboard($0, atCaret: false) },
                 onDropTargetChange: { targeted in
                     isDropTargeted = targeted && store.connectionState.isConnected
+                },
+                onFocusChange: { focused in
+                    onFocusChange?(focused)
+                },
+                onMarkedTextChange: { marked in
+                    if hasMarkedText != marked {
+                        hasMarkedText = marked
+                    }
                 }
             )
             .frame(height: editorHeight)
@@ -773,19 +874,17 @@ struct WorkbenchComposer: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .offset(y: metaOpticalYOffset)
+                    .frame(height: 28, alignment: .center)
                     .padding(.trailing, 6)
             } else if let provider = store.workbench.provider, composerWidth >= 360 {
-                Text(provider)
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                providerLabel(provider)
                     .padding(.trailing, 6)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             }
             if isBusy {
                 Button {
-                    Task { await store.stopWorkbench() }
+                    Task { await store.stopWorkbench(sessionId: sessionId) }
                 } label: {
                     Image(systemName: "stop.fill")
                         .font(.k9Icon(9.5, weight: .bold))
@@ -800,6 +899,47 @@ struct WorkbenchComposer: View {
             if !isBusy || !draft.isEmpty {
                 submitButton
             }
+        }
+    }
+
+    private var metaOpticalYOffset: CGFloat {
+        let font = NSFont.systemFont(ofSize: K9TextStyle.meta.pointSize)
+        return -((font.ascender + font.descender) / 2 - font.xHeight / 2)
+    }
+
+    @ViewBuilder
+    private func providerLabel(_ provider: String) -> some View {
+        let parts = provider.components(separatedBy: " · ")
+        let offset = metaOpticalYOffset
+        if parts.count == 2 {
+            let dotSize = max(2, (K9TextStyle.meta.pointSize * 0.21 * 2).rounded() / 2)
+            HStack(alignment: .center, spacing: 5) {
+                Text(verbatim: parts[0])
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .offset(y: offset)
+                Circle()
+                    .fill(K9TextColor.tertiary.opacity(0.85))
+                    .frame(width: dotSize, height: dotSize)
+                Text(verbatim: parts[1])
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .offset(y: offset)
+            }
+            .font(.k9(.meta))
+            .foregroundStyle(K9TextColor.tertiary)
+            .frame(height: 28, alignment: .center)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: provider))
+        } else {
+            Text(verbatim: provider)
+                .font(.k9(.meta))
+                .foregroundStyle(K9TextColor.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .offset(y: offset)
+                .frame(height: 28, alignment: .center)
         }
     }
 
@@ -1003,7 +1143,9 @@ struct WorkbenchComposer: View {
         let needle = query.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let attached = Set(draft.taskIds)
         let inProgress = Set(store.tasks.filter { K9FilterMode.running.matches($0) }.map(\.id))
-        let sessionProjectId = store.selectedWorkbenchSession?.projectId
+        let sessionProjectId = sessionId.flatMap { id in
+            store.workbench.sessions.first(where: { $0.id == id })?.projectId
+        } ?? store.selectedWorkbenchSession?.projectId
         let matches = store.tasks.filter { task in
             guard task.status != .archived, !attached.contains(task.id) else { return false }
             guard !needle.isEmpty else { return true }
@@ -1056,6 +1198,12 @@ struct WorkbenchComposer: View {
             return recallHistory(older: true)
         case .down:
             return recallHistory(older: false)
+        case .escape:
+            if let onEscapeWhenIdle {
+                onEscapeWhenIdle()
+                return true
+            }
+            return false
         default:
             return false
         }
@@ -1133,7 +1281,11 @@ struct WorkbenchComposer: View {
             updateDraft { $0.text = text }
             controller.focus()
         case .newConversation:
-            store.startWorkbenchConversation()
+            if let onNewConversation {
+                onNewConversation()
+            } else {
+                store.startWorkbenchConversation()
+            }
         case .rename:
             store.renamingWorkbenchSessionId = sessionId
         case .archive:
@@ -1154,8 +1306,16 @@ struct WorkbenchComposer: View {
             }
             return
         }
+        var composed = draft.composedText
+        if let prefix = contextPrefix?.trimmingCharacters(in: .whitespacesAndNewlines), !prefix.isEmpty {
+            composed = composed.isEmpty ? prefix : "\(prefix)\n\n\(composed)"
+        }
+        var taskIds = draft.taskIds
+        if let contextTaskId, !taskIds.contains(contextTaskId) {
+            taskIds.append(contextTaskId)
+        }
         send(
-            WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds, images: draft.readyImages),
+            WorkbenchOutgoing(text: composed, taskIds: taskIds, images: draft.readyImages),
             clearing: true
         )
     }
@@ -1168,6 +1328,8 @@ struct WorkbenchComposer: View {
         if clearing {
             store.workbenchDrafts[key] = WorkbenchDraft()
         }
+        onUserInteraction?()
+        onDidSend?()
         if isBusy, let sessionId {
             guard store.queuedWorkbenchMessages[sessionId] == nil else {
                 store.workbenchDrafts[key] = previous

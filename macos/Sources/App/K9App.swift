@@ -42,6 +42,27 @@ struct K9App: App {
         return isCollapsed ? String(localized: "Show List Sidebar") : String(localized: "Hide List Sidebar")
     }
 
+    private var canUseLiveRexCommands: Bool {
+        store.selectedTab == .liveRex
+            && !isEnqueueSheetPresented
+            && !store.setupGuidePresented
+            && store.editingDocumentProject == nil
+    }
+
+    private var activeLiveRexDescriptor: K9TerminalDescriptor? {
+        guard canUseLiveRexCommands else { return nil }
+        return store.terminalManager.activeDescriptor(in: store)
+    }
+
+    private var canTriggerTerminalMenuShortcut: Bool {
+        NSApp.modalWindow == nil
+            && NSApp.keyWindow?.attachedSheet == nil
+            && NSApp.keyWindow?.sheetParent == nil
+            && NSApp.mainWindow?.attachedSheet == nil
+            && !(NSApp.keyWindow?.firstResponder is NSText)
+            && !(NSApp.keyWindow?.firstResponder is NSTextField)
+    }
+
     var body: some Scene {
         WindowGroup("K9") {
             ContentView(
@@ -112,6 +133,18 @@ struct K9App: App {
                 }
                 .keyboardShortcut("b", modifiers: [.command])
                 .disabled(!store.canToggleSecondarySidebar)
+
+                Button(
+                    store.isSideChatExpanded
+                        ? String(localized: "Dock Side Chat")
+                        : String(localized: "Show Side Chat")
+                ) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+                        store.toggleSideChat(focusComposer: true)
+                    }
+                }
+                .keyboardShortcut("j", modifiers: [.command])
+                .disabled(store.isSideChatSuppressed)
 
                 Button("Switch Project or Repository…") {
                     store.requestToggleScopeSwitcher()
@@ -217,40 +250,84 @@ struct K9App: App {
             }
 
             CommandMenu("Terminal") {
+                Button("New Tab") {
+                    store.terminalManager.requestNewTab()
+                }
+                .keyboardShortcut("t", modifiers: [.command])
+                .disabled(!canUseLiveRexCommands)
+
+                Button("New Session") {
+                    store.terminalManager.requestNewSession()
+                }
+                .disabled(!canUseLiveRexCommands)
+
+                Divider()
+
                 Button("Split Right") {
-                    guard NSApp.keyWindow?.attachedSheet == nil,
-                          NSApp.keyWindow?.sheetParent == nil,
-                          NSApp.mainWindow?.attachedSheet == nil,
-                          !(NSApp.keyWindow?.firstResponder is NSText),
-                          !(NSApp.keyWindow?.firstResponder is NSTextField)
-                    else { return }
+                    guard canTriggerTerminalMenuShortcut else { return }
                     store.terminalManager.splitActivePane(direction: .horizontal)
                 }
                 .keyboardShortcut("d", modifiers: [.command])
-                .disabled(
-                    store.selectedTab != .liveRex
-                        || store.terminalManager.activeTabId == nil
-                        || isEnqueueSheetPresented
-                        || store.setupGuidePresented
-                        || store.editingDocumentProject != nil
-                )
+                .disabled(!canUseLiveRexCommands || store.terminalManager.activeTabId == nil)
 
                 Button("Split Down") {
-                    guard NSApp.keyWindow?.attachedSheet == nil,
-                          NSApp.keyWindow?.sheetParent == nil,
-                          NSApp.mainWindow?.attachedSheet == nil,
-                          !(NSApp.keyWindow?.firstResponder is NSText),
-                          !(NSApp.keyWindow?.firstResponder is NSTextField)
-                    else { return }
+                    guard canTriggerTerminalMenuShortcut else { return }
                     store.terminalManager.splitActivePane(direction: .vertical)
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(!canUseLiveRexCommands || store.terminalManager.activeTabId == nil)
+
+                Divider()
+
+                Button("Rename Tab…") {
+                    guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
+                    store.terminalManager.requestRenameTab(active)
+                }
+                .disabled(activeLiveRexDescriptor == nil)
+
+                Button(
+                    activeLiveRexDescriptor.map { store.isLiveRexTabMuted($0.id) } == true
+                        ? String(localized: "Unmute Tab")
+                        : String(localized: "Mute Tab")
+                ) {
+                    guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
+                    store.toggleLiveRexTabMute(active.id)
+                }
+                .disabled(activeLiveRexDescriptor == nil)
+
+                Button(
+                    activeLiveRexDescriptor.map { store.isLiveRexTabUnread($0.id) } == true
+                        ? String(localized: "Mark as Read")
+                        : String(localized: "Mark as Unread")
+                ) {
+                    guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
+                    store.toggleLiveRexTabUnread(active.id, isActiveTab: true)
+                }
+                .keyboardShortcut("u", modifiers: [.option, .command])
+                .disabled(activeLiveRexDescriptor == nil)
+
+                Divider()
+
+                Button("Move Tab Up") {
+                    guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
+                    Task { @MainActor in
+                        await store.terminalManager.moveTabUp(active, store: store)
+                    }
+                }
+                .keyboardShortcut(.upArrow, modifiers: [.control, .shift])
                 .disabled(
-                    store.selectedTab != .liveRex
-                        || store.terminalManager.activeTabId == nil
-                        || isEnqueueSheetPresented
-                        || store.setupGuidePresented
-                        || store.editingDocumentProject != nil
+                    activeLiveRexDescriptor.map { !store.terminalManager.canMoveTabUp($0, store: store) } ?? true
+                )
+
+                Button("Move Tab Down") {
+                    guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
+                    Task { @MainActor in
+                        await store.terminalManager.moveTabDown(active, store: store)
+                    }
+                }
+                .keyboardShortcut(.downArrow, modifiers: [.control, .shift])
+                .disabled(
+                    activeLiveRexDescriptor.map { !store.terminalManager.canMoveTabDown($0, store: store) } ?? true
                 )
 
                 Divider()
@@ -258,13 +335,12 @@ struct K9App: App {
                 Button("Close Terminal") {
                     store.terminalManager.requestCloseActivePane()
                 }
-                .disabled(
-                    store.selectedTab != .liveRex
-                        || store.terminalManager.activeTabId == nil
-                        || isEnqueueSheetPresented
-                        || store.setupGuidePresented
-                        || store.editingDocumentProject != nil
-                )
+                .disabled(!canUseLiveRexCommands || store.terminalManager.activeTabId == nil)
+
+                Button("Close Tab") {
+                    store.terminalManager.requestCloseActiveTab()
+                }
+                .disabled(!canUseLiveRexCommands || store.terminalManager.activeTabId == nil)
             }
 
             CommandMenu("Server") {

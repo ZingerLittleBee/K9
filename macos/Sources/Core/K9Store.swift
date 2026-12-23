@@ -151,8 +151,12 @@ public final class K9Store {
                     refreshVisibleTaskArtifactsIfNeeded()
                 }
             }
-            if selectedTab == .workbench, selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
-                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+            if selectedTab == .workbench {
+                isSideChatFocused = false
+                isSideChatComposerFocused = false
+                if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
+                    unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+                }
             }
         }
     }
@@ -212,6 +216,9 @@ public final class K9Store {
     public internal(set) var agentStatuses: [String: K9AgentStatus] = [:]
     public internal(set) var unreadAgentTaskIds: Set<String> = []
     public internal(set) var liveRexWindowMetaByTabId: [String: K9LiveRexWindowMeta] = [:]
+    public internal(set) var mutedLiveRexTabIds: Set<String> = []
+    public internal(set) var manualUnreadLiveRexTabIds: Set<String> = []
+    public internal(set) var heldUnreadLiveRexTabIds: Set<String> = []
     @ObservationIgnored var agentStatusMonitor: K9AgentStatusMonitor?
     @ObservationIgnored var liveRexMetadataMonitor: K9LiveRexMetadataMonitor?
     public var noticeMessage: String?
@@ -270,7 +277,10 @@ public final class K9Store {
             if oldValue != selectedWorkbenchSessionId {
                 selectedWorkbenchTaskId = nil
             }
-            if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
+            if selectedWorkbenchTaskId == nil,
+               let selectedWorkbenchSessionId,
+               selectedTab == .workbench || isSideChatVisible
+            {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
             if oldValue != selectedWorkbenchSessionId {
@@ -290,6 +300,60 @@ public final class K9Store {
             noteNavigationChange()
         }
     }
+    public var isSideChatExpanded: Bool = false {
+        didSet {
+            guard oldValue != isSideChatExpanded else { return }
+            if isSideChatExpanded {
+                if let activeId = sideChatSessionId {
+                    unreadWorkbenchSessionIds.remove(activeId)
+                    loadWorkbenchSessionIfNeeded(activeId)
+                }
+            } else {
+                isSideChatFocused = false
+                isSideChatComposerFocused = false
+            }
+        }
+    }
+    public var isSideChatComposingNew: Bool = false
+    public var sideChatDockSide: K9SideChatDockSide = .right {
+        didSet {
+            guard oldValue != sideChatDockSide, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatDockSide.rawValue, forKey: Self.sideChatDockSideDefaultsKey)
+        }
+    }
+    public var sideChatDockVerticalOffset: Double = 0 {
+        didSet {
+            guard oldValue != sideChatDockVerticalOffset, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatDockVerticalOffset, forKey: Self.sideChatDockVerticalOffsetDefaultsKey)
+        }
+    }
+    public var sideChatFloatingWidth: Double = 380 {
+        didSet {
+            guard oldValue != sideChatFloatingWidth, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatFloatingWidth, forKey: Self.sideChatFloatingWidthDefaultsKey)
+        }
+    }
+    public var sideChatFloatingHeight: Double = 520 {
+        didSet {
+            guard oldValue != sideChatFloatingHeight, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatFloatingHeight, forKey: Self.sideChatFloatingHeightDefaultsKey)
+        }
+    }
+    public var isSideChatComposerFocused: Bool = false {
+        didSet {
+            if isSideChatComposerFocused {
+                isSideChatFocused = true
+            }
+        }
+    }
+    public var isSideChatFocused: Bool = false {
+        didSet {
+            terminalManager.isFocusSuspendedBySideChat = isSideChatFocused
+        }
+    }
+    public var sideChatFocusRequestId: Int = 0
+    public var sideChatDismissedContextId: String? = nil
+    public private(set) var pendingWorkbenchTargetSessionId: String? = nil
     public var showsArchivedWorkbenchSessions = false {
         didSet {
             if oldValue != showsArchivedWorkbenchSessions {
@@ -400,9 +464,39 @@ public final class K9Store {
     public let client: K9SocketClient
     public let terminalManager = K9TerminalManager()
 
+    private struct RexWindowKey: Hashable {
+        let sessionId: String
+        let windowId: String
+    }
+
+    private struct PendingRexWindowRename {
+        let expectedLabel: String
+        let isResetToDefault: Bool
+        let expiresAt: Date
+    }
+
+    private struct PendingRexWindowOrder {
+        let orderedWindowIds: [String]
+        let expiresAt: Date
+    }
+
+    private struct PendingRexWindowTransfer {
+        let fromSessionId: String
+        let toSessionId: String
+        let window: RexWindowInfo
+        let expiresAt: Date
+    }
+
     @ObservationIgnored internal var tasksVersion: Int = 0
     @ObservationIgnored internal var rexSessionsVersion: Int = 0
+    @ObservationIgnored private var snapshotRexSessions: [RexSessionInfo] = []
+    @ObservationIgnored private var optimisticRexSessions: [RexSessionInfo] = []
     @ObservationIgnored private var closedRexTabIds: Set<String> = []
+    @ObservationIgnored private var pendingRexWindowRenames: [RexWindowKey: PendingRexWindowRename] = [:]
+    @ObservationIgnored private var pendingRexWindowOrders: [String: PendingRexWindowOrder] = [:]
+    @ObservationIgnored private var pendingRexWindowTransfers: [String: PendingRexWindowTransfer] = [:]
+    @ObservationIgnored private var inFlightRexWindowTransfers: Set<RexWindowKey> = []
+    @ObservationIgnored private var rexSnapshotRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let snapshotCoalescer = K9SnapshotCoalescer()
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var didRestartOutdatedServer = false
@@ -440,8 +534,16 @@ public final class K9Store {
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
+    private static let sideChatDockSideDefaultsKey = "k9.sideChat.dockSide"
+    private static let sideChatDockVerticalOffsetDefaultsKey = "k9.sideChat.dockVerticalOffset"
+    private static let sideChatFloatingWidthDefaultsKey = "k9.sideChat.floatingWidth"
+    private static let sideChatFloatingHeightDefaultsKey = "k9.sideChat.floatingHeight"
     private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
     private static let commentFilterDefaultsKey = "k9.comments.filter"
+    static let liveRexMutedTabIdsDefaultsKey = "k9.liveRex.mutedTabIds"
+    static let liveRexManualUnreadTabIdsDefaultsKey = "k9.liveRex.manualUnreadTabIds"
+    static let liveRexHeldUnreadTabIdsDefaultsKey = "k9.liveRex.heldUnreadTabIds"
+    private static let optimisticRexOverrideTTL: TimeInterval = 12
 
     public init(client: K9SocketClient = K9SocketClient()) {
         self.client = client
@@ -449,6 +551,20 @@ public final class K9Store {
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
         self.isWorkbenchPanelCollapsed = UserDefaults.standard.bool(forKey: Self.workbenchPanelCollapsedDefaultsKey)
+        if let savedDockSide = UserDefaults.standard.string(forKey: Self.sideChatDockSideDefaultsKey).flatMap(K9SideChatDockSide.init(rawValue:)) {
+            self.sideChatDockSide = savedDockSide
+        }
+        if UserDefaults.standard.object(forKey: Self.sideChatDockVerticalOffsetDefaultsKey) != nil {
+            self.sideChatDockVerticalOffset = max(0, UserDefaults.standard.double(forKey: Self.sideChatDockVerticalOffsetDefaultsKey))
+        }
+        let savedSideChatWidth = UserDefaults.standard.double(forKey: Self.sideChatFloatingWidthDefaultsKey)
+        if savedSideChatWidth >= 300 {
+            self.sideChatFloatingWidth = savedSideChatWidth
+        }
+        let savedSideChatHeight = UserDefaults.standard.double(forKey: Self.sideChatFloatingHeightDefaultsKey)
+        if savedSideChatHeight >= 320 {
+            self.sideChatFloatingHeight = savedSideChatHeight
+        }
         if let savedFilter = UserDefaults.standard.string(forKey: Self.commentFilterDefaultsKey).flatMap(K9CommentFilter.init(rawValue:)) {
             self.commentFilter = savedFilter
         }
@@ -463,6 +579,15 @@ public final class K9Store {
         }
         if let savedRestored = UserDefaults.standard.dictionary(forKey: Self.restoredFollowupDraftsDefaultsKey) as? [String: String] {
             self.restoredFollowupDrafts = savedRestored
+        }
+        if let savedMuted = UserDefaults.standard.array(forKey: Self.liveRexMutedTabIdsDefaultsKey) as? [String] {
+            self.mutedLiveRexTabIds = Set(savedMuted)
+        }
+        if let savedManualUnread = UserDefaults.standard.array(forKey: Self.liveRexManualUnreadTabIdsDefaultsKey) as? [String] {
+            self.manualUnreadLiveRexTabIds = Set(savedManualUnread)
+        }
+        if let savedHeldUnread = UserDefaults.standard.array(forKey: Self.liveRexHeldUnreadTabIdsDefaultsKey) as? [String] {
+            self.heldUnreadLiveRexTabIds = Set(savedHeldUnread).intersection(self.manualUnreadLiveRexTabIds)
         }
     }
 
@@ -837,6 +962,219 @@ public final class K9Store {
 
     public var selectedWorkbenchStream: WorkbenchLiveStream? {
         selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public var isSideChatSuppressed: Bool {
+        selectedTab == .workbench
+    }
+
+    public var isSideChatVisible: Bool {
+        !isSideChatSuppressed && isSideChatExpanded
+    }
+
+    public var sideChatSessions: [WorkbenchSessionSummary] {
+        workbench.sessions.filter { !$0.isArchived && isWorkbenchSessionInScope($0) }
+    }
+
+    public var sideChatSessionId: String? {
+        guard !isSideChatComposingNew else { return nil }
+        if let selectedWorkbenchSessionId,
+           let session = workbenchSessionsById[selectedWorkbenchSessionId],
+           !session.isArchived,
+           isWorkbenchSessionInScope(session)
+        {
+            return selectedWorkbenchSessionId
+        }
+        return sideChatSessions.first?.id
+    }
+
+    public var sideChatSession: WorkbenchSessionSummary? {
+        sideChatSessionId.flatMap { workbenchSessionsById[$0] }
+    }
+
+    public var sideChatMessages: [WorkbenchMessage]? {
+        sideChatSessionId.flatMap { workbenchMessagesBySessionId[$0] }
+    }
+
+    public var sideChatStream: WorkbenchLiveStream? {
+        sideChatSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public var activeViewedWorkbenchSessionId: String? {
+        if selectedTab == .workbench && selectedWorkbenchTaskId == nil {
+            return selectedWorkbenchSessionId
+        }
+        if isSideChatVisible {
+            return sideChatSessionId
+        }
+        return nil
+    }
+
+    public var isSideChatUnread: Bool {
+        guard let id = sideChatSessionId else { return false }
+        return unreadWorkbenchSessionIds.contains(id)
+    }
+
+    public var activeSideChatContext: K9SideChatContext? {
+        switch selectedTab {
+        case .workbench:
+            return nil
+        case .liveRex:
+            if let descriptor = terminalManager.activeDescriptor(in: self) {
+                let title = terminalManager.currentEditableTitle(for: descriptor, store: self)
+                let resolvedTitle = title.isEmpty ? descriptor.title : title
+                let rawCwd = terminalManager.activeSession?.viewState.workingDirectory
+                let detail = abbreviatePath(rawCwd) ?? (descriptor.subtitle.isEmpty ? nil : descriptor.subtitle)
+                let label = "Live Rex · \(resolvedTitle)"
+                let prefixDetail = detail.map { " (\($0))" } ?? ""
+                return K9SideChatContext(
+                    id: "liveRex:\(descriptor.id):\(resolvedTitle)",
+                    kind: .liveRex,
+                    symbolName: "terminal.fill",
+                    label: label,
+                    detail: detail,
+                    taskId: descriptor.matchedTaskId,
+                    promptPrefix: "[Context: \(label)\(prefixDetail)]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:liveRex",
+                kind: .liveRex,
+                symbolName: "terminal.fill",
+                label: K9Tab.liveRex.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(K9Tab.liveRex.title)]"
+            )
+        case .overview, .prs, .issues, .evaluations, .local:
+            if let task = activeInspectorTask ?? selectedTask {
+                let ref = task.workbenchReferenceLabel
+                let label = "\(ref) · \(task.title)"
+                let detail = task.status.shortLabel
+                return K9SideChatContext(
+                    id: "task:\(task.id)",
+                    kind: .task,
+                    symbolName: task.status.symbolName,
+                    label: label,
+                    detail: detail,
+                    taskId: task.id,
+                    promptPrefix: "[Context: \(ref) — \(task.title) (\(detail))]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:\(selectedTab.rawValue)",
+                kind: .tab,
+                symbolName: selectedTab.symbolName,
+                label: selectedTab.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(selectedTab.title)]"
+            )
+        case .comments:
+            if let selectedCommentId,
+               let item = commentFeed.first(where: { $0.id == selectedCommentId }),
+               let task = task(for: item.taskId)
+            {
+                let ref = task.workbenchReferenceLabel
+                let label = "\(K9Tab.comments.title) · \(ref)"
+                return K9SideChatContext(
+                    id: "comment:\(selectedCommentId)",
+                    kind: .task,
+                    symbolName: "bubble.left.and.bubble.right",
+                    label: label,
+                    detail: task.title,
+                    taskId: task.id,
+                    promptPrefix: "[Context: \(label) — \(task.title)]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:comments",
+                kind: .tab,
+                symbolName: K9Tab.comments.symbolName,
+                label: K9Tab.comments.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(K9Tab.comments.title)]"
+            )
+        case .runtime, .settings:
+            return K9SideChatContext(
+                id: "tab:\(selectedTab.rawValue)",
+                kind: .tab,
+                symbolName: selectedTab.symbolName,
+                label: selectedTab.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(selectedTab.title)]"
+            )
+        }
+    }
+
+    private func abbreviatePath(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        let home = NSHomeDirectory()
+        if path == home {
+            return "~"
+        }
+        if path.hasPrefix(home + "/") {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
+    }
+
+    public func toggleSideChat(focusComposer: Bool = true) {
+        guard !isSideChatSuppressed else { return }
+        if isSideChatExpanded {
+            dockSideChat()
+        } else {
+            expandSideChat(focusComposer: focusComposer)
+        }
+    }
+
+    public func expandSideChat(focusComposer: Bool = true) {
+        guard !isSideChatSuppressed else { return }
+        isSideChatExpanded = true
+        if let activeId = sideChatSessionId {
+            unreadWorkbenchSessionIds.remove(activeId)
+            loadWorkbenchSessionIfNeeded(activeId)
+        }
+        if focusComposer {
+            isSideChatFocused = true
+            sideChatFocusRequestId += 1
+        }
+    }
+
+    public func dockSideChat() {
+        isSideChatExpanded = false
+        isSideChatFocused = false
+        isSideChatComposerFocused = false
+    }
+
+    public func selectSideChatSession(_ session: WorkbenchSessionSummary) {
+        isSideChatComposingNew = false
+        adjustSelectionQuietly {
+            selectedWorkbenchSessionId = session.id
+        }
+        unreadWorkbenchSessionIds.remove(session.id)
+        loadWorkbenchSessionIfNeeded(session.id)
+    }
+
+    public func startSideChatNewConversation() {
+        isSideChatComposingNew = true
+        adjustSelectionQuietly {
+            selectedWorkbenchSessionId = nil
+        }
+        sideChatFocusRequestId += 1
+    }
+
+    public func openSideChatInWorkbench() {
+        let target = sideChatSession
+        dockSideChat()
+        if let target {
+            selectWorkbenchSession(target)
+        } else {
+            isSideChatComposingNew = false
+            startWorkbenchConversation()
+        }
     }
 
     private static func statusSortBucket(_ status: TaskStatus) -> Int {
@@ -1297,6 +1635,8 @@ public final class K9Store {
         worktreeDiffDebounceTask = nil
         artifactPrefetchTask?.cancel()
         artifactPrefetchTask = nil
+        rexSnapshotRefreshTask?.cancel()
+        rexSnapshotRefreshTask = nil
         terminalManager.shutdownAll()
         client.stopSubscription()
         hasStarted = false
@@ -3112,17 +3452,20 @@ public final class K9Store {
             payload["project_id"] = .string(projectId)
         }
         let isForeground = sessionId == selectedWorkbenchSessionId
+            || (isSideChatVisible && sessionId == sideChatSessionId)
         errorMessage = nil
         if isForeground {
             isSendingWorkbenchMessage = true
             pendingWorkbenchMessage = trimmed
             pendingWorkbenchImages = outgoing.images
+            pendingWorkbenchTargetSessionId = sessionId
         }
         defer {
             if isForeground {
                 isSendingWorkbenchMessage = false
                 pendingWorkbenchMessage = nil
                 pendingWorkbenchImages = []
+                pendingWorkbenchTargetSessionId = nil
             }
         }
         do {
@@ -3152,9 +3495,13 @@ public final class K9Store {
                     workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
                     workbenchLoadedRevisions[targetId] = nil
                     if isForeground {
+                        isSideChatComposingNew = false
                         adjustSelectionQuietly {
                             showsArchivedWorkbenchSessions = false
                             selectedWorkbenchSessionId = targetId
+                        }
+                        if activeViewedWorkbenchSessionId == targetId {
+                            unreadWorkbenchSessionIds.remove(targetId)
                         }
                     }
                 }
@@ -3193,12 +3540,12 @@ public final class K9Store {
         }
     }
 
-    public func stopWorkbench() async {
-        guard connectionState.isConnected, let sessionId = selectedWorkbenchSessionId else { return }
+    public func stopWorkbench(sessionId: String? = nil) async {
+        guard connectionState.isConnected, let targetId = sessionId ?? selectedWorkbenchSessionId else { return }
         do {
             let response = try await client.send(
                 action: .workbenchStop,
-                payload: ["session_id": .string(sessionId)],
+                payload: ["session_id": .string(targetId)],
                 timeoutSeconds: 10.0
             )
             if response.ok != true {
@@ -3340,7 +3687,7 @@ public final class K9Store {
     private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
         guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
-        let watching = selectedTab == .workbench && selectedWorkbenchTaskId == nil ? selectedWorkbenchSessionId : nil
+        let watching = activeViewedWorkbenchSessionId
         var finished: Set<String> = []
         for session in incoming.workbench.sessions where wasBusy.contains(session.id) && !session.busy {
             finished.insert(session.id)
@@ -3353,14 +3700,23 @@ public final class K9Store {
         return finished
     }
 
-    private func loadSelectedWorkbenchSessionIfNeeded() {
-        guard let session = selectedWorkbenchSession else { return }
+    public func loadWorkbenchSessionIfNeeded(_ sessionId: String?) {
+        guard let sessionId, let session = workbenchSessionsById[sessionId] else { return }
         let revision = session.revision
         guard workbenchLoadedRevisions[session.id] != revision, !workbenchLoadingIds.contains(session.id) else {
             return
         }
         workbenchLoadingIds.insert(session.id)
         Task { await fetchWorkbenchSession(session.id, revision: revision) }
+    }
+
+    private func loadSelectedWorkbenchSessionIfNeeded() {
+        if let selectedId = selectedWorkbenchSession?.id {
+            loadWorkbenchSessionIfNeeded(selectedId)
+        }
+        if let sideChatId = sideChatSession?.id, sideChatId != selectedWorkbenchSession?.id {
+            loadWorkbenchSessionIfNeeded(sideChatId)
+        }
     }
 
     private func prefetchRecentWorkbenchSessionsIfNeeded() {
@@ -5179,7 +5535,9 @@ public final class K9Store {
                 continue
             }
             guard !session.busy else { continue }
-            if sessionId != selectedWorkbenchSessionId
+            let isTrackedSession = sessionId == selectedWorkbenchSessionId
+                || (isSideChatVisible && sessionId == sideChatSessionId)
+            if !isTrackedSession
                 || (workbenchLoadedRevisions[sessionId] == session.revision && !workbenchLoadingIds.contains(sessionId)) {
                 workbenchStreamsBySessionId.removeValue(forKey: sessionId)
             }
@@ -5256,10 +5614,19 @@ public final class K9Store {
         if previews != incoming.previews {
             previews = incoming.previews
         }
+        snapshotRexSessions = incoming.rexSessions
+        let snapshotTabIds = Set(incoming.rexSessions.flatMap(\.tabIds))
         if !closedRexTabIds.isEmpty {
-            closedRexTabIds.formIntersection(incoming.rexSessions.flatMap(\.tabIds))
+            closedRexTabIds.formIntersection(snapshotTabIds)
         }
-        updateRexSessions(incoming.rexSessions)
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                let remaining = session.removingTabs(snapshotTabIds)
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        prunePendingRexMutations(against: incoming.rexSessions)
+        recomputeRexSessions()
         if openRunsList != incoming.openRuns {
             openRunsList = incoming.openRuns
             var groupedRuns: [String: [OpenRun]] = [:]
@@ -5292,13 +5659,376 @@ public final class K9Store {
         }
     }
 
-    func hideClosedRexTabs(_ tabIds: Set<String>) {
-        closedRexTabIds.formUnion(tabIds)
-        updateRexSessions(rexSessions)
+    func upsertRexWindow(
+        sessionId: String,
+        sessionLabel: String,
+        windowId: String,
+        windowLabel: String,
+        focusedBlockId: String?
+    ) {
+        let tabId = K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId)
+        closedRexTabIds.remove(tabId)
+        let window = RexWindowInfo(
+            windowId: windowId,
+            label: windowLabel,
+            focusedBlockId: focusedBlockId
+        )
+        if let idx = optimisticRexSessions.firstIndex(where: { $0.sessionId == sessionId }) {
+            let existing = optimisticRexSessions[idx]
+            let effectiveLabel = sessionLabel.isEmpty ? existing.label : sessionLabel
+            let updatedWindows = existing.windowList.filter { $0.windowId != windowId } + [window]
+            optimisticRexSessions[idx] = RexSessionInfo(
+                sessionId: sessionId,
+                label: effectiveLabel,
+                activeWindowId: windowId,
+                windows: updatedWindows
+            )
+        } else {
+            optimisticRexSessions.append(
+                RexSessionInfo(
+                    sessionId: sessionId,
+                    label: sessionLabel,
+                    activeWindowId: windowId,
+                    windows: [window]
+                )
+            )
+        }
+        recomputeRexSessions()
     }
 
-    private func updateRexSessions(_ sessions: [RexSessionInfo]) {
-        let next = closedRexTabIds.isEmpty ? sessions : sessions.map { $0.removingTabs(closedRexTabIds) }
+    func hideClosedRexTabs(_ tabIds: Set<String>) {
+        let filtered = tabIds.filter { !isRexTabTransferInFlight($0) }
+        guard !filtered.isEmpty else { return }
+        closedRexTabIds.formUnion(filtered)
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                let remaining = session.removingTabs(filtered)
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        if !pendingRexWindowTransfers.isEmpty {
+            pendingRexWindowTransfers = pendingRexWindowTransfers.filter { windowId, transfer in
+                !filtered.contains(K9TerminalTabKind.rexTabId(sessionId: transfer.toSessionId, windowId: windowId))
+            }
+        }
+        if !pendingRexWindowRenames.isEmpty {
+            pendingRexWindowRenames = pendingRexWindowRenames.filter { key, _ in
+                !filtered.contains(K9TerminalTabKind.rexTabId(sessionId: key.sessionId, windowId: key.windowId))
+            }
+        }
+        let mutedBefore = mutedLiveRexTabIds.count
+        mutedLiveRexTabIds.subtract(filtered)
+        if mutedLiveRexTabIds.count != mutedBefore {
+            persistLiveRexMutedTabIds()
+        }
+        let manualBefore = manualUnreadLiveRexTabIds.count
+        let heldBefore = heldUnreadLiveRexTabIds.count
+        manualUnreadLiveRexTabIds.subtract(filtered)
+        heldUnreadLiveRexTabIds.subtract(filtered)
+        if manualUnreadLiveRexTabIds.count != manualBefore || heldUnreadLiveRexTabIds.count != heldBefore {
+            persistLiveRexUnreadTabIds()
+        }
+        recomputeRexSessions()
+    }
+
+    public func optimisticRenameRexWindow(sessionId: String, windowId: String, label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isReset = trimmed.isEmpty
+        let effectiveLabel = isReset ? Self.defaultRexWindowLabel(for: windowId) : trimmed
+        applyPendingRexWindowRename(
+            sessionId: sessionId,
+            windowId: windowId,
+            effectiveLabel: effectiveLabel,
+            isResetToDefault: isReset,
+            notifyMonitor: true,
+            scheduleRefresh: true
+        )
+    }
+
+    func applyLiveRexWindowLabel(sessionId: String, windowId: String, label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isReset = trimmed.isEmpty || trimmed == Self.defaultRexWindowLabel(for: windowId)
+        let effectiveLabel = isReset ? Self.defaultRexWindowLabel(for: windowId) : trimmed
+        if let current = rexSessions
+            .first(where: { $0.sessionId == sessionId })?
+            .windowList
+            .first(where: { $0.windowId == windowId }),
+           current.label == effectiveLabel
+        {
+            return
+        }
+        applyPendingRexWindowRename(
+            sessionId: sessionId,
+            windowId: windowId,
+            effectiveLabel: effectiveLabel,
+            isResetToDefault: isReset,
+            notifyMonitor: false,
+            scheduleRefresh: false
+        )
+    }
+
+    private func applyPendingRexWindowRename(
+        sessionId: String,
+        windowId: String,
+        effectiveLabel: String,
+        isResetToDefault: Bool,
+        notifyMonitor: Bool,
+        scheduleRefresh: Bool
+    ) {
+        pendingRexWindowRenames[RexWindowKey(sessionId: sessionId, windowId: windowId)] = PendingRexWindowRename(
+            expectedLabel: effectiveLabel,
+            isResetToDefault: isResetToDefault,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        if let transfer = pendingRexWindowTransfers[windowId], transfer.toSessionId == sessionId {
+            let updatedWindow = RexWindowInfo(
+                windowId: transfer.window.windowId,
+                label: effectiveLabel,
+                focusedBlockId: transfer.window.focusedBlockId
+            )
+            pendingRexWindowTransfers[windowId] = PendingRexWindowTransfer(
+                fromSessionId: transfer.fromSessionId,
+                toSessionId: transfer.toSessionId,
+                window: updatedWindow,
+                expiresAt: transfer.expiresAt
+            )
+        }
+        if let idx = optimisticRexSessions.firstIndex(where: { $0.sessionId == sessionId }) {
+            let existing = optimisticRexSessions[idx]
+            let updatedWindows = existing.windowList.map { win in
+                win.windowId == windowId
+                    ? RexWindowInfo(windowId: win.windowId, label: effectiveLabel, focusedBlockId: win.focusedBlockId)
+                    : win
+            }
+            optimisticRexSessions[idx] = RexSessionInfo(
+                sessionId: existing.sessionId,
+                label: existing.label,
+                activeWindowId: existing.activeWindowId,
+                windows: updatedWindows
+            )
+        }
+        recomputeRexSessions()
+        if notifyMonitor {
+            liveRexMetadataMonitor?.applyOptimisticWindowLabel(
+                sessionId: sessionId,
+                windowId: windowId,
+                label: effectiveLabel
+            )
+        }
+        if scheduleRefresh {
+            scheduleRexSnapshotRefresh()
+        }
+    }
+
+    public func optimisticMoveRexWindow(sessionId: String, windowId: String, beforeWindowId: String?) {
+        guard beforeWindowId != windowId else { return }
+        guard let session = rexSessions.first(where: { $0.sessionId == sessionId }) else { return }
+        var orderedIds = session.windowList.map(\.windowId)
+        guard let fromIndex = orderedIds.firstIndex(of: windowId) else { return }
+        orderedIds.remove(at: fromIndex)
+        if let beforeWindowId, !beforeWindowId.isEmpty, let targetIndex = orderedIds.firstIndex(of: beforeWindowId) {
+            orderedIds.insert(windowId, at: targetIndex)
+        } else {
+            orderedIds.append(windowId)
+        }
+        pendingRexWindowOrders[sessionId] = PendingRexWindowOrder(
+            orderedWindowIds: orderedIds,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        recomputeRexSessions()
+        scheduleRexSnapshotRefresh()
+    }
+
+    public func optimisticTransferRexWindow(fromSessionId: String, windowId: String, toSessionId: String) {
+        guard fromSessionId != toSessionId else { return }
+        let existingWindow = rexSessions
+            .first(where: { $0.sessionId == fromSessionId })?
+            .windowList
+            .first(where: { $0.windowId == windowId })
+            ?? RexWindowInfo(
+                windowId: windowId,
+                label: Self.defaultRexWindowLabel(for: windowId),
+                focusedBlockId: nil
+            )
+        let oldTabId = K9TerminalTabKind.rexTabId(sessionId: fromSessionId, windowId: windowId)
+        let newTabId = K9TerminalTabKind.rexTabId(sessionId: toSessionId, windowId: windowId)
+        closedRexTabIds.remove(newTabId)
+
+        let oldRenameKey = RexWindowKey(sessionId: fromSessionId, windowId: windowId)
+        if let pendingRename = pendingRexWindowRenames.removeValue(forKey: oldRenameKey) {
+            pendingRexWindowRenames[RexWindowKey(sessionId: toSessionId, windowId: windowId)] = pendingRename
+        }
+        if let sourceOrder = pendingRexWindowOrders[fromSessionId] {
+            let filtered = sourceOrder.orderedWindowIds.filter { $0 != windowId }
+            pendingRexWindowOrders[fromSessionId] = PendingRexWindowOrder(
+                orderedWindowIds: filtered,
+                expiresAt: sourceOrder.expiresAt
+            )
+        }
+        if let destOrder = pendingRexWindowOrders[toSessionId] {
+            var nextIds = destOrder.orderedWindowIds.filter { $0 != windowId }
+            nextIds.append(windowId)
+            pendingRexWindowOrders[toSessionId] = PendingRexWindowOrder(
+                orderedWindowIds: nextIds,
+                expiresAt: destOrder.expiresAt
+            )
+        }
+        if !optimisticRexSessions.isEmpty {
+            optimisticRexSessions = optimisticRexSessions.compactMap { session in
+                guard session.sessionId == fromSessionId else { return session }
+                let remaining = session.removingTabs([oldTabId])
+                return remaining.windowList.isEmpty ? nil : remaining
+            }
+        }
+        pendingRexWindowTransfers[windowId] = PendingRexWindowTransfer(
+            fromSessionId: fromSessionId,
+            toSessionId: toSessionId,
+            window: existingWindow,
+            expiresAt: Date().addingTimeInterval(Self.optimisticRexOverrideTTL)
+        )
+        recomputeRexSessions()
+        liveRexMetadataMonitor?.migrateTabState(from: oldTabId, to: newTabId)
+        liveRexMetadataMonitor?.syncSessions(rexSessions)
+        scheduleRexSnapshotRefresh()
+    }
+
+    public func beginRexWindowTransfer(fromSessionId: String, windowId: String) {
+        inFlightRexWindowTransfers.insert(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    public func endRexWindowTransfer(fromSessionId: String, windowId: String) {
+        inFlightRexWindowTransfers.remove(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    public func isRexWindowTransferInFlight(fromSessionId: String, windowId: String) -> Bool {
+        inFlightRexWindowTransfers.contains(RexWindowKey(sessionId: fromSessionId, windowId: windowId))
+    }
+
+    private func isRexTabTransferInFlight(_ tabId: String) -> Bool {
+        inFlightRexWindowTransfers.contains { key in
+            K9TerminalTabKind.rexTabId(sessionId: key.sessionId, windowId: key.windowId) == tabId
+        }
+    }
+
+    private static func defaultRexWindowLabel(for windowId: String) -> String {
+        "Window \(String(windowId.suffix(8)))"
+    }
+
+    private func scheduleRexSnapshotRefresh() {
+        rexSnapshotRefreshTask?.cancel()
+        rexSnapshotRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await self?.refreshSnapshot()
+        }
+    }
+
+    private func prunePendingRexMutations(against incoming: [RexSessionInfo]) {
+        let now = Date()
+        if !pendingRexWindowTransfers.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowTransfers = pendingRexWindowTransfers.filter { windowId, transfer in
+                guard now < transfer.expiresAt else { return false }
+                let inFrom = sessionsById[transfer.fromSessionId]?.windowList.contains(where: { $0.windowId == windowId }) == true
+                let inTo = sessionsById[transfer.toSessionId]?.windowList.contains(where: { $0.windowId == windowId }) == true
+                if inTo && !inFrom {
+                    return false
+                }
+                return true
+            }
+        }
+        if !pendingRexWindowRenames.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowRenames = pendingRexWindowRenames.filter { key, pending in
+                guard now < pending.expiresAt else { return false }
+                guard let window = sessionsById[key.sessionId]?.windowList.first(where: { $0.windowId == key.windowId }) else {
+                    return true
+                }
+                if pending.isResetToDefault {
+                    return !(window.label.isEmpty || window.label == Self.defaultRexWindowLabel(for: key.windowId))
+                }
+                return window.label != pending.expectedLabel
+            }
+        }
+        if !pendingRexWindowOrders.isEmpty {
+            let sessionsById = Dictionary(incoming.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+            pendingRexWindowOrders = pendingRexWindowOrders.filter { sessionId, pending in
+                guard now < pending.expiresAt else { return false }
+                guard let session = sessionsById[sessionId] else { return false }
+                let incomingIds = session.windowList.map(\.windowId)
+                let incomingSet = Set(incomingIds)
+                let pendingSet = Set(pending.orderedWindowIds)
+                let expectedCommon = pending.orderedWindowIds.filter { incomingSet.contains($0) }
+                let actualCommon = incomingIds.filter { pendingSet.contains($0) }
+                return expectedCommon != actualCommon
+            }
+        }
+    }
+
+    private func recomputeRexSessions() {
+        var merged = snapshotRexSessions
+        for opt in optimisticRexSessions {
+            if let idx = merged.firstIndex(where: { $0.sessionId == opt.sessionId }) {
+                merged[idx] = merged[idx].mergingWindows(opt.windowList, activeWindowId: opt.activeWindowId)
+            } else {
+                merged.append(opt)
+            }
+        }
+        if !pendingRexWindowTransfers.isEmpty {
+            for (windowId, transfer) in pendingRexWindowTransfers {
+                if let fromIdx = merged.firstIndex(where: { $0.sessionId == transfer.fromSessionId }) {
+                    let fromSession = merged[fromIdx]
+                    let remaining = fromSession.windowList.filter { $0.windowId != windowId }
+                    merged[fromIdx] = RexSessionInfo(
+                        sessionId: fromSession.sessionId,
+                        label: fromSession.label,
+                        activeWindowId: fromSession.activeWindowId == windowId ? remaining.first?.windowId : fromSession.activeWindowId,
+                        windows: remaining
+                    )
+                }
+                if let toIdx = merged.firstIndex(where: { $0.sessionId == transfer.toSessionId }) {
+                    merged[toIdx] = merged[toIdx].mergingWindows([transfer.window])
+                }
+            }
+        }
+        var next = closedRexTabIds.isEmpty ? merged : merged.map { $0.removingTabs(closedRexTabIds) }
+        if !pendingRexWindowRenames.isEmpty || !pendingRexWindowOrders.isEmpty {
+            next = next.map { session in
+                var windows = session.windowList
+                if !pendingRexWindowRenames.isEmpty {
+                    windows = windows.map { window in
+                        let key = RexWindowKey(sessionId: session.sessionId, windowId: window.windowId)
+                        guard let rename = pendingRexWindowRenames[key] else { return window }
+                        return RexWindowInfo(
+                            windowId: window.windowId,
+                            label: rename.expectedLabel,
+                            focusedBlockId: window.focusedBlockId
+                        )
+                    }
+                }
+                if let pendingOrder = pendingRexWindowOrders[session.sessionId] {
+                    let byId = Dictionary(windows.map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+                    var reordered: [RexWindowInfo] = []
+                    reordered.reserveCapacity(windows.count)
+                    var seen: Set<String> = []
+                    for wid in pendingOrder.orderedWindowIds {
+                        if let window = byId[wid], seen.insert(wid).inserted {
+                            reordered.append(window)
+                        }
+                    }
+                    for window in windows where seen.insert(window.windowId).inserted {
+                        reordered.append(window)
+                    }
+                    windows = reordered
+                }
+                return RexSessionInfo(
+                    sessionId: session.sessionId,
+                    label: session.label,
+                    activeWindowId: session.activeWindowId,
+                    windows: windows
+                )
+            }
+        }
         guard rexSessions != next else { return }
         rexSessions = next
         rexSessionsVersion += 1

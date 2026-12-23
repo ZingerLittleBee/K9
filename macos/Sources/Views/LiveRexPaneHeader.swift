@@ -77,17 +77,40 @@ struct LiveRexPaneHeader: View {
         return K9TerminalManager.detectedAgentArtwork(fromTitle: viewState.title)?.key
     }
 
+    private var isMuted: Bool {
+        store.isLiveRexTabMuted(tabId)
+    }
+
     private var status: LiveRexTrailingStatus? {
-        LiveRexTrailingStatus.resolve(
+        let linkedIndicator = paneCount == 1
+            ? descriptor?.matchedTaskId.flatMap { store.agentIndicator(for: $0) }
+            : nil
+        let effectiveLinkedIndicator: K9AgentIndicator? = {
+            guard let linkedIndicator else { return nil }
+            if isMuted, case .replied = linkedIndicator {
+                return nil
+            }
+            return linkedIndicator
+        }()
+        return LiveRexTrailingStatus.resolve(
             agentStatus: paneMeta?.agentStatus,
             isDoneUnread: false,
-            linkedTaskIndicator: paneCount == 1
-                ? descriptor?.matchedTaskId.flatMap { store.agentIndicator(for: $0) }
-                : nil
+            linkedTaskIndicator: effectiveLinkedIndicator
         )
     }
 
     private var title: PaneTitle {
+        if paneCount == 1 {
+            if windowMeta?.isCustomLabel == true,
+               let customTitle = windowMeta?.displayTitle,
+               !customTitle.isEmpty
+            {
+                return PaneTitle(name: customTitle, detail: nil)
+            }
+            if let customTitle = descriptor?.customTitle, !customTitle.isEmpty {
+                return PaneTitle(name: customTitle, detail: nil)
+            }
+        }
         if let name = paneMeta?.name {
             return PaneTitle(name: name, detail: paneMeta?.detail)
         }
@@ -214,6 +237,13 @@ struct LiveRexPaneHeader: View {
 
     @ViewBuilder
     private var indicators: some View {
+        if isMuted {
+            Image(systemName: "speaker.slash")
+                .font(.k9Icon(10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .help(String(localized: "Muted"))
+                .accessibilityLabel(String(localized: "Muted"))
+        }
         if let status {
             LiveRexAgentStatusIndicatorView(status: status, inverted: false)
         }
