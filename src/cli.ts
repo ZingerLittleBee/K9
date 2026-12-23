@@ -1123,12 +1123,13 @@ async function main(): Promise<void> {
 
   if (cmd === "memory") {
     const [sub, target] = args.slice(1);
-    const id = Number(target?.match(/^m?(\d+)$/)?.[1] ?? 0);
+    const id = Number(target?.match(sub === "undo" ? /^(\d+)$/ : /^m?(\d+)$/)?.[1] ?? 0);
     if (sub !== "list" && !((sub === "show" || sub === "undo") && id > 0)) {
       console.error("Usage: k9 memory list [--all] | k9 memory show <id> | k9 memory undo <batch>");
       process.exit(1);
     }
-    const request = sub === "undo" ? sendIpcRequest("memory_undo", { batch_id: id }) : sendIpcRequest("memory_list");
+    const request =
+      sub === "undo" ? sendIpcRequest("memory_undo", { batch_id: id }) : sendIpcRequest("memory_list", { memory_id: id });
     const res = await request.catch((err: Error) => ({ ok: false, error: err.message, data: null }));
     if (!res.ok) {
       console.error(sub === "undo" ? `Failed to undo batch ${id}: ${res.error}` : `Memory is not available: ${res.error}`);

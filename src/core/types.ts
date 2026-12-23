@@ -1074,7 +1074,6 @@ export interface MemoryUndo {
   batch_id: number;
   restored: number[];
   removed: number[];
-  kept: number[];
 }
 
 export interface MemoryReport {

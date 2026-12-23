@@ -2322,11 +2322,12 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "memory_list": {
-              sendResp(true, { report: memoryReport(loadConfig(), db) });
+              sendResp(true, { report: memoryReport(loadConfig(), db, Number(req.payload?.memory_id) || 0) });
               break;
             }
             case "memory_undo": {
               const undo = undoMemoryBatch(db, Number(req.payload?.batch_id));
+              curatingMemory?.abort();
               log(`Memory batch ${undo.batch_id} undone`);
               sendResp(true, { undo });
               break;

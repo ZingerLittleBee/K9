@@ -813,8 +813,32 @@ export class K9Database {
 
   listMemoryBatches(projectId: string, limit: number): MemoryBatch[] {
     const rows = this.db
-      .query("SELECT * FROM memory_batches WHERE project_id = ? ORDER BY id DESC LIMIT ?")
+      .query(
+        `SELECT * FROM memory_batches
+         WHERE project_id = ?1 AND (changes_json != '[]' OR id = (SELECT MAX(id) FROM memory_batches WHERE project_id = ?1))
+         ORDER BY id DESC LIMIT ?2`
+      )
       .all(projectId, limit) as MemoryBatchRow[];
+    return rows.map(memoryBatch);
+  }
+
+  listMemoryBatchesOf(memoryId: number): MemoryBatch[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM memory_batches
+         WHERE EXISTS (
+           SELECT 1 FROM json_each(changes_json)
+           WHERE json_extract(value, '$.memory_id') = ? AND NOT json_extract(value, '$.refused')
+         ) ORDER BY id DESC`
+      )
+      .all(memoryId) as MemoryBatchRow[];
+    return rows.map(memoryBatch);
+  }
+
+  listUndoneAudits(projectId: string): MemoryBatch[] {
+    const rows = this.db
+      .query("SELECT * FROM memory_batches WHERE project_id = ? AND kind = 'audit' AND undone_at IS NOT NULL")
+      .all(projectId) as MemoryBatchRow[];
     return rows.map(memoryBatch);
   }
 
@@ -832,9 +856,11 @@ export class K9Database {
     return this.db
       .transaction(() => {
         const changes = batch.changes.map((change) => this.applyMemoryChange(change));
-        const count = this.db.query("UPDATE memories SET shown = shown + ?, recurred = recurred + ? WHERE id = ?");
+        const count = this.db.query(
+          "UPDATE memories SET shown = shown + ?, recurred = recurred + ? WHERE id = ? AND active_since < ?"
+        );
         for (const [id, { shown, recurred }] of counters) {
-          count.run(shown, recurred, id);
+          count.run(shown, recurred, id, batch.created_at);
         }
         const row = this.db
           .query(
@@ -864,13 +890,32 @@ export class K9Database {
         if (!row || row.undone_at) {
           throw new Error(row ? `Memory batch ${id} is already undone` : `There is no memory batch ${id}`);
         }
-        const undo: MemoryUndo = { batch_id: id, restored: [], removed: [], kept: [] };
-        for (const { after, before } of memoryBatch(row).changes) {
-          const current = after ? this.getMemory(after.id) : null;
-          if (!after || !current) continue;
-          const target = before ?? { ...current, status: "retired" as const, hold, active_since: null, updated_at: now };
-          const written = this.updateMemory(target, after.updated_at);
-          (written ? (before ? undo.restored : undo.removed) : undo.kept).push(current.id);
+        const undo: MemoryUndo = { batch_id: id, restored: [], removed: [] };
+        for (const { op, after, before } of memoryBatch(row).changes) {
+          const current = after && op !== "seen" ? this.getMemory(after.id) : null;
+          if (!current || (current.status === "retired" && current.hold === hold)) continue;
+          const later = this.listMemoryBatchesOf(current.id).find(
+            (batch) =>
+              batch.id > id &&
+              !batch.undone_at &&
+              batch.changes.some(
+                (change) =>
+                  change.memory_id === current.id &&
+                  !change.refused &&
+                  (change.op === "update" || (change.op === "retire" && before))
+              )
+          );
+          if (later) {
+            throw new Error(`batch ${later.id} changed m${current.id} again, undo that batch first`);
+          }
+          const counted = before?.active_since === current.active_since ? { shown: current.shown, recurred: current.recurred } : {};
+          this.updateMemory(
+            before
+              ? { ...before, ...counted }
+              : { ...current, status: "retired", hold, active_since: null, updated_at: now },
+            current.updated_at
+          );
+          (before ? undo.restored : undo.removed).push(current.id);
         }
         this.db.query("UPDATE memory_batches SET undone_at = ? WHERE id = ?").run(now, id);
         return undo;

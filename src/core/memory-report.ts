@@ -19,15 +19,20 @@ export function summarizeMemoryBatch(db: K9Database, { changes, ...batch }: Memo
   };
 }
 
-export function memoryReport(config: K9Config, db: K9Database): MemoryReport {
+export function memoryReport(config: K9Config, db: K9Database, memoryId: number): MemoryReport {
+  const only = db.getMemory(memoryId);
   return {
     enabled: config.memory.enabled,
-    projects: config.projects.map((project) => ({
-      id: project.id,
-      name: project.name,
-      entries: db.listMemories(project.id),
-      batches: db.listMemoryBatches(project.id, BATCHES_SHOWN).map((batch) => summarizeMemoryBatch(db, batch)),
-    })),
+    projects: config.projects
+      .filter((project) => !memoryId || project.id === only?.project_id)
+      .map((project) => ({
+        id: project.id,
+        name: project.name,
+        entries: only ? [only] : db.listMemories(project.id),
+        batches: (only ? db.listMemoryBatchesOf(memoryId) : db.listMemoryBatches(project.id, BATCHES_SHOWN)).map((batch) =>
+          summarizeMemoryBatch(db, batch)
+        ),
+      })),
   };
 }
 
@@ -85,7 +90,6 @@ export function printMemoryUndo(undo: MemoryUndo): void {
   const parts = [
     [undo.removed, "removed"],
     [undo.restored, "restored"],
-    [undo.kept, "left as they are, because a later batch changed them"],
   ] as Array<[number[], string]>;
   const outcome = parts.filter(([ids]) => ids.length > 0).map(([ids, what]) => `${ids.map((id) => `m${id}`).join(", ")} ${what}`);
   console.log(`Undid batch ${undo.batch_id}: ${outcome.join("; ") || "it had changed nothing"}`);
