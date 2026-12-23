@@ -564,7 +564,7 @@ export class MemoryGate {
   private documented(quote: string, repoKey: string | null): boolean {
     const { brief, guides } = this.input.documents;
     const keys = repoKey === null ? this.input.project.repos.map((repo) => repo.key) : [repoKey];
-    return brief.includes(quote) || keys.every((key) => guides.get(key)?.includes(quote));
+    return brief.includes(quote) || (keys.length > 0 && keys.every((key) => guides.get(key)?.includes(quote)));
   }
 
   private standing(cited: Citation | null): boolean {
