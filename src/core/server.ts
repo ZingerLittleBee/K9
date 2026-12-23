@@ -133,6 +133,7 @@ import {
   rememberSetupEnvironment,
   warmSettingsCaches,
   type SettingsEffects,
+  type SettingsMutation,
   type SettingsServerInfo,
 } from "./settings";
 import {
@@ -361,10 +362,8 @@ export async function runServerDaemon(): Promise<void> {
   let lastConfigRaw = readConfigRaw();
   let lastConfigProblems = "";
   const readConfig = (): K9Config | null => {
-    const raw = readConfigRaw();
     try {
       lastValidConfig = loadConfig();
-      lastConfigRaw = raw;
       if (!lastValidConfig.memory.enabled) {
         curatingMemory?.abort();
       }
@@ -1012,6 +1011,7 @@ export async function runServerDaemon(): Promise<void> {
       if (currentRaw === lastConfigRaw && lastConfigReadError === null) {
         return;
       }
+      lastConfigRaw = currentRaw;
       const cfg = readConfig();
       if (cfg) {
         syncPollingLifecycle(cfg, { triggerTickOnStart: true });
@@ -1019,6 +1019,12 @@ export async function runServerDaemon(): Promise<void> {
       broadcastSnapshot();
       broadcastSettingsUpdated();
     }, 150);
+  };
+
+  const changeSettings = async (action: SettingsMutation, payload: Record<string, unknown> | undefined) => {
+    const effects = await applySettingsMutation(action, payload, log, db);
+    scheduleConfigWatchCheck();
+    return effects;
   };
 
   const authFingerprint = (): string => {
@@ -1576,12 +1582,9 @@ export async function runServerDaemon(): Promise<void> {
               if (names.length > 0) {
                 const idx = names.indexOf(cfg.dispatcher.active_provider);
                 const next = names[(idx + 1) % names.length];
-                await applySettingsMutation(
-                  "settings_set",
-                  { changes: [{ key: "dispatcher.active_provider", value: next }] },
-                  log,
-                  db
-                );
+                await changeSettings("settings_set", {
+                  changes: [{ key: "dispatcher.active_provider", value: next }],
+                });
                 log(`Switched active API provider -> ${next}`);
               }
               const snapshot = broadcastSnapshot();
@@ -1594,12 +1597,9 @@ export async function runServerDaemon(): Promise<void> {
               if (names.length > 0) {
                 const idx = names.indexOf(cfg.executor.active_engine);
                 const next = names[(idx + 1) % names.length];
-                await applySettingsMutation(
-                  "settings_set",
-                  { changes: [{ key: "executor.active_engine", value: next }] },
-                  log,
-                  db
-                );
+                await changeSettings("settings_set", {
+                  changes: [{ key: "executor.active_engine", value: next }],
+                });
                 log(`Switched active Rex execution engine -> ${next}`);
               }
               const snapshot = broadcastSnapshot();
@@ -1613,12 +1613,9 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error(`Unknown API provider: ${target || "(empty)"}`);
               }
               if (cfg.dispatcher.active_provider !== target) {
-                await applySettingsMutation(
-                  "settings_set",
-                  { changes: [{ key: "dispatcher.active_provider", value: target }] },
-                  log,
-                  db
-                );
+                await changeSettings("settings_set", {
+                  changes: [{ key: "dispatcher.active_provider", value: target }],
+                });
                 log(`Switched active API provider -> ${target}`);
               }
               const snapshot = broadcastSnapshot();
@@ -1632,12 +1629,9 @@ export async function runServerDaemon(): Promise<void> {
                 throw new Error(`Unknown Rex execution engine: ${target || "(empty)"}`);
               }
               if (cfg.executor.active_engine !== target) {
-                await applySettingsMutation(
-                  "settings_set",
-                  { changes: [{ key: "executor.active_engine", value: target }] },
-                  log,
-                  db
-                );
+                await changeSettings("settings_set", {
+                  changes: [{ key: "executor.active_engine", value: target }],
+                });
                 log(`Switched active Rex execution engine -> ${target}`);
               }
               const snapshot = broadcastSnapshot();
@@ -2418,6 +2412,7 @@ export async function runServerDaemon(): Promise<void> {
             }
             case "settings_add_repos": {
               const { effects, result } = await addReposBatch(req.payload, log, db);
+              scheduleConfigWatchCheck();
               syncPollingLifecycle(readConfig(), { triggerTickOnStart: !effects.tick });
               applySettingsEffects(effects);
               const snapshot = result.added.length > 0 ? broadcastSnapshot() : buildSnapshot();
@@ -2455,7 +2450,7 @@ export async function runServerDaemon(): Promise<void> {
                   }
                 }
               }
-              const effects = await applySettingsMutation(req.action, req.payload, log, db);
+              const effects = await changeSettings(req.action, req.payload);
               syncPollingLifecycle(readConfig(), { triggerTickOnStart: !effects.tick });
               applySettingsEffects(effects);
               if (req.action === "settings_remove_project") {

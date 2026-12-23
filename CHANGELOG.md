@@ -41,6 +41,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - Passwords and tokens that follow an option or a word, such as `--password` and a space, `Bearer`, `curl -u name:` or `sshpass -p`, are now hidden like assignments such as `TOKEN=` before K9 passes text to a model.
 - An agent conversation in K9.app shows the real result of commands that agy moved to the background: they used to appear as done at once, without their output, even when they failed or were canceled. Long output of a failed command now shows its beginning and its end, where the error usually is, instead of only the beginning.
 - An API provider whose `base_url` in `~/.k9/config.toml` is not text in quotes no longer makes the K9 Agent fail with an unclear error. The K9 Agent uses the next provider, and when there is none, Settings says what to correct.
+- K9.app shows a change to `~/.k9/config.toml` at once, whether it comes from the K9 Agent, the provider or engine menu, or an edit by hand. An open Settings page could show the old value for up to half a minute.
+- GitHub Login in Settings no longer says Not Signed In for up to half a minute after you change a setting while no repository is synced with GitHub.
 
 ## [0.2.0] - 2026-12-21
 

@@ -535,7 +535,9 @@ export function warmSettingsCaches(
 }
 
 function invalidateSimulatorCatalog(): void {
-  simulatorCatalogCache = null;
+  if (simulatorCatalogCache) {
+    simulatorCatalogCache.at = 0;
+  }
   simulatorCatalogPending = null;
   simulatorCatalogListeners.clear();
 }
@@ -791,13 +793,11 @@ export async function buildSettingsPayload(
   const probeGitHub = options?.probeGitHub ?? (hasGitHubSync && (awaitGitHub || listRepos(config).length > 0));
   const awaitSimulators = options?.awaitProbes === true || options?.awaitSimulatorCatalog === true;
   const [githubLogin, catalog] = await Promise.all([
-    hasGitHubSync || options?.probeGitHub === true
-      ? currentGitHubLogin({
-          awaitProbe: awaitGitHub,
-          onUpdated: options?.onProbeUpdated,
-          probe: probeGitHub,
-        })
-      : Promise.resolve(null),
+    currentGitHubLogin({
+      awaitProbe: awaitGitHub,
+      onUpdated: options?.onProbeUpdated,
+      probe: probeGitHub,
+    }),
     loadSimulatorCatalog({ awaitProbe: awaitSimulators, onUpdated: options?.onProbeUpdated }),
   ]);
   return {

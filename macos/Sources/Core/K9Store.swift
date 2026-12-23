@@ -3770,51 +3770,41 @@ public final class K9Store {
     }
 
     public func cycleProvider() async {
-        let ok = await performIPCAction(
+        await performIPCAction(
             label: String(localized: "Switching API provider..."),
             action: .cycleProvider,
             payload: nil,
             successNotice: String(localized: "Switched active API provider")
         )
-        await reloadSettingsIfVisible(after: ok)
     }
 
     public func cycleEngine() async {
-        let ok = await performIPCAction(
+        await performIPCAction(
             label: String(localized: "Switching Rex engine..."),
             action: .cycleEngine,
             payload: nil,
             successNotice: String(localized: "Switched active Rex engine")
         )
-        await reloadSettingsIfVisible(after: ok)
     }
 
     public func setProvider(_ provider: String) async {
         guard snapshot?.activeProvider != provider else { return }
-        let ok = await performIPCAction(
+        await performIPCAction(
             label: String(localized: "Switching API provider..."),
             action: .setProvider,
             payload: ["provider": .string(provider)],
             successNotice: String(localized: "Switched API provider to \(K9HarnessMark.displayTitle(for: provider))")
         )
-        await reloadSettingsIfVisible(after: ok)
     }
 
     public func setEngine(_ engine: String) async {
         guard snapshot?.activeEngine != engine else { return }
-        let ok = await performIPCAction(
+        await performIPCAction(
             label: String(localized: "Switching Rex engine..."),
             action: .setEngine,
             payload: ["engine": .string(engine)],
             successNotice: String(localized: "Switched Rex engine to \(K9HarnessMark.displayTitle(for: engine))")
         )
-        await reloadSettingsIfVisible(after: ok)
-    }
-
-    private func reloadSettingsIfVisible(after ok: Bool) async {
-        if ok, selectedTab == .settings {
-            await loadSettings()
-        }
     }
 
     public func pausePolling() async {
