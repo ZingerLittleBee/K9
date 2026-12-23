@@ -51,8 +51,8 @@ const NUDGE_PROMPT = "K9: your last reply was empty. Reply with only the JSON ob
 const LINK_TARGET = /^\S+\.md$/;
 
 export function overMemoryBudget(db: K9Database): boolean {
-  const { cost_usd, unpriced_calls } = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart().toISOString());
-  return cost_usd + unpriced_calls * UNPRICED_CALL_USD >= DAILY_LIMIT_USD;
+  const spent = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart().toISOString());
+  return spent.cost_usd + (spent.unpriced_calls + spent.subscription_calls) * UNPRICED_CALL_USD >= DAILY_LIMIT_USD;
 }
 
 export function iso(ms: number): string {

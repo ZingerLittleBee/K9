@@ -244,6 +244,15 @@ export function budgetBlockReason(config: K9Config, channel: string, now = new D
   return `monthly budget of ${formatUsd(budget)} reached (${formatUsd(spent)} spent this month)`;
 }
 
+export function aheadOfBudget(config: K9Config, db: K9Database, channel: string, now = new Date()): boolean {
+  const budget = monthlyBudget(config.dispatcher.providers[channel]);
+  if (budget === null) return false;
+  const start = monthStart(now);
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const elapsed = (now.getTime() - start.getTime()) / (end.getTime() - start.getTime());
+  return db.apiUsageCostSince(channel, start.toISOString()) >= budget * Math.min(...BUDGET_ALERT_LEVELS) * elapsed;
+}
+
 export function recordApiUsage(
   config: K9Config,
   channel: string,
