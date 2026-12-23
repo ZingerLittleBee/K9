@@ -18,7 +18,7 @@ import {
 } from "./agent-model";
 import { markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { loadConfig } from "./config";
-import { getTaskConversation, noteWorkbenchAdhocDispatches } from "./conversation";
+import { getTaskConversation, noteWorkbenchAdhocDispatches, withoutSideChatContext } from "./conversation";
 import type { K9Database } from "./db";
 import { readDecisionLog } from "./decision-log";
 import { readDemoState } from "./demo";
@@ -546,7 +546,7 @@ function restoreHistory(raw: string | null | undefined): AgentMessage[] {
 
 function firstLine(text: string, max: number): string {
   const line =
-    text
+    withoutSideChatContext(text)
       .split("\n")
       .map((part) => part.replace(/[*`#>]/g, "").replace(/^\s*[-+]\s+/, "").trim())
       .find(Boolean) ?? "";

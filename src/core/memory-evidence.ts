@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { withoutSideChatContext } from "./conversation";
 import type { FinishedRunRow, K9Database } from "./db";
 import { getFollowupHistory, isSelfAuthoredPR } from "./engine";
 import { TYPED_MAX_CHARS } from "./memory-prompt";
@@ -247,7 +248,7 @@ function runEpisodes(source: RunSource, rows: TranscriptRow[], scrub: Scrub): Om
 }
 
 function typedText(raw: string): string | null {
-  const own = raw.replace(/^\[Context: [^\n]*\]$/gm, " ").trim();
+  const own = withoutSideChatContext(raw);
   if (own === RETRY_INSTRUCTION || /PROMPT\.md carefully/.test(own)) {
     return null;
   }

@@ -206,6 +206,10 @@ function getWorkbenchDispatchedTaskIds(db: K9Database): Set<string> {
   return ids;
 }
 
+export function withoutSideChatContext(text: string): string {
+  return text.replace(/^\[Context: [^\n]*\]$/gm, " ").trim();
+}
+
 export function noteWorkbenchAdhocDispatches(db: K9Database, messages: WorkbenchMessage[]): void {
   const ids = workbenchDispatchedTaskIdsByDb.get(db);
   if (!ids) {
