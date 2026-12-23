@@ -5204,6 +5204,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case shipStack = "ship_stack"
     case auditDisk = "audit_disk"
     case cleanDisk = "clean_disk"
+    case memoryList = "memory_list"
     case enqueueLocalBranch = "enqueue_local_branch"
     case dispatchAdhoc = "dispatch_adhoc"
     case scanCommentSlop = "scan_comment_slop"
@@ -5967,6 +5968,14 @@ public enum K9Formatter {
         guard let date = parseISO(iso) else { return "-" }
         let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
         return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+    }
+
+    public static func formatStamp(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "-" }
+        if Calendar.current.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
     public static func usd(_ value: Double) -> String {

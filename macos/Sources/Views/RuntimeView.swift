@@ -43,6 +43,9 @@ struct RuntimeView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 DiskAuditCardView(store: store)
+                if let memory = store.agentMemory, memory.isWorthShowing {
+                    AgentMemoryCardView(report: memory, showsRepository: store.hasMultipleRepos)
+                }
                 logsConsoleCard
             }
             .padding(.horizontal, horizontalPadding)
@@ -56,6 +59,10 @@ struct RuntimeView: View {
             if abs(width - contentWidth) >= 1 {
                 contentWidth = width
             }
+        }
+        .task(id: store.selectedTab == .runtime && store.connectionState.isConnected) {
+            guard store.selectedTab == .runtime else { return }
+            await store.loadAgentMemory()
         }
     }
 

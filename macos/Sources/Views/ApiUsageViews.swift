@@ -496,7 +496,7 @@ struct TaskApiUsageCardView: View {
     private func entryRow(_ entry: ApiUsageEntry) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
-                Text(verbatim: stamp(entry.createdAt))
+                Text(verbatim: K9Formatter.formatStamp(entry.createdAt))
                     .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                 Text(ApiUsagePurpose.label(for: entry.purpose))
@@ -537,13 +537,5 @@ struct TaskApiUsageCardView: View {
                 .fill(K9Surface.subtleFill(colorScheme))
         )
         .help(entry.totals.breakdownText)
-    }
-
-    private func stamp(_ iso: String) -> String {
-        guard let date = K9Formatter.parseISO(iso) else { return "-" }
-        if Calendar.current.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 }

@@ -378,6 +378,7 @@ public final class K9Store {
     public var followupComposerFocusRequestTaskId: String?
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
+    public var agentMemory: AgentMemoryReport?
     public var settings: SettingsPayload?
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
