@@ -374,7 +374,7 @@ public final class K9Store {
             }
         }
     }
-    public var restoredFollowupDrafts: Set<String> = [] {
+    public var restoredFollowupDrafts: [String: String] = [:] {
         didSet {
             if oldValue != restoredFollowupDrafts {
                 scheduleFollowupDraftPersistence()
@@ -461,7 +461,9 @@ public final class K9Store {
         if let savedEngines = UserDefaults.standard.dictionary(forKey: Self.followupDraftEnginesDefaultsKey) as? [String: String] {
             self.followupDraftEngine = savedEngines.filter { !$0.value.isEmpty }
         }
-        self.restoredFollowupDrafts = Set(UserDefaults.standard.stringArray(forKey: Self.restoredFollowupDraftsDefaultsKey) ?? [])
+        if let savedRestored = UserDefaults.standard.dictionary(forKey: Self.restoredFollowupDraftsDefaultsKey) as? [String: String] {
+            self.restoredFollowupDrafts = savedRestored
+        }
     }
 
     private func scheduleFollowupDraftPersistence() {
@@ -469,7 +471,7 @@ public final class K9Store {
         followupDraftPersistTask?.cancel()
         let textsToSave = followupDraftTexts.filter { !$0.value.isEmpty }
         let enginesToSave = followupDraftEngine.filter { !$0.value.isEmpty }
-        let restoredToSave = Array(restoredFollowupDrafts)
+        let restoredToSave = restoredFollowupDrafts
         followupDraftPersistTask = Task { [textsToSave, enginesToSave, restoredToSave] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
@@ -482,7 +484,14 @@ public final class K9Store {
     public func clearFollowupDraft(for taskId: String) {
         followupDraftTexts.removeValue(forKey: taskId)
         followupDraftAttachments.removeValue(forKey: taskId)
-        restoredFollowupDrafts.remove(taskId)
+        restoredFollowupDrafts.removeValue(forKey: taskId)
+    }
+
+    public func isTypedFollowup(_ message: String, for taskId: String) -> Bool {
+        let restoredLines = (restoredFollowupDrafts[taskId] ?? "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        return !restoredLines.contains { !$0.isEmpty && message.contains($0) }
     }
 
     public func resolveFollowupAttachmentURL(taskId: String, attachment: String) -> URL? {
