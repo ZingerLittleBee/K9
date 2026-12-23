@@ -6,7 +6,7 @@ import type { K9Database } from "./db";
 import { DEMO_AGENT_HOME, DEMO_MODE } from "./demo";
 import { getFollowupHistory } from "./engine";
 import { RUNS_DIR } from "./paths";
-import { agentSessionKind } from "./rex";
+import { agentSessionKind, RESUME_INSTRUCTION_LEAD } from "./rex";
 import type { AgentSessionKind, AgentSessionRecord, K9Config, RunRecord, TaskRecord } from "./types";
 
 export type TranscriptEngine = "agy" | "claude";
@@ -70,6 +70,7 @@ const AGY_TASK_RESULT = /Task id "[^"]*\/task-(\d+)" (?:finished|was canceled) w
 const AGY_EXIT_CODE = /^Command exited with code (-?\d+)\.?$/m;
 const AGY_OUTPUT_MARKER = "Command output:\n";
 const ANY_INSTRUCTION = "/PROMPT.md carefully";
+const LAUNCH = new RegExp(`^\\s*(?:<USER_REQUEST>\\s*)?(?:${RESUME_INSTRUCTION_LEAD})?Read .*${ANY_INSTRUCTION}`);
 
 const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;
@@ -131,6 +132,8 @@ interface SegmentBound {
   anchor: string;
   offset: number;
 }
+
+type InstructionMatch = (at: number, sent: string) => boolean;
 
 const locatedByRunId = new Map<number, LocatedTranscript & { startedAt: string }>();
 const missedLocateByRunId = new Map<number, MissedLocateEntry>();
@@ -522,7 +525,7 @@ async function runSegmentEnd(
     anchor: `${start}>${finishedMs}`,
     from: start,
     after: start,
-    matches: (at) => at >= floorToSecond(finishedMs),
+    matches: (at, sent) => at >= floorToSecond(finishedMs) && LAUNCH.test(sent),
     instructions: [ANY_INSTRUCTION],
   });
 }
@@ -535,7 +538,7 @@ async function cachedInstructionLine(
   cache: Map<number, SegmentBound>,
   label: string,
   run: RunRecord,
-  scan: { path: string; anchor: string; from: number; after: number; matches: (at: number) => boolean; instructions: string[] }
+  scan: { path: string; anchor: string; from: number; after: number; matches: InstructionMatch; instructions: string[] }
 ): Promise<number | null> {
   const cached = cache.get(run.id);
   if (cached && cached.path === scan.path && cached.anchor === scan.anchor) {
@@ -562,7 +565,7 @@ async function findInstructionLine(
   path: string,
   from: number,
   after: number,
-  matches: (at: number) => boolean,
+  matches: InstructionMatch,
   instructions: string[]
 ): Promise<number | null> {
   const stats = await safeStatAsync(path);
@@ -591,12 +594,11 @@ async function findInstructionLine(
       while (newline >= 0) {
         const lineOffset = carryStart + lineStart;
         const line = data.subarray(lineStart, newline);
-        if (
-          lineOffset > after &&
-          needles.some((needle) => line.includes(needle)) &&
-          matches(instructedAt(line.toString("utf8"), instructions))
-        ) {
-          return lineOffset;
+        if (lineOffset > after && needles.some((needle) => line.includes(needle))) {
+          const { at, sent } = userRecord(line.toString("utf8"));
+          if (instructions.some((instruction) => sent.includes(instruction)) && matches(at, sent)) {
+            return lineOffset;
+          }
         }
         lineStart = newline + 1;
         newline = data.indexOf(NEWLINE, lineStart);
@@ -615,7 +617,7 @@ async function findInstructionLine(
   }
 }
 
-function instructedAt(line: string, instructions: string[]): number {
+function userRecord(line: string): { at: number; sent: string } {
   const record: Record<string, unknown> = parseRecords(line)[0] ?? {};
   const sent =
     record.type === "USER_INPUT"
@@ -623,9 +625,7 @@ function instructedAt(line: string, instructions: string[]): number {
       : record.type === "user" && !isClaudeAside(record)
         ? claudeResultText((record.message as { content?: unknown } | undefined)?.content)
         : "";
-  return instructions.some((instruction) => sent.includes(instruction))
-    ? Date.parse(str(record.created_at) ?? str(record.timestamp) ?? "")
-    : Number.NaN;
+  return { at: Date.parse(str(record.created_at) ?? str(record.timestamp) ?? ""), sent };
 }
 
 async function mapBatched<T, R>(items: T[], batchSize: number, fn: (item: T) => Promise<R>): Promise<R[]> {
