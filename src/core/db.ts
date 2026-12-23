@@ -849,6 +849,21 @@ export class K9Database {
     return row ? memoryBatch(row) : null;
   }
 
+  projectActiveSince(projectId: string, repoKeys: string[], since: string): boolean {
+    const row = this.db
+      .query(
+        `SELECT EXISTS (
+                  SELECT 1 FROM memory_batches
+                  WHERE project_id = ? AND kind = 'learn' AND created_at > ? AND episodes + lines > 0
+                ) OR EXISTS (
+                  SELECT 1 FROM runs JOIN tasks ON tasks.id = runs.task_id
+                  WHERE runs.finished_at > ? AND tasks.repo_key IN (SELECT value FROM json_each(?))
+                ) AS active`
+      )
+      .get(projectId, since, since, JSON.stringify(repoKeys)) as { active: number };
+    return row.active === 1;
+  }
+
   commitMemoryBatch(
     batch: Omit<MemoryBatch, "id" | "undone_at">,
     counters: Map<number, { shown: number; recurred: number }>

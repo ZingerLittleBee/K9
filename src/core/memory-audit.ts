@@ -80,13 +80,13 @@ async function auditorInput(
 }
 
 export function auditDue(db: K9Database, project: ProjectConfig, now: number): boolean {
-  const learned = db.lastMemoryBatch(project.id, "learn");
   const last = db.lastMemoryBatch(project.id, "audit");
   const oldest = db.listMemories(project.id).find((entry) => entry.status === "active");
-  if (!learned || !oldest || (last && last.error === null && learned.created_at <= last.created_at)) {
+  const gap = last?.error ? RETRY_GAP_MS : AUDIT_GAP_MS;
+  if (!oldest || now - Date.parse(last?.created_at ?? oldest.created_at) < gap) {
     return false;
   }
-  return now - Date.parse(last?.created_at ?? oldest.created_at) >= (last?.error ? RETRY_GAP_MS : AUDIT_GAP_MS);
+  return !last || last.error !== null || db.projectActiveSince(project.id, project.repos.map((repo) => repo.key), last.created_at);
 }
 
 export async function auditMemory(
