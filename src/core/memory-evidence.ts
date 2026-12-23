@@ -251,6 +251,7 @@ function typedText(raw: string): string | null {
     return null;
   }
   const text = raw
+    .replace(/^\[Context: [^\n]*\]$/gm, " ")
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/^>.*$/gm, " ")
     .replace(/\[(?:Pasted text|Image|Attached file)[^\]]*\]/g, " ")
