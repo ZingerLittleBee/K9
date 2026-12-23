@@ -1070,6 +1070,7 @@ export interface MemoryBatch {
 
 export interface MemoryBatchSummary extends Omit<MemoryBatch, "changes"> {
   cost_usd: number;
+  stopped: boolean;
   changes: Array<Pick<MemoryChange, "op" | "memory_id" | "refused" | "reason"> & { status: MemoryStatus | null; text: string }>;
 }
 

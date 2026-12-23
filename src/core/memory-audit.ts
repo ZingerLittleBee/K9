@@ -2,10 +2,12 @@ import type { K9Database } from "./db";
 import {
   askMemoryAgent,
   iso,
+  lastBatchNotStopped,
   noteLine,
   projectDocuments,
   refusedLast,
   section,
+  stoppedAtLimit,
   takenBack,
   type MemoryHost,
   type ProjectDocuments,
@@ -81,15 +83,17 @@ async function auditorInput(
 
 export function auditDue(db: K9Database, project: ProjectConfig, now: number): boolean {
   const last = db.lastMemoryBatch(project.id, "audit");
+  const isStopped = last !== null && stoppedAtLimit(last);
+  const since = isStopped ? db.lastMemoryBatch(project.id, "audit", last.id) : last;
   const keys = project.repos.map((repo) => repo.key);
   const oldest = db
     .listMemories(project.id)
     .find((entry) => entry.status === "active" && (entry.repo_key === null || keys.includes(entry.repo_key)));
   const gap = last?.error ? RETRY_GAP_MS : AUDIT_GAP_MS;
-  if (!oldest || now - Date.parse(last?.created_at ?? oldest.created_at) < gap) {
+  if (!oldest || (!isStopped && now - Date.parse(last?.created_at ?? oldest.created_at) < gap)) {
     return false;
   }
-  return !last || db.projectActiveSince(project.id, keys, last.created_at);
+  return !since || db.projectActiveSince(project.id, keys, since.created_at);
 }
 
 export async function auditMemory(
@@ -106,7 +110,7 @@ export async function auditMemory(
   try {
     const documents = await projectDocuments(project);
     const undone = takenBack(db, project);
-    const prompt = await auditorInput(project, entries, documents, undone.settled, db.lastMemoryBatch(project.id, "audit"));
+    const prompt = await auditorInput(project, entries, documents, undone.settled, lastBatchNotStopped(db, project.id, "audit"));
     const { ops, verdicts } = parseMemoryAnswer(
       await askMemoryAgent(config, db, project, sessionId, AUDITOR_PROMPT, prompt, host.signal)
     );

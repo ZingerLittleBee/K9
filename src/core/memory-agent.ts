@@ -11,7 +11,7 @@ import {
   type RepoReaderToolName,
 } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
-import type { K9Config, MemoryBatch, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
+import type { K9Config, MemoryBatch, MemoryBatchKind, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
 import { formatUsd, memoryLimitReached } from "./usage";
 
 export interface ProjectDocuments {
@@ -47,6 +47,19 @@ const LIMITS: RepoReaderLimits = {
 const FINAL_PROMPT = "K9: stop reading now. Reply with only the JSON object, and nothing else.";
 const NUDGE_PROMPT = "K9: your last reply was empty. Reply with only the JSON object.";
 const LINK_TARGET = /^\S+\.md$/;
+const LIMIT_STOP = "stopped at the daily limit";
+
+export function stoppedAtLimit({ error }: Pick<MemoryBatch, "error">): boolean {
+  return error?.startsWith(LIMIT_STOP) ?? false;
+}
+
+export function lastBatchNotStopped(db: K9Database, projectId: string, kind: MemoryBatchKind): MemoryBatch | null {
+  let last = db.lastMemoryBatch(projectId, kind);
+  while (last && stoppedAtLimit(last)) {
+    last = db.lastMemoryBatch(projectId, kind, last.id);
+  }
+  return last;
+}
 
 export function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -158,7 +171,7 @@ export async function askMemoryAgent(
       throw err;
     }
     throw overLimit.signal.aborted
-      ? new Error(`stopped at the daily limit of ${formatUsd(currentConfig(config).memory.daily_limit_usd)}`)
+      ? new Error(`${LIMIT_STOP} of ${formatUsd(currentConfig(config).memory.daily_limit_usd)}`)
       : new RepoReaderError("budget", `no answer within ${HARD_DEADLINE_MS / 60_000} minutes`);
   });
   if (result.stopReason === "length") {

@@ -18,7 +18,7 @@ struct AgentMemoryCardView: View {
     }
 
     private var lastBatch: AgentMemoryBatch? {
-        report.projects.compactMap(\.batches.first).max { $0.createdAt < $1.createdAt }
+        report.projects.flatMap(\.batches).filter { $0.stopped != true }.max { $0.createdAt < $1.createdAt }
     }
 
     private var pause: Pause? {

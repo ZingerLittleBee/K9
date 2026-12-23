@@ -1,4 +1,5 @@
 import type { K9Database } from "./db";
+import { stoppedAtLimit } from "./memory-agent";
 import { memoryHold } from "./memory-hold";
 import type { K9Config, MemoryBatch, MemoryBatchSummary, MemoryEntry, MemoryReport, MemoryUndo } from "./types";
 import { formatUsd } from "./usage";
@@ -9,6 +10,7 @@ export function summarizeMemoryBatch(db: K9Database, { changes, ...batch }: Memo
   return {
     ...batch,
     cost_usd: db.apiUsageTotals("session_id = ?", batch.session_id).cost_usd,
+    stopped: stoppedAtLimit(batch),
     changes: changes.map(({ op, memory_id, refused, reason, after }) => ({
       op,
       memory_id,

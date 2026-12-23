@@ -88,10 +88,12 @@ public struct AgentMemoryBatch: Codable, Hashable, Identifiable, Sendable {
     public let id: Int
     public let createdAt: String
     public let error: String?
+    public let stopped: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
         case createdAt = "created_at"
         case error
+        case stopped
     }
 }

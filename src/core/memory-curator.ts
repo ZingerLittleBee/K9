@@ -2,10 +2,12 @@ import type { K9Database } from "./db";
 import {
   askMemoryAgent,
   iso,
+  lastBatchNotStopped,
   noteLine,
   projectDocuments,
   refusedLast,
   section,
+  stoppedAtLimit,
   takenBack,
   type MemoryHost,
   type ProjectDocuments,
@@ -165,7 +167,7 @@ export async function dueWindow(
   }
   const startedAt = Date.parse(last.created_at);
   const age = now - startedAt;
-  if (last.error === null && startedAt - Date.parse(last.read_until) > QUIET_MS) {
+  if (stoppedAtLimit(last) || (last.error === null && startedAt - Date.parse(last.read_until) > QUIET_MS)) {
     return window;
   }
   if (age < MIN_GAP_MS) {
@@ -207,7 +209,7 @@ export async function learnMemory(
 ): Promise<MemoryBatch | null> {
   const window = await collectMemoryWindow(config, db, project, span.since, span.until);
   const entries = db.listMemories(project.id);
-  const last = db.lastMemoryBatch(project.id, "learn");
+  const last = lastBatchNotStopped(db, project.id, "learn");
   const sessionId = `memory-${project.id}-${now.toString(36)}`;
   let changes: MemoryChange[] = [];
   let error: string | null = null;

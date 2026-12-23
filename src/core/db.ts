@@ -815,7 +815,10 @@ export class K9Database {
     const rows = this.db
       .query(
         `SELECT * FROM memory_batches
-         WHERE project_id = ?1 AND (changes_json != '[]' OR id = (SELECT MAX(id) FROM memory_batches WHERE project_id = ?1))
+         WHERE project_id = ?1 AND (changes_json != '[]' OR id IN (
+           (SELECT MAX(id) FROM memory_batches WHERE project_id = ?1),
+           (SELECT MAX(id) FROM memory_batches WHERE project_id = ?1 AND error IS NULL)
+         ))
          ORDER BY id DESC LIMIT ?2`
       )
       .all(projectId, limit) as MemoryBatchRow[];
@@ -842,10 +845,10 @@ export class K9Database {
     return rows.map(memoryBatch);
   }
 
-  lastMemoryBatch(projectId: string, kind: MemoryBatchKind): MemoryBatch | null {
+  lastMemoryBatch(projectId: string, kind: MemoryBatchKind, before = Number.MAX_SAFE_INTEGER): MemoryBatch | null {
     const row = this.db
-      .query("SELECT * FROM memory_batches WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1")
-      .get(projectId, kind) as MemoryBatchRow | null;
+      .query("SELECT * FROM memory_batches WHERE project_id = ? AND kind = ? AND id < ? ORDER BY id DESC LIMIT 1")
+      .get(projectId, kind, before) as MemoryBatchRow | null;
     return row ? memoryBatch(row) : null;
   }
 
