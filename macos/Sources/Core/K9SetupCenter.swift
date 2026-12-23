@@ -160,7 +160,7 @@ extension K9Store {
     }
 
     public var agentModelMissingText: String {
-        if workbench.providerBudgetBlocked == true {
+        if workbench.providerBudgetBlocked == true || (workbench.provider != nil && settings?.agentModelBudgetBlocked == true) {
             return String(localized: "Every K9 Agent provider reached its monthly budget")
         }
         if settings?.agentModelProblem != nil {

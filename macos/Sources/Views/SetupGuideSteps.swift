@@ -367,7 +367,7 @@ struct SetupConnectStep: View {
         SetupStepScroll {
             SetupStepHeader(
                 title: String(localized: "Connect a Model"),
-                message: String(localized: "K9 calls a model for quick decisions: screening PRs, triaging issues, writing summaries, and the K9 Agent chat. Coding agents keep their own sign-in.")
+                message: String(localized: "K9 calls a model to screen PRs, triage issues, write summaries, keep notes for later agent runs, and run the K9 Agent chat. Coding agents keep their own sign-in.")
             )
             if let channel = connectedChannel {
                 VStack(alignment: .leading, spacing: 8) {
@@ -391,7 +391,7 @@ struct SetupConnectStep: View {
                 apiKeyCard
             }
             if !store.setupHasReadyChannel {
-                Text("Without a model, new PRs wait for your decision instead of running, issues aren't triaged, and the K9 Agent is unavailable.")
+                Text("Without a model, new PRs wait for your decision instead of running, issues aren't triaged, K9 learns nothing from its runs, and the K9 Agent is unavailable.")
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -465,7 +465,7 @@ struct SetupConnectStep: View {
                         .textSelection(.enabled)
                 }
             } else {
-                Text("The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it.")
+                Text("The K9 Agent and agent memory run only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use them.")
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -831,6 +831,7 @@ struct SetupReadyStep: View {
                 bullet("magnifyingglass", String(localized: "New pull requests are screened first. Those that pass get a QA run in their own worktree, and an independent verifier re-checks the result."))
                 bullet("ladybug", String(localized: "New issues are triaged. Bugs get reproduced with evidence before any fix starts."))
                 bullet("text.bubble", String(localized: "Comments and closes wait as drafts until you approve them."))
+                bullet("brain", String(localized: "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General."))
                 bullet("clock.arrow.circlepath", String(localized: "Pull requests and issues opened before you added the repository are left alone. Enqueue them with ⌘N."))
             }
 

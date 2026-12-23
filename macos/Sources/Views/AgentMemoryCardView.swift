@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct AgentMemoryCardView: View {
+    let store: K9Store
     let report: AgentMemoryReport
-    let showsRepository: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
     @State private var openEntryIds: Set<Int> = []
@@ -15,6 +15,10 @@ struct AgentMemoryCardView: View {
         report.projects.compactMap(\.batches.first).max { $0.createdAt < $1.createdAt }
     }
 
+    private var isPaused: Bool {
+        report.waiting != nil && store.workbench.provider == nil
+    }
+
     var body: some View {
         K9CollapsibleSectionCard(
             title: String(localized: "Agent Memory"),
@@ -23,11 +27,17 @@ struct AgentMemoryCardView: View {
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
-            if lastBatch?.error != nil {
-                K9MetaTag(text: String(localized: "Last Update Failed"), hue: .amber)
+            if report.enabled {
+                if isPaused {
+                    K9MetaTag(text: String(localized: "Learning Paused"), hue: .amber)
+                } else if lastBatch?.error != nil {
+                    K9MetaTag(text: String(localized: "Last Update Failed"), hue: .amber)
+                }
+                K9MetaTag(text: String(localized: "\(String(count(.active))) in use"))
+                K9MetaTag(text: String(localized: "\(String(count(.watch))) watched"))
+            } else {
+                K9MetaTag(text: String(localized: "Off"))
             }
-            K9MetaTag(text: String(localized: "\(String(count(.active))) in use"))
-            K9MetaTag(text: String(localized: "\(String(count(.watch))) watched"))
         } content: {
             VStack(alignment: .leading, spacing: 14) {
                 intro
@@ -43,8 +53,17 @@ struct AgentMemoryCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("K9 learns these notes on its own, from what you say and from commands that failed, and gives them to later agent runs. They are in English because agents read them.")
             if !report.enabled {
-                Text("Agent memory is off, so runs do not get these notes.")
+                Text("Agent memory is off, so runs do not get these notes. Turn it on in Settings › General.")
                     .foregroundStyle(K9Hue.amber.textColor)
+            } else if isPaused {
+                Text("\(store.agentModelMissingText). K9 learns nothing new until that changes. You can fix it in Settings › API Providers.")
+                    .foregroundStyle(K9Hue.amber.textColor)
+                    .help(store.agentModelMissingHelp)
+            }
+            if !report.enabled || isPaused {
+                SettingsLinkButton(title: String(localized: "Open Settings"), symbolName: K9Tab.settings.symbolName) {
+                    store.selectTab(.settings)
+                }
             }
             if let lastBatch {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -72,7 +91,7 @@ struct AgentMemoryCardView: View {
             Text(verbatim: project.name)
                 .font(.k9(.body, weight: .semibold))
         }
-        entryGroup(String(localized: "In Use"), project.entries(.active))
+        entryGroup(report.enabled ? String(localized: "In Use") : String(localized: "Kept, Not in Use"), project.entries(.active))
         entryGroup(String(localized: "Watched, Not Given to Agents Yet"), project.entries(.watch))
     }
 
@@ -86,7 +105,7 @@ struct AgentMemoryCardView: View {
                 ForEach(entries) { entry in
                     AgentMemoryRow(
                         entry: entry,
-                        showsRepository: showsRepository,
+                        showsRepository: store.hasMultipleRepos,
                         isOpen: openEntryIds.contains(entry.id)
                     ) {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {

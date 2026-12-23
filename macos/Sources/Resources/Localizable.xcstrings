@@ -7379,19 +7379,19 @@
         }
       }
     },
-    "K9 calls a model for quick decisions: screening PRs, triaging issues, writing summaries, and the K9 Agent chat. Coding agents keep their own sign-in.": {
+    "K9 calls a model to screen PRs, triage issues, write summaries, keep notes for later agent runs, and run the K9 Agent chat. Coding agents keep their own sign-in.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 calls a model for quick decisions: screening PRs, triaging issues, writing summaries, and the K9 Agent chat. Coding agents keep their own sign-in."
+            "value": "K9 calls a model to screen PRs, triage issues, write summaries, keep notes for later agent runs, and run the K9 Agent chat. Coding agents keep their own sign-in."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 用模型做快速判断：筛查 PR、分诊 issue、写摘要，以及 K9 Agent 对话。编码 agent 仍使用它们各自的登录。"
+            "value": "K9 用模型筛查 PR、分诊 issue、写摘要、为之后的 Agent 运行记笔记，以及进行 K9 Agent 对话。编码 Agent 仍使用它们各自的登录。"
           }
         }
       }
@@ -9708,19 +9708,19 @@
         }
       }
     },
-    "Without a model, new PRs wait for your decision instead of running, issues aren't triaged, and the K9 Agent is unavailable.": {
+    "Without a model, new PRs wait for your decision instead of running, issues aren't triaged, K9 learns nothing from its runs, and the K9 Agent is unavailable.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Without a model, new PRs wait for your decision instead of running, issues aren't triaged, and the K9 Agent is unavailable."
+            "value": "Without a model, new PRs wait for your decision instead of running, issues aren't triaged, K9 learns nothing from its runs, and the K9 Agent is unavailable."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有模型时，新 PR 会等你决定而不会自动运行，issue 不会被分诊，K9 Agent 也无法使用。"
+            "value": "没有模型时，新 PR 会等你决定而不会自动运行，issue 不会被分诊，K9 不会从运行中学习，K9 Agent 也无法使用。"
           }
         }
       }
@@ -13680,19 +13680,19 @@
         }
       }
     },
-    "HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs.": {
+    "HTML comments are not sent. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs."
+            "value": "HTML comments are not sent. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "HTML 注释不会发送。文档会加入这个项目所有 Agent 的提示词，并有一小段摘录发送给分诊使用的模型通道。修改只对之后的新运行生效。"
+            "value": "HTML 注释不会发送。文档会加入这个项目所有 Agent 的提示词，也会发送给分诊（只有一小段摘录）、K9 Agent 和 Agent 记忆使用的模型通道。修改只对之后的新运行生效。"
           }
         }
       }
@@ -15515,19 +15515,19 @@
         }
       }
     },
-    "Model providers used for triage, summaries and the K9 Agent.": {
+    "Model providers used for triage, summaries, agent memory and the K9 Agent.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Model providers used for triage, summaries and the K9 Agent."
+            "value": "Model providers used for triage, summaries, agent memory and the K9 Agent."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "分诊、摘要和 K9 Agent 使用的模型通道。"
+            "value": "分诊、摘要、Agent 记忆和 K9 Agent 使用的模型通道。"
           }
         }
       }
@@ -26006,19 +26006,19 @@
         }
       }
     },
-    "Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.": {
+    "Pausing only stops scheduled syncs, scheduled dispatch and learning for agent memory, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected."
+            "value": "Pausing only stops scheduled syncs, scheduled dispatch and learning for agent memory, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂停只停定时同步和定时派发，重启服务后自动恢复。任务跑完后的自动验证、审查和修复，进行中的 CI 修复循环和自动合并都不受影响。"
+            "value": "暂停只停定时同步、定时派发和 Agent 记忆的学习，重启服务后自动恢复。任务跑完后的自动验证、审查和修复，进行中的 CI 修复循环和自动合并都不受影响。"
           }
         }
       }
@@ -26714,19 +26714,19 @@
         }
       }
     },
-    "Server status, sync cadence, language and notifications.": {
+    "Server status, sync cadence, agent memory, language and notifications.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server status, sync cadence, language and notifications."
+            "value": "Server status, sync cadence, agent memory, language and notifications."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "服务状态、同步节奏、语言和通知。"
+            "value": "服务状态、同步节奏、Agent 记忆、语言和通知。"
           }
         }
       }
@@ -33846,19 +33846,19 @@
         }
       }
     },
-    "The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it.": {
+    "The K9 Agent and agent memory run only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use them.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The K9 Agent runs only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use it."
+            "value": "The K9 Agent and agent memory run only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use them."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 Agent 只能使用 Anthropic 或 Gemini 的 API key，或 ChatGPT 登录。要使用它，请在下方添加其中一种。"
+            "value": "K9 Agent 和 Agent 记忆只能使用 Anthropic 或 Gemini 的 API key，或 ChatGPT 登录。要使用它们，请在下方添加其中一种。"
           }
         }
       }
@@ -39587,24 +39587,194 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 会从你说的话和运行中失败的命令里自动学习这些笔记，并交给之后的 agent 运行。笔记写给 agent 看，所以用英文。"
+            "value": "K9 会从你说的话和运行中失败的命令里自动学习这些笔记，并交给之后的 Agent 运行。笔记写给 Agent 看，所以用英文。"
           }
         }
       }
     },
-    "Agent memory is off, so runs do not get these notes.": {
+    "Agent memory is off, so runs do not get these notes. Turn it on in Settings › General.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent memory is off, so runs do not get these notes."
+            "value": "Agent memory is off, so runs do not get these notes. Turn it on in Settings › General."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 记忆已关闭，运行时不会拿到这些笔记。"
+            "value": "Agent 记忆已关闭，运行时不会拿到这些笔记。可以在 设置 › 通用 中打开。"
+          }
+        }
+      }
+    },
+    "Learn From Runs and Your Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learn From Runs and Your Messages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从运行记录和你的消息中学习"
+          }
+        }
+      }
+    },
+    "K9 keeps short notes for each project, such as what works when a command fails or a preference you stated, and gives them to later agent runs. When off, it learns nothing new and runs get no notes. Existing notes are kept. When you turn it on again, K9 also reads what happened in between, up to seven days back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 keeps short notes for each project, such as what works when a command fails or a preference you stated, and gives them to later agent runs. When off, it learns nothing new and runs get no notes. Existing notes are kept. When you turn it on again, K9 also reads what happened in between, up to seven days back."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会为每个项目记下简短的笔记，比如某条命令失败后怎么做才行、你提过的偏好，并交给之后的 Agent 运行。关闭后不再学习新内容，运行也拿不到笔记，已有的笔记会保留。重新打开后，K9 也会读取关闭期间的内容，最多往前七天。"
+          }
+        }
+      }
+    },
+    "Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "学习时使用 K9 Agent 的模型：用 API key 时每天最多花费约 $3，用 ChatGPT 登录时计入套餐额度。K9 会把你在任务和工作台里输入的内容、失败的命令及其输出、Agent 在这些内容前后说的话、项目的共享文档，以及用来核对笔记的仓库文件发给模型，疑似密钥的内容会先去掉。"
+          }
+        }
+      }
+    },
+    "Show Notes in Runtime & Logs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Notes in Runtime & Logs"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在运行态与日志中查看笔记"
+          }
+        }
+      }
+    },
+    "Learning Paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning Paused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "学习已暂停"
+          }
+        }
+      }
+    },
+    "%@. K9 learns nothing new until that changes. You can fix it in Settings › API Providers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@. K9 learns nothing new until that changes. You can fix it in Settings › API Providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@。解决之前，K9 不会学习新内容。可以在 设置 › API 通道 中处理。"
+          }
+        }
+      }
+    },
+    "Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已关闭"
+          }
+        }
+      }
+    },
+    "On": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启"
+          }
+        }
+      }
+    },
+    "Open Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开设置"
+          }
+        }
+      }
+    },
+    "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会根据失败的命令和你对 Agent 说的话记下简短的笔记，交给之后的运行。可以在 设置 › 通用 中关闭。"
           }
         }
       }
@@ -39660,6 +39830,23 @@
         }
       }
     },
+    "Kept, Not in Use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kept, Not in Use"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保留，暂不生效"
+          }
+        }
+      }
+    },
     "Watched, Not Given to Agents Yet": {
       "extractionState": "manual",
       "localizations": {
@@ -39672,7 +39859,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "观察中，暂不交给 agent"
+            "value": "观察中，暂不交给 Agent"
           }
         }
       }

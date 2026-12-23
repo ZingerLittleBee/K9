@@ -6,6 +6,7 @@ public struct AgentMemoryResponse: Codable, Hashable, Sendable {
 
 public struct AgentMemoryReport: Codable, Hashable, Sendable {
     public let enabled: Bool
+    public let waiting: String?
     public let projects: [AgentMemoryProject]
 
     public var isWorthShowing: Bool {

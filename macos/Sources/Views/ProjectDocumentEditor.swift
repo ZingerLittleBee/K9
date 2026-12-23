@@ -249,7 +249,7 @@ struct ProjectDocumentEditor: View {
             editorArea
                 .frame(height: editorHeight)
 
-            Text("HTML comments are not sent. The document is added to every agent prompt of this project, and a short excerpt goes to the model provider used for triage. Edits apply to new runs.")
+            Text("HTML comments are not sent. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs.")
                 .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

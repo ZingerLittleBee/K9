@@ -4677,6 +4677,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var reportLanguage: String
     public var githubLanguage: String?
     public var macosPopup: Bool
+    public var memoryEnabled: Bool?
     public var selfAuthors: [String]
     public var selfPrMode: String
     public var autonomy: AutonomyConfig
@@ -4707,6 +4708,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case reportLanguage = "report_language"
         case githubLanguage = "github_language"
         case macosPopup = "macos_popup"
+        case memoryEnabled = "memory_enabled"
         case selfAuthors = "self_authors"
         case selfPrMode = "self_pr_mode"
         case autonomy

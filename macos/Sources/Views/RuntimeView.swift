@@ -44,7 +44,7 @@ struct RuntimeView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 DiskAuditCardView(store: store)
                 if let memory = store.agentMemory, memory.isWorthShowing {
-                    AgentMemoryCardView(report: memory, showsRepository: store.hasMultipleRepos)
+                    AgentMemoryCardView(store: store, report: memory)
                 }
                 logsConsoleCard
             }

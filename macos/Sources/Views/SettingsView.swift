@@ -32,11 +32,11 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var summary: String {
         switch self {
-        case .general: return String(localized: "Server status, sync cadence, language and notifications.")
+        case .general: return String(localized: "Server status, sync cadence, agent memory, language and notifications.")
         case .projects: return String(localized: "Projects group the repositories K9 watches and share one document with their agents.")
         case .repository: return String(localized: "The GitHub repository K9 watches, the local clone and your own PRs.")
         case .autonomy: return String(localized: "How far K9 can move forward on its own without your confirmation.")
-        case .providers: return String(localized: "Model providers used for triage, summaries and the K9 Agent.")
+        case .providers: return String(localized: "Model providers used for triage, summaries, agent memory and the K9 Agent.")
         case .engines: return String(localized: "Command-line agents that write the code in Rex tabs.")
         case .simulators: return String(localized: "Simulators assigned to tasks, and the shared build cache.")
         case .terminal: return String(localized: "How terminals in Live Rex look. Saved on this Mac, not in config.toml.")
@@ -63,6 +63,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case server
     case sync
     case scheduling
+    case memory
     case language
     case projects
     case location
@@ -91,7 +92,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
 
     var section: SettingsSection {
         switch self {
-        case .server, .sync, .scheduling, .language: return .general
+        case .server, .sync, .scheduling, .memory, .language: return .general
         case .projects: return .projects
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge: return .autonomy
@@ -108,6 +109,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .server: return String(localized: "K9 Server")
         case .sync: return String(localized: "GitHub Sync")
         case .scheduling: return String(localized: "Task Scheduling")
+        case .memory: return String(localized: "Agent Memory")
         case .language: return String(localized: "Language & Notifications")
         case .projects: return String(localized: "Projects")
         case .location: return String(localized: "Location")
@@ -140,6 +142,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .server: return "server.rack"
         case .sync: return "arrow.triangle.2.circlepath"
         case .scheduling: return "square.3.layers.3d"
+        case .memory: return "brain"
         case .language: return "bell"
         case .projects: return "square.stack.3d.up"
         case .location: return "folder"
@@ -949,7 +952,7 @@ struct SettingsView: View {
         let kinds: [SettingsCardKind]
         switch section {
         case .general:
-            kinds = settings == nil ? [.server, .language] : [.server, .sync, .scheduling, .language]
+            kinds = settings == nil ? [.server, .language] : [.server, .sync, .scheduling, .memory, .language]
         case .projects:
             kinds = settings?.projects == nil ? [.projects] : [.projects, .myPRs]
         case .repository:
@@ -1059,6 +1062,8 @@ struct SettingsView: View {
             syncCard(settings, filter)
         case .scheduling:
             schedulingCard(settings, filter)
+        case .memory:
+            memoryCard(settings, filter)
         case .location:
             locationCard(settings, filter)
         case .myPRs:
@@ -1165,7 +1170,25 @@ struct SettingsView: View {
                 }
             }
         } note: {
-            Text("Pausing only stops scheduled syncs and scheduled dispatch, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.")
+            Text("Pausing only stops scheduled syncs, scheduled dispatch and learning for agent memory, and polling resumes automatically when the server restarts. Automatic verification, review and fixes after a task finishes, CI fix loops in progress and auto-merge are not affected.")
+        }
+    }
+
+    private func memoryCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
+        let saved = settings.values.memoryEnabled ?? true
+        let isOn = boolValue("memory.enabled", saved)
+        let lacksModel = isOn && (settings.agentModel ?? "").isEmpty
+        return SettingsCard(kind: .memory) {
+            row("agentMemory", filter, chips: lacksModel ? [SettingsChip(text: store.agentModelMissingText, tone: .amber)] : []) {
+                toggle("memory.enabled", saved, row: "agentMemory", in: filter)
+            }
+        } note: {
+            Text("Learning uses the K9 Agent's model: up to about $3 a day with an API key, or your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.")
+            if isOn {
+                SettingsLinkButton(title: String(localized: "Show Notes in Runtime & Logs"), symbolName: K9Tab.runtime.symbolName) {
+                    store.selectTab(.runtime)
+                }
+            }
         }
     }
 
@@ -2302,6 +2325,13 @@ struct SettingsView: View {
             String(localized: "After a task finishes, its agent's Rex tab closes once nothing in it has changed for this long. Opening the task in Rex later resumes the recorded agent session, or starts a new one if that record is gone."),
             ["finished_tab_close_minutes", "rex", "resume"]
         )
+        if values.memoryEnabled != nil {
+            add(
+                "agentMemory", .memory, String(localized: "Learn From Runs and Your Messages"),
+                String(localized: "K9 keeps short notes for each project, such as what works when a command fails or a preference you stated, and gives them to later agent runs. When off, it learns nothing new and runs get no notes. Existing notes are kept. When you turn it on again, K9 also reads what happened in between, up to seven days back."),
+                ["memory.enabled", "k9 memory", "notes", "learn"]
+            )
+        }
         add(
             "reportLanguage", .language, String(localized: "Report Language"),
             String(localized: "Language for task summaries, decision cards and K9 Agent replies. Comments, replies, PR titles and descriptions that agents write for GitHub are in English."),
