@@ -222,7 +222,7 @@ function parseWorkspacePathFromInfoPlist(dirPath: string): string | null {
   }
 }
 
-async function resolveMainRef(repoPath: string, baseBranch: string): Promise<string | null> {
+export async function resolveMainRef(repoPath: string, baseBranch: string): Promise<string | null> {
   for (const ref of [`origin/${baseBranch}`, baseBranch]) {
     const check = await runCommand(
       ["git", "-C", repoPath, "rev-parse", "--verify", "--quiet", ref],

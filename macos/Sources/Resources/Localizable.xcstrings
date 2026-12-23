@@ -39507,6 +39507,23 @@
         }
       }
     },
+    "Agent Memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent Memory"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 记忆"
+          }
+        }
+      }
+    },
     "GitHub Language": {
       "extractionState": "manual",
       "localizations": {

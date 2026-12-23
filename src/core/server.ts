@@ -89,6 +89,8 @@ import { getCanonicalRepoSlug } from "./github";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
+import { runDueMemoryBatch } from "./memory-curator";
+import { memoryReport } from "./memory-report";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
 import {
   dismissProjectDraft,
@@ -206,6 +208,7 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "get_decision_log",
   "get_api_usage",
   "get_task_api_usage",
+  "memory_list",
   "get_task_comments",
   "get_comment_feed",
   "set_comments_read",
@@ -276,6 +279,7 @@ export async function runServerDaemon(): Promise<void> {
   let monitoring = false;
   let checkingAutoMerge = false;
   let briefingIssues = false;
+  let curatingMemory: AbortController | null = null;
   let stopWorkbenchMonitor: (() => void) | null = null;
   let lastError: string | null = null;
   let lastActivityBroadcastAt = 0;
@@ -674,6 +678,7 @@ export async function runServerDaemon(): Promise<void> {
       broadcastSnapshot();
     }
     void executeIssueBriefs();
+    void executeMemory();
     if (tickRequested) {
       const manualRequested = manualTickRequested;
       tickRequested = false;
@@ -734,6 +739,24 @@ export async function runServerDaemon(): Promise<void> {
       log(`Issue summary error: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       briefingIssues = false;
+    }
+  };
+
+  const executeMemory = async () => {
+    if (curatingMemory || paused || shuttingDown) return;
+    const cfg = readConfig();
+    if (!cfg?.memory.enabled) return;
+    curatingMemory = new AbortController();
+    try {
+      await runDueMemoryBatch(cfg, db, {
+        log,
+        enabled: () => readConfig()?.memory.enabled === true,
+        signal: curatingMemory.signal,
+      });
+    } catch (err) {
+      log(`Memory error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      curatingMemory = null;
     }
   };
 
@@ -1818,6 +1841,7 @@ export async function runServerDaemon(): Promise<void> {
                 attachments,
                 openInRex,
                 preferredEngine,
+                typed: req.payload?.typed === true,
                 log,
               });
               const queued = db.findPendingRun(taskId, "followup") !== null;
@@ -2297,6 +2321,10 @@ export async function runServerDaemon(): Promise<void> {
               sendResp(true, { usage: taskApiUsage(db, taskId) });
               break;
             }
+            case "memory_list": {
+              sendResp(true, { report: memoryReport(loadConfig(), db) });
+              break;
+            }
             case "workbench_send": {
               const message = String(req.payload?.message || "").trim();
               const requestedId =
@@ -2597,6 +2625,7 @@ export async function runServerDaemon(): Promise<void> {
     stopWorkbenchMonitor?.();
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
+    curatingMemory?.abort();
     stopAllSubscriptionLogins();
     if (webConsole) {
       webConsole.stop();

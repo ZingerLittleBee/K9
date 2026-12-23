@@ -119,7 +119,7 @@ interface ReaderRun {
 
 type ReaderToolRunner = (ctx: RepoToolContext, input: Record<string, unknown>) => Promise<unknown>;
 
-const BUDGET_SPENT_MESSAGE = "K9: the tool budget for this draft is spent. Write the document now.";
+const BUDGET_SPENT_MESSAGE = "K9: the tool budget is spent. Give your final answer now.";
 const THINKING_ORDER: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const DRAFT_GIT_SUBCOMMANDS = new Set(["log", "branch", "status", "rev-parse"]);
@@ -192,7 +192,7 @@ function repoRoots(project: ProjectConfig): string[] {
   return [...roots].sort((a, b) => b.length - a.length);
 }
 
-function scrubOutput(text: string, roots: string[]): string {
+export function scrubOutput(text: string, roots: string[]): string {
   let out = text;
   for (const root of roots) {
     out = out.replace(new RegExp(`${escapeRegExp(root)}(?![\\w.-])`, "g"), ".");

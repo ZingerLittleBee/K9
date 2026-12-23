@@ -188,6 +188,7 @@ import {
   recordLiveRexBinding,
   renameRexTaskTab,
   restoreK9RexSessionLabel,
+  RETRY_INSTRUCTION,
   sendRexTaskMessage,
   transferLiveRexBinding,
 } from "./rex";
@@ -962,7 +963,7 @@ function buildFilesHoldReason(config: K9Config, files: string[]): string {
     : `The screening let this PR proceed, but it changes files that run on this Mac during install, build, test setup, or CI, or that instruct K9's agent (${shown}), so K9 will not check it out and run it until you approve it. Review the changes to these files before you approve; approving runs this commit with them.`;
 }
 
-function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
+export function isSelfAuthoredPR(config: K9Config, author?: string | null): boolean {
   const normalizedAuthor = (author || "").trim().toLowerCase();
   if (!normalizedAuthor) {
     return false;
@@ -3295,6 +3296,9 @@ function normalizeFollowupMessage(raw: unknown): FollowupMessage | null {
   }
   if (typeof item.source === "string" && RUN_REQUESTERS.has(item.source)) {
     msg.source = item.source as RunRequester;
+  }
+  if (item.typed === true) {
+    msg.typed = true;
   }
   if (typeof item.runId === "number" && Number.isInteger(item.runId) && item.runId > 0) {
     msg.runId = item.runId;
@@ -8242,7 +8246,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                   task.rex_session_id,
                   effectiveWindowId,
                   task.rex_session_label,
-                  "The previous turn was interrupted by a transient server error. Continue where you left off without repeating finished steps, and write result.json when done."
+                  RETRY_INSTRUCTION
                 );
                 if (reapSuperseded(db, task.id, runId, log)) {
                   continue;
@@ -11232,6 +11236,7 @@ export async function followupTaskAction(
     requestedBy?: RunRequester;
     gateFix?: GateFixStage;
     readsComments?: boolean;
+    typed?: boolean;
     log?: LogFn;
   }
 ): Promise<TaskRecord> {
@@ -11388,6 +11393,9 @@ export async function followupTaskAction(
     attachments: resolvedScreenshots.map((s) => s.filename),
     createdAt: nowIso,
     source: requestedBy,
+    ...(options.typed && !history.some((item) => item.role === "user" && !item.typed && item.content === trimmedMessage)
+      ? { typed: true }
+      : {}),
   };
   const assistantPlaceholder: FollowupMessage = reusedAssistant || {
     id: makeFollowupMessageId("a"),

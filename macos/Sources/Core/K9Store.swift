@@ -2966,7 +2966,8 @@ public final class K9Store {
         attachments: [String] = [],
         openInRex: Bool = false,
         engine: String? = nil,
-        workbenchSessionId: String? = nil
+        workbenchSessionId: String? = nil,
+        typed: Bool = false
     ) async -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanScreenshots = screenshots
@@ -2994,6 +2995,9 @@ public final class K9Store {
         }
         if let workbenchSessionId {
             payload["workbench_session_id"] = .string(workbenchSessionId)
+        }
+        if typed {
+            payload["typed"] = .bool(true)
         }
 
         let tabLabel = task.rexDisplayTabLabel

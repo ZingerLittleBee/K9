@@ -13,6 +13,11 @@ import type {
   DraftKind,
   DraftRecord,
   DraftStatus,
+  MemoryBatch,
+  MemoryBatchKind,
+  MemoryChange,
+  MemoryEntry,
+  MemoryEvidence,
   MergeableStatus,
   OpenRunSummary,
   RelatedPRRecord,
@@ -98,6 +103,22 @@ function countPendingActionsInMessagesJson(raw: string | null): number {
   } catch {
     return 0;
   }
+}
+
+export type FinishedRunRow = Pick<RunRecord, "id" | "task_id" | "kind" | "engine"> & {
+  started_at: string;
+  finished_at: string;
+};
+
+type MemoryRow = Omit<MemoryEntry, "how_to" | "evidence"> & { how_to: number; evidence_json: string };
+type MemoryBatchRow = Omit<MemoryBatch, "changes"> & { changes_json: string };
+
+function memoryEntry({ how_to, evidence_json, ...row }: MemoryRow): MemoryEntry {
+  return { ...row, how_to: how_to === 1, evidence: JSON.parse(evidence_json) as MemoryEvidence[] };
+}
+
+function memoryBatch({ changes_json, ...row }: MemoryBatchRow): MemoryBatch {
+  return { ...row, changes: JSON.parse(changes_json) as MemoryChange[] };
 }
 
 export class K9Database {
@@ -245,6 +266,42 @@ export class K9Database {
         PRIMARY KEY (task_id, language)
       );
 
+      CREATE TABLE IF NOT EXISTS memories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        repo_key TEXT,
+        status TEXT NOT NULL,
+        source TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        how_to INTEGER NOT NULL DEFAULT 0,
+        text TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        trap TEXT NOT NULL DEFAULT '',
+        hold TEXT NOT NULL DEFAULT '',
+        evidence_json TEXT NOT NULL DEFAULT '[]',
+        active_since TEXT,
+        shown INTEGER NOT NULL DEFAULT 0,
+        recurred INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS memory_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        read_until TEXT NOT NULL,
+        episodes INTEGER NOT NULL DEFAULT 0,
+        lines INTEGER NOT NULL DEFAULT 0,
+        changes_json TEXT NOT NULL DEFAULT '[]',
+        error TEXT,
+        undone_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS memories_project_status ON memories (project_id, status);
+      CREATE INDEX IF NOT EXISTS memory_batches_project ON memory_batches (project_id, id DESC);
       CREATE INDEX IF NOT EXISTS api_usage_provider_created ON api_usage (provider, created_at);
       CREATE INDEX IF NOT EXISTS api_usage_created ON api_usage (created_at);
       CREATE INDEX IF NOT EXISTS api_usage_task ON api_usage (task_id);
@@ -740,6 +797,126 @@ export class K9Database {
 
   deleteMeta(key: string): void {
     this.db.query("DELETE FROM meta WHERE key = ?").run(key);
+  }
+
+  listMemories(projectId: string): MemoryEntry[] {
+    const rows = this.db.query("SELECT * FROM memories WHERE project_id = ? ORDER BY id").all(projectId) as MemoryRow[];
+    return rows.map(memoryEntry);
+  }
+
+  getMemory(id: number): MemoryEntry | null {
+    const row = this.db.query("SELECT * FROM memories WHERE id = ?").get(id) as MemoryRow | null;
+    return row ? memoryEntry(row) : null;
+  }
+
+  listMemoryBatches(projectId: string, limit: number): MemoryBatch[] {
+    const rows = this.db
+      .query("SELECT * FROM memory_batches WHERE project_id = ? ORDER BY id DESC LIMIT ?")
+      .all(projectId, limit) as MemoryBatchRow[];
+    return rows.map(memoryBatch);
+  }
+
+  lastMemoryBatch(projectId: string, kind: MemoryBatchKind): MemoryBatch | null {
+    const row = this.db
+      .query("SELECT * FROM memory_batches WHERE project_id = ? AND kind = ? ORDER BY id DESC LIMIT 1")
+      .get(projectId, kind) as MemoryBatchRow | null;
+    return row ? memoryBatch(row) : null;
+  }
+
+  commitMemoryBatch(
+    batch: Omit<MemoryBatch, "id" | "undone_at">,
+    counters: Map<number, { shown: number; recurred: number }>
+  ): MemoryBatch {
+    return this.db
+      .transaction(() => {
+        const changes = batch.changes.map((change) => this.applyMemoryChange(change));
+        const count = this.db.query("UPDATE memories SET shown = shown + ?, recurred = recurred + ? WHERE id = ?");
+        for (const [id, { shown, recurred }] of counters) {
+          count.run(shown, recurred, id);
+        }
+        const row = this.db
+          .query(
+            `INSERT INTO memory_batches (project_id, kind, session_id, created_at, read_until, episodes, lines, changes_json, error)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`
+          )
+          .get(
+            batch.project_id,
+            batch.kind,
+            batch.session_id,
+            batch.created_at,
+            batch.read_until,
+            batch.episodes,
+            batch.lines,
+            JSON.stringify(changes),
+            batch.error
+          ) as MemoryBatchRow;
+        return memoryBatch(row);
+      })
+      .immediate();
+  }
+
+  private applyMemoryChange(change: MemoryChange): MemoryChange {
+    const { after, before } = change;
+    if (change.refused || !after) {
+      return change;
+    }
+    const values = [
+      after.repo_key,
+      after.status,
+      after.source,
+      after.topic,
+      after.how_to ? 1 : 0,
+      after.text,
+      after.detail,
+      after.trap,
+      after.hold,
+      JSON.stringify(after.evidence),
+      after.active_since,
+      after.shown,
+      after.recurred,
+      after.updated_at,
+    ];
+    if (!before) {
+      const row = this.db
+        .query(
+          `INSERT INTO memories (repo_key, status, source, topic, how_to, text, detail, trap, hold, evidence_json, active_since, shown, recurred, updated_at, project_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+        )
+        .get(...values, after.project_id, after.created_at) as { id: number };
+      return { ...change, memory_id: row.id, after: { ...after, id: row.id } };
+    }
+    const result = this.db
+      .query(
+        `UPDATE memories SET repo_key = ?, status = ?, source = ?, topic = ?, how_to = ?, text = ?, detail = ?, trap = ?, hold = ?,
+           evidence_json = ?, active_since = ?, shown = ?, recurred = ?, updated_at = ?
+         WHERE id = ? AND updated_at = ?`
+      )
+      .run(...values, before.id, before.updated_at);
+    return Number(result.changes) > 0
+      ? change
+      : { ...change, refused: true, reason: "the entry changed while the batch ran", after: null };
+  }
+
+  listFinishedRuns(since: string, until: string): FinishedRunRow[] {
+    return this.db
+      .query(
+        `SELECT id, task_id, kind, engine, started_at, finished_at FROM runs
+         WHERE started_at IS NOT NULL AND finished_at > ? AND finished_at <= ? ORDER BY finished_at, id`
+      )
+      .all(since, until) as FinishedRunRow[];
+  }
+
+  listTaskIdsWithFollowups(since: string): string[] {
+    const rows = this.db
+      .query("SELECT id FROM tasks WHERE followup_messages_json IS NOT NULL AND updated_at > ? ORDER BY id")
+      .all(since) as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
+  listWorkbenchSessionsUpdatedSince(since: string): WorkbenchSessionRecord[] {
+    return this.db
+      .query("SELECT * FROM workbench_sessions WHERE updated_at > ? ORDER BY id")
+      .all(since) as WorkbenchSessionRecord[];
   }
 
   getCommentTranslation(commentId: string, language: string, bodyHash: string): CommentTranslation | null {

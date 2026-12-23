@@ -21,6 +21,8 @@ const LEGACY_TASK_SESSION_PATTERN = /^(pr|issue)-\d+$/;
 const SESSION_RELEASE_TIMEOUT_MS = 5000;
 const SESSION_RELEASE_POLL_MS = 250;
 const RESUME_INSTRUCTION_LEAD = "This continues your earlier work on this task; the maintainer sent a follow-up. ";
+export const RETRY_INSTRUCTION =
+  "The previous turn was interrupted by a transient server error. Continue where you left off without repeating finished steps, and write result.json when done.";
 const SESSION_FLAGS: Record<AgentSessionKind, string[]> = {
   claude: ["--session-id", "--resume", "-r", "--continue", "-c"],
   agy: ["--conversation", "--resume", "-r"],

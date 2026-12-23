@@ -2909,7 +2909,8 @@ struct FollowupConversationPane: View {
                 attachments: readyPaths,
                 openInRex: shouldOpenRex,
                 engine: selectedEngine,
-                workbenchSessionId: workbenchSessionId
+                workbenchSessionId: workbenchSessionId,
+                typed: true
             )
             if ok {
                 store.clearFollowupDraft(for: task.id)

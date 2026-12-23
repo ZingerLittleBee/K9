@@ -26,6 +26,7 @@ export type ApiUsagePurpose =
   | "comment_translation"
   | "comment_summary"
   | "comment_compose"
+  | "memory"
   | "connection_test";
 
 export type ApiPriceSource = "custom" | "catalog" | "unknown" | "subscription";
@@ -237,6 +238,10 @@ export interface AutonomyConfig {
   auto_restack_children: boolean;
 }
 
+export interface MemoryConfig {
+  enabled: boolean;
+}
+
 export interface PRPolicyConfig {
   self_authors: string[];
   self_pr_mode: SelfPRMode;
@@ -286,6 +291,7 @@ export interface K9Config {
   };
   pr_policy: PRPolicyConfig;
   autonomy: AutonomyConfig;
+  memory: MemoryConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
@@ -438,6 +444,7 @@ export interface FollowupMessage {
   newScreenshots?: string[];
   engine?: string | null;
   source?: RunRequester;
+  typed?: boolean;
   runId?: number;
   runKind?: string;
 }
@@ -1001,6 +1008,73 @@ export interface WorkbenchMessage {
   created_at: string;
 }
 
+export type MemoryStatus = "active" | "watch" | "retired";
+export type MemorySource = "maintainer" | "episode";
+export type MemoryBatchKind = "learn" | "audit";
+export type MemoryOp = "add" | "update" | "seen" | "retire";
+
+export interface MemoryEvidence {
+  kind: "line" | "episode";
+  proof: boolean;
+  task_id: string | null;
+  repo_key: string | null;
+  at: string;
+  text: string;
+}
+
+export interface MemoryEntry {
+  id: number;
+  project_id: string;
+  repo_key: string | null;
+  status: MemoryStatus;
+  source: MemorySource;
+  topic: string;
+  how_to: boolean;
+  text: string;
+  detail: string;
+  trap: string;
+  hold: string;
+  evidence: MemoryEvidence[];
+  active_since: string | null;
+  shown: number;
+  recurred: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryChange {
+  op: MemoryOp;
+  memory_id: number | null;
+  refused: boolean;
+  reason: string;
+  before: MemoryEntry | null;
+  after: MemoryEntry | null;
+}
+
+export interface MemoryBatch {
+  id: number;
+  project_id: string;
+  kind: MemoryBatchKind;
+  session_id: string;
+  created_at: string;
+  read_until: string;
+  episodes: number;
+  lines: number;
+  changes: MemoryChange[];
+  error: string | null;
+  undone_at: string | null;
+}
+
+export interface MemoryBatchSummary extends Omit<MemoryBatch, "changes"> {
+  cost_usd: number;
+  changes: Array<Pick<MemoryChange, "op" | "memory_id" | "refused" | "reason"> & { status: MemoryStatus | null; text: string }>;
+}
+
+export interface MemoryReport {
+  enabled: boolean;
+  projects: Array<{ id: string; name: string; entries: MemoryEntry[]; batches: MemoryBatchSummary[] }>;
+}
+
 export type WorkbenchSessionStatus = "active" | "archived";
 
 export interface WorkbenchSessionRecord {
@@ -1186,6 +1260,7 @@ export const IPC_ACTIONS = [
   "dismiss_project_document_draft",
   "get_api_usage",
   "get_task_api_usage",
+  "memory_list",
   "get_task_comments",
   "get_comment_feed",
   "translate_comments",

@@ -182,6 +182,23 @@ export async function getFollowupTranscript(
   };
 }
 
+export async function readRunTranscript(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  runId: number,
+  changedSinceMs: number
+): Promise<RunTranscript | null> {
+  const run = db.getRun(runId);
+  const file = run ? await locateRunFile(config, db, run) : null;
+  const stats = file ? await safeStatAsync(file.path) : null;
+  if (!run || !stats || stats.mtimeMs < changedSinceMs) {
+    return null;
+  }
+  const located = await locateRunTranscript(config, db, run);
+  return located ? { engine: located.engine, path: located.path, rows: await readTranscriptRows(located, task) } : null;
+}
+
 function runForMessage(db: K9Database, taskId: string, messageId: string): RunRecord | null {
   if (messageId.startsWith("run-")) {
     const runId = Number(messageId.match(/^run-(\d+)$/)?.[1]);

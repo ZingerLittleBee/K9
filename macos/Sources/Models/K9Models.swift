@@ -4549,6 +4549,7 @@ public enum ApiUsagePurpose {
         case "comment_translation": return String(localized: "Comment Translation")
         case "comment_summary": return String(localized: "Comment Summary")
         case "comment_compose": return String(localized: "Comment Writing")
+        case "memory": return String(localized: "Agent Memory")
         case "connection_test": return String(localized: "Connection Test")
         default: return purpose
         }

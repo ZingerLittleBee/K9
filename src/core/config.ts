@@ -118,6 +118,9 @@ require_independent_verifier = false
 verifier_harness = "claude"
 auto_restack_children = true
 
+[memory]
+enabled = false
+
 [dispatcher]
 active_provider = "claude"
 fallback_providers = ["gemini"]
@@ -596,6 +599,9 @@ function parseConfig(raw: string): K9Config {
       self_pr_mode: selfPRMode,
     },
     autonomy,
+    memory: {
+      enabled: parsed.memory?.enabled === true,
+    },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",
       fallback_providers: parsed.dispatcher?.fallback_providers || [],
