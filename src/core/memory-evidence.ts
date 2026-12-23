@@ -79,7 +79,6 @@ const HELP = /(?:^|\s)(?:--help|-h)(?:\s|$)/;
 const NOT_RUN = /^(?:#.*|done|fi|esac|[})]+)?$/;
 const PASSES_ON_EXIT = /^(?:exit|return|wait)\b/;
 const STOPS_ON_ERROR = /\bset -\w*e/;
-const RUN_INSTRUCTION = /\/runs\/([^/\s]+)\/PROMPT\.md carefully/;
 const COMMAND_LINE = /^(?:!|\/[\w:-]+(?:\s|$))/;
 const CLAUDE_BACKGROUND = /running in background with ID|moved to the background \(ID/;
 const CLAUDE_SCRATCH = /(?:\/private)?\/tmp\/claude-\d+\/[^\s/'"]+\/[0-9a-f]{8}-[0-9a-f-]{27}/g;
@@ -295,12 +294,7 @@ function runScrubber({ task, config }: RunSource): Scrub {
 }
 
 async function runRows(config: K9Config, db: K9Database, { run, task }: RunSource, changedSinceMs: number): Promise<TranscriptRow[]> {
-  const rows = (await readRunTranscript(config, db, task, run.id, changedSinceMs))?.rows ?? [];
-  const next = rows.findIndex((row) => {
-    const taskId = row.type === "user" ? row.text?.match(RUN_INSTRUCTION)?.[1] : undefined;
-    return taskId !== undefined && taskId !== task.id;
-  });
-  return next < 0 ? rows : rows.slice(0, next);
+  return (await readRunTranscript(config, db, task, run.id, changedSinceMs))?.rows ?? [];
 }
 
 function runsOwnCode(db: K9Database, { run, task, config }: RunSource): boolean {

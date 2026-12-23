@@ -484,6 +484,7 @@ async function runSegmentStart(
       from: previousStart,
       after: previousStart,
       matches: (at) => at >= floorToSecond(afterMs),
+      instructions: [promptInstruction(run.task_id)],
     });
   }
   const startMs = run.started_at ? Date.parse(run.started_at) : Number.NaN;
@@ -496,6 +497,7 @@ async function runSegmentStart(
     from: previousStart ?? 0,
     after: previousStart ?? -1,
     matches: (at) => at >= startMs - START_SLACK_MS && at <= startMs + START_WINDOW_MS,
+    instructions: [promptInstruction(run.task_id)],
   });
 }
 
@@ -519,6 +521,7 @@ async function runSegmentEnd(
     from: start,
     after: start,
     matches: (at) => at >= floorToSecond(finishedMs),
+    instructions: runInstructions(db, run, run.started_at ?? ""),
   });
 }
 
@@ -530,7 +533,7 @@ async function cachedInstructionLine(
   cache: Map<number, SegmentBound>,
   label: string,
   run: RunRecord,
-  scan: { path: string; anchor: string; from: number; after: number; matches: (at: number) => boolean }
+  scan: { path: string; anchor: string; from: number; after: number; matches: (at: number) => boolean; instructions: string[] }
 ): Promise<number | null> {
   const cached = cache.get(run.id);
   if (cached && cached.path === scan.path && cached.anchor === scan.anchor) {
@@ -543,7 +546,7 @@ async function cachedInstructionLine(
     scan.from,
     scan.after,
     scan.matches,
-    promptInstruction(run.task_id)
+    scan.instructions
   );
   if (offset !== null) {
     cache.set(run.id, { path: scan.path, anchor: scan.anchor, offset });
@@ -558,7 +561,7 @@ async function findInstructionLine(
   from: number,
   after: number,
   matches: (at: number) => boolean,
-  instruction: string
+  instructions: string[]
 ): Promise<number | null> {
   const stats = await safeStatAsync(path);
   if (!stats) {
@@ -569,7 +572,7 @@ async function findInstructionLine(
     progress && progress.path === path && progress.ino === stats.ino && progress.offset >= from && progress.offset <= stats.size
       ? progress.offset
       : from;
-  const needle = Buffer.from(instruction, "utf8");
+  const needles = instructions.map((instruction) => Buffer.from(instruction, "utf8"));
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   try {
     handle = await open(path, "r");
@@ -586,7 +589,7 @@ async function findInstructionLine(
       while (newline >= 0) {
         const lineOffset = carryStart + lineStart;
         const line = data.subarray(lineStart, newline);
-        if (lineOffset > after && line.includes(needle) && matches(lineStamp(line.toString("utf8")))) {
+        if (lineOffset > after && needles.some((needle) => line.includes(needle)) && matches(lineStamp(line.toString("utf8")))) {
           return lineOffset;
         }
         lineStart = newline + 1;
