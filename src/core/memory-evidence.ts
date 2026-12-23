@@ -247,11 +247,11 @@ function runEpisodes(source: RunSource, rows: TranscriptRow[], scrub: Scrub): Om
 }
 
 function typedText(raw: string): string | null {
-  if (raw === RETRY_INSTRUCTION || /PROMPT\.md carefully/.test(raw)) {
+  const own = raw.replace(/^\[Context: [^\n]*\]$/gm, " ").trim();
+  if (own === RETRY_INSTRUCTION || /PROMPT\.md carefully/.test(own)) {
     return null;
   }
-  const text = raw
-    .replace(/^\[Context: [^\n]*\]$/gm, " ")
+  const text = own
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/^>.*$/gm, " ")
     .replace(/\[(?:Pasted text|Image|Attached file)[^\]]*\]/g, " ")

@@ -6057,7 +6057,7 @@ public struct K9SideChatContext: Identifiable, Equatable, Hashable, Sendable {
         self.label = label
         self.detail = detail
         self.taskId = taskId
-        self.promptPrefix = promptPrefix
+        self.promptPrefix = promptPrefix.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 }
 
