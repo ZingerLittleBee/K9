@@ -110,11 +110,14 @@ export function prepareRunMemory(
 
 function noteTaking(hold: MemoryHold | null, isRead: boolean): string {
   if (hold) {
-    return `K9 usually notes down lasting wishes of the maintainer, but not right now: ${hold.text} When they ask you to remember something, tell them that and offer to add it to the right project document.`;
+    const unread = isRead
+      ? ""
+      : " This conversation belongs to no project, so K9 does not catch up on it later either, except for a message with one task attached.";
+    return `K9 usually notes down lasting wishes of the maintainer, but not right now: ${hold.text}${unread} When they ask you to remember something, tell them that and offer to add it to the right project document.`;
   }
   const skipped = `It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines.`;
   return isRead
-    ? `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. ${skipped} When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`
+    ? `K9 remembers on its own: within a few hours, or the next day when the daily limit stops it first, it notes down lasting wishes the maintainer states here. ${skipped} When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`
     : `This conversation belongs to no project, so K9 notes down a lasting wish only from a message with one task attached. ${skipped} When the maintainer asks you to remember something in any other message, tell them that and offer to add it to the right project document.`;
 }
 
