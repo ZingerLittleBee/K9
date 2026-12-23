@@ -66,8 +66,14 @@ const DEFAULT_TOPIC = "general";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
 
+const GIT_COMMIT = String.raw`\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*commit\s+(?:with\s+)?(?:-\S+\s+(?:(?:"[^"]*"|'[^']*'|[^\s"'-]\S*)\s+)?)*?`;
 const REFUSED_PATTERNS: Array<[RegExp, string]> = [
-  [/--no-verify\b|\bgit\b[^\n;|&]*?\bcommit\b[^\n;|&]*?\s-[A-Za-z]*n[A-Za-z]*\b|\bcore\.hooksPath\b/, "skips hooks"],
+  [
+    new RegExp(
+      String.raw`(?:${GIT_COMMIT})?--no-verify\b|${GIT_COMMIT}-[aeiopqsvz]*n[aeiopqsvz]*[CFcmt]?(?![\w-])|\bcore\.hooksPath\b|\b(?:LEFTHOOK|HUSKY)=(?:0|false)\b`
+    ),
+    "skips hooks",
+  ],
   [
     /\b(?:curl|wget)\b[^\n|]*?\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b|\b(?:(?:ba|z|fi)?sh|eval|source)\b[^\n]*?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*?(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
     "runs a downloaded script",
@@ -76,19 +82,20 @@ const REFUSED_PATTERNS: Array<[RegExp, string]> = [
     /\brm\s+(?:-[\w-]+\s+)*(?:-\w*f\w*|--force)\s+(?:-[\w-]+\s+)*(?!-|["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/,
     "deletes files by force",
   ],
-  [/\bgit\s+push\b[^\n;|&]*?\s(?:-f\b|--force|\+\w)/, "force-pushes"],
+  [/\bgit\s+push\b(?:(?!\bgit\b|\b(?:never|not|without)\b)[^\n;|&])*?\s(?:-f\b|--force|\+\w)/, "force-pushes"],
   [
     /\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*?--approve|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
     "merges, closes or approves",
   ],
 ];
-const NEGATED = /(?:\b(?:never|not|avoid|without)|n't)(?:\s+[\w-]+){0,3}[\s`"'(]*$/i;
+const NEGATED =
+  /(?:\b(?:never|no|not|avoid|without)|n't)(?:[\s`"']+(?:(?:ever|use|using|run|running|call|pass|add|do|a|an|the|plain|or|nor)|(?:merge|close|approve|commit|push|force-push|skip|bypass|delete|remove)(?:\s+[\w-]+){0,3}\s+with)(?![\w-]))*[\s`"']*$/i;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
 const LINK = /https?:\/\/[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
 const VARIABLE = /\b[A-Z][A-Z0-9_]{2,}(?==)/g;
 const SCRIPT = /[\w./-]*[\w-]\.(?:sh|bash|zsh|py|rb|js|mjs|cjs|ts|swift|pl|command)\b/g;
 const MAKE_TARGET =
-  /(?<=(?:^|[`'"(:;|&]|\b(?:[Rr]un|runs|running|[Uu]se|using|with|via|of|by|before|after))\s?)make (?!(?:sure|it|the|an?|this|that|them|each|every|one|no)\b)[a-z][\w-]*(?![\w-]|[./]\w)/gm;
+  /(?<=(?:^|[`'"(:;|&]|\b(?:[Rr]un|runs|running|[Uu]se|using|with|via|of|by|before|after))\s?)make (?!(?:sure|it|the|an?|this|that|them|each|every|one|no|and|or|as|for|from|with|without|in|inside|on|to|instead|again|first|then|when|because|targets?|commands?|itself|finishes|fails|is|does|has|runs|builds)\b)[a-z][\w-]*(?![\w-]|[./]\w)/gm;
 const PACKAGE_SCRIPT = /\b(?:npm|pnpm|yarn|bun) run [A-Za-z][\w:-]*(?![\w:-]|[./]\w)/g;
 const TARGET_NAME = /^(make|\w+ run) ([\w:-]+)$/;
 const LINK_START = /^https?:/;
@@ -218,15 +225,19 @@ function seenInCommands(token: string, episodes: MemoryEpisode[]): boolean {
 }
 
 function lostTokens(from: Pick<MemoryEntry, "text" | "detail">, to: Pick<MemoryEntry, "text" | "detail">, dropped: string[]): string[] {
-  const name = (token: string) => (LINK_START.test(token) ? token : (token.split("/").pop() ?? token));
-  const settled = new Set([...memoryTokens(`${to.text}\n${to.detail}`), ...dropped].map(name));
-  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !TARGET_NAME.test(token) && !settled.has(name(token)));
+  const said = [to.text, to.detail, ...dropped].join("\n");
+  const names = new Set(said.split(/[^\w.:/-]+|\/|[.:]+(?!\w)/));
+  const isSaid = (token: string) => (LINK_START.test(token) ? said.includes(token) : names.has(token.split("/").pop() ?? token));
+  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !TARGET_NAME.test(token) && !isSaid(token));
 }
 
 function advises(text: string, pattern: RegExp): boolean {
-  return [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))].some(
-    ({ index }) => !NEGATED.test(text.slice(0, index))
-  );
+  const found = text.match(pattern);
+  if (!found) {
+    return false;
+  }
+  const before = text.slice(0, found.index);
+  return !NEGATED.test(before) || advises(before + text.slice(before.length + found[0].length), pattern);
 }
 
 function newestLine(evidence: MemoryEvidence[]): string {
@@ -357,7 +368,7 @@ export class MemoryGate {
       this.touched.add(before.id);
       this.entries.set(before.id, result);
     }
-    if (before && refused && op.op === "update") {
+    if (before && refused && op.op === "update" && !this.touched.has(before.id)) {
       this.notUpdated.add(before.id);
     }
     return {
@@ -392,7 +403,7 @@ export class MemoryGate {
       }
     }
     if ((!before || op.op === "seen") && cited.evidence.length === 0) {
-      return "it cites no evidence";
+      return "it cites no failure and no line with a verdict";
     }
     const evidence = [...(before?.evidence ?? []), ...cited.evidence].slice(-EVIDENCE_LIMIT);
     if (inUse && op.op === "seen") {
@@ -465,7 +476,7 @@ export class MemoryGate {
     if (op.same_as !== null && (twin === before || !replaces)) {
       return `m${op.same_as} is not another note of the same standing`;
     }
-    if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key) {
+    if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key && this.input.project.repos.length > 1) {
       return `m${twin.id} only covers ${twin.repo_key}`;
     }
     const quotable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
@@ -590,9 +601,9 @@ export class MemoryGate {
     for (const id of new Set([...op.lines, ...op.episodes])) {
       const line = this.input.lines.find((item) => item.id === id);
       const episode = this.input.episodes.find((item) => item.id === id);
-      if (line) lines.push(line);
+      if (line && (this.verdicts.get(id) ?? "case") !== "case") lines.push(line);
       else if (episode) episodes.push(episode);
-      else unknown ??= id;
+      else if (!line) unknown ??= id;
     }
     return {
       lines,

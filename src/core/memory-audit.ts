@@ -38,16 +38,17 @@ Do not polish wording. Do not add anything that is neither in a note nor in the 
 
 # What K9 accepts
 - "quote": one line of ten to 300 characters, copied exactly from the project document, an agent guide or a file on the default branch, that shows why the change is right. K9 looks it up and refuses the change when it is not there.
-- "same_as": the id of the other note when two notes say the same, with "quote" copied exactly from that other note instead. To merge, first update the note that stays, with "same_as" naming the other one, then retire the other one with "same_as" naming the note that stays.
+- "same_as": the id of the other note when two notes say the same, with "quote" copied exactly from that other note instead. To merge, first update the note that stays, with "same_as" naming the other one, then retire the other one with "same_as" naming the note that stays. List every flag, file, link or variable that the retired note names and the note that stays does not in "dropped".
 - Every change needs a quote, except retiring a watched note, a note that names something not found on the default branch, or a note whose failure came back in two or more runs that had it.
 - A note in use from the maintainer is never reworded. It can only be retired: when the project document or an agent guide says the same, or as a duplicate of another note from the maintainer. Their newer words are handled elsewhere.
 - "text" stays one English sentence of at most ${MEMORY_TEXT_MAX_CHARS - 40} characters that names the situation and the conclusion, "detail" at most ${MEMORY_DETAIL_MAX_CHARS} characters. List every flag, file, link or variable that the new wording leaves out in "dropped".
+- At most one operation per note.
 
 # Answer
 Reply with only this JSON object. A field you leave out of an update stays as it is. When every note is sound, "ops" is empty.
 {"ops":[
   {"op":"update","id":"m7","text":"...","detail":"...","dropped":["--old-flag"],"quote":"parser.add_argument(\\"--strict\\")","reason":""},
-  {"op":"retire","id":"m5","same_as":"m7","quote":"pass --strict to the check","reason":""}]}`;
+  {"op":"retire","id":"m5","same_as":"m7","dropped":["--other-flag"],"quote":"pass --strict to the check","reason":""}]}`;
 
 async function auditorInput(
   project: ProjectConfig,
