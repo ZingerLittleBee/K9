@@ -364,14 +364,19 @@ function workbenchLines(config: K9Config, db: K9Database, project: ProjectConfig
     for (const message of JSON.parse(session.messages_json) as WorkbenchMessage[]) {
       if (message.role === "assistant") said = message.text || said;
       if (message.role !== "user" || message.created_at <= since || message.created_at > until) continue;
-      const task = message.task_ids?.length === 1 ? db.getTask(message.task_ids[0]) : null;
-      const scope = task ? tryScopeConfigForTask(config, task) : null;
-      const projectId = scope?.project.id ?? session.project_id ?? (config.projects.length === 1 ? config.projects[0].id : null);
+      const attached = (message.task_ids ?? []).flatMap((id) => {
+        const task = db.getTask(id);
+        const scope = task ? tryScopeConfigForTask(config, task) : null;
+        return task && scope ? [{ task, scope }] : [];
+      });
+      const only = attached.length === 1 ? attached[0] : null;
+      const shared = new Set(attached.map(({ scope }) => scope.project.id)).size === 1 ? attached[0].scope.project.id : null;
+      const projectId = shared ?? session.project_id ?? (config.projects.length === 1 ? config.projects[0].id : null);
       const text = projectId === project.id ? typedText(message.text) : null;
       if (text === null) continue;
       lines.push({
-        task_id: task?.id ?? null,
-        repo_key: scope?.repo_key ?? null,
+        task_id: only?.task.id ?? null,
+        repo_key: only?.scope.repo_key ?? null,
         at: message.created_at,
         where: "workbench",
         text: scrub(text),
