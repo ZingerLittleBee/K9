@@ -39677,19 +39677,19 @@
         }
       }
     },
-    "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.": {
+    "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and to the K9 Agent, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first."
+            "value": "Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and to the K9 Agent, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "学习时使用 K9 Agent 的模型：用 API key 时按用量计费，用 ChatGPT 登录时计入套餐额度。K9 会把你在任务和工作台里输入的内容、失败的命令及其输出、Agent 在这些内容前后说的话、项目的共享文档，以及用来核对笔记的仓库文件发给模型，疑似密钥的内容会先去掉。"
+            "value": "学习时使用 K9 Agent 的模型：用 API key 时按用量计费，用 ChatGPT 登录时计入套餐额度。K9 会把你在任务里输入的内容、发给 K9 Agent 的消息、失败的命令及其输出、Agent 在这些内容前后说的话、项目的共享文档，以及用来核对笔记的仓库文件发给模型，疑似密钥的内容会先去掉。"
           }
         }
       }

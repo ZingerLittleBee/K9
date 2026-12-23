@@ -1201,7 +1201,7 @@ struct SettingsView: View {
                 }
             }
         } note: {
-            Text("Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and the Workbench, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.")
+            Text("Learning uses the K9 Agent's model and is billed to your API key, or counts toward your plan with a ChatGPT sign-in. K9 sends the model what you typed in tasks and to the K9 Agent, failed commands with their output, what the agent said around them, the project's shared document, and the repository files it checks notes against. Text that looks like a secret is removed first.")
             if isOn {
                 SettingsLinkButton(title: String(localized: "Show Notes in Runtime & Logs"), symbolName: K9Tab.runtime.symbolName) {
                     store.selectTab(.runtime)
