@@ -109,7 +109,7 @@ export async function projectDocuments(project: ProjectConfig): Promise<ProjectD
     const guide = await repoGuide(repo);
     if (guide !== null) guides.set(repo.key, guide);
   }
-  if (guides.size === 0) {
+  if (guides.size === 0 && project.repos.length > 0) {
     throw new Error(`No default branch of ${project.name} could be read`);
   }
   return { brief: section("Project", renderProjectBrief(project)), guides };
