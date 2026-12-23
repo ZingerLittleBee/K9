@@ -30,6 +30,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - A Live Rex terminal disappears from the list as soon as its last pane closes, and K9 moves on to the next one, whether you closed it in K9 or Rex.app or its shell exited. It used to stay for up to two minutes as an empty terminal marked Process exited that ⌘W could not close.
 - Error and success messages at the bottom right of K9.app are only as wide as their text. A message that wrapped or was short used to leave an empty area on the right, with the error's close button stranded in the middle.
 - A task's agent no longer reads K9's own follow-ups as yours. In the conversation K9 passes to the next run, messages K9 sent, such as quality gate findings and new GitHub comments, are labeled K9 instead of Maintainer, and the warning that quoted comments are not instructions comes before the comments, where it is no longer cut off.
+- An agent conversation in K9.app shows the real result of commands that agy moved to the background: they used to appear as done at once, without their output, even when they failed or were canceled. Long output of a failed command now shows its beginning and its end, where the error usually is, instead of only the beginning.
 
 ## [0.2.0] - 2026-12-21
 

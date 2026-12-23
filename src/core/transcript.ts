@@ -62,8 +62,13 @@ const START_WINDOW_MS = 5 * 60_000;
 const HEAD_BYTES = 128 * 1024;
 const OUTPUT_MAX_CHARS = 3000;
 const OUTPUT_MAX_LINES = 60;
+const FAILED_OUTPUT_HEAD_CHARS = 1000;
+const FAILED_OUTPUT_HEAD_LINES = 20;
 const THINKING_MAX_CHARS = 6000;
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
+const AGY_TASK_RESULT = /Task id "[^"]*\/task-(\d+)" (?:finished|was canceled) with result:\n/;
+const AGY_EXIT_CODE = /^Command exited with code (-?\d+)\.?$/m;
+const AGY_OUTPUT_MARKER = "Command output:\n";
 
 const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;
@@ -911,18 +916,24 @@ async function readRange(path: string, position: number, length: number): Promis
 interface AgyReducerState {
   rows: TranscriptRow[];
   pending: number[];
+  background: Map<number, number>;
   seenInstruction: boolean;
 }
 
 function agyReducer(
   display: (path: string) => string,
-  state: AgyReducerState = { rows: [], pending: [], seenInstruction: false }
+  state: AgyReducerState = { rows: [], pending: [], background: new Map(), seenInstruction: false }
 ): TranscriptReducer {
   return {
     push: (record) => pushAgyRecord(state, record, display),
     rows: () => state.rows.slice(),
     clone: () =>
-      agyReducer(display, { rows: state.rows.slice(), pending: state.pending.slice(), seenInstruction: state.seenInstruction }),
+      agyReducer(display, {
+        rows: state.rows.slice(),
+        pending: state.pending.slice(),
+        background: new Map(state.background),
+        seenInstruction: state.seenInstruction,
+      }),
   };
 }
 
@@ -970,10 +981,31 @@ function pushAgyRecord(state: AgyReducerState, record: Record<string, unknown>, 
   if (type === "GENERIC") {
     const index = state.pending.shift();
     if (index === undefined) return;
+    if (str(record.status) === "RUNNING" && rows[index].kind === "command") {
+      state.background.set(Number(step), index);
+      return;
+    }
+    const body = agyResultBody(str(record.content) || "");
     const exitCode = typeof record.exit_code === "number" ? record.exit_code : null;
     const failed = str(record.status) === "ERROR" || (exitCode !== null && exitCode !== 0);
-    const preview = outputPreview(agyResultBody(str(record.content) || ""));
-    rows[index] = { ...rows[index], status: failed ? "failed" : "done", exit_code: exitCode, ...preview };
+    rows[index] = { ...rows[index], status: failed ? "failed" : "done", exit_code: exitCode, ...outputPreview(body, failed) };
+    return;
+  }
+  if (type === "SYSTEM_MESSAGE") {
+    const content = (str(record.content) || "").replace(/\r\n/g, "\n");
+    const result = content.match(AGY_TASK_RESULT);
+    const index = result ? state.background.get(Number(result[1])) : undefined;
+    if (!result || index === undefined) return;
+    state.background.delete(Number(result[1]));
+    const body = content.slice((result.index ?? 0) + result[0].length);
+    const end = body.lastIndexOf("\nLog: file://");
+    const text = end < 0 ? body : body.slice(0, end);
+    const marker = text.indexOf(AGY_OUTPUT_MARKER);
+    const exit = (marker < 0 ? text : text.slice(0, marker)).match(AGY_EXIT_CODE);
+    const exitCode = exit ? Number(exit[1]) : null;
+    const failed = exitCode !== null && exitCode !== 0;
+    const preview = outputPreview(marker < 0 ? text : text.slice(marker + AGY_OUTPUT_MARKER.length), failed);
+    rows[index] = { ...rows[index], status: exitCode === null ? "no_result" : failed ? "failed" : "done", exit_code: exitCode, ...preview };
   }
 }
 
@@ -991,11 +1023,8 @@ function agyResultBody(content: string): string {
     const newline = body.indexOf("\n");
     body = newline < 0 ? "" : body.slice(newline + 1);
   }
-  const marker = body.indexOf("Command output:\n");
-  if (body.startsWith("Command exited with code") && marker >= 0) {
-    body = body.slice(marker + "Command output:\n".length);
-  }
-  return body;
+  const marker = body.indexOf(AGY_OUTPUT_MARKER);
+  return marker >= 0 && AGY_EXIT_CODE.test(body.slice(0, marker)) ? body.slice(marker + AGY_OUTPUT_MARKER.length) : body;
 }
 
 function agyToolTitles(
@@ -1138,7 +1167,7 @@ function pushClaudeRecord(
         ...rows[index],
         status: failed ? "failed" : "done",
         exit_code: Number.isFinite(exitCode) ? exitCode : null,
-        ...outputPreview(body),
+        ...outputPreview(body, failed),
       };
     } else if (blockType === "text") {
       const text = str(block.text)?.trim();
@@ -1216,23 +1245,21 @@ function claudeToolTitles(
   }
 }
 
-function outputPreview(raw: string): Pick<TranscriptRow, "output" | "output_truncated"> {
+function outputPreview(raw: string, failed = false): Pick<TranscriptRow, "output" | "output_truncated"> {
   const cleaned = raw.replace(/\r\n/g, "\n").replace(ANSI_PATTERN, "").replace(/\s+$/, "");
   if (!cleaned.trim()) {
     return { output: null, output_truncated: false };
   }
-  let text = cleaned;
-  let truncated = false;
-  const lines = text.split("\n");
-  if (lines.length > OUTPUT_MAX_LINES) {
-    text = lines.slice(0, OUTPUT_MAX_LINES).join("\n");
-    truncated = true;
+  const lines = cleaned.split("\n");
+  if (lines.length <= OUTPUT_MAX_LINES && cleaned.length <= OUTPUT_MAX_CHARS) {
+    return { output: cleaned, output_truncated: false };
   }
-  if (text.length > OUTPUT_MAX_CHARS) {
-    text = text.slice(0, OUTPUT_MAX_CHARS);
-    truncated = true;
+  if (!failed) {
+    return { output: lines.slice(0, OUTPUT_MAX_LINES).join("\n").slice(0, OUTPUT_MAX_CHARS), output_truncated: true };
   }
-  return { output: text, output_truncated: truncated };
+  const head = lines.slice(0, FAILED_OUTPUT_HEAD_LINES).join("\n").slice(0, FAILED_OUTPUT_HEAD_CHARS);
+  const tail = lines.slice(FAILED_OUTPUT_HEAD_LINES - OUTPUT_MAX_LINES).join("\n").slice(FAILED_OUTPUT_HEAD_CHARS - OUTPUT_MAX_CHARS);
+  return { output: `${head}\n…\n${tail}`, output_truncated: true };
 }
 
 function pathDisplay(worktreePath: string | null): (path: string) => string {
