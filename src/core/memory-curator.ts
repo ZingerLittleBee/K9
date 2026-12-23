@@ -18,7 +18,7 @@ export const MEMORY_UNDONE = "undone";
 const QUIET_MS = 10 * 60_000;
 const MIN_GAP_MS = 2 * 60 * 60_000;
 const MAX_GAP_MS = 12 * 60 * 60_000;
-const FIRST_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const LOOK_BACK_MS = 7 * 24 * 60 * 60_000;
 const LINE_CHECK_MS = 10 * 60_000;
 const UNUSABLE_ANSWER = "unusable answer: ";
 
@@ -150,10 +150,11 @@ export async function dueWindow(
 ): Promise<{ since: string; until: string } | null> {
   const last = db.lastMemoryBatch(project.id, "learn");
   const until = iso(now - QUIET_MS);
+  const earliest = iso(now - LOOK_BACK_MS);
+  const window = { since: last && last.read_until > earliest ? last.read_until : earliest, until };
   if (!last) {
-    return { since: iso(now - FIRST_WINDOW_MS), until };
+    return window;
   }
-  const window = { since: last.read_until, until };
   const startedAt = Date.parse(last.created_at);
   const age = now - startedAt;
   if (last.error === null && startedAt - Date.parse(last.read_until) > QUIET_MS) {
@@ -169,8 +170,8 @@ export async function dueWindow(
     return null;
   }
   nextLineCheck.set(project.id, now + LINE_CHECK_MS);
-  const newest = (await collectTypedLines(config, db, project, last.read_until, iso(now))).at(-1);
-  const readable = newest && newest.at <= until ? await collectTypedLines(config, db, project, last.read_until, until) : [];
+  const newest = (await collectTypedLines(config, db, project, window.since, iso(now))).at(-1);
+  const readable = newest && newest.at <= until ? await collectTypedLines(config, db, project, window.since, until) : [];
   return readable.length > 0 ? window : null;
 }
 
