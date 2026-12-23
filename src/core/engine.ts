@@ -3239,7 +3239,7 @@ function buildFollowupConversationSummary(
   }
   return `Recent Follow-Up Conversation:\n${recentTurns
     .map((m) => {
-      const speaker = m.role === "user" ? "Maintainer" : "Agent";
+      const speaker = m.role !== "user" ? "Agent" : (m.source ?? "operator") === "operator" ? "Maintainer" : "K9";
       const text = m.content.trim().slice(0, 600);
       const attachNote =
         m.attachments.length > 0 ? `[attachments: ${m.attachments.join(", ")}]` : "";
@@ -6711,24 +6711,20 @@ function commentFollowupMessage(
   const noun = fresh.length === 1 ? "comment" : "comments";
   if (task.kind !== "pr") {
     return [
-      `New ${noun} on issue #${task.number} since the last evaluation:`,
+      `New ${noun} on issue #${task.number} since the last evaluation. ${UNTRUSTED_COMMENTS_NOTE}`,
       "",
       formatComments(fresh, 6000),
-      "",
-      UNTRUSTED_COMMENTS_NOTE,
       "",
       `Re-assess the evaluation in light of the new ${noun}. In \`reply\`, say what they add or change and whether the recommendation still holds. Update the recommendation, scope, decision card and open questions where they change. Leave \`draft_github_comment\` empty unless a commenter asked the maintainer something that needs an answer.`,
     ].join("\n");
   }
   return [
-    `New ${noun} on pull request #${task.number} since the last review:`,
+    `New ${noun} on pull request #${task.number} since the last review. ${UNTRUSTED_COMMENTS_NOTE}`,
     "",
     formatComments(fresh, 6000),
     ...(earlier.length > 0
       ? ["", "Earlier comments on the pull request, for context:", "", formatComments(earlier, 3000)]
       : []),
-    "",
-    UNTRUSTED_COMMENTS_NOTE,
     "",
     `This is a read-only re-check of the review: do not change code, commit, or push. Weigh the new ${noun} against the change. In \`reply\`, say what they add, answer questions about the change from the code, and say whether the verdict still holds. Keep \`status\` at \`${task.status}\` and keep \`fixes_applied_by_agent\`, \`checks\` and \`screenshots\` from the last review, unless a comment reports a defect you confirm in the code or asks to hold the change: then set \`status\` to \`needs_review\` and put the evidence in \`decision_card.review_caveats\`. Leave \`draft_github_comment\` empty unless a commenter asked the maintainer something that needs an answer.`,
   ].join("\n");
