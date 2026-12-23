@@ -47,8 +47,10 @@ struct AgentMemoryCardView: View {
                     .foregroundStyle(K9Hue.amber.textColor)
             }
             if let lastBatch {
-                Text("Last updated \(K9Formatter.formatAge(lastBatch.createdAt)) ago")
-                    .foregroundStyle(K9TextColor.tertiary)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Text("Last updated \(K9Formatter.formatAge(lastBatch.createdAt, relativeTo: context.date)) ago")
+                        .foregroundStyle(K9TextColor.tertiary)
+                }
                 if let error = lastBatch.error {
                     Text(verbatim: error)
                         .foregroundStyle(K9Hue.amber.textColor)
@@ -66,7 +68,7 @@ struct AgentMemoryCardView: View {
 
     @ViewBuilder
     private func projectSection(_ project: AgentMemoryProject) -> some View {
-        if report.projects.count > 1, !project.entries.isEmpty {
+        if report.projects.count > 1, project.hasNotes {
             Text(verbatim: project.name)
                 .font(.k9(.body, weight: .semibold))
         }

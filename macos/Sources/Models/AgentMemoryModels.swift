@@ -9,7 +9,7 @@ public struct AgentMemoryReport: Codable, Hashable, Sendable {
     public let projects: [AgentMemoryProject]
 
     public var isWorthShowing: Bool {
-        enabled || projects.contains { !$0.entries.isEmpty }
+        enabled || projects.contains(where: \.hasNotes)
     }
 }
 
@@ -18,6 +18,10 @@ public struct AgentMemoryProject: Codable, Hashable, Identifiable, Sendable {
     public let name: String
     public let entries: [AgentMemoryEntry]
     public let batches: [AgentMemoryBatch]
+
+    public var hasNotes: Bool {
+        entries.contains { $0.status != .retired }
+    }
 
     public func entries(_ status: AgentMemoryEntry.Status) -> [AgentMemoryEntry] {
         entries.filter { $0.status == status }

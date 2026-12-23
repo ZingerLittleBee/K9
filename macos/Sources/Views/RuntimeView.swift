@@ -61,8 +61,10 @@ struct RuntimeView: View {
             }
         }
         .task(id: store.selectedTab == .runtime && store.connectionState.isConnected) {
-            guard store.selectedTab == .runtime else { return }
-            await store.loadAgentMemory()
+            while store.selectedTab == .runtime, !Task.isCancelled {
+                await store.loadAgentMemory()
+                try? await Task.sleep(for: .seconds(60))
+            }
         }
     }
 
