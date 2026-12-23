@@ -86,7 +86,7 @@ export function auditDue(db: K9Database, project: ProjectConfig, now: number): b
   if (!oldest || now - Date.parse(last?.created_at ?? oldest.created_at) < gap) {
     return false;
   }
-  return !last || last.error !== null || db.projectActiveSince(project.id, project.repos.map((repo) => repo.key), last.created_at);
+  return !last || db.projectActiveSince(project.id, project.repos.map((repo) => repo.key), last.created_at);
 }
 
 export async function auditMemory(
