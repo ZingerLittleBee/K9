@@ -39,7 +39,6 @@ interface FollowupRunLink {
 }
 
 const LEGACY_SOURCE_WINDOW_MS = 2000;
-const REPEATED_MIN_CHARS = 20;
 
 export function getTaskConversation(db: K9Database, taskId: string): FollowupMessage[] {
   const entries: ConversationEntry[] = [];
@@ -83,14 +82,6 @@ export function getTaskConversation(db: K9Database, taskId: string): FollowupMes
     .map((entry, index) => ({ ...entry, index }))
     .sort((a, b) => a.sortMs - b.sortMs || a.index - b.index)
     .map((entry) => entry.message);
-}
-
-export function repeatsConversation(db: K9Database, taskId: string, message: string): boolean {
-  const text = message.trim();
-  return getTaskConversation(db, taskId).some((item) => {
-    const said = item.role === "user" && !item.typed ? item.content.trim() : "";
-    return said !== "" && (said.includes(text) || (said.length >= REPEATED_MIN_CHARS && text.includes(said)));
-  });
 }
 
 function runMessages(

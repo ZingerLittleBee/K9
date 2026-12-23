@@ -374,6 +374,13 @@ public final class K9Store {
             }
         }
     }
+    public var restoredFollowupDrafts: Set<String> = [] {
+        didSet {
+            if oldValue != restoredFollowupDrafts {
+                scheduleFollowupDraftPersistence()
+            }
+        }
+    }
     public var followupDraftOpenInRex: [String: Bool] = [:]
     public var followupComposerFocusRequestTaskId: String?
     public var diskAuditReport: DiskAuditReport?
@@ -429,6 +436,7 @@ public final class K9Store {
     private static let logger = Logger(subsystem: "dev.bybee.k9", category: "server")
     private static let followupDraftTextsDefaultsKey = "k9.followup.draftTexts.v1"
     private static let followupDraftEnginesDefaultsKey = "k9.followup.draftEngines.v1"
+    private static let restoredFollowupDraftsDefaultsKey = "k9.followup.restoredDrafts.v1"
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
@@ -453,6 +461,7 @@ public final class K9Store {
         if let savedEngines = UserDefaults.standard.dictionary(forKey: Self.followupDraftEnginesDefaultsKey) as? [String: String] {
             self.followupDraftEngine = savedEngines.filter { !$0.value.isEmpty }
         }
+        self.restoredFollowupDrafts = Set(UserDefaults.standard.stringArray(forKey: Self.restoredFollowupDraftsDefaultsKey) ?? [])
     }
 
     private func scheduleFollowupDraftPersistence() {
@@ -460,17 +469,20 @@ public final class K9Store {
         followupDraftPersistTask?.cancel()
         let textsToSave = followupDraftTexts.filter { !$0.value.isEmpty }
         let enginesToSave = followupDraftEngine.filter { !$0.value.isEmpty }
-        followupDraftPersistTask = Task { [textsToSave, enginesToSave] in
+        let restoredToSave = Array(restoredFollowupDrafts)
+        followupDraftPersistTask = Task { [textsToSave, enginesToSave, restoredToSave] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             UserDefaults.standard.set(textsToSave, forKey: Self.followupDraftTextsDefaultsKey)
             UserDefaults.standard.set(enginesToSave, forKey: Self.followupDraftEnginesDefaultsKey)
+            UserDefaults.standard.set(restoredToSave, forKey: Self.restoredFollowupDraftsDefaultsKey)
         }
     }
 
     public func clearFollowupDraft(for taskId: String) {
         followupDraftTexts.removeValue(forKey: taskId)
         followupDraftAttachments.removeValue(forKey: taskId)
+        restoredFollowupDrafts.remove(taskId)
     }
 
     public func resolveFollowupAttachmentURL(taskId: String, attachment: String) -> URL? {

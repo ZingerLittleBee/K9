@@ -2478,6 +2478,7 @@ struct FollowupConversationPane: View {
             set: { newValue in
                 if newValue.isEmpty {
                     store.followupDraftTexts.removeValue(forKey: task.id)
+                    store.restoredFollowupDrafts.remove(task.id)
                 } else {
                     store.followupDraftTexts[task.id] = newValue
                 }
@@ -2900,6 +2901,7 @@ struct FollowupConversationPane: View {
         guard !message.isEmpty || !readyAttachments.isEmpty else { return }
         let selectedEngine = store.followupDraftEngine[task.id]
         let shouldOpenRex = store.followupDraftOpenInRex[task.id] ?? false
+        let isTyped = !store.restoredFollowupDrafts.contains(task.id)
 
         Task {
             let ok = await store.followupTask(
@@ -2910,7 +2912,7 @@ struct FollowupConversationPane: View {
                 openInRex: shouldOpenRex,
                 engine: selectedEngine,
                 workbenchSessionId: workbenchSessionId,
-                typed: true
+                typed: isTyped
             )
             if ok {
                 store.clearFollowupDraft(for: task.id)
@@ -2944,6 +2946,7 @@ struct FollowupConversationPane: View {
 
     private func restoreFailedTurnToDraft(_ turn: FollowupFailedTurn) {
         store.followupDraftTexts[task.id] = turn.text
+        store.restoredFollowupDrafts.insert(task.id)
         if let engine = turn.engine, !engine.isEmpty {
             store.followupDraftEngine[task.id] = engine
         }
