@@ -164,11 +164,11 @@ private struct AgentMemoryRow: View {
                             }
                             K9MetaTag(text: String(localized: "Seen \(String(entry.evidence.count))×"))
                             if entry.shown > 0 {
-                                K9MetaTag(text: String(localized: "Given to \(String(entry.shown)) runs"))
+                                K9MetaTag(text: String(localized: "Given to \(entry.shown) runs"))
                             }
                             if entry.recurred > 0 {
                                 K9MetaTag(
-                                    text: String(localized: "Failed again in \(String(entry.recurred)) runs"),
+                                    text: String(localized: "Failed again in \(entry.recurred) runs"),
                                     hue: .amber
                                 )
                             }

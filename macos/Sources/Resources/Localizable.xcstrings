@@ -39932,36 +39932,60 @@
         }
       }
     },
-    "Given to %@ runs": {
+    "Given to %lld runs": {
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Given to %@ runs"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Given to %lld run"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Given to %lld runs"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已交给 %@ 次运行"
+            "value": "已交给 %lld 次运行"
           }
         }
       }
     },
-    "Failed again in %@ runs": {
+    "Failed again in %lld runs": {
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed again in %@ runs"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Failed again in %lld run"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Failed again in %lld runs"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 次运行里又失败"
+            "value": "%lld 次运行里又失败"
           }
         }
       }
