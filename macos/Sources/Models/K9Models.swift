@@ -4576,6 +4576,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var apiUsage: ApiUsageReport?
     public var agentModelBudgetBlocked: Bool?
     public var agentModelProblem: String?
+    public var memoryWaiting: String?
     public var subscriptions: [SettingsSubscription]
     public var environment: SetupEnvironment?
 
@@ -4599,6 +4600,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case apiUsage = "api_usage"
         case agentModelBudgetBlocked = "agent_model_budget_blocked"
         case agentModelProblem = "agent_model_problem"
+        case memoryWaiting = "memory_waiting"
         case subscriptions
         case environment
     }
@@ -4624,6 +4626,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         apiUsage = try? container.decodeIfPresent(ApiUsageReport.self, forKey: .apiUsage)
         agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)
         agentModelProblem = (try? container.decodeIfPresent(String.self, forKey: .agentModelProblem)).flatMap { $0.isEmpty ? nil : $0 }
+        memoryWaiting = try? container.decodeIfPresent(String.self, forKey: .memoryWaiting)
         subscriptions = (try? container.decodeIfPresent(K9LossyArray<SettingsSubscription>.self, forKey: .subscriptions))?.elements ?? []
         environment = try? container.decodeIfPresent(SetupEnvironment.self, forKey: .environment)
     }

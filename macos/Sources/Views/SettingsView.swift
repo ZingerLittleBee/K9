@@ -1177,9 +1177,8 @@ struct SettingsView: View {
     private func memoryCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let saved = settings.values.memoryEnabled ?? true
         let isOn = boolValue("memory.enabled", saved)
-        let lacksModel = isOn && (settings.agentModel ?? "").isEmpty
         return SettingsCard(kind: .memory) {
-            row("agentMemory", filter, chips: lacksModel ? [SettingsChip(text: store.agentModelMissingText, tone: .amber)] : []) {
+            row("agentMemory", filter, chips: isOn ? memoryChips(settings) : []) {
                 toggle("memory.enabled", saved, row: "agentMemory", in: filter)
             }
         } note: {
@@ -1190,6 +1189,16 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func memoryChips(_ settings: SettingsPayload) -> [SettingsChip] {
+        if (settings.agentModel ?? "").isEmpty {
+            return [SettingsChip(text: store.agentModelMissingText, tone: .amber)]
+        }
+        if settings.memoryWaiting == "budget" {
+            return [SettingsChip(text: String(localized: "Spending is ahead of the monthly budget"), tone: .amber)]
+        }
+        return []
     }
 
     private func schedulingCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {

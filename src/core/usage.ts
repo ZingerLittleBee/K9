@@ -250,7 +250,7 @@ export function aheadOfBudget(config: K9Config, db: K9Database, channel: string,
   const start = monthStart(now);
   const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const elapsed = (now.getTime() - start.getTime()) / (end.getTime() - start.getTime());
-  return db.apiUsageCostSince(channel, start.toISOString()) >= budget * Math.min(...BUDGET_ALERT_LEVELS) * elapsed;
+  return db.apiUsageCostSince(channel, start.toISOString()) > budget * Math.min(...BUDGET_ALERT_LEVELS) * elapsed;
 }
 
 export function recordApiUsage(

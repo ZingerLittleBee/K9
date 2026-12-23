@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct AgentMemoryCardView: View {
+    private enum Pause {
+        case model
+        case budget
+    }
+
     let store: K9Store
     let report: AgentMemoryReport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,8 +20,12 @@ struct AgentMemoryCardView: View {
         report.projects.compactMap(\.batches.first).max { $0.createdAt < $1.createdAt }
     }
 
-    private var isPaused: Bool {
-        report.waiting != nil && store.workbench.provider == nil
+    private var pause: Pause? {
+        switch report.waiting?.reason {
+        case "model": return store.workbench.provider == nil ? .model : nil
+        case "budget": return .budget
+        default: return nil
+        }
     }
 
     var body: some View {
@@ -28,7 +37,7 @@ struct AgentMemoryCardView: View {
             onToggle: { isExpanded.toggle() }
         ) {
             if report.enabled {
-                if isPaused {
+                if pause != nil {
                     K9MetaTag(text: String(localized: "Learning Paused"), hue: .amber)
                 } else if lastBatch?.error != nil {
                     K9MetaTag(text: String(localized: "Last Update Failed"), hue: .amber)
@@ -55,12 +64,15 @@ struct AgentMemoryCardView: View {
             if !report.enabled {
                 Text("Agent memory is off, so runs do not get these notes. Turn it on in Settings › General.")
                     .foregroundStyle(K9Hue.amber.textColor)
-            } else if isPaused {
+            } else if pause == .model {
                 Text("\(store.agentModelMissingText). K9 learns nothing new until that changes. You can fix it in Settings › API Providers.")
                     .foregroundStyle(K9Hue.amber.textColor)
                     .help(store.agentModelMissingHelp)
+            } else if pause == .budget {
+                Text("This month's spending on the K9 Agent's provider is ahead of its monthly budget, so K9 learns nothing new for now. It goes on once the month catches up, or when you raise the budget in Settings › API Providers.")
+                    .foregroundStyle(K9Hue.amber.textColor)
             }
-            if !report.enabled || isPaused {
+            if !report.enabled || pause != nil {
                 SettingsLinkButton(title: String(localized: "Open Settings"), symbolName: K9Tab.settings.symbolName) {
                     store.selectTab(.settings)
                 }

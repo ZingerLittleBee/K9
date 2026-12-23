@@ -17,6 +17,7 @@ import { DEMO_MODE, readDemoState } from "./demo";
 import { getProviderOrder } from "./dispatcher";
 import type { LogFn } from "./engine";
 import { runCommand } from "./exec";
+import { memoryHold } from "./memory-hold";
 import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME, PROJECTS_DIR, WORKTREES_DIR } from "./paths";
 import {
   BRANCH_NAME_PATTERN,
@@ -68,6 +69,7 @@ import type {
   ConfigLayout,
   EffortLevel,
   K9Config,
+  MemoryHold,
   ProjectSummary,
   PromptMode,
   ProviderAuth,
@@ -207,6 +209,7 @@ export interface SettingsPayload {
   agent_model: string | null;
   agent_model_budget_blocked: boolean;
   agent_model_problem: string | null;
+  memory_waiting: MemoryHold["reason"] | null;
   github_login: string | null;
   server: SettingsServerInfo;
   simulators: SettingsSimulator[];
@@ -806,6 +809,7 @@ export async function buildSettingsPayload(
     agent_model: agentProviderLabel(config),
     agent_model_budget_blocked: agentBudgetBlocked(config),
     agent_model_problem: agentModelProblem(config),
+    memory_waiting: config.memory.enabled ? (memoryHold(config, db, server.paused)?.reason ?? null) : null,
     github_login: githubLogin,
     server,
     ...simulatorSettings(config, db, catalog),

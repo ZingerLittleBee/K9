@@ -1,20 +1,12 @@
-import { agentModelMissing, resolveAgentModel } from "./agent-model";
 import type { K9Database } from "./db";
 import { overMemoryBudget, type MemoryHost } from "./memory-agent";
 import { auditDue, auditMemory } from "./memory-audit";
 import { dueWindow, learnMemory } from "./memory-curator";
+import { memoryHold } from "./memory-hold";
 import { describeMemoryBatch, summarizeMemoryBatch } from "./memory-report";
 import type { K9Config, MemoryBatch, MemoryUndo, ProjectConfig } from "./types";
-import { aheadOfBudget } from "./usage";
 
 const UNDONE = "undone";
-
-function mayStart(config: K9Config, db: K9Database, host: MemoryHost): boolean {
-  if (host.signal.aborted || !host.enabled() || overMemoryBudget(db) || agentModelMissing(config) !== null) {
-    return false;
-  }
-  return !aheadOfBudget(config, db, resolveAgentModel(config).name);
-}
 
 async function runNext(config: K9Config, db: K9Database, project: ProjectConfig, host: MemoryHost): Promise<MemoryBatch | null> {
   const now = Date.now();
@@ -27,7 +19,7 @@ async function runNext(config: K9Config, db: K9Database, project: ProjectConfig,
 
 export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {
   for (const project of config.projects) {
-    if (!mayStart(config, db, host)) {
+    if (host.signal.aborted || !host.enabled() || overMemoryBudget(db) || memoryHold(config, db, false) !== null) {
       return false;
     }
     const batch = await runNext(config, db, project, host);

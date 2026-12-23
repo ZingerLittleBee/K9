@@ -1079,9 +1079,14 @@ export interface MemoryUndo {
   kept: Array<{ memory_id: number; batch_id: number; retired: boolean }>;
 }
 
+export interface MemoryHold {
+  reason: "model" | "repository" | "paused" | "budget";
+  text: string;
+}
+
 export interface MemoryReport {
   enabled: boolean;
-  waiting: string | null;
+  waiting: MemoryHold | null;
   projects: Array<{ id: string; name: string; entries: MemoryEntry[]; batches: MemoryBatchSummary[] }>;
 }
 

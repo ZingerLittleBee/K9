@@ -2325,7 +2325,7 @@ export async function runServerDaemon(): Promise<void> {
               break;
             }
             case "memory_list": {
-              sendResp(true, { report: memoryReport(loadConfig(), db, Number(req.payload?.memory_id) || 0) });
+              sendResp(true, { report: memoryReport(loadConfig(), db, Number(req.payload?.memory_id) || 0, paused) });
               break;
             }
             case "memory_undo": {

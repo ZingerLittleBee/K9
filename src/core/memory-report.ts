@@ -1,5 +1,5 @@
-import { agentModelMissing } from "./agent-model";
 import type { K9Database } from "./db";
+import { memoryHold } from "./memory-hold";
 import type { K9Config, MemoryBatch, MemoryBatchSummary, MemoryEntry, MemoryReport, MemoryUndo } from "./types";
 import { formatUsd } from "./usage";
 
@@ -20,11 +20,11 @@ export function summarizeMemoryBatch(db: K9Database, { changes, ...batch }: Memo
   };
 }
 
-export function memoryReport(config: K9Config, db: K9Database, memoryId: number): MemoryReport {
+export function memoryReport(config: K9Config, db: K9Database, memoryId: number, paused: boolean): MemoryReport {
   const only = db.getMemory(memoryId);
   return {
     enabled: config.memory.enabled,
-    waiting: config.memory.enabled ? agentModelMissing(config) : null,
+    waiting: config.memory.enabled ? memoryHold(config, db, paused) : null,
     projects: config.projects
       .filter((project) => !memoryId || project.id === only?.project_id)
       .map((project) => ({
@@ -71,7 +71,7 @@ export function printMemoryReport(report: MemoryReport, all: boolean): void {
       : "Agent memory is off. Settings > General in K9.app, or [memory] enabled = true in config.toml, turns it on"
   );
   if (report.waiting) {
-    console.log(`Nothing new is learned for now. ${report.waiting}`);
+    console.log(`Nothing new is learned for now. ${report.waiting.text}`);
   }
   for (const project of report.projects) {
     const listed = (status: MemoryEntry["status"]) => project.entries.filter((entry) => entry.status === status);

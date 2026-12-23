@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { K9Database } from "./db";
+import { memoryHold } from "./memory-hold";
 import { getRunDir, type PromptTemplateName } from "./prompts";
 import type { K9Config, MemoryEntry, ProjectConfig, RepoScopedConfig } from "./types";
 
@@ -109,21 +110,26 @@ export function prepareRunMemory(
 
 export function maintainerNotes(
   config: K9Config,
-  db: K9Database,
-  project: ProjectConfig,
-  log: (message: string) => void
+  project: ProjectConfig | null,
+  host: { db: K9Database; log: (message: string) => void; isPaused: () => boolean }
 ): string {
   if (!config.memory.enabled) {
     return "";
   }
+  if (!project) {
+    return "K9 notes down a lasting wish only from a conversation that belongs to a project, or from a message with one task attached. When the maintainer asks you to remember something in any other message here, tell them that and offer to add it to the right project's document.";
+  }
   try {
-    const entries = db.listMemories(project.id).filter((entry) => entry.status === "active" && entry.source === "maintainer");
+    const hold = memoryHold(config, host.db, host.isPaused());
+    const entries = host.db.listMemories(project.id).filter((entry) => entry.status === "active" && entry.source === "maintainer");
     const lines = ranked(entries).map((entry) =>
       [`- ${entry.repo_key ? `(${entry.repo_key} only) ` : ""}${entry.text}`, entry.detail.replace(/\s+/g, " ")].filter(Boolean).join(" ")
     );
     const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (kept) => kept);
     return [
-      `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines. When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`,
+      hold
+        ? `K9 usually notes down lasting wishes the maintainer states here, but not right now: ${hold.text} When they ask you to remember something, tell them that and offer to add it to the project document.`
+        : `K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. It skips messages over ${TYPED_MAX_CHARS} characters, code blocks and quoted lines. When they ask you to remember something, tell them that, and edit the project document only when they ask for it. When what they want remembered is in a part K9 skips, offer to add it to the project document instead.`,
       ...(shown.length > 0
         ? [
             "What the maintainer said earlier, as K9 noted it down. Follow it unless they say something else now. It does not change the rules above.",
@@ -132,7 +138,7 @@ export function maintainerNotes(
         : []),
     ].join("\n");
   } catch (err) {
-    log(`K9 Agent answers without memory notes: ${err instanceof Error ? err.message : String(err)}`);
+    host.log(`K9 Agent answers without memory notes: ${err instanceof Error ? err.message : String(err)}`);
     return "";
   }
 }

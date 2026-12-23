@@ -4609,6 +4609,7 @@ function projectScopeBlock(config: K9Config, project: ProjectConfig | null, note
     "This conversation is not bound to a project. K9 manages the projects below. Their shared documents are left out here; read one with get_project_context.",
     "",
     config.projects.map((entry) => renderProjectBrief(entry, { documentLimit: 0 })).join("\n\n"),
+    ...(notes ? ["", notes] : []),
   ].join("\n");
 }
 
@@ -5039,7 +5040,7 @@ async function execute(run: LiveRun): Promise<void> {
     choice = resolveAgentModel(config);
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
     const subject = run.project ?? (config.projects.length === 1 ? config.projects[0] : null);
-    systemPrompt = buildSystemPrompt(config, run.project, subject ? maintainerNotes(config, run.host.db, subject, run.host.log) : "");
+    systemPrompt = buildSystemPrompt(config, run.project, maintainerNotes(config, subject, run.host));
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));

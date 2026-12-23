@@ -6,12 +6,16 @@ public struct AgentMemoryResponse: Codable, Hashable, Sendable {
 
 public struct AgentMemoryReport: Codable, Hashable, Sendable {
     public let enabled: Bool
-    public let waiting: String?
+    public let waiting: AgentMemoryHold?
     public let projects: [AgentMemoryProject]
 
     public var isWorthShowing: Bool {
         enabled || projects.contains(where: \.hasNotes)
     }
+}
+
+public struct AgentMemoryHold: Codable, Hashable, Sendable {
+    public let reason: String
 }
 
 public struct AgentMemoryProject: Codable, Hashable, Identifiable, Sendable {
