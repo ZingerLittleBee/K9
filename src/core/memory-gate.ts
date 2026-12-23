@@ -501,7 +501,7 @@ export class MemoryGate {
     if (op.same_as !== null && (twin === before || !replaces)) {
       return `m${op.same_as} is not another note of the same standing`;
     }
-    if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key && this.input.project.repos.length > 1) {
+    if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key && this.input.project.repos.some((repo) => repo.key !== twin.repo_key)) {
       return `m${twin.id} only covers ${twin.repo_key}`;
     }
     const quotable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
