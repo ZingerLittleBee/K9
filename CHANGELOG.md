@@ -39,6 +39,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - The agent conversation of an issue's run no longer goes on with follow-ups of the pull request K9 made from it, which continue in the same session. A follow-up that moved from the issue to the pull request now shows its conversation there instead of an empty one.
 - Passwords and tokens that follow an option or a word, such as `--password` and a space, `Bearer`, `curl -u name:` or `sshpass -p`, are now hidden like assignments such as `TOKEN=` before K9 passes text to a model.
 - An agent conversation in K9.app shows the real result of commands that agy moved to the background: they used to appear as done at once, without their output, even when they failed or were canceled. Long output of a failed command now shows its beginning and its end, where the error usually is, instead of only the beginning.
+- An API provider whose `base_url` in `~/.k9/config.toml` is not text in quotes no longer makes the K9 Agent fail with an unclear error. The K9 Agent uses the next provider, and when there is none, Settings says what to correct.
 
 ## [0.2.0] - 2026-12-21
 

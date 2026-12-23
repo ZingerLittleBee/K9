@@ -126,6 +126,12 @@ function scanAgentModels(config: K9Config): AgentModelScan {
       skipped.push(`${name}: ${blocked}`);
       continue;
     }
+    if (provider.base_url !== undefined && typeof provider.base_url !== "string") {
+      const reason = `${name}: base_url in config.toml must be text in quotes`;
+      skipped.push(reason);
+      problems.push(reason);
+      continue;
+    }
     const model = catalogModel(providerId, provider, subscription);
     if (!model) {
       const reason = subscription
