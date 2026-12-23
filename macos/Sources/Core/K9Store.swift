@@ -155,8 +155,12 @@ public final class K9Store {
                     refreshVisibleTaskArtifactsIfNeeded()
                 }
             }
-            if selectedTab == .workbench, selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
-                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+            if selectedTab == .workbench {
+                isSideChatFocused = false
+                isSideChatComposerFocused = false
+                if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
+                    unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
+                }
             }
         }
     }
@@ -277,7 +281,10 @@ public final class K9Store {
             if oldValue != selectedWorkbenchSessionId {
                 selectedWorkbenchTaskId = nil
             }
-            if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
+            if selectedWorkbenchTaskId == nil,
+               let selectedWorkbenchSessionId,
+               selectedTab == .workbench || isSideChatVisible
+            {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
             if oldValue != selectedWorkbenchSessionId {
@@ -297,6 +304,60 @@ public final class K9Store {
             noteNavigationChange()
         }
     }
+    public var isSideChatExpanded: Bool = false {
+        didSet {
+            guard oldValue != isSideChatExpanded else { return }
+            if isSideChatExpanded {
+                if let activeId = sideChatSessionId {
+                    unreadWorkbenchSessionIds.remove(activeId)
+                    loadWorkbenchSessionIfNeeded(activeId)
+                }
+            } else {
+                isSideChatFocused = false
+                isSideChatComposerFocused = false
+            }
+        }
+    }
+    public var isSideChatComposingNew: Bool = false
+    public var sideChatDockSide: K9SideChatDockSide = .right {
+        didSet {
+            guard oldValue != sideChatDockSide, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatDockSide.rawValue, forKey: Self.sideChatDockSideDefaultsKey)
+        }
+    }
+    public var sideChatDockVerticalOffset: Double = 0 {
+        didSet {
+            guard oldValue != sideChatDockVerticalOffset, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatDockVerticalOffset, forKey: Self.sideChatDockVerticalOffsetDefaultsKey)
+        }
+    }
+    public var sideChatFloatingWidth: Double = 380 {
+        didSet {
+            guard oldValue != sideChatFloatingWidth, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatFloatingWidth, forKey: Self.sideChatFloatingWidthDefaultsKey)
+        }
+    }
+    public var sideChatFloatingHeight: Double = 520 {
+        didSet {
+            guard oldValue != sideChatFloatingHeight, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(sideChatFloatingHeight, forKey: Self.sideChatFloatingHeightDefaultsKey)
+        }
+    }
+    public var isSideChatComposerFocused: Bool = false {
+        didSet {
+            if isSideChatComposerFocused {
+                isSideChatFocused = true
+            }
+        }
+    }
+    public var isSideChatFocused: Bool = false {
+        didSet {
+            terminalManager.isFocusSuspendedBySideChat = isSideChatFocused
+        }
+    }
+    public var sideChatFocusRequestId: Int = 0
+    public var sideChatDismissedContextId: String? = nil
+    public private(set) var pendingWorkbenchTargetSessionId: String? = nil
     public var showsArchivedWorkbenchSessions = false {
         didSet {
             if oldValue != showsArchivedWorkbenchSessions {
@@ -470,6 +531,10 @@ public final class K9Store {
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
+    private static let sideChatDockSideDefaultsKey = "k9.sideChat.dockSide"
+    private static let sideChatDockVerticalOffsetDefaultsKey = "k9.sideChat.dockVerticalOffset"
+    private static let sideChatFloatingWidthDefaultsKey = "k9.sideChat.floatingWidth"
+    private static let sideChatFloatingHeightDefaultsKey = "k9.sideChat.floatingHeight"
     private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
     private static let commentFilterDefaultsKey = "k9.comments.filter"
     static let liveRexMutedTabIdsDefaultsKey = "k9.liveRex.mutedTabIds"
@@ -483,6 +548,20 @@ public final class K9Store {
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
         self.isWorkbenchPanelCollapsed = UserDefaults.standard.bool(forKey: Self.workbenchPanelCollapsedDefaultsKey)
+        if let savedDockSide = UserDefaults.standard.string(forKey: Self.sideChatDockSideDefaultsKey).flatMap(K9SideChatDockSide.init(rawValue:)) {
+            self.sideChatDockSide = savedDockSide
+        }
+        if UserDefaults.standard.object(forKey: Self.sideChatDockVerticalOffsetDefaultsKey) != nil {
+            self.sideChatDockVerticalOffset = max(0, UserDefaults.standard.double(forKey: Self.sideChatDockVerticalOffsetDefaultsKey))
+        }
+        let savedSideChatWidth = UserDefaults.standard.double(forKey: Self.sideChatFloatingWidthDefaultsKey)
+        if savedSideChatWidth >= 300 {
+            self.sideChatFloatingWidth = savedSideChatWidth
+        }
+        let savedSideChatHeight = UserDefaults.standard.double(forKey: Self.sideChatFloatingHeightDefaultsKey)
+        if savedSideChatHeight >= 320 {
+            self.sideChatFloatingHeight = savedSideChatHeight
+        }
         if let savedFilter = UserDefaults.standard.string(forKey: Self.commentFilterDefaultsKey).flatMap(K9CommentFilter.init(rawValue:)) {
             self.commentFilter = savedFilter
         }
@@ -867,6 +946,219 @@ public final class K9Store {
 
     public var selectedWorkbenchStream: WorkbenchLiveStream? {
         selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public var isSideChatSuppressed: Bool {
+        selectedTab == .workbench
+    }
+
+    public var isSideChatVisible: Bool {
+        !isSideChatSuppressed && isSideChatExpanded
+    }
+
+    public var sideChatSessions: [WorkbenchSessionSummary] {
+        workbench.sessions.filter { !$0.isArchived && isWorkbenchSessionInScope($0) }
+    }
+
+    public var sideChatSessionId: String? {
+        guard !isSideChatComposingNew else { return nil }
+        if let selectedWorkbenchSessionId,
+           let session = workbenchSessionsById[selectedWorkbenchSessionId],
+           !session.isArchived,
+           isWorkbenchSessionInScope(session)
+        {
+            return selectedWorkbenchSessionId
+        }
+        return sideChatSessions.first?.id
+    }
+
+    public var sideChatSession: WorkbenchSessionSummary? {
+        sideChatSessionId.flatMap { workbenchSessionsById[$0] }
+    }
+
+    public var sideChatMessages: [WorkbenchMessage]? {
+        sideChatSessionId.flatMap { workbenchMessagesBySessionId[$0] }
+    }
+
+    public var sideChatStream: WorkbenchLiveStream? {
+        sideChatSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public var activeViewedWorkbenchSessionId: String? {
+        if selectedTab == .workbench && selectedWorkbenchTaskId == nil {
+            return selectedWorkbenchSessionId
+        }
+        if isSideChatVisible {
+            return sideChatSessionId
+        }
+        return nil
+    }
+
+    public var isSideChatUnread: Bool {
+        guard let id = sideChatSessionId else { return false }
+        return unreadWorkbenchSessionIds.contains(id)
+    }
+
+    public var activeSideChatContext: K9SideChatContext? {
+        switch selectedTab {
+        case .workbench:
+            return nil
+        case .liveRex:
+            if let descriptor = terminalManager.activeDescriptor(in: self) {
+                let title = terminalManager.currentEditableTitle(for: descriptor, store: self)
+                let resolvedTitle = title.isEmpty ? descriptor.title : title
+                let rawCwd = terminalManager.activeSession?.viewState.workingDirectory
+                let detail = abbreviatePath(rawCwd) ?? (descriptor.subtitle.isEmpty ? nil : descriptor.subtitle)
+                let label = "Live Rex · \(resolvedTitle)"
+                let prefixDetail = detail.map { " (\($0))" } ?? ""
+                return K9SideChatContext(
+                    id: "liveRex:\(descriptor.id):\(resolvedTitle)",
+                    kind: .liveRex,
+                    symbolName: "terminal.fill",
+                    label: label,
+                    detail: detail,
+                    taskId: descriptor.matchedTaskId,
+                    promptPrefix: "[Context: \(label)\(prefixDetail)]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:liveRex",
+                kind: .liveRex,
+                symbolName: "terminal.fill",
+                label: K9Tab.liveRex.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(K9Tab.liveRex.title)]"
+            )
+        case .overview, .prs, .issues, .evaluations, .local:
+            if let task = activeInspectorTask ?? selectedTask {
+                let ref = task.workbenchReferenceLabel
+                let label = "\(ref) · \(task.title)"
+                let detail = task.status.shortLabel
+                return K9SideChatContext(
+                    id: "task:\(task.id)",
+                    kind: .task,
+                    symbolName: task.status.symbolName,
+                    label: label,
+                    detail: detail,
+                    taskId: task.id,
+                    promptPrefix: "[Context: \(ref) — \(task.title) (\(detail))]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:\(selectedTab.rawValue)",
+                kind: .tab,
+                symbolName: selectedTab.symbolName,
+                label: selectedTab.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(selectedTab.title)]"
+            )
+        case .comments:
+            if let selectedCommentId,
+               let item = commentFeed.first(where: { $0.id == selectedCommentId }),
+               let task = task(for: item.taskId)
+            {
+                let ref = task.workbenchReferenceLabel
+                let label = "\(K9Tab.comments.title) · \(ref)"
+                return K9SideChatContext(
+                    id: "comment:\(selectedCommentId)",
+                    kind: .task,
+                    symbolName: "bubble.left.and.bubble.right",
+                    label: label,
+                    detail: task.title,
+                    taskId: task.id,
+                    promptPrefix: "[Context: \(label) — \(task.title)]"
+                )
+            }
+            return K9SideChatContext(
+                id: "tab:comments",
+                kind: .tab,
+                symbolName: K9Tab.comments.symbolName,
+                label: K9Tab.comments.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(K9Tab.comments.title)]"
+            )
+        case .runtime, .settings:
+            return K9SideChatContext(
+                id: "tab:\(selectedTab.rawValue)",
+                kind: .tab,
+                symbolName: selectedTab.symbolName,
+                label: selectedTab.title,
+                detail: nil,
+                taskId: nil,
+                promptPrefix: "[Context: \(selectedTab.title)]"
+            )
+        }
+    }
+
+    private func abbreviatePath(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        let home = NSHomeDirectory()
+        if path == home {
+            return "~"
+        }
+        if path.hasPrefix(home + "/") {
+            return "~" + String(path.dropFirst(home.count))
+        }
+        return path
+    }
+
+    public func toggleSideChat(focusComposer: Bool = true) {
+        guard !isSideChatSuppressed else { return }
+        if isSideChatExpanded {
+            dockSideChat()
+        } else {
+            expandSideChat(focusComposer: focusComposer)
+        }
+    }
+
+    public func expandSideChat(focusComposer: Bool = true) {
+        guard !isSideChatSuppressed else { return }
+        isSideChatExpanded = true
+        if let activeId = sideChatSessionId {
+            unreadWorkbenchSessionIds.remove(activeId)
+            loadWorkbenchSessionIfNeeded(activeId)
+        }
+        if focusComposer {
+            isSideChatFocused = true
+            sideChatFocusRequestId += 1
+        }
+    }
+
+    public func dockSideChat() {
+        isSideChatExpanded = false
+        isSideChatFocused = false
+        isSideChatComposerFocused = false
+    }
+
+    public func selectSideChatSession(_ session: WorkbenchSessionSummary) {
+        isSideChatComposingNew = false
+        adjustSelectionQuietly {
+            selectedWorkbenchSessionId = session.id
+        }
+        unreadWorkbenchSessionIds.remove(session.id)
+        loadWorkbenchSessionIfNeeded(session.id)
+    }
+
+    public func startSideChatNewConversation() {
+        isSideChatComposingNew = true
+        adjustSelectionQuietly {
+            selectedWorkbenchSessionId = nil
+        }
+        sideChatFocusRequestId += 1
+    }
+
+    public func openSideChatInWorkbench() {
+        let target = sideChatSession
+        dockSideChat()
+        if let target {
+            selectWorkbenchSession(target)
+        } else {
+            isSideChatComposingNew = false
+            startWorkbenchConversation()
+        }
     }
 
     private static func statusSortBucket(_ status: TaskStatus) -> Int {
@@ -3140,17 +3432,20 @@ public final class K9Store {
             payload["project_id"] = .string(projectId)
         }
         let isForeground = sessionId == selectedWorkbenchSessionId
+            || (isSideChatVisible && sessionId == sideChatSessionId)
         errorMessage = nil
         if isForeground {
             isSendingWorkbenchMessage = true
             pendingWorkbenchMessage = trimmed
             pendingWorkbenchImages = outgoing.images
+            pendingWorkbenchTargetSessionId = sessionId
         }
         defer {
             if isForeground {
                 isSendingWorkbenchMessage = false
                 pendingWorkbenchMessage = nil
                 pendingWorkbenchImages = []
+                pendingWorkbenchTargetSessionId = nil
             }
         }
         do {
@@ -3180,9 +3475,13 @@ public final class K9Store {
                     workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
                     workbenchLoadedRevisions[targetId] = nil
                     if isForeground {
+                        isSideChatComposingNew = false
                         adjustSelectionQuietly {
                             showsArchivedWorkbenchSessions = false
                             selectedWorkbenchSessionId = targetId
+                        }
+                        if activeViewedWorkbenchSessionId == targetId {
+                            unreadWorkbenchSessionIds.remove(targetId)
                         }
                     }
                 }
@@ -3221,12 +3520,12 @@ public final class K9Store {
         }
     }
 
-    public func stopWorkbench() async {
-        guard connectionState.isConnected, let sessionId = selectedWorkbenchSessionId else { return }
+    public func stopWorkbench(sessionId: String? = nil) async {
+        guard connectionState.isConnected, let targetId = sessionId ?? selectedWorkbenchSessionId else { return }
         do {
             let response = try await client.send(
                 action: .workbenchStop,
-                payload: ["session_id": .string(sessionId)],
+                payload: ["session_id": .string(targetId)],
                 timeoutSeconds: 10.0
             )
             if response.ok != true {
@@ -3368,7 +3667,7 @@ public final class K9Store {
     private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
         guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
-        let watching = selectedTab == .workbench && selectedWorkbenchTaskId == nil ? selectedWorkbenchSessionId : nil
+        let watching = activeViewedWorkbenchSessionId
         var finished: Set<String> = []
         for session in incoming.workbench.sessions where wasBusy.contains(session.id) && !session.busy {
             finished.insert(session.id)
@@ -3381,14 +3680,23 @@ public final class K9Store {
         return finished
     }
 
-    private func loadSelectedWorkbenchSessionIfNeeded() {
-        guard let session = selectedWorkbenchSession else { return }
+    public func loadWorkbenchSessionIfNeeded(_ sessionId: String?) {
+        guard let sessionId, let session = workbenchSessionsById[sessionId] else { return }
         let revision = session.revision
         guard workbenchLoadedRevisions[session.id] != revision, !workbenchLoadingIds.contains(session.id) else {
             return
         }
         workbenchLoadingIds.insert(session.id)
         Task { await fetchWorkbenchSession(session.id, revision: revision) }
+    }
+
+    private func loadSelectedWorkbenchSessionIfNeeded() {
+        if let selectedId = selectedWorkbenchSession?.id {
+            loadWorkbenchSessionIfNeeded(selectedId)
+        }
+        if let sideChatId = sideChatSession?.id, sideChatId != selectedWorkbenchSession?.id {
+            loadWorkbenchSessionIfNeeded(sideChatId)
+        }
     }
 
     private func prefetchRecentWorkbenchSessionsIfNeeded() {
@@ -5255,7 +5563,9 @@ public final class K9Store {
                 continue
             }
             guard !session.busy else { continue }
-            if sessionId != selectedWorkbenchSessionId
+            let isTrackedSession = sessionId == selectedWorkbenchSessionId
+                || (isSideChatVisible && sessionId == sideChatSessionId)
+            if !isTrackedSession
                 || (workbenchLoadedRevisions[sessionId] == session.revision && !workbenchLoadingIds.contains(sessionId)) {
                 workbenchStreamsBySessionId.removeValue(forKey: sessionId)
             }

@@ -134,6 +134,18 @@ struct K9App: App {
                 .keyboardShortcut("b", modifiers: [.command])
                 .disabled(!store.canToggleSecondarySidebar)
 
+                Button(
+                    store.isSideChatExpanded
+                        ? String(localized: "Dock Side Chat")
+                        : String(localized: "Show Side Chat")
+                ) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+                        store.toggleSideChat(focusComposer: true)
+                    }
+                }
+                .keyboardShortcut("j", modifiers: [.command])
+                .disabled(store.isSideChatSuppressed)
+
                 Button("Switch Project or Repository…") {
                     store.requestToggleScopeSwitcher()
                 }

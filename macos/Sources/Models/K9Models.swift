@@ -6061,3 +6061,60 @@ public enum K9Formatter {
         return stripped.replacingOccurrences(of: "\r", with: "")
     }
 }
+
+public enum K9SideChatDockSide: String, Codable, CaseIterable, Hashable, Sendable {
+    case right
+    case left
+}
+
+public struct K9SideChatContext: Identifiable, Equatable, Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable {
+        case liveRex
+        case task
+        case tab
+    }
+
+    public let id: String
+    public let kind: Kind
+    public let symbolName: String
+    public let label: String
+    public let detail: String?
+    public let taskId: String?
+    public let promptPrefix: String
+
+    public init(
+        id: String,
+        kind: Kind,
+        symbolName: String,
+        label: String,
+        detail: String? = nil,
+        taskId: String? = nil,
+        promptPrefix: String
+    ) {
+        self.id = id
+        self.kind = kind
+        self.symbolName = symbolName
+        self.label = label
+        self.detail = detail
+        self.taskId = taskId
+        self.promptPrefix = promptPrefix
+    }
+}
+
+public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
+    case idle
+    case thinking
+    case tool(String)
+    case writing
+    case watching(Int)
+    case error(String?)
+
+    public var isBusy: Bool {
+        switch self {
+        case .thinking, .tool, .writing:
+            return true
+        case .idle, .watching, .error:
+            return false
+        }
+    }
+}

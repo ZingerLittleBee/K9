@@ -302,7 +302,9 @@ struct LiveRexView: View {
         manager.syncWithStore(store)
         ensureActiveRexSessionExpanded()
         store.syncLiveRexMetadata(isActive: true, activeTabId: manager.activeTabId)
-        activeFocusedSession?.focusTerminal()
+        if !store.isSideChatFocused {
+            activeFocusedSession?.focusTerminal()
+        }
         let needsRefresh: Bool = {
             if store.serverPid == nil {
                 return true

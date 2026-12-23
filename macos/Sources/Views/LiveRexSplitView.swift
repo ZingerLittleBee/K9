@@ -317,7 +317,7 @@ private struct LiveRexSplitSessionPane: View {
     }
 
     private func applyPendingFocusIfNeeded() {
-        guard isActiveTab, manager.pendingFocusPaneId == paneId else { return }
+        guard isActiveTab, manager.pendingFocusPaneId == paneId, !store.isSideChatFocused else { return }
         if let terminalView = viewState.attachedPlatformView,
            let window = terminalView.window
         {
@@ -326,7 +326,7 @@ private struct LiveRexSplitSessionPane: View {
         } else {
             session.focusTerminal()
             DispatchQueue.main.async {
-                guard isActiveTab, manager.pendingFocusPaneId == paneId else { return }
+                guard isActiveTab, manager.pendingFocusPaneId == paneId, !store.isSideChatFocused else { return }
                 if let terminalView = viewState.attachedPlatformView,
                    let window = terminalView.window
                 {

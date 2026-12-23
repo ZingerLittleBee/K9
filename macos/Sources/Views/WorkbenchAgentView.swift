@@ -897,18 +897,13 @@ struct WorkbenchAgentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusRequest = 0
     @State private var renameDraft = ""
-    @State private var expandedSteps: Set<String> = []
-    @State private var expandedDetails: Set<String> = []
     @State private var copiedItemId: String?
-    @State private var lastScrolledSessionId: String?
-    @State private var expandedUserMessages: Set<String> = []
     @State private var imageLightbox: K9ImageLightboxItem?
     @State private var externalDrop: WorkbenchDropBatch?
     @State private var isCanvasDropTargeted = false
     @State private var viewWidth: CGFloat = 780
     @FocusState private var isRenameFocused: Bool
 
-    private static let bottomAnchor = "workbench-bottom"
     private static let columnWidth: CGFloat = 680
 
     private var isCompactWidth: Bool {
@@ -927,11 +922,6 @@ struct WorkbenchAgentView: View {
         store.selectedWorkbenchMessages ?? []
     }
 
-    private var isLoading: Bool {
-        guard let session else { return false }
-        return store.selectedWorkbenchMessages == nil && session.messageCount > 0
-    }
-
     private var isBusy: Bool {
         session?.busy ?? false
     }
@@ -946,17 +936,9 @@ struct WorkbenchAgentView: View {
     }
 
     private var pendingMessage: String? {
-        store.isSendingWorkbenchMessage ? store.pendingWorkbenchMessage : nil
-    }
-
-    private var liveStream: WorkbenchLiveStream? {
-        guard let session, let stream = store.workbenchStreamsBySessionId[session.id] else {
-            return nil
-        }
-        if let awaitingId = stream.awaitingMessageId, messages.contains(where: { $0.id == awaitingId }) {
-            return nil
-        }
-        return stream
+        store.isSendingWorkbenchMessage && store.pendingWorkbenchTargetSessionId == session?.id
+            ? store.pendingWorkbenchMessage
+            : nil
     }
 
     private var userHistory: [String] {
@@ -998,10 +980,6 @@ struct WorkbenchAgentView: View {
             }
         }
         return result
-    }
-
-    private var turns: [WorkbenchTurn] {
-        WorkbenchDerivedCache.shared.turns(for: session?.id, messages: messages)
     }
 
     var body: some View {
@@ -1177,7 +1155,7 @@ struct WorkbenchAgentView: View {
             }
             if isBusy {
                 Button {
-                    Task { await store.stopWorkbench() }
+                    Task { await store.stopWorkbench(sessionId: session?.id) }
                 } label: {
                     if isCompactWidth {
                         Image(systemName: "stop.fill")
@@ -1189,7 +1167,7 @@ struct WorkbenchAgentView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .keyboardShortcut(".", modifiers: [.command])
+                .keyboardShortcut(store.selectedTab == .workbench ? KeyboardShortcut(".", modifiers: [.command]) : nil)
                 .help(String(localized: "Stop the agent (⌘.)"))
             }
             if let session {
@@ -1339,93 +1317,23 @@ struct WorkbenchAgentView: View {
     }
 
     private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 32)
-                    }
-                    let allTurns = turns
-                    ForEach(Array(allTurns.enumerated()), id: \.element.id) { index, turn in
-                        turnView(turn, isLast: index == allTurns.count - 1)
-                    }
-                    if let pendingMessage {
-                        VStack(alignment: .leading, spacing: 10) {
-                            userBubble(text: pendingMessage, createdAt: nil, id: "pending", images: store.pendingWorkbenchImages)
-                            agentShell(isLive: true) {
-                                liveActivityRow(nil)
-                            }
-                        }
-                    } else if (isBusy || liveStream != nil) && turns.isEmpty {
-                        agentShell(isLive: isBusy) {
-                            if let stream = liveStream, !stream.text.isEmpty {
-                                K9MarkdownBody(markdown: linkingTaskIds(stream.text))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            if isBusy {
-                                liveActivityRow(
-                                    session?.activity,
-                                    isStreamingResponse: liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
-                                )
-                            }
-                        }
-                    }
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.bottomAnchor)
-                }
-                .frame(maxWidth: Self.columnWidth, alignment: .leading)
-                .padding(.horizontal, contentHorizontalPadding)
-                .padding(.top, isCompactWidth ? 14 : 22)
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity)
+        WorkbenchTranscriptView(
+            store: store,
+            sessionId: session?.id,
+            compact: isCompactWidth,
+            suppressInlineApprovals: false,
+            columnWidth: Self.columnWidth,
+            horizontalPadding: contentHorizontalPadding,
+            topPadding: isCompactWidth ? 14 : 22,
+            showsTopFade: true,
+            onOpenTask: { task in
+                openSubConversation(task)
+            },
+            onOpenInWorkbench: nil,
+            onOpenImageLightbox: { item in
+                imageLightbox = item
             }
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [
-                        K9Surface.canvasBackground(colorScheme),
-                        K9Surface.canvasBackground(colorScheme).opacity(0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 14)
-                .allowsHitTesting(false)
-            }
-            .onAppear {
-                lastScrolledSessionId = store.selectedWorkbenchSessionId
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-            }
-            .onChange(of: store.selectedWorkbenchSessionId) { _, nextSessionId in
-                lastScrolledSessionId = nextSessionId
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-            }
-            .onChange(of: messages.count) {
-                if lastScrolledSessionId != store.selectedWorkbenchSessionId {
-                    lastScrolledSessionId = store.selectedWorkbenchSessionId
-                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                } else {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                    }
-                }
-            }
-            .onChange(of: session?.activity) {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                }
-            }
-            .onChange(of: liveStream?.text) {
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-            }
-            .onChange(of: pendingMessage) {
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-            }
-        }
+        )
     }
 
     private var introView: some View {
@@ -1483,10 +1391,318 @@ struct WorkbenchAgentView: View {
         return stem + "…"
     }
 
+    private func monitorStrip(_ tasks: [TaskRecord]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "eye")
+                    .font(.k9Icon(10, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
+                Text(String(localized: "Monitoring"))
+                    .font(.k9(.meta, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
+                Text(String(localized: "The agent reports back when these finish"))
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+            ForEach(tasks.prefix(4)) { task in
+                monitorRow(task)
+            }
+        }
+        .padding(.horizontal, 3)
+        .padding(.bottom, 4)
+        .background(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .fill(K9Surface.cardFill(colorScheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        )
+    }
+
+    private func monitorRow(_ task: TaskRecord) -> some View {
+        WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
+            openSubConversation(task)
+        }
+    }
+
+    private var archivedBar: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "archivebox")
+                .font(.k9Icon(12, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+            Text(String(localized: "This conversation is archived. Restore it to continue."))
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+            Spacer(minLength: 8)
+            if let session {
+                Button {
+                    Task { await store.setWorkbenchSessionArchived(session.id, archived: false) }
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "tray.and.arrow.up", iconSize: 10.5)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .disabled(!store.connectionState.isConnected)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
+        )
+        .frame(maxWidth: Self.columnWidth)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 16)
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func useSuggestion(_ item: WorkbenchSuggestion) {
+        if item.sendsImmediately {
+            submit(WorkbenchOutgoing(text: item.title, taskIds: []))
+        } else {
+            store.workbenchDrafts[store.workbenchDraftKey(session?.id), default: WorkbenchDraft()].text = item.title
+            focusRequest += 1
+        }
+    }
+
+    private func submit(_ outgoing: WorkbenchOutgoing) {
+        guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isBusy, !isArchived else { return }
+        let target = session?.id
+        Task { _ = await store.sendWorkbenchMessage(outgoing, to: target) }
+    }
+
+    private func openSubConversation(_ task: TaskRecord) {
+        store.openWorkbenchSubConversation(task.id)
+    }
+
+    private func copy(_ text: String, id: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        withAnimation(K9Motion.hoverEase) {
+            copiedItemId = id
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if copiedItemId == id {
+                withAnimation(K9Motion.hoverEase) {
+                    copiedItemId = nil
+                }
+            }
+        }
+    }
+
+    private func copyConversation(_ session: WorkbenchSessionSummary) {
+        var lines: [String] = ["# \(session.title)", ""]
+        for message in messages {
+            switch message.role {
+            case "user":
+                let imageNames = (message.images ?? []).map { "[\($0.name)]" }
+                lines.append("**\(String(localized: "You"))**: \(([message.text] + imageNames).filter { !$0.isEmpty }.joined(separator: " "))")
+            case "assistant":
+                lines.append("**\(String(localized: "K9 Agent"))**:\n\(message.text)")
+            case "tool":
+                let detail = message.text.isEmpty ? "" : " (\(message.text))"
+                lines.append("- \(WorkbenchFormat.toolTitle(message.toolName ?? ""))\(detail)")
+            case "action":
+                if let action = message.action {
+                    let state = WorkbenchFormat.actionStateTitle(action.effectiveState(at: Date()))
+                    lines.append("- \(WorkbenchFormat.toolTitle(action.tool)) (\(action.summary)) · \(state)")
+                }
+            case "event":
+                lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
+            default:
+                if !message.text.isEmpty {
+                    lines.append("> \(message.text)")
+                }
+            }
+            lines.append("")
+        }
+        copy(lines.joined(separator: "\n"), id: "conversation")
+    }
+}
+
+struct WorkbenchTranscriptView: View {
+    @Bindable var store: K9Store
+    let sessionId: String?
+    var compact: Bool = false
+    var suppressInlineApprovals: Bool = false
+    var columnWidth: CGFloat = 680
+    var horizontalPadding: CGFloat = 24
+    var topPadding: CGFloat = 22
+    var showsTopFade: Bool = true
+    var onOpenTask: (TaskRecord) -> Void
+    var onOpenInWorkbench: (() -> Void)? = nil
+    var onOpenImageLightbox: ((K9ImageLightboxItem) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedSteps: Set<String> = []
+    @State private var expandedDetails: Set<String> = []
+    @State private var copiedItemId: String?
+    @State private var lastScrolledSessionId: String?
+    @State private var expandedUserMessages: Set<String> = []
+
+    private static let bottomAnchor = "workbench-bottom"
+
+    private var session: WorkbenchSessionSummary? {
+        guard let sessionId else { return nil }
+        return store.workbench.sessions.first(where: { $0.id == sessionId })
+    }
+
+    private var messages: [WorkbenchMessage] {
+        sessionId.flatMap { store.workbenchMessagesBySessionId[$0] } ?? []
+    }
+
+    private var isLoading: Bool {
+        guard let session else { return false }
+        return store.workbenchMessagesBySessionId[session.id] == nil && session.messageCount > 0
+    }
+
+    private var isBusy: Bool {
+        session?.busy ?? false
+    }
+
+    private var isArchived: Bool {
+        session?.isArchived ?? false
+    }
+
+    private var pendingMessage: String? {
+        guard store.isSendingWorkbenchMessage,
+              store.pendingWorkbenchTargetSessionId == sessionId
+        else { return nil }
+        return store.pendingWorkbenchMessage
+    }
+
+    private var liveStream: WorkbenchLiveStream? {
+        guard let session, let stream = store.workbenchStreamsBySessionId[session.id] else {
+            return nil
+        }
+        if let awaitingId = stream.awaitingMessageId, messages.contains(where: { $0.id == awaitingId }) {
+            return nil
+        }
+        return stream
+    }
+
+    private var turns: [WorkbenchTurn] {
+        WorkbenchDerivedCache.shared.turns(for: session?.id, messages: messages)
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: compact ? 14 : 18) {
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 32)
+                    }
+                    let allTurns = turns
+                    ForEach(Array(allTurns.enumerated()), id: \.element.id) { index, turn in
+                        turnView(turn, isLast: index == allTurns.count - 1)
+                    }
+                    if let pendingMessage {
+                        VStack(alignment: .leading, spacing: 10) {
+                            userBubble(text: pendingMessage, createdAt: nil, id: "pending", images: store.pendingWorkbenchImages)
+                            agentShell(isLive: true) {
+                                liveActivityRow(nil)
+                            }
+                        }
+                    } else if (isBusy || liveStream != nil) && turns.isEmpty {
+                        agentShell(isLive: isBusy) {
+                            if let stream = liveStream, !stream.text.isEmpty {
+                                K9MarkdownBody(markdown: linkingTaskIds(stream.text))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if isBusy {
+                                liveActivityRow(
+                                    session?.activity,
+                                    isStreamingResponse: liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
+                                )
+                            }
+                        }
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.bottomAnchor)
+                }
+                .frame(maxWidth: columnWidth, alignment: .leading)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, topPadding)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
+            }
+            .overlay(alignment: .top) {
+                if showsTopFade {
+                    LinearGradient(
+                        colors: [
+                            K9Surface.canvasBackground(colorScheme),
+                            K9Surface.canvasBackground(colorScheme).opacity(0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 14)
+                    .allowsHitTesting(false)
+                }
+            }
+            .environment(\.openURL, OpenURLAction { url in
+                guard let taskId = WorkbenchFormat.taskId(fromLink: url),
+                      let task = store.task(for: taskId)
+                else { return .systemAction }
+                onOpenTask(task)
+                return .handled
+            })
+            .onAppear {
+                lastScrolledSessionId = sessionId
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+            .onChange(of: sessionId) { _, nextSessionId in
+                lastScrolledSessionId = nextSessionId
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+            .onChange(of: messages.count) {
+                if lastScrolledSessionId != sessionId {
+                    lastScrolledSessionId = sessionId
+                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                } else {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: session?.activity) {
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                }
+            }
+            .onChange(of: liveStream?.text) {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+            .onChange(of: pendingMessage) {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+        }
+    }
+
+    private var metaSeparator: some View {
+        Text(verbatim: "·")
+            .foregroundStyle(K9TextColor.tertiary.opacity(0.7))
+    }
+
     private func turnView(_ turn: WorkbenchTurn, isLast: Bool) -> some View {
         let isLive = isLast && isBusy
         let stream = isLast ? liveStream : nil
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: compact ? 14 : 18) {
             if let user = turn.user {
                 userBubble(
                     text: user.text,
@@ -1528,8 +1744,8 @@ struct WorkbenchAgentView: View {
         )
 
         return HStack(alignment: .top, spacing: 0) {
-            Spacer(minLength: isCompactWidth ? 32 : 96)
-            K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
+            Spacer(minLength: compact ? 24 : 96)
+            K9MaxWidthContainer(maxWidth: compact ? 310 : 560, alignment: .trailing) {
                 WorkbenchHoverFooterContainer(
                     alignment: .trailing,
                     spacing: 4,
@@ -1539,10 +1755,12 @@ struct WorkbenchAgentView: View {
                 ) {
                     if !images.isEmpty {
                         WorkbenchImageTiles(images: images) { index in
-                            imageLightbox = K9ImageLightboxItem(
-                                urls: images.map(\.url),
-                                initialIndex: index,
-                                titles: images.map(\.name)
+                            onOpenImageLightbox?(
+                                K9ImageLightboxItem(
+                                    urls: images.map(\.url),
+                                    initialIndex: index,
+                                    titles: images.map(\.name)
+                                )
                             )
                         }
                         .padding(.bottom, text.isEmpty ? 0 : 2)
@@ -1554,8 +1772,8 @@ struct WorkbenchAgentView: View {
                     if !parts.text.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(parts.text)
-                                .font(.k9(.body))
-                                .lineSpacing(3)
+                                .font(.k9(compact ? .caption : .body))
+                                .lineSpacing(compact ? 2.5 : 3)
                                 .foregroundStyle(.primary)
                                 .lineLimit(isLong && !isExpanded ? 12 : nil)
                                 .textSelection(.enabled)
@@ -1579,10 +1797,10 @@ struct WorkbenchAgentView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, compact ? 11 : 14)
+                        .padding(.vertical, compact ? 7 : 9)
                         .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous)
                                 .fill(K9Surface.userMessageBubbleFill(colorScheme))
                         )
                     }
@@ -1606,6 +1824,7 @@ struct WorkbenchAgentView: View {
                         if hasCopyableText {
                             K9MessageCopyButton(
                                 text: text,
+                                compact: compact,
                                 helpText: String(localized: "Copy message"),
                                 isCopied: copiedBinding,
                                 onCopy: { copy(text, id: id) }
@@ -1613,7 +1832,7 @@ struct WorkbenchAgentView: View {
                         }
                     }
                     .padding(.trailing, 4)
-                    .frame(height: 24)
+                    .frame(height: compact ? 20 : 24)
                 }
             }
         }
@@ -1668,7 +1887,7 @@ struct WorkbenchAgentView: View {
                     .foregroundStyle(K9TextColor.tertiary)
                 if let task {
                     Button(String(localized: "Open")) {
-                        openSubConversation(task)
+                        onOpenTask(task)
                     }
                     .buttonStyle(.link)
                     .font(.k9(.meta, weight: .medium))
@@ -1679,49 +1898,9 @@ struct WorkbenchAgentView: View {
         .padding(.vertical, 2)
     }
 
-    private func monitorStrip(_ tasks: [TaskRecord]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "eye")
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text(String(localized: "Monitoring"))
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text(String(localized: "The agent reports back when these finish"))
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 3)
-            ForEach(tasks.prefix(4)) { task in
-                monitorRow(task)
-            }
-        }
-        .padding(.horizontal, 3)
-        .padding(.bottom, 4)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
-    }
-
-    private func monitorRow(_ task: TaskRecord) -> some View {
-        WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
-            openSubConversation(task)
-        }
-    }
-
     private func attachedTaskChip(_ task: TaskRecord) -> some View {
         Button {
-            openSubConversation(task)
+            onOpenTask(task)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: task.status.symbolName)
@@ -1749,7 +1928,7 @@ struct WorkbenchAgentView: View {
 
     private func agentWho(time: String?, duration: Int?, isLive: Bool) -> some View {
         HStack(alignment: .center, spacing: 7) {
-            WorkbenchAgentGlyph(size: 18, isActive: isLive)
+            WorkbenchAgentGlyph(size: compact ? 16 : 18, isActive: isLive)
             Text(String(localized: "K9 Agent"))
                 .font(.k9(.caption, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
@@ -1803,7 +1982,7 @@ struct WorkbenchAgentView: View {
 
         return WorkbenchHoverFooterContainer(
             alignment: .leading,
-            spacing: 10,
+            spacing: compact ? 8 : 10,
             hasFooter: hasFooter,
             forceShowFooter: copiedItemId == replyId,
             reduceMotion: reduceMotion
@@ -1829,13 +2008,14 @@ struct WorkbenchAgentView: View {
                 HStack(alignment: .center, spacing: 6) {
                     K9MessageCopyButton(
                         text: replyText,
+                        compact: compact,
                         helpText: String(localized: "Copy response"),
                         isCopied: copiedBinding,
                         onCopy: { copy(replyText, id: replyId) }
                     )
                     Spacer(minLength: 0)
                 }
-                .frame(height: 24)
+                .frame(height: compact ? 20 : 24)
                 .padding(.leading, -4)
                 .padding(.top, -4)
             }
@@ -1974,7 +2154,7 @@ struct WorkbenchAgentView: View {
                 }
                 if let linkedTask {
                     Button(String(localized: "Open")) {
-                        openSubConversation(linkedTask)
+                        onOpenTask(linkedTask)
                     }
                     .buttonStyle(.link)
                     .font(.k9(.meta, weight: .medium))
@@ -2032,10 +2212,78 @@ struct WorkbenchAgentView: View {
     private func actionCard(_ action: WorkbenchAction, messageId: String) -> some View {
         if action.state == "pending", let expiry = action.expiryDate {
             TimelineView(.explicit([expiry])) { _ in
-                actionCardBody(action, state: action.effectiveState(at: Date()), messageId: messageId)
+                let resolvedState = action.effectiveState(at: Date())
+                if suppressInlineApprovals {
+                    sideChatActionRow(action, state: resolvedState)
+                } else {
+                    actionCardBody(action, state: resolvedState, messageId: messageId)
+                }
             }
         } else {
-            actionCardBody(action, state: action.state, messageId: messageId)
+            if suppressInlineApprovals {
+                sideChatActionRow(action, state: action.state)
+            } else {
+                actionCardBody(action, state: action.state, messageId: messageId)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sideChatActionRow(_ action: WorkbenchAction, state: String) -> some View {
+        if state == "pending" {
+            Button {
+                onOpenInWorkbench?()
+            } label: {
+                HStack(alignment: .center, spacing: 7) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.k9Icon(11, weight: .semibold))
+                        .foregroundStyle(K9TextColor.secondary)
+                    Text(String(localized: "Action requires confirmation in Workbench"))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.right")
+                        .font(.k9Icon(10, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                        .fill(K9Surface.subtleFill(colorScheme))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Open in Workbench"))
+        } else {
+            HStack(alignment: .center, spacing: 7) {
+                Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
+                    .font(.k9Icon(10.5, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
+                Text(WorkbenchFormat.toolTitle(action.tool))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                K9StatusBadge(text: WorkbenchFormat.actionStateTitle(state), tone: WorkbenchFormat.actionStateTone(state))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .fill(K9Surface.subtleFill(colorScheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            )
         }
     }
 
@@ -2080,7 +2328,7 @@ struct WorkbenchAgentView: View {
                     .lineLimit(1)
                 if let task {
                     Button(task.workbenchReferenceLabel) {
-                        openSubConversation(task)
+                        onOpenTask(task)
                     }
                     .buttonStyle(.link)
                     .font(.k9(.body, weight: .medium))
@@ -2189,7 +2437,7 @@ struct WorkbenchAgentView: View {
     }
 
     private func resolveAction(_ action: WorkbenchAction, confirm: Bool) {
-        guard let sessionId = session?.id else { return }
+        guard let sessionId else { return }
         Task { await store.resolveWorkbenchAction(action.id, in: sessionId, confirm: confirm) }
     }
 
@@ -2305,51 +2553,9 @@ struct WorkbenchAgentView: View {
         .help(String(localized: "Copy"))
     }
 
-    private var archivedBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "archivebox")
-                .font(.k9Icon(12, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(String(localized: "This conversation is archived. Restore it to continue."))
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-            Spacer(minLength: 8)
-            if let session {
-                Button {
-                    Task { await store.setWorkbenchSessionArchived(session.id, archived: false) }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "tray.and.arrow.up", iconSize: 10.5)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .disabled(!store.connectionState.isConnected)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .frame(maxWidth: Self.columnWidth)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 16)
-        .padding(.top, 6)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func useSuggestion(_ item: WorkbenchSuggestion) {
-        if item.sendsImmediately {
-            submit(WorkbenchOutgoing(text: item.title, taskIds: []))
-        } else {
-            store.workbenchDrafts[store.workbenchDraftKey(session?.id), default: WorkbenchDraft()].text = item.title
-            focusRequest += 1
-        }
-    }
-
     private func submit(_ outgoing: WorkbenchOutgoing) {
         guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isBusy, !isArchived else { return }
-        let target = session?.id
+        let target = sessionId
         Task { _ = await store.sendWorkbenchMessage(outgoing, to: target) }
     }
 
@@ -2360,10 +2566,6 @@ struct WorkbenchAgentView: View {
             taskIds: message.taskIds ?? [],
             images: text == nil ? message.images ?? [] : []
         )
-    }
-
-    private func openSubConversation(_ task: TaskRecord) {
-        store.openWorkbenchSubConversation(task.id)
     }
 
     private func copy(_ text: String, id: String) {
@@ -2380,35 +2582,6 @@ struct WorkbenchAgentView: View {
                 }
             }
         }
-    }
-
-    private func copyConversation(_ session: WorkbenchSessionSummary) {
-        var lines: [String] = ["# \(session.title)", ""]
-        for message in messages {
-            switch message.role {
-            case "user":
-                let imageNames = (message.images ?? []).map { "[\($0.name)]" }
-                lines.append("**\(String(localized: "You"))**: \(([message.text] + imageNames).filter { !$0.isEmpty }.joined(separator: " "))")
-            case "assistant":
-                lines.append("**\(String(localized: "K9 Agent"))**:\n\(message.text)")
-            case "tool":
-                let detail = message.text.isEmpty ? "" : " (\(message.text))"
-                lines.append("- \(WorkbenchFormat.toolTitle(message.toolName ?? ""))\(detail)")
-            case "action":
-                if let action = message.action {
-                    let state = WorkbenchFormat.actionStateTitle(action.effectiveState(at: Date()))
-                    lines.append("- \(WorkbenchFormat.toolTitle(action.tool)) (\(action.summary)) · \(state)")
-                }
-            case "event":
-                lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
-            default:
-                if !message.text.isEmpty {
-                    lines.append("> \(message.text)")
-                }
-            }
-            lines.append("")
-        }
-        copy(lines.joined(separator: "\n"), id: "conversation")
     }
 
     private func toggle(_ set: inout Set<String>, _ key: String) {

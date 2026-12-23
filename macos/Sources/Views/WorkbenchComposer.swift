@@ -70,7 +70,24 @@ final class WorkbenchTextView: NSTextView {
     var onDropFiles: ((NSPasteboard) -> Bool)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
     private var lastMeasuredWidth: CGFloat = 0
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            onFocusChange?(true)
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            onFocusChange?(false)
+        }
+        return resigned
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -149,6 +166,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let accessibilityLabel: String
     let isEditable: Bool
     let fontSize: CGFloat
+    var maxHeight: CGFloat = WorkbenchTextEditor.maxHeight
     let onTrigger: (WorkbenchComposerTrigger?) -> Void
     let onKey: (WorkbenchEditorKey) -> Bool
     let onSubmit: () -> Void
@@ -156,6 +174,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onPasteFiles: (NSPasteboard) -> Bool
     let onDropFiles: (NSPasteboard) -> Bool
     let onDropTargetChange: (Bool) -> Void
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     static let verticalInset: CGFloat = 3
     static let minHeight: CGFloat = 22
@@ -224,6 +243,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
+        textView.onFocusChange = { coordinator.parent.onFocusChange?($0) }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
         textView.isSelectable = enabled
@@ -320,8 +340,9 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             layoutManager.ensureLayout(for: container)
             let used = ceil(layoutManager.usedRect(for: container).height + textView.textContainerInset.height * 2)
             let measured = max(used, singleLineHeight)
-            let next = min(max(measured, WorkbenchTextEditor.minHeight), WorkbenchTextEditor.maxHeight)
-            let shouldScroll = measured > WorkbenchTextEditor.maxHeight + 1
+            let cap = parent.maxHeight
+            let next = min(max(measured, WorkbenchTextEditor.minHeight), cap)
+            let shouldScroll = measured > cap + 1
             if let scrollView, scrollView.hasVerticalScroller != shouldScroll {
                 scrollView.hasVerticalScroller = shouldScroll
             }
@@ -432,8 +453,17 @@ struct WorkbenchComposer: View {
     let isBusy: Bool
     let history: [String]
     let focusRequest: Int
+    var autoFocus: Bool = true
+    var compact: Bool = false
     var externalDrop: WorkbenchDropBatch? = nil
     var onConsumeExternalDrop: (() -> Void)? = nil
+    var onNewConversation: (() -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
+    var onUserInteraction: (() -> Void)? = nil
+    var onEscapeWhenIdle: (() -> Void)? = nil
+    var contextPrefix: String? = nil
+    var contextTaskId: String? = nil
+    var onDidSend: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -472,6 +502,7 @@ struct WorkbenchComposer: View {
                     historyIndex = nil
                 }
                 updateDraft { $0.text = value }
+                onUserInteraction?()
             }
         )
     }
@@ -514,7 +545,9 @@ struct WorkbenchComposer: View {
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: suggestions.map(\.id))
         .onChange(of: focusRequest) {
-            controller.focus()
+            if focusRequest > 0 {
+                controller.focus()
+            }
         }
         .onChange(of: trigger) {
             highlighted = 0
@@ -523,13 +556,17 @@ struct WorkbenchComposer: View {
             historyIndex = nil
             trigger = nil
             dismissedTrigger = nil
-            DispatchQueue.main.async {
-                controller.focus()
+            if autoFocus {
+                DispatchQueue.main.async {
+                    controller.focus()
+                }
             }
         }
         .onAppear {
-            DispatchQueue.main.async {
-                controller.focus()
+            if autoFocus {
+                DispatchQueue.main.async {
+                    controller.focus()
+                }
             }
         }
         .onChange(of: externalDrop?.id, initial: true) {
@@ -554,12 +591,12 @@ struct WorkbenchComposer: View {
                     .transition(.opacity)
             }
             editor
-                .padding(.horizontal, 14)
-                .padding(.top, 11)
-                .padding(.bottom, 6)
+                .padding(.horizontal, compact ? 11 : 14)
+                .padding(.top, compact ? 9 : 11)
+                .padding(.bottom, compact ? 4 : 6)
             toolbar
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .padding(.horizontal, compact ? 6 : 8)
+                .padding(.bottom, compact ? 6 : 8)
         }
         .background(
             ZStack {
@@ -603,7 +640,7 @@ struct WorkbenchComposer: View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
                 Text(placeholder)
-                    .font(.k9(.body))
+                    .font(.k9(compact ? .caption : .body))
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(.top, 3)
                     .allowsHitTesting(false)
@@ -615,7 +652,8 @@ struct WorkbenchComposer: View {
                 controller: controller,
                 accessibilityLabel: String(localized: "Message to K9 Agent"),
                 isEditable: store.connectionState.isConnected,
-                fontSize: K9TextStyle.body.pointSize,
+                fontSize: (compact ? K9TextStyle.caption : K9TextStyle.body).pointSize,
+                maxHeight: compact ? 116 : WorkbenchTextEditor.maxHeight,
                 onTrigger: { next in
                     if trigger != next {
                         trigger = next
@@ -628,6 +666,9 @@ struct WorkbenchComposer: View {
                 onDropFiles: { receivePasteboard($0, atCaret: false) },
                 onDropTargetChange: { targeted in
                     isDropTargeted = targeted && store.connectionState.isConnected
+                },
+                onFocusChange: { focused in
+                    onFocusChange?(focused)
                 }
             )
             .frame(height: editorHeight)
@@ -785,7 +826,7 @@ struct WorkbenchComposer: View {
             }
             if isBusy {
                 Button {
-                    Task { await store.stopWorkbench() }
+                    Task { await store.stopWorkbench(sessionId: sessionId) }
                 } label: {
                     Image(systemName: "stop.fill")
                         .font(.k9Icon(9.5, weight: .bold))
@@ -1003,7 +1044,9 @@ struct WorkbenchComposer: View {
         let needle = query.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let attached = Set(draft.taskIds)
         let inProgress = Set(store.tasks.filter { K9FilterMode.running.matches($0) }.map(\.id))
-        let sessionProjectId = store.selectedWorkbenchSession?.projectId
+        let sessionProjectId = sessionId.flatMap { id in
+            store.workbench.sessions.first(where: { $0.id == id })?.projectId
+        } ?? store.selectedWorkbenchSession?.projectId
         let matches = store.tasks.filter { task in
             guard task.status != .archived, !attached.contains(task.id) else { return false }
             guard !needle.isEmpty else { return true }
@@ -1056,6 +1099,12 @@ struct WorkbenchComposer: View {
             return recallHistory(older: true)
         case .down:
             return recallHistory(older: false)
+        case .escape:
+            if let onEscapeWhenIdle {
+                onEscapeWhenIdle()
+                return true
+            }
+            return false
         default:
             return false
         }
@@ -1133,7 +1182,11 @@ struct WorkbenchComposer: View {
             updateDraft { $0.text = text }
             controller.focus()
         case .newConversation:
-            store.startWorkbenchConversation()
+            if let onNewConversation {
+                onNewConversation()
+            } else {
+                store.startWorkbenchConversation()
+            }
         case .rename:
             store.renamingWorkbenchSessionId = sessionId
         case .archive:
@@ -1154,8 +1207,16 @@ struct WorkbenchComposer: View {
             }
             return
         }
+        var composed = draft.composedText
+        if let prefix = contextPrefix?.trimmingCharacters(in: .whitespacesAndNewlines), !prefix.isEmpty {
+            composed = composed.isEmpty ? prefix : "\(prefix)\n\n\(composed)"
+        }
+        var taskIds = draft.taskIds
+        if let contextTaskId, !taskIds.contains(contextTaskId) {
+            taskIds.append(contextTaskId)
+        }
         send(
-            WorkbenchOutgoing(text: draft.composedText, taskIds: draft.taskIds, images: draft.readyImages),
+            WorkbenchOutgoing(text: composed, taskIds: taskIds, images: draft.readyImages),
             clearing: true
         )
     }
@@ -1168,6 +1229,8 @@ struct WorkbenchComposer: View {
         if clearing {
             store.workbenchDrafts[key] = WorkbenchDraft()
         }
+        onUserInteraction?()
+        onDidSend?()
         if isBusy, let sessionId {
             guard store.queuedWorkbenchMessages[sessionId] == nil else {
                 store.workbenchDrafts[key] = previous
