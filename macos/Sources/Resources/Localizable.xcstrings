@@ -7158,6 +7158,23 @@
         }
       }
     },
+    "HTML comments are left out of prompts, but an agent that opens or edits the document sees them. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML comments are left out of prompts, but an agent that opens or edits the document sees them. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML 注释不会放进提示词，但打开或修改文档的 Agent 能看到。文档会加入这个项目所有 Agent 的提示词，也会发送给分诊（只有一小段摘录）、K9 Agent 和 Agent 记忆使用的模型通道。修改只对之后的新运行生效。"
+          }
+        }
+      }
+    },
     "Image unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -13710,23 +13727,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 同步"
-          }
-        }
-      }
-    },
-    "HTML comments are not sent. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HTML comments are not sent. The document is added to every agent prompt of this project, and goes to the model provider used for triage (a short excerpt), the K9 Agent and agent memory. Edits apply to new runs."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HTML 注释不会发送。文档会加入这个项目所有 Agent 的提示词，也会发送给分诊（只有一小段摘录）、K9 Agent 和 Agent 记忆使用的模型通道。修改只对之后的新运行生效。"
           }
         }
       }

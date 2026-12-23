@@ -354,7 +354,7 @@ const PROJECT_DOCUMENT_SCAFFOLD = `<!--
 Shared project document for "<name>".
 
 K9 adds this document to every agent prompt for this project, together with a generated table of its repositories (key, role, GitHub slug, local path, platform). Do not repeat that table here.
-Text inside HTML comments, like this block, is never sent to agents. Agents receive the first 16,000 characters inline and the path of this file for the rest.
+Text inside HTML comments, like this block, is left out of agent prompts. Agents receive the first 16,000 characters inline and the path of this file for the rest.
 
 Write what an agent cannot learn from a single repository. Keep build, test and style rules in each repository's own AGENTS.md or CLAUDE.md.
 
