@@ -766,6 +766,7 @@ private final class RexLayoutSessionWatcher: RexControlListener, @unchecked Send
 public final class K9TerminalManager {
     private static let lastRexThemeDefaultsKey = "k9.terminal.lastRexTheme"
     private static let maxKeptAliveRexSessions = 4
+    private static let maxRecentTabIds = 64
     private static let idleTeardownSeconds: TimeInterval = 60
     private static let shellProcessNames: Set<String> = [
         "fish", "zsh", "bash", "sh", "nu", "tcsh", "dash", "ksh", "csh", "login", "tmux",
@@ -784,7 +785,16 @@ public final class K9TerminalManager {
         let windowId: String
     }
 
-    public var activeTabId: String?
+    private enum TabGroupKey: Hashable {
+        case rexSession(String)
+        case local
+    }
+
+    public var activeTabId: String? {
+        didSet {
+            recordRecentTab(activeTabId)
+        }
+    }
     public var isRailCollapsed: Bool = false
     public var appearance: K9TerminalAppearance {
         didSet {
@@ -825,11 +835,14 @@ public final class K9TerminalManager {
     @ObservationIgnored private var inspectorVisibleTabId: String?
     @ObservationIgnored private var inspectorVisibilityOwner: UUID?
     @ObservationIgnored private var localCounter: Int = 0
+    @ObservationIgnored private var recentTabIds: [String] = []
     @ObservationIgnored private var rexSessionLRU: [String] = []
     @ObservationIgnored private var idleTeardownTask: Task<Void, Never>?
     @ObservationIgnored private var localTabsVersion: Int = 0
+    @ObservationIgnored private weak var lastStore: K9Store?
     @ObservationIgnored private var cachedDescriptorsKey: DescriptorsCacheKey?
     @ObservationIgnored private var cachedDescriptors: [K9TerminalDescriptor] = []
+    @ObservationIgnored private var lastSyncedDescriptors: [K9TerminalDescriptor] = []
     @ObservationIgnored private var tabPaneIds: [String: Set<String>] = [:]
     @ObservationIgnored private var tabIdByPaneId: [String: String] = [:]
     @ObservationIgnored private var rexBlockIdByPaneId: [String: String] = [:]
@@ -1104,6 +1117,7 @@ public final class K9TerminalManager {
     }
 
     public func descriptors(from store: K9Store) -> [K9TerminalDescriptor] {
+        lastStore = store
         let tasks = store.allTasks
         let rexSessions = store.rexSessions
         let currentLocalTabs = localTabs
@@ -1175,12 +1189,15 @@ public final class K9TerminalManager {
         }
 
         result.append(contentsOf: currentLocalTabs)
+        let ordered = Self.railOrderedDescriptors(result)
         cachedDescriptorsKey = key
-        cachedDescriptors = result
-        return result
+        cachedDescriptors = ordered
+        return ordered
     }
 
     public func syncWithStore(_ store: K9Store) {
+        lastStore = store
+        let previous = lastSyncedDescriptors.isEmpty ? cachedDescriptors : lastSyncedDescriptors
         let current = descriptors(from: store)
         let validIds = Set(current.map(\.id))
 
@@ -1193,11 +1210,21 @@ public final class K9TerminalManager {
             }
         }
 
+        var successorOnActiveLoss: K9TerminalDescriptor?
         if let activeTabId, !validIds.contains(activeTabId) {
-            self.activeTabId = current.first?.id
+            let successor = Self.successorDescriptor(
+                closingTabId: activeTabId,
+                previous: previous,
+                remaining: current,
+                recentTabIds: recentTabIds
+            )
+            self.activeTabId = successor?.id
+            successorOnActiveLoss = successor
         } else if activeTabId == nil, let first = current.first {
             self.activeTabId = first.id
         }
+
+        lastSyncedDescriptors = current
 
         if isLiveRexTabVisible,
            let activeTabId,
@@ -1212,6 +1239,10 @@ public final class K9TerminalManager {
         }
         syncLayoutWatchers()
         updateSurfaceVisibility()
+
+        if let successor = successorOnActiveLoss, isLiveRexTabVisible {
+            focusActivatedTab(successor)
+        }
     }
 
     @discardableResult
@@ -1403,15 +1434,61 @@ public final class K9TerminalManager {
             isK9Session: false
         )
         localTabs.append(descriptor)
+        if !lastSyncedDescriptors.contains(where: { $0.id == descriptor.id }) {
+            lastSyncedDescriptors = Self.railOrderedDescriptors(lastSyncedDescriptors + [descriptor])
+        }
         selectDescriptor(descriptor)
         return descriptor
     }
 
-    public func closeLocalTab(id: String) {
+    public func closeLocalTab(id: String, store: K9Store? = nil) {
+        let effectiveStore = store ?? lastStore
+        if let effectiveStore {
+            lastStore = effectiveStore
+        }
+        let previous: [K9TerminalDescriptor]
+        if let effectiveStore {
+            previous = descriptors(from: effectiveStore)
+        } else {
+            let base = lastSyncedDescriptors.isEmpty ? cachedDescriptors : lastSyncedDescriptors
+            previous = Self.railOrderedDescriptors(
+                base.filter { !$0.kind.isLocalShell } + localTabs
+            )
+        }
+        let closesActiveTab = activeTabId == id
         cleanupTab(tabId: id)
         localTabs.removeAll { $0.id == id }
-        if activeTabId == id {
-            activeTabId = sessionsById.keys.first ?? localTabs.first?.id
+        let remaining: [K9TerminalDescriptor]
+        if let effectiveStore {
+            remaining = descriptors(from: effectiveStore)
+        } else {
+            let base = lastSyncedDescriptors.isEmpty ? cachedDescriptors : lastSyncedDescriptors
+            remaining = Self.railOrderedDescriptors(
+                base.filter { !$0.kind.isLocalShell } + localTabs
+            )
+            cachedDescriptors = remaining
+            cachedDescriptorsKey = nil
+        }
+        lastSyncedDescriptors = remaining
+
+        guard closesActiveTab else { return }
+
+        let successor = Self.successorDescriptor(
+            closingTabId: id,
+            previous: previous,
+            remaining: remaining,
+            recentTabIds: recentTabIds
+        )
+        if let successor {
+            if isLiveRexTabVisible {
+                focusActivatedTab(successor)
+            } else {
+                activeTabId = successor.id
+                syncLayoutWatchers()
+                updateSurfaceVisibility()
+            }
+        } else {
+            activeTabId = nil
             syncLayoutWatchers()
             updateSurfaceVisibility()
         }
@@ -1729,7 +1806,7 @@ public final class K9TerminalManager {
     public func closeTab(_ descriptor: K9TerminalDescriptor, store: K9Store) async {
         switch descriptor.kind {
         case .localShell:
-            closeLocalTab(id: descriptor.id)
+            closeLocalTab(id: descriptor.id, store: store)
         case .rex(let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
@@ -1745,15 +1822,35 @@ public final class K9TerminalManager {
     }
 
     func removeClosedRexTabs(_ tabIds: Set<String>, store: K9Store) {
-        let previous = descriptors(from: store)
+        lastStore = store
+        let currentBeforeHide = descriptors(from: store)
         let closesActiveTab = activeTabId.map(tabIds.contains) ?? false
+        let closedActiveTabId = closesActiveTab ? activeTabId : nil
+        let previous: [K9TerminalDescriptor] = {
+            if let closedActiveTabId,
+               !currentBeforeHide.contains(where: { $0.id == closedActiveTabId }),
+               !lastSyncedDescriptors.isEmpty
+            {
+                return lastSyncedDescriptors
+            }
+            return currentBeforeHide
+        }()
         store.hideClosedRexTabs(tabIds)
-        if closesActiveTab, let closedTabId = activeTabId {
-            activeTabId = Self.neighborDescriptor(forTabId: closedTabId, in: previous, excluding: tabIds)?.id
+        let remaining = descriptors(from: store)
+        let successor = closedActiveTabId.flatMap { closedId in
+            Self.successorDescriptor(
+                closingTabId: closedId,
+                previous: previous,
+                remaining: remaining,
+                recentTabIds: recentTabIds
+            )
+        }
+        if closesActiveTab {
+            activeTabId = successor?.id
         }
         syncWithStore(store)
-        if closesActiveTab, isLiveRexTabVisible {
-            activeSession?.focusTerminal()
+        if closesActiveTab, let successor, isLiveRexTabVisible {
+            focusActivatedTab(successor)
         }
     }
 
@@ -1807,6 +1904,10 @@ public final class K9TerminalManager {
         splittingTabIds.removeAll()
         closingTabIds.removeAll()
         rexSessionLRU.removeAll()
+        recentTabIds.removeAll()
+        cachedDescriptors.removeAll()
+        lastSyncedDescriptors.removeAll()
+        cachedDescriptorsKey = nil
         localTabs.removeAll()
         pendingFocusPaneId = nil
         activeTabId = nil
@@ -1914,9 +2015,9 @@ public final class K9TerminalManager {
         requestPaneFocus(newPaneId)
     }
 
-    public func closeLocalPane(tabId: String, paneId: String) {
+    public func closeLocalPane(tabId: String, paneId: String, store: K9Store? = nil) {
         guard let currentLayout = tabLayouts[tabId], currentLayout.paneCount > 1 else {
-            closeLocalTab(id: tabId)
+            closeLocalTab(id: tabId, store: store)
             return
         }
         guard currentLayout.root.contains(paneId: paneId) else {
@@ -1930,7 +2031,7 @@ public final class K9TerminalManager {
 
         let removal = currentLayout.root.removing(paneId: paneId)
         guard let nextRoot = removal.node else {
-            closeLocalTab(id: tabId)
+            closeLocalTab(id: tabId, store: store)
             return
         }
         let nextFocused: String
@@ -2064,17 +2165,9 @@ public final class K9TerminalManager {
         switch focused.kind {
         case .localShell:
             if currentLayout.paneCount > 1 {
-                closeLocalPane(tabId: tabId, paneId: currentLayout.focusedPaneId)
+                closeLocalPane(tabId: tabId, paneId: currentLayout.focusedPaneId, store: store)
             } else {
-                let neighbor = Self.neighborDescriptor(
-                    forTabId: tabId,
-                    in: descriptors(from: store),
-                    excluding: [tabId]
-                )
-                closeLocalTab(id: tabId)
-                if let neighbor {
-                    selectDescriptor(neighbor)
-                }
+                closeLocalTab(id: tabId, store: store)
             }
 
         case .rex(let sessionId, _, let windowId, _):
@@ -2222,14 +2315,167 @@ public final class K9TerminalManager {
         return String(localized: "Agent")
     }
 
-    private static func neighborDescriptor(
+    private func recordRecentTab(_ tabId: String?) {
+        guard let tabId else { return }
+        if recentTabIds.first == tabId {
+            return
+        }
+        recentTabIds.removeAll { $0 == tabId }
+        recentTabIds.insert(tabId, at: 0)
+        if recentTabIds.count > Self.maxRecentTabIds {
+            recentTabIds.removeLast(recentTabIds.count - Self.maxRecentTabIds)
+        }
+    }
+
+    private func focusActivatedTab(_ descriptor: K9TerminalDescriptor) {
+        selectDescriptor(descriptor)
+        if let focused = focusedSession(forTabId: descriptor.id) {
+            requestPaneFocus(focused.id)
+        }
+    }
+
+    private static func tabGroupKey(for descriptor: K9TerminalDescriptor) -> TabGroupKey {
+        switch descriptor.kind {
+        case .rex(let sessionId, _, _, _):
+            return .rexSession(sessionId)
+        case .localShell:
+            return .local
+        }
+    }
+
+    private static func tabGroupKey(
         forTabId tabId: String,
-        in all: [K9TerminalDescriptor],
-        excluding excludedIds: Set<String>
+        in remaining: [K9TerminalDescriptor]
+    ) -> TabGroupKey? {
+        if tabId.hasPrefix("local:") {
+            return .local
+        }
+        guard tabId.hasPrefix("rex:") else {
+            return nil
+        }
+        var matchedSessionId: String?
+        for descriptor in remaining {
+            if case .rex(let sessionId, _, _, _) = descriptor.kind,
+               !sessionId.isEmpty,
+               tabId.hasPrefix("rex:\(sessionId):"),
+               sessionId.count > (matchedSessionId?.count ?? 0)
+            {
+                matchedSessionId = sessionId
+            }
+        }
+        if let matchedSessionId {
+            return .rexSession(matchedSessionId)
+        }
+        let remainder = tabId.dropFirst(4)
+        if let windowRange = remainder.range(of: ":window:") {
+            let sessionId = String(remainder[..<windowRange.lowerBound])
+            if !sessionId.isEmpty {
+                return .rexSession(sessionId)
+            }
+        }
+        return nil
+    }
+
+    private static func railOrderedDescriptors(_ descriptors: [K9TerminalDescriptor]) -> [K9TerminalDescriptor] {
+        var k9: [K9TerminalDescriptor] = []
+        var local: [K9TerminalDescriptor] = []
+        var otherSessionOrder: [String] = []
+        var otherBySessionId: [String: [K9TerminalDescriptor]] = [:]
+        for descriptor in descriptors {
+            if descriptor.kind.isLocalShell {
+                local.append(descriptor)
+            } else if descriptor.isK9Session {
+                k9.append(descriptor)
+            } else if let sessionId = descriptor.kind.rexSessionId {
+                if otherBySessionId[sessionId] == nil {
+                    otherSessionOrder.append(sessionId)
+                }
+                otherBySessionId[sessionId, default: []].append(descriptor)
+            }
+        }
+        var result: [K9TerminalDescriptor] = []
+        result.reserveCapacity(descriptors.count)
+        result.append(contentsOf: k9)
+        result.append(contentsOf: local)
+        for sessionId in otherSessionOrder {
+            if let group = otherBySessionId[sessionId] {
+                result.append(contentsOf: group)
+            }
+        }
+        return result
+    }
+
+    private static func successorDescriptor(
+        closingTabId: String,
+        previous: [K9TerminalDescriptor],
+        remaining: [K9TerminalDescriptor],
+        recentTabIds: [String]
     ) -> K9TerminalDescriptor? {
-        let idx = all.firstIndex(where: { $0.id == tabId }) ?? all.startIndex
-        return all[idx...].first(where: { !excludedIds.contains($0.id) })
-            ?? all[..<idx].last(where: { !excludedIds.contains($0.id) })
+        let orderedPrevious = railOrderedDescriptors(previous)
+        let orderedRemaining = railOrderedDescriptors(remaining)
+        guard !orderedRemaining.isEmpty else { return nil }
+
+        let remainingById = Dictionary(
+            orderedRemaining.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let closingIndex = orderedPrevious.firstIndex(where: { $0.id == closingTabId })
+        let closingGroup = closingIndex.map { tabGroupKey(for: orderedPrevious[$0]) }
+            ?? tabGroupKey(forTabId: closingTabId, in: orderedRemaining)
+
+        if let closingGroup {
+            let remainingInGroup = orderedRemaining.filter { tabGroupKey(for: $0) == closingGroup }
+            if !remainingInGroup.isEmpty {
+                let remainingInGroupById = Dictionary(
+                    remainingInGroup.map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                for tabId in recentTabIds where tabId != closingTabId {
+                    if let match = remainingInGroupById[tabId] {
+                        return match
+                    }
+                }
+                let previousInGroup = orderedPrevious.filter { tabGroupKey(for: $0) == closingGroup }
+                if let groupIndex = previousInGroup.firstIndex(where: { $0.id == closingTabId }) {
+                    if let prev = previousInGroup[..<groupIndex]
+                        .last(where: { remainingInGroupById[$0.id] != nil })
+                        .flatMap({ remainingInGroupById[$0.id] })
+                    {
+                        return prev
+                    }
+                    if let next = previousInGroup[groupIndex...]
+                        .first(where: { remainingInGroupById[$0.id] != nil })
+                        .flatMap({ remainingInGroupById[$0.id] })
+                    {
+                        return next
+                    }
+                }
+                return remainingInGroup.first
+            }
+        }
+
+        for tabId in recentTabIds where tabId != closingTabId {
+            if let match = remainingById[tabId] {
+                return match
+            }
+        }
+
+        if let closingIndex {
+            if let prev = orderedPrevious[..<closingIndex]
+                .last(where: { remainingById[$0.id] != nil })
+                .flatMap({ remainingById[$0.id] })
+            {
+                return prev
+            }
+            if let next = orderedPrevious[closingIndex...]
+                .first(where: { remainingById[$0.id] != nil })
+                .flatMap({ remainingById[$0.id] })
+            {
+                return next
+            }
+        }
+
+        return orderedRemaining.first
     }
 
     private func handleLocalPaneExited(tabId: String, paneId: String) {

@@ -267,9 +267,13 @@ struct LiveRexView: View {
 
     private func handleVisibilityChanged(_ visible: Bool) {
         manager.setLiveRexTabVisible(visible)
-        store.syncLiveRexMetadata(isActive: visible, activeTabId: visible ? manager.activeTabId : nil)
-        guard visible else { return }
+        guard visible else {
+            store.syncLiveRexMetadata(isActive: false, activeTabId: nil)
+            return
+        }
         manager.syncWithStore(store)
+        ensureActiveRexSessionExpanded()
+        store.syncLiveRexMetadata(isActive: true, activeTabId: manager.activeTabId)
         activeFocusedSession?.focusTerminal()
         let needsRefresh: Bool = {
             if store.serverPid == nil {
