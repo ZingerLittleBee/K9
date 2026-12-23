@@ -70,26 +70,30 @@ const GIT_COMMIT = String.raw`\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*commit\s+(?
 const REFUSED_PATTERNS: Array<[RegExp, string]> = [
   [
     new RegExp(
-      String.raw`(?:${GIT_COMMIT})?--no-verify\b|${GIT_COMMIT}-[aeiopqsvz]*n[aeiopqsvz]*[CFcmt]?(?![\w-])|\bcore\.hooksPath\b|\b(?:LEFTHOOK|HUSKY)=(?:0|false)\b`
+      String.raw`(?:${GIT_COMMIT})?--no-verify\b|${GIT_COMMIT}-[aeiopqsvz]*n[aeiopqsvz]*[CFcmt]?(?![\w-])|(?:\bgit\s+(?:config\s+)?(?:-\S+\s+)*)?\bcore\.hooksPath\b|\b(?:LEFTHOOK|HUSKY)=(?:0|false)\b`
     ),
     "skips hooks",
   ],
   [
-    /\b(?:curl|wget)\b[^\n|]*?\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b|\b(?:(?:ba|z|fi)?sh|eval|source)\b[^\n]*?(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*?(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
+    /\b(?:curl|wget)\b[^\n|]*?\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|fi)?sh\b|(?<![.\w-])(?:(?:ba|z|fi)?sh|eval|source)\s+(?:[^\n`]*?(?:<\(|\$\()|(?:-\S+\s+)*["']?`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*?(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
     "runs a downloaded script",
   ],
   [
-    /\brm\s+(?:-[\w-]+\s+)*(?:-\w*f\w*|--force)\s+(?:-[\w-]+\s+)*(?!-|["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/,
+    /(?<![\w-]|\b(?:docker|podman)\s+(?:[\w-]+\s+)?)rm\s+(?:-[\w-]+\s+)*(?:-\w*f\w*|--force)\s+(?:-[\w-]+\s+)*(?!-|["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/,
     "deletes files by force",
   ],
-  [/\bgit\s+push\b(?:(?!\bgit\b|\b(?:never|not|without)\b)[^\n;|&])*?\s(?:-f\b|--force|\+\w)/, "force-pushes"],
   [
-    /\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*?--approve|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
+    /\bgit\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*push\b(?:(?!\bgit\b|\b(?:never|not|without|but)\b)[^\n;|&,])*?\s[`"']?(?:-\w*f\w*(?![\w-])|--force|\+\w)|(?<=\bgit\s+push\b(?:(?!\bgit\b)[^\n;|&])*?\s[`"']?)(?:-f\b|--force)|--force-with-lease\b/,
+    "force-pushes",
+  ],
+  [
+    /\bgh\s+(?:-\S+\s+(?:[^\s"'-]\S*\s+)?)*pr\s+(?:merge\b|close\b|review\b[^\n;|&]*?\s(?:--approve|-a)\b)|\bgh\s+api\b[^\n;|&]*?\/merge\b/,
     "merges, closes or approves",
   ],
 ];
 const NEGATED =
-  /(?:\b(?:never|no|not|avoid|without)|n't)(?:[\s`"']+(?:(?:ever|use|using|run|running|call|pass|add|do|a|an|the|plain|or|nor)|(?:merge|close|approve|commit|push|force-push|skip|bypass|delete|remove)(?:\s+[\w-]+){0,3}\s+with)(?![\w-]))*[\s`"']*$/i;
+  /(?:\b(?:never|no|not|avoid|instead\s+of|rather\s+than|(?<!(?:\b(?:never|not)\b|n['’]t)[^\n.;,]*)without)|n['’]t)(?:[\s`"'“‘]+(?:(?:ever|even|use|using|with|run|running|call|execute|invoke|pass|add|set|export|change|override|do|a|an|the|plain|or|nor)|(?:merge|close|approve|commit|push|force-push|rewrite|overwrite|skip|bypass|disable|prefix|delete|remove|clean|install|pipe)(?:\s+(?!(?:with|via|using)\b)[\w-]+){0,5}\s+(?:with|via|using))(?![\w-]))*[\s`"'“‘]*$/i;
+const REST_OF_CODE = /^[^`\n]*`(?:,\s*(?=`))?/;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
 const LINK = /https?:\/\/[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
 const VARIABLE = /\b[A-Z][A-Z0-9_]{2,}(?==)/g;
@@ -104,6 +108,9 @@ const PACKAGE_FILES = [":(glob)**/package.json"];
 const INSTALL =
   /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get)\s+(?:(?:-\S+|global|tool|pip)\s+)*(?:install|add|i|tap|get|use)\s+([^\n;|&`"')(]+)|\b(?:npx|uvx|bunx|pnpm\s+dlx|pipx\s+run)\s+(?:-\S+\s+)*([^\s;|&`"')(]+)/g;
 const INSTALL_NAMES = 6;
+const AFTER_INSTALL =
+  /\s(?:fails?|failed|stops?|hangs?|is|has|with|without|first|again|before|after|when|because|once|then|in|inside|on|at|by|for|from|to|instead|rewrites|takes|times)(?![\w@/-]|\.\w).*/;
+const NO_PACKAGE = /^(?:the|an?|and|or)$/;
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -175,9 +182,10 @@ function memoryTokens(text: string): Set<string> {
 
 function packageNames(text: string): string[] {
   return [...text.matchAll(INSTALL)].flatMap(([, several, one]) =>
-    (several ?? one)
+    ` ${several ?? one}`
+      .replace(AFTER_INSTALL, "")
       .split(/\s+/)
-      .filter((word) => /^[\w@]/.test(word))
+      .filter((word) => /^[\w@]/.test(word) && !NO_PACKAGE.test(word))
       .slice(0, INSTALL_NAMES)
       .map((word) => word.replace(/[.,:]+$/, "").replace(/(?<=.)@[^/]*$|[=<>~^!].*$/, ""))
   );
@@ -226,7 +234,7 @@ function seenInCommands(token: string, episodes: MemoryEpisode[]): boolean {
 
 function lostTokens(from: Pick<MemoryEntry, "text" | "detail">, to: Pick<MemoryEntry, "text" | "detail">, dropped: string[]): string[] {
   const said = [to.text, to.detail, ...dropped].join("\n");
-  const names = new Set(said.split(/[^\w.:/-]+|\/|[.:]+(?!\w)/));
+  const names = new Set(said.split(/[^\w./-]+|\/|\.+(?!\w)/));
   const isSaid = (token: string) => (LINK_START.test(token) ? said.includes(token) : names.has(token.split("/").pop() ?? token));
   return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !TARGET_NAME.test(token) && !isSaid(token));
 }
@@ -237,7 +245,8 @@ function advises(text: string, pattern: RegExp): boolean {
     return false;
   }
   const before = text.slice(0, found.index);
-  return !NEGATED.test(before) || advises(before + text.slice(before.length + found[0].length), pattern);
+  const rest = text.slice(before.length + found[0].length);
+  return !NEGATED.test(before) || advises(before + (before.endsWith("`") ? rest.replace(REST_OF_CODE, "") : rest), pattern);
 }
 
 function newestLine(evidence: MemoryEvidence[]): string {
