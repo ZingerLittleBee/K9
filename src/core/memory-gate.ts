@@ -106,24 +106,22 @@ const BANNED_USES = [
 const NEGATED = new RegExp(String.raw`${BAN}(?:[\s\x60"'“‘]+(?:${BANNED_USES})(?![\w-]))*[\s\x60"'“‘]*$`, "i");
 const REST_OF_CODE = /^[^`\n]*`(?:,\s*(?=`))?/;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
-const LINK = /(?:\b(?:https?|ssh|git):\/\/|(?<![\w.@/-])[\w.-]+@[\w.-]+:)[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
+const LINK = /(?:\b(?:https?|ssh|git):\/\/|\bgit@[\w.-]+:)[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
 const VARIABLE = /\b[A-Z][A-Z0-9_]{2,}(?==)/g;
 const SCRIPT = /[\w./-]*[\w-]\.(?:sh|bash|zsh|py|rb|js|mjs|cjs|ts|swift|pl|command)\b/g;
 const MAKE_TARGET =
   /(?<=(?:^|[`'"(:;|&]|\b(?:[Rr]un|runs|running|[Uu]se|using|with|via|of|by|before|after))\s?)make (?!(?:sure|it|the|an?|this|that|them|each|every|one|no|and|or|as|for|from|with|without|in|inside|on|to|instead|again|first|then|when|because|targets?|commands?|itself|finishes|fails|is|does|has|runs|builds)\b)[a-z][\w-]*(?![\w-]|[./]\w)/gm;
 const PACKAGE_SCRIPT = /\b(?:npm|pnpm|yarn|bun) run [A-Za-z][\w:-]*(?![\w:-]|[./]\w)/g;
 const TARGET_NAME = /^(make|\w+ run) ([\w:-]+)$/;
-const LINK_START = /^\w+:\/\/|^[\w.-]+@/;
+const LINK_START = /^\w+:\/\/|^git@/;
 const MAKEFILES = [":(glob)**/*akefile", ":(glob)**/*.mk"];
 const PACKAGE_FILES = [":(glob)**/package.json"];
 const INSTALL =
-  /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get|gh)\s+(?:(?:-\S+|global|tool|pip|extension)\s+)*(?:install|add|i|tap|get|use)\s+["']?(?=([^\n;|&`"')(]+))|\b(?:npx|uvx|bunx|(?:pnpm|yarn)\s+dlx|npm\s+exec|bun\s+x|(?:npm|pnpm|yarn|bun)\s+create|(?:pipx|uv\s+tool|nix|deno)\s+run|go\s+run(?=\s+(?:-\S+\s+)*\S+@)|gh\s+repo\s+clone)\s+(?:-\S+\s+)*["']?([^\s;|&`"')(]+)/g;
+  /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get|gh)\s+(?:(?:-\S+|global|tool|pip|extension)\s+)*(?:install|add|i|tap|get|use)\s+(?:-\S+\s+)*["']?(?=([^\n;|&`"')(]+))|\b(?:npx|uvx|bunx|(?:pnpm|yarn)\s+dlx|npm\s+exec|bun\s+x|(?:npm|pnpm|yarn|bun)\s+create|(?:pipx|uv\s+tool)\s+run|go\s+run(?=\s+(?:-\S+\s+)*\S+@))\s+(?:-\S+\s+)*["']?([^\s;|&`"')(]+)/g;
 const INSTALL_NAMES = 6;
 const AFTER_INSTALL =
-  /\s(?:fails?|failed|stops?|hangs?|is|has|does|needs?|can|cannot|with|without|first|again|before|after|when|because|once|then|in|inside|on|at|by|for|from|to|instead|rewrites|takes|times)(?![\w@/-]|\.\w).*/;
+  /\s(?:fails?|failed|stops?|hangs?|is|has|does|needs?|can|cannot|with|without|first|again|before|after|when|because|once|then|in|inside|on|at|by|for|from|to|instead|rewrites|takes|times|asks|prompts|prints|says|reports|returns|exits|stalls|crashes|uses|picks|runs|downloads|rebuilds|ignores|may|must|will|never|always|only)(?![\w@/-]|\.\w).*/;
 const NO_PACKAGE = /^(?:the|an?|and|or)$/;
-const CONTAINER = /\b(?:docker|podman)\s+(?:(?:container|image)\s+)?(?:run|create|pull)\s+((?:(?![.,:]\s)[^\n;|&`])+)/g;
-const IMAGE = /^(?!.*:\/)(?:[A-Za-z][\w.-]*[/:]|\d+(?:\.\d+){3}(?::\d+)?\/)[\w./:@-]*\w$/;
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -204,18 +202,9 @@ function packageNames(text: string): string[] {
   );
 }
 
-function imageNames(text: string): string[] {
-  return [...text.matchAll(CONTAINER)].flatMap(([, words]) =>
-    words
-      .split(/[\s"']+|[.,:)]+(?=\s|$)/)
-      .filter((word) => IMAGE.test(word))
-      .map((word) => word.replace(/@.*$|:[^/]*$/, ""))
-  );
-}
-
 function lookups(text: string): Map<string, string[]> {
   return new Map<string, string[]>([
-    ...[...packageNames(text), ...imageNames(text)].map((name): [string, string[]] => [name, ["-wF", "-e", name]]),
+    ...packageNames(text).map((name): [string, string[]] => [name, ["-wF", "-e", name]]),
     ...[...memoryTokens(text)].map((token): [string, string[]] => [token, lookup(token)]),
   ]);
 }
