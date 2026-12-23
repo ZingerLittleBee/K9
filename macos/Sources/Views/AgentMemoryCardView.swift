@@ -4,6 +4,7 @@ struct AgentMemoryCardView: View {
     private enum Pause {
         case model
         case budget
+        case limit
     }
 
     let store: K9Store
@@ -24,6 +25,7 @@ struct AgentMemoryCardView: View {
         switch report.waiting?.reason {
         case "model": return store.workbench.provider == nil ? .model : nil
         case "budget": return .budget
+        case "limit": return .limit
         default: return nil
         }
     }
@@ -70,6 +72,9 @@ struct AgentMemoryCardView: View {
                     .help(store.agentModelMissingHelp)
             } else if pause == .budget {
                 Text("K9 is keeping the rest of this month's budget on the K9 Agent's provider for other work, so it learns nothing new for now. Learning goes on when there is room again, next month at the latest, or when you raise the budget in Settings › API Providers.")
+                    .foregroundStyle(K9Hue.amber.textColor)
+            } else if pause == .limit {
+                Text("Learning has reached today's spending limit and goes on tomorrow. You can raise the limit in Settings › General.")
                     .foregroundStyle(K9Hue.amber.textColor)
             }
             if !report.enabled || pause != nil {

@@ -5,7 +5,6 @@ import { dueWindow, learnMemory } from "./memory-curator";
 import { memoryHold } from "./memory-hold";
 import { describeMemoryBatch, summarizeMemoryBatch } from "./memory-report";
 import type { K9Config, MemoryBatch, MemoryUndo, ProjectConfig } from "./types";
-import { memoryLimitReached } from "./usage";
 
 const UNDONE = "undone";
 
@@ -20,7 +19,7 @@ async function runNext(config: K9Config, db: K9Database, project: ProjectConfig,
 
 export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {
   for (const project of config.projects) {
-    if (host.signal.aborted || !host.enabled() || memoryLimitReached(config, db) || memoryHold(config, db, false) !== null) {
+    if (host.signal.aborted || !host.enabled() || memoryHold(config, db, false) !== null) {
       return false;
     }
     const batch = await runNext(config, db, project, host);

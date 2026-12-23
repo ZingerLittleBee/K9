@@ -1188,7 +1188,7 @@ struct SettingsView: View {
                 if showSwitch {
                     SettingsRowDivider()
                 }
-                row("memoryLimit", filter, isDimmed: !isOn, indent: 20) {
+                row("memoryLimit", filter, chips: isOn ? memoryLimitChips(settings) : [], isDimmed: !isOn, indent: 20) {
                     SettingsStepperField(
                         label: filter.title("memoryLimit"),
                         value: intValue("memory.daily_limit_usd", savedLimit),
@@ -1218,6 +1218,10 @@ struct SettingsView: View {
             return [SettingsChip(text: String(localized: "Paused to save the monthly budget"), tone: .amber)]
         }
         return []
+    }
+
+    private func memoryLimitChips(_ settings: SettingsPayload) -> [SettingsChip] {
+        settings.memoryWaiting == "limit" ? [SettingsChip(text: String(localized: "Reached today"), tone: .amber)] : []
     }
 
     private func schedulingCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {

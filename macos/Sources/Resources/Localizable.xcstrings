@@ -39728,6 +39728,40 @@
         }
       }
     },
+    "Reached today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reached today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天已到上限"
+          }
+        }
+      }
+    },
+    "Learning has reached today's spending limit and goes on tomorrow. You can raise the limit in Settings › General.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learning has reached today's spending limit and goes on tomorrow. You can raise the limit in Settings › General."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天的学习花费已到上限，明天继续。可以在 设置 › 通用 中调高上限。"
+          }
+        }
+      }
+    },
     "USD": {
       "extractionState": "manual",
       "localizations": {

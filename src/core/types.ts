@@ -1081,7 +1081,7 @@ export interface MemoryUndo {
 }
 
 export interface MemoryHold {
-  reason: "model" | "repository" | "paused" | "budget";
+  reason: "model" | "repository" | "budget" | "limit" | "paused";
   text: string;
 }
 
