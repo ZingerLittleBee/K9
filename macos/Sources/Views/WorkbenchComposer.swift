@@ -71,7 +71,47 @@ final class WorkbenchTextView: NSTextView {
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    var onMarkedTextChange: ((Bool) -> Void)?
+    var onMarkedTextLayoutChange: (() -> Void)?
+    var isUpdatingFromSwiftUI = false
     private var lastMeasuredWidth: CGFloat = 0
+    private var lastReportedHasMarkedText = false
+
+    func syncMarkedTextState(deferred: Bool = false) {
+        let marked = hasMarkedText()
+        guard marked != lastReportedHasMarkedText else { return }
+        lastReportedHasMarkedText = marked
+        if deferred {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onMarkedTextChange?(self.hasMarkedText())
+            }
+        } else {
+            onMarkedTextChange?(marked)
+        }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        syncMarkedTextState()
+    }
+
+    override func doCommand(by selector: Selector) {
+        super.doCommand(by: selector)
+        syncMarkedTextState()
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -84,7 +124,14 @@ final class WorkbenchTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
-            onFocusChange?(false)
+            syncMarkedTextState(deferred: isUpdatingFromSwiftUI)
+            if isUpdatingFromSwiftUI {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onFocusChange?(false)
+                }
+            } else {
+                onFocusChange?(false)
+            }
         }
         return resigned
     }
@@ -175,6 +222,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onDropFiles: (NSPasteboard) -> Bool
     let onDropTargetChange: (Bool) -> Void
     var onFocusChange: ((Bool) -> Void)? = nil
+    var onMarkedTextChange: ((Bool) -> Void)? = nil
 
     static let verticalInset: CGFloat = 3
     static let minHeight: CGFloat = 22
@@ -237,6 +285,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? WorkbenchTextView else { return }
+        textView.isUpdatingFromSwiftUI = true
+        defer { textView.isUpdatingFromSwiftUI = false }
         let coordinator = context.coordinator
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
@@ -244,6 +294,8 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.onWidthChange = { coordinator.recalculateHeight() }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onFocusChange = { coordinator.parent.onFocusChange?($0) }
+        textView.onMarkedTextChange = { coordinator.parent.onMarkedTextChange?($0) }
+        textView.onMarkedTextLayoutChange = { coordinator.recalculateHeight() }
         let enabled = context.environment.isEnabled
         textView.isEditable = isEditable && enabled
         textView.isSelectable = enabled
@@ -267,6 +319,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
                 coordinator.updateTrigger()
             }
         }
+        textView.syncMarkedTextState(deferred: true)
         if abs(textView.bounds.width - coordinator.lastMeasuredWidth) > 0.5 {
             needsHeightRecalc = true
         }
@@ -292,6 +345,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
             if parent.text != textView.string {
                 parent.text = textView.string
             }
+            (textView as? WorkbenchTextView)?.syncMarkedTextState()
             recalculateHeight()
             updateTrigger()
         }
@@ -475,6 +529,7 @@ struct WorkbenchComposer: View {
     @State private var previewAttachmentId: UUID?
     @State private var controller = WorkbenchEditorController()
     @State private var isDropTargeted = false
+    @State private var hasMarkedText = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
     @State private var composerWidth: CGFloat = 680
 
@@ -638,7 +693,7 @@ struct WorkbenchComposer: View {
 
     private var editor: some View {
         ZStack(alignment: .topLeading) {
-            if draft.text.isEmpty {
+            if draft.text.isEmpty && !hasMarkedText {
                 Text(placeholder)
                     .font(.k9(compact ? .caption : .body))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -669,6 +724,11 @@ struct WorkbenchComposer: View {
                 },
                 onFocusChange: { focused in
                     onFocusChange?(focused)
+                },
+                onMarkedTextChange: { marked in
+                    if hasMarkedText != marked {
+                        hasMarkedText = marked
+                    }
                 }
             )
             .frame(height: editorHeight)
@@ -814,13 +874,11 @@ struct WorkbenchComposer: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .offset(y: metaOpticalYOffset)
+                    .frame(height: 28, alignment: .center)
                     .padding(.trailing, 6)
             } else if let provider = store.workbench.provider, composerWidth >= 360 {
-                Text(provider)
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                providerLabel(provider)
                     .padding(.trailing, 6)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
             }
@@ -841,6 +899,47 @@ struct WorkbenchComposer: View {
             if !isBusy || !draft.isEmpty {
                 submitButton
             }
+        }
+    }
+
+    private var metaOpticalYOffset: CGFloat {
+        let font = NSFont.systemFont(ofSize: K9TextStyle.meta.pointSize)
+        return -((font.ascender + font.descender) / 2 - font.xHeight / 2)
+    }
+
+    @ViewBuilder
+    private func providerLabel(_ provider: String) -> some View {
+        let parts = provider.components(separatedBy: " · ")
+        let offset = metaOpticalYOffset
+        if parts.count == 2 {
+            let dotSize = max(2, (K9TextStyle.meta.pointSize * 0.21 * 2).rounded() / 2)
+            HStack(alignment: .center, spacing: 5) {
+                Text(verbatim: parts[0])
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .offset(y: offset)
+                Circle()
+                    .fill(K9TextColor.tertiary.opacity(0.85))
+                    .frame(width: dotSize, height: dotSize)
+                Text(verbatim: parts[1])
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .offset(y: offset)
+            }
+            .font(.k9(.meta))
+            .foregroundStyle(K9TextColor.tertiary)
+            .frame(height: 28, alignment: .center)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: provider))
+        } else {
+            Text(verbatim: provider)
+                .font(.k9(.meta))
+                .foregroundStyle(K9TextColor.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .offset(y: offset)
+                .frame(height: 28, alignment: .center)
         }
     }
 

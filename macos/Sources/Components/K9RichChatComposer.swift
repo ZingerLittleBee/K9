@@ -206,7 +206,55 @@ private final class K9ComposerTextView: NSTextView {
     var onReceivePasteboard: ((NSPasteboard, Bool) -> Bool)?
     var onWidthChange: (() -> Void)?
     var onDropTargetChange: ((Bool) -> Void)?
+    var onMarkedTextChange: ((Bool) -> Void)?
+    var onMarkedTextLayoutChange: (() -> Void)?
+    var isUpdatingFromSwiftUI = false
     private var lastMeasuredWidth: CGFloat = 0
+    private var lastReportedHasMarkedText = false
+
+    func syncMarkedTextState(deferred: Bool = false) {
+        let marked = hasMarkedText()
+        guard marked != lastReportedHasMarkedText else { return }
+        lastReportedHasMarkedText = marked
+        if deferred {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onMarkedTextChange?(self.hasMarkedText())
+            }
+        } else {
+            onMarkedTextChange?(marked)
+        }
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        syncMarkedTextState()
+        onMarkedTextLayoutChange?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        syncMarkedTextState()
+    }
+
+    override func doCommand(by selector: Selector) {
+        super.doCommand(by: selector)
+        syncMarkedTextState()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned {
+            syncMarkedTextState(deferred: isUpdatingFromSwiftUI)
+        }
+        return resigned
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -296,6 +344,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     let onSubmit: () -> Void
     let onReceivePasteboard: (NSPasteboard, Bool) -> Bool
     let onDropTargetChange: (Bool) -> Void
+    let onMarkedTextChange: (Bool) -> Void
 
     static let verticalInset: CGFloat = 5
     static let minHeight: CGFloat = 28
@@ -359,10 +408,14 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? K9ComposerTextView else { return }
+        textView.isUpdatingFromSwiftUI = true
+        defer { textView.isUpdatingFromSwiftUI = false }
         let coordinator = context.coordinator
         textView.onReceivePasteboard = { coordinator.parent.onReceivePasteboard($0, $1) }
         textView.onDropTargetChange = { coordinator.parent.onDropTargetChange($0) }
         textView.onWidthChange = { coordinator.recalculateHeight() }
+        textView.onMarkedTextChange = { coordinator.parent.onMarkedTextChange($0) }
+        textView.onMarkedTextLayoutChange = { coordinator.recalculateHeight() }
         if textView.isEditable != isEditable {
             textView.isEditable = isEditable
         }
@@ -380,6 +433,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
             textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             needsHeightRecalc = true
         }
+        textView.syncMarkedTextState(deferred: true)
         if needsHeightRecalc {
             coordinator.recalculateHeight()
         }
@@ -401,6 +455,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
             if parent.text != textView.string {
                 parent.text = textView.string
             }
+            (textView as? K9ComposerTextView)?.syncMarkedTextState()
             recalculateHeight()
         }
 
@@ -506,6 +561,7 @@ public struct K9RichChatComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editorHeight: CGFloat = K9ComposerTextEditor.minHeight
     @State private var isDropTargeted: Bool = false
+    @State private var hasMarkedText: Bool = false
     @State private var isEnginePopoverOpen: Bool = false
     @State private var fallbackController = K9RichComposerController()
     @State private var preparationTasks: [UUID: Task<Void, Never>] = [:]
@@ -666,7 +722,7 @@ public struct K9RichChatComposer: View {
 
     private var editorSection: some View {
         ZStack(alignment: .topLeading) {
-            if text.isEmpty {
+            if text.isEmpty && !hasMarkedText {
                 Text(resolvedPlaceholder)
                     .font(.k9(.body))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -689,10 +745,20 @@ public struct K9RichChatComposer: View {
                 onReceivePasteboard: receivePasteboard,
                 onDropTargetChange: { targeted in
                     isDropTargeted = !isDisabled && targeted
+                },
+                onMarkedTextChange: { marked in
+                    if hasMarkedText != marked {
+                        hasMarkedText = marked
+                    }
                 }
             )
             .frame(height: editorHeight)
         }
+    }
+
+    private var metaOpticalYOffset: CGFloat {
+        let font = NSFont.systemFont(ofSize: K9TextStyle.meta.pointSize)
+        return -((font.ascender + font.descender) / 2 - font.xHeight / 2)
     }
 
     private var toolbarSection: some View {
@@ -714,6 +780,8 @@ public struct K9RichChatComposer: View {
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .offset(y: metaOpticalYOffset)
+                .frame(height: 28, alignment: .center)
                 .layoutPriority(-1)
 
             primaryActionButton
