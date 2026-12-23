@@ -365,6 +365,9 @@ export async function runServerDaemon(): Promise<void> {
     try {
       lastValidConfig = loadConfig();
       lastConfigRaw = raw;
+      if (!lastValidConfig.memory.enabled) {
+        curatingMemory?.abort();
+      }
       configEverRead = true;
       if (lastConfigReadError !== null) {
         lastConfigReadError = null;

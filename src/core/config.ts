@@ -119,7 +119,7 @@ verifier_harness = "claude"
 auto_restack_children = true
 
 [memory]
-enabled = false
+enabled = true
 
 [dispatcher]
 active_provider = "claude"
@@ -600,7 +600,7 @@ function parseConfig(raw: string): K9Config {
     },
     autonomy,
     memory: {
-      enabled: parsed.memory?.enabled === true,
+      enabled: parsed.memory?.enabled !== false,
     },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",

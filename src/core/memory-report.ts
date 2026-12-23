@@ -65,14 +65,18 @@ function entryLine(entry: MemoryEntry): string {
 }
 
 export function printMemoryReport(report: MemoryReport, all: boolean): void {
-  console.log(`Agent memory is ${report.enabled ? "on" : "off ([memory] enabled = true in the config turns it on)"}`);
+  console.log(
+    report.enabled
+      ? "Agent memory is on"
+      : "Agent memory is off. Settings > General in K9.app, or [memory] enabled = true in config.toml, turns it on"
+  );
   if (report.waiting) {
     console.log(`Nothing new is learned for now. ${report.waiting}`);
   }
   for (const project of report.projects) {
     const listed = (status: MemoryEntry["status"]) => project.entries.filter((entry) => entry.status === status);
     const groups: Array<[string, MemoryEntry[]]> = [
-      ["In use", listed("active")],
+      [report.enabled ? "In use" : "Kept, not in use", listed("active")],
       ["Watched, not given to agents", listed("watch")],
       ...(all ? [["Retired", listed("retired")] as [string, MemoryEntry[]]] : []),
     ];
