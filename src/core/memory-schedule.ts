@@ -15,7 +15,10 @@ async function runNext(config: K9Config, db: K9Database, project: ProjectConfig,
 }
 
 export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: MemoryHost): Promise<boolean> {
-  for (const project of overMemoryBudget(db) ? [] : config.projects) {
+  for (const project of config.projects) {
+    if (host.signal.aborted || !host.enabled() || overMemoryBudget(db)) {
+      return false;
+    }
     const batch = await runNext(config, db, project, host);
     if (batch) {
       host.log(`Memory batch ${batch.id} (${project.id}): ${describeMemoryBatch(summarizeMemoryBatch(db, batch))}`);

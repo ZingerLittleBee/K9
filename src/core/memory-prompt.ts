@@ -22,24 +22,35 @@ function ranked(entries: MemoryEntry[]): MemoryEntry[] {
   );
 }
 
-function fitting<T>(items: T[], limit: number, size: (item: T) => number): T[] {
-  let room = limit;
-  return items.filter((item) => {
-    const fits = size(item) <= room;
-    room -= fits ? size(item) : 0;
-    return fits;
-  });
+function fitting<T>(items: T[], limit: number, render: (kept: T[]) => string[]): T[] {
+  let kept = items;
+  while (kept.length > 0 && render(kept).join("\n").length > limit) {
+    kept = kept.slice(0, -1);
+  }
+  return kept;
 }
 
-export function memoryIndex(entries: MemoryEntry[], repoKey: string | null, verify = false): { listed: MemoryEntry[]; folded: MemoryEntry[] } {
+function indexLines(listed: MemoryEntry[], folded: MemoryEntry[]): string[] {
+  return [
+    ...listed.map((entry) => `- ${entry.text}${entry.detail ? ` (\`${entry.topic}.md\`)` : ""}`),
+    ...[...new Set(folded.map((entry) => entry.topic))].map((topic) => `- More notes on ${topic}: \`${topic}.md\``),
+  ];
+}
+
+function memoryIndex(
+  entries: MemoryEntry[],
+  repoKey: string | null,
+  verify = false
+): { listed: MemoryEntry[]; folded: MemoryEntry[]; lines: string[] } {
   const usable = ranked(
     entries.filter(
       (entry) =>
         entry.status === "active" && (entry.repo_key === null || entry.repo_key === repoKey) && (entry.how_to || !verify)
     )
   );
-  const listed = fitting(usable, verify ? VERIFY_INDEX_MAX_CHARS : INDEX_MAX_CHARS, (entry) => entry.text.length);
-  return { listed, folded: usable.filter((entry) => !listed.includes(entry)) };
+  const folded = (listed: MemoryEntry[]) => usable.slice(listed.length);
+  const listed = fitting(usable, verify ? VERIFY_INDEX_MAX_CHARS : INDEX_MAX_CHARS, (kept) => indexLines(kept, folded(kept)));
+  return { listed, folded: folded(listed), lines: indexLines(listed, folded(listed)) };
 }
 
 function topicFile(topic: string, entries: MemoryEntry[]): string {
@@ -49,9 +60,9 @@ function topicFile(topic: string, entries: MemoryEntry[]): string {
 function writeRunMemory(taskId: string, entries: MemoryEntry[], repoKey: string, templateName: PromptTemplateName): RunMemory {
   const dir = join(getRunDir(taskId), "memory");
   rmSync(dir, { recursive: true, force: true });
-  const { listed, folded } =
+  const { listed, folded, lines } =
     templateName === "pr-interrogate.md"
-      ? { listed: [], folded: [] }
+      ? { listed: [], folded: [], lines: [] }
       : memoryIndex(entries, repoKey, templateName === "pr-verify.md");
   if (listed.length === 0) {
     return { block: "", ids: [] };
@@ -75,8 +86,7 @@ function writeRunMemory(taskId: string, entries: MemoryEntry[], repoKey: string,
       ? [`- A note that ends with a file name has exact commands, limits and exceptions in that file in \`${dir}\`. Read it before you act on the note.`]
       : []),
     "",
-    ...listed.map((entry) => `- ${entry.text}${entry.detail ? ` (\`${entry.topic}.md\`)` : ""}`),
-    ...[...new Set(folded.map((entry) => entry.topic))].map((topic) => `- More notes on ${topic}: \`${topic}.md\``),
+    ...lines,
   ].join("\n");
   return { block, ids: [...listed, ...folded].map((entry) => entry.id) };
 }
@@ -107,8 +117,10 @@ export function maintainerNotes(
   }
   try {
     const entries = db.listMemories(project.id).filter((entry) => entry.status === "active" && entry.source === "maintainer");
-    const lines = ranked(entries).map((entry) => `- ${entry.text}${entry.detail ? ` ${entry.detail.replace(/\s+/g, " ")}` : ""}`);
-    const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (line) => line.length);
+    const lines = ranked(entries).map((entry) =>
+      [`- ${entry.repo_key ? `(${entry.repo_key} only) ` : ""}${entry.text}`, entry.detail.replace(/\s+/g, " ")].filter(Boolean).join(" ")
+    );
+    const shown = fitting(lines, AGENT_NOTES_MAX_CHARS, (kept) => kept);
     return [
       "K9 remembers on its own: within a few hours it notes down lasting wishes the maintainer states here. When they ask you to remember something, tell them that, and edit the project document only when they ask for it.",
       ...(shown.length > 0

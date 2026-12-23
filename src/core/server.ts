@@ -15,7 +15,13 @@ import { agentProviderLabel } from "./agent-model";
 import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { commentLanguage, composeGitHubComment, summarizeComments, translateComments } from "./comment-ai";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
-import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
+import {
+  getTaskConversation,
+  getTaskRexConversations,
+  inspectTaskRexConversations,
+  repeatsConversation,
+  type ResolvedTaskRexConversation,
+} from "./conversation";
 import { K9Database } from "./db";
 import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
 import { apiChannelReady, testProviderChannel } from "./dispatcher";
@@ -1841,7 +1847,7 @@ export async function runServerDaemon(): Promise<void> {
                 attachments,
                 openInRex,
                 preferredEngine,
-                typed: req.payload?.typed === true,
+                typed: req.payload?.typed === true && !repeatsConversation(db, taskId, message),
                 log,
               });
               const queued = db.findPendingRun(taskId, "followup") !== null;

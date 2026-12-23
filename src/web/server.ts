@@ -254,7 +254,7 @@ function mapTaskAction(
       }
       return {
         ipcAction: "followup_task",
-        payload: { task_id: taskId, message },
+        payload: { task_id: taskId, message, typed: true },
       };
     }
     case "set_autonomy": {

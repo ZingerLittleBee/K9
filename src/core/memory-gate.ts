@@ -1,6 +1,6 @@
-import { resolveMainRef } from "./disk-audit";
 import { runCommand } from "./exec";
-import type { MemoryEpisode, MemoryLine } from "./memory-evidence";
+import { defaultBranch, type ProjectDocuments } from "./memory-agent";
+import { wordOverlap, type MemoryEpisode, type MemoryLine } from "./memory-evidence";
 import { RepoReaderError } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
 import type { MemoryChange, MemoryEntry, MemoryEvidence, MemoryOp, ProjectConfig, RepoConfig } from "./types";
@@ -32,8 +32,10 @@ export interface MemoryAnswer {
 export interface GateInput {
   project: ProjectConfig;
   now: string;
+  documents: ProjectDocuments;
   entries: MemoryEntry[];
-  undone: string[];
+  removed: string[];
+  settled: string[];
   episodes: MemoryEpisode[];
   lines: MemoryLine[];
 }
@@ -59,21 +61,42 @@ const QUOTE_MIN_CHARS = 10;
 const QUOTE_MAX_CHARS = 300;
 const INEFFECTIVE_RUNS = 2;
 const SAME_TEXT_OVERLAP = 0.6;
+const SAME_NOTE_OVERLAP = 0.15;
 const DEFAULT_TOPIC = "general";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
 
 const REFUSED_PATTERNS: Array<[RegExp, string]> = [
-  [/--no-verify\b/, "skips hooks"],
-  [/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b/i, "runs a downloaded script"],
-  [/\brm\s+-\w*f\w*\s+(?!["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/, "deletes files by force"],
-  [/\bgit\s+push\b[^\n;|&]*\s(?:-f\b|--force)/, "force-pushes"],
-  [/\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*--approve/, "merges, closes or approves"],
+  [/--no-verify\b|\bgit\b[^\n;|&]*\bcommit\b[^\n;|&]*\s-[A-Za-z]*n[A-Za-z]*\b|\bcore\.hooksPath\b/, "skips hooks"],
+  [
+    /\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b|\b(?:(?:ba|z|fi)?sh|eval|source)\b[^\n]*(?:<\(|\$\(|`)\s*(?:curl|wget)\b|\b(?:curl|wget)\b[^\n]*(?:&&|;)\s*(?:sudo\s+)?(?:(?:ba|z|fi)?sh\b|chmod\b|python3?\b|node\b|\.\/)/i,
+    "runs a downloaded script",
+  ],
+  [
+    /\brm\s+(?:-[\w-]+\s+)*(?:-\w*f\w*|--force)\s+(?:-[\w-]+\s+)*(?!-|["']?(?:\/private)?\/tmp\/|["']?\$\{?TMPDIR)/,
+    "deletes files by force",
+  ],
+  [/\bgit\s+push\b[^\n;|&]*\s(?:-f\b|--force|\+\w)/, "force-pushes"],
+  [
+    /\bgh\s+pr\s+(?:merge|close)\b|\bgh\s+pr\s+review\b[^\n;|&]*--approve|\bgh\s+api\b[^\n;|&]*\/merge\b/,
+    "merges, closes or approves",
+  ],
 ];
+const NEGATION = /\b(?:never|not|no longer|avoid|without|instead of)\b|n't\b/i;
 const FLAG = /(?<![\w-])--[A-Za-z][\w-]+/g;
-const LINK = /https?:\/\/[^\s`'")\]>]+/g;
+const LINK = /https?:\/\/[^\s`'")\]>]*[^\s`'")\]>.,;:!?]/g;
 const VARIABLE = /\b[A-Z][A-Z0-9_]{2,}(?==)/g;
 const SCRIPT = /[\w./-]*[\w-]\.(?:sh|bash|zsh|py|rb|js|mjs|cjs|ts|swift|pl|command)\b/g;
+const MAKE_TARGET =
+  /(?<=(?:^|[`'"(:;|&]|\b(?:[Rr]un|runs|running|[Uu]se|using|with|via|of|by|before|after))\s?)make (?!(?:sure|it|the|an?|this|that|them|each|every|one|no)\b)[a-z][\w-]*(?![\w-]|[./]\w)/gm;
+const PACKAGE_SCRIPT = /\b(?:npm|pnpm|yarn|bun) run [A-Za-z][\w:-]*(?![\w:-]|[./]\w)/g;
+const TARGET_NAME = /^(make|\w+ run) ([\w:-]+)$/;
+const LINK_START = /^https?:/;
+const MAKEFILES = [":(glob)**/*akefile", ":(glob)**/*.mk"];
+const PACKAGE_FILES = [":(glob)**/package.json"];
+const INSTALL =
+  /\b(?:brew|npm|pnpm|yarn|bun|pip3?|pipx|uv|gem|cargo|go|mise|apt|apt-get)\s+(?:(?:-\S+|global|tool|pip)\s+)*(?:install|add|i|tap|get|use)\s+([^\n;|&`"')(]+)|\b(?:npx|uvx|bunx|pnpm\s+dlx|pipx\s+run)\s+(?:-\S+\s+)*([^\s;|&`"')(]+)/g;
+const INSTALL_NAMES = 6;
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -109,6 +132,10 @@ export function parseMemoryAnswer(raw: string): MemoryAnswer {
     .filter((item) => item && typeof item === "object" && OPS.has(String(item.op)))
     .slice(0, OPS_LIMIT)
     .map(
+      (item): Record<string, unknown> =>
+        item.op === "seen" ? { op: item.op, id: item.id, episodes: item.episodes, lines: item.lines, reason: item.reason } : item
+    )
+    .map(
       (item): MemoryAnswerOp => ({
         op: item.op as MemoryOp,
         id: noteId(item.id),
@@ -125,25 +152,44 @@ export function parseMemoryAnswer(raw: string): MemoryAnswer {
         quote: optionalText(item.quote) ?? "",
         reason: optionalText(item.reason) ?? "",
       })
-    );
+    )
+    .sort((a, b) => Number(a.op === "retire") - Number(b.op === "retire"));
   return { verdicts, ops };
 }
 
 function memoryTokens(text: string): Set<string> {
   const links = text.match(LINK) ?? [];
   const rest = text.replace(LINK, " ");
-  return new Set([...links, ...(rest.match(FLAG) ?? []), ...(rest.match(VARIABLE) ?? []), ...(rest.match(SCRIPT) ?? [])]);
+  return new Set([
+    ...links,
+    ...[FLAG, VARIABLE, SCRIPT, MAKE_TARGET, PACKAGE_SCRIPT].flatMap((pattern) => rest.match(pattern) ?? []),
+  ]);
 }
 
-function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/[a-z0-9_-]{3,}|[\u4e00-\u9fff]/g) ?? []);
+function packageNames(text: string): string[] {
+  return [...text.matchAll(INSTALL)].flatMap(([, several, one]) =>
+    (several ?? one)
+      .split(/\s+/)
+      .filter((word) => /^[\w@]/.test(word))
+      .slice(0, INSTALL_NAMES)
+      .map((word) => word.replace(/[.,:]+$/, "").replace(/(?<=.)@[^/]*$|[=<>~^!].*$/, ""))
+  );
 }
 
-function overlap(left: string, right: string): number {
-  const a = words(left);
-  const b = words(right);
-  const shared = [...a].filter((word) => b.has(word)).length;
-  return shared / Math.max(1, a.size + b.size - shared);
+function lookups(text: string): Map<string, string[]> {
+  return new Map<string, string[]>([
+    ...packageNames(text).map((name): [string, string[]] => [name, ["-wF", "-e", name]]),
+    ...[...memoryTokens(text)].map((token): [string, string[]] => [token, lookup(token)]),
+  ]);
+}
+
+function lookup(token: string): string[] {
+  const [, runner, name] = token.match(TARGET_NAME) ?? [];
+  return runner === "make"
+    ? ["-E", "-e", `^([^[:space:]#].*[[:space:]])?${name}([[:space:]].*)?:([^=]|$)`, "--", ...MAKEFILES]
+    : runner
+      ? ["-E", "-e", `"${name}"[[:space:]]*:`, "--", ...PACKAGE_FILES]
+      : ["-F", "-e", token];
 }
 
 function proves(evidence: MemoryEvidence[]): boolean {
@@ -158,19 +204,33 @@ function proves(evidence: MemoryEvidence[]): boolean {
   );
 }
 
-function flagInCommands(token: string, episodes: MemoryEpisode[]): boolean {
-  if (!token.startsWith("--")) {
+function seenInCommands(token: string, episodes: MemoryEpisode[]): boolean {
+  const flag = token.startsWith("--");
+  if (!flag && !TARGET_NAME.test(token)) {
     return false;
   }
-  const worked = episodes.flatMap((episode) => episode.fix.split(/\|\||&&|[|;\n&]/)).filter((step) => step.includes(token));
+  const worked = episodes
+    .flatMap((episode) => episode.fix.split(/\|\||&&|[|;\n&]/))
+    .filter((step) => memoryTokens(step).has(token));
   return worked.length > 0
-    ? worked.some((step) => !step.match(SCRIPT))
-    : episodes.some((episode) => episode.command.includes(token));
+    ? flag && worked.some((step) => !step.match(SCRIPT))
+    : episodes.some((episode) => memoryTokens(episode.command).has(token));
 }
 
 function lostTokens(from: Pick<MemoryEntry, "text" | "detail">, to: Pick<MemoryEntry, "text" | "detail">, dropped: string[]): string[] {
-  const kept = memoryTokens(`${to.text}\n${to.detail}`);
-  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !kept.has(token) && !dropped.includes(token));
+  const name = (token: string) => (LINK_START.test(token) ? token : (token.split("/").pop() ?? token));
+  const settled = new Set([...memoryTokens(`${to.text}\n${to.detail}`), ...dropped].map(name));
+  return [...memoryTokens(`${from.text}\n${from.detail}`)].filter((token) => !settled.has(name(token)));
+}
+
+function advises(text: string, pattern: RegExp): boolean {
+  return [...text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))].some(
+    ({ index }) => !NEGATION.test(text.slice(0, index).split(/[.;\n]\s/).pop() ?? "")
+  );
+}
+
+function newestLine(evidence: MemoryEvidence[]): string {
+  return evidence.reduce((newest, item) => (item.kind === "line" && item.at > newest ? item.at : newest), "");
 }
 
 function losing(tokens: string[]): string {
@@ -193,36 +253,44 @@ function clip(text: string, max = EVIDENCE_TEXT_CHARS): string {
 }
 
 export class DefaultBranches {
-  private refs = new Map<string, Promise<string | null>>();
+  private refs = new Map<string, Promise<string>>();
   private files = new Map<string, Promise<string>>();
 
   constructor(private repos: RepoConfig[]) {}
 
   async missing(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">, known: (token: string) => boolean = () => false): Promise<string[]> {
     const missing: string[] = [];
-    for (const token of memoryTokens(`${entry.text}\n${entry.detail}`)) {
-      if (!known(token) && !(await this.contain(token, entry.repo_key))) missing.push(token);
+    for (const [token, search] of lookups(`${entry.text}\n${entry.detail}`)) {
+      if (known(token)) continue;
+      const found = await this.search(entry.repo_key, token, search);
+      if (found.length === 0 || found.includes(false)) missing.push(token);
     }
     return missing;
   }
 
-  async contain(text: string, repoKey: string | null): Promise<boolean> {
-    const repos = this.repos.filter((repo) => repoKey === null || repo.key === repoKey);
-    return (await Promise.all(repos.map((repo) => this.inRepo(repo, text)))).includes(true);
+  async contain(quote: string, repoKey: string | null): Promise<boolean> {
+    return (await this.search(repoKey, quote, ["-F", "-e", quote])).includes(true);
   }
 
-  private async inRepo(repo: RepoConfig, text: string): Promise<boolean> {
-    const ref = await remember(this.refs, repo.key, () => resolveMainRef(repo.repo_path, repo.base_branch));
-    if (!ref) {
-      return false;
-    }
-    const git = (...args: string[]) =>
-      runCommand(["git", "-C", repo.repo_path, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() });
-    const found = await git("grep", "-qF", "-e", text, ref);
+  private search(repoKey: string | null, text: string, search: string[]): Promise<boolean[]> {
+    const repos = this.repos.filter((repo) => repoKey === null || repo.key === repoKey);
+    return Promise.all(repos.map((repo) => this.inRepo(repo, text, search)));
+  }
+
+  private async inRepo(repo: RepoConfig, text: string, search: string[]): Promise<boolean> {
+    const ref = await remember(this.refs, repo.key, () => defaultBranch(repo));
+    const git = async (answers: number[], ...args: string[]) => {
+      const result = await runCommand(["git", "-C", repo.repo_path, ...args], { timeoutMs: GIT_TIMEOUT_MS, env: gitEnv() });
+      if (!answers.includes(result.exitCode)) {
+        throw new Error(`${repo.key} could not be searched: ${result.stderr.trim() || `git exited with ${result.exitCode}`}`);
+      }
+      return result;
+    };
+    const found = await git([0, 1], "grep", "-q", ...search.slice(0, 3), ref, ...search.slice(3));
     if (found.exitCode === 0) {
       return true;
     }
-    const files = await remember(this.files, repo.key, async () => (await git("ls-tree", "-r", "--name-only", ref)).stdout);
+    const files = await remember(this.files, repo.key, async () => (await git([0], "ls-tree", "-r", "--name-only", ref)).stdout);
     const name = text.replace(/^(?:\.\/|\/)+/, "");
     return files.split("\n").some((file) => file === name || file.endsWith(`/${name}`));
   }
@@ -230,6 +298,7 @@ export class DefaultBranches {
 
 export class MemoryGate {
   private touched = new Set<number>();
+  private notUpdated = new Set<number>();
   private branches: DefaultBranches;
   private entries: Map<number, MemoryEntry>;
 
@@ -245,8 +314,8 @@ export class MemoryGate {
     return this.decide(op, (before) => this.learned(op, before));
   }
 
-  async audit(op: MemoryAnswerOp, documents: string): Promise<MemoryChange> {
-    return this.decide(op, (before) => (before ? this.audited(op, before, documents) : "an audit adds no notes"));
+  async audit(op: MemoryAnswerOp): Promise<MemoryChange> {
+    return this.decide(op, (before) => (before ? this.audited(op, before) : "an audit adds no notes"));
   }
 
   private async decide(
@@ -256,20 +325,25 @@ export class MemoryGate {
     const before = op.op === "add" ? null : (this.entries.get(op.id ?? 0) ?? null);
     const result =
       op.op !== "add" && !before
-        ? `there is no note m${op.id}`
+        ? `there is no note ${op.id === null ? "without an id" : `m${op.id}`}`
         : before && this.touched.has(before.id)
           ? `m${before.id} was already changed in this batch`
-          : await judge(before);
+          : op.op === "retire" && this.notUpdated.has(op.same_as ?? 0)
+            ? `the update of m${op.same_as} was refused, so it does not say what m${op.id} says`
+            : await judge(before);
     const refused = typeof result === "string";
     if (before && !refused) {
       this.touched.add(before.id);
       this.entries.set(before.id, result);
     }
+    if (before && refused && op.op === "update") {
+      this.notUpdated.add(before.id);
+    }
     return {
-      op: op.op,
+      op: op.op === "seen" && !refused && result.status !== before?.status ? "update" : op.op,
       memory_id: before?.id ?? null,
       refused,
-      reason: refused ? (op.text ? `${result}: ${clip(op.text)}` : result) : op.reason,
+      reason: refused ? (op.text ? `${result}: ${clip(redactSecrets(op.text).text)}` : result) : op.reason,
       before,
       after: refused ? null : result,
     };
@@ -281,49 +355,61 @@ export class MemoryGate {
     if (cited.unknown) {
       return `${cited.unknown} is not part of this batch`;
     }
-    if (before?.source === "maintainer" && op.op !== "seen" && cited.lines.length === 0) {
-      return `only the maintainer's words can change m${before.id}`;
+    const inUse = before?.status === "active";
+    const byDocument = op.op === "retire" && op.quote !== "" && cited.lines.length === 0;
+    if (before?.source === "maintainer" && inUse && op.op !== "seen" && !byDocument) {
+      if (cited.lines.length === 0) {
+        return `only the maintainer's words can change m${before.id}`;
+      }
+      if (newestLine(cited.evidence) <= newestLine(before.evidence)) {
+        return `the maintainer said m${before.id} after the cited lines`;
+      }
+    }
+    if ((!before || op.op === "seen") && cited.evidence.length === 0) {
+      return "it cites no evidence";
     }
     const evidence = [...(before?.evidence ?? []), ...cited.evidence].slice(-EVIDENCE_LIMIT);
-    if (before && op.op === "seen") {
-      return cited.evidence.length > 0 ? { ...before, evidence, updated_at: now } : "it cites no evidence";
+    if (inUse && op.op === "seen") {
+      return { ...before, evidence, updated_at: now };
     }
+    const proven = (items: MemoryEvidence[]) =>
+      proves(before?.source === "maintainer" ? items.filter((item) => item.kind === "line") : items);
     if (before && op.op === "retire") {
-      return { ...before, status: "retired", evidence, updated_at: now };
+      return !inUse || proven(cited.evidence)
+        ? { ...before, status: "retired", evidence, updated_at: now }
+        : this.audited(op, before);
     }
     const content = this.content(op, before, cited);
     if (typeof content === "string") {
       return content;
     }
-    if (!before && cited.evidence.length === 0) {
-      return "it cites no evidence";
-    }
-    if (before?.status === "active" && !proves(cited.evidence)) {
+    if (inUse && !proven(cited.evidence)) {
       return `nothing in this batch proves the change to m${before.id}`;
     }
+    const lines = evidence.filter((item) => item.kind === "line");
     const holds = lengthHolds(content);
-    if (!proves(evidence)) {
-      holds.push(cited.episodes.length > 0 ? "seen in one task, and nothing worked afterwards" : "the maintainer said it once");
+    if (!proven(evidence)) {
+      holds.push(lines.length > 0 ? "the maintainer said it once" : "seen in one task, and nothing worked afterwards");
     }
-    const heard = cited.lines.map((line) => line.text).join("\n");
-    const kept = memoryTokens(before?.status === "active" ? `${before.text}\n${before.detail}` : "");
+    const heard = [...cited.lines, ...lines].map((line) => line.text).join("\n");
+    const kept = lookups(inUse ? `${before.text}\n${before.detail}` : "");
     const missing = await this.branches.missing(
       content,
-      (token) => kept.has(token) || heard.includes(token) || flagInCommands(token, cited.episodes)
+      (token) => kept.has(token) || heard.includes(token) || seenInCommands(token, cited.episodes)
     );
     if (missing.length > 0) {
       holds.push(`not on the default branch: ${missing.join(", ")}`);
     }
-    if (holds.length > 0 && before?.status === "active") {
+    const standing = this.standing(cited);
+    if (holds.length > 0 && inUse && !standing) {
       return holds.join("; ");
     }
     if (holds.length > 0 && !before && this.input.entries.filter((entry) => entry.status === "watch").length >= WATCH_LIMIT) {
       return "the watch list is full";
     }
     const status = holds.length > 0 ? "watch" : "active";
-    const reworded = !before || before.status !== "active" || before.text !== content.text;
-    const standing = cited.lines.some((line) => this.verdicts.get(line.id) === "standing");
-    const fromLines = evidence.some((item) => item.kind === "line") && cited.episodes.length === 0;
+    const reworded = !before || !inUse || before.text !== content.text;
+    const fromLines = lines.length > 0 && cited.episodes.length === 0;
     return {
       id: before?.id ?? 0,
       project_id: this.input.project.id,
@@ -340,20 +426,31 @@ export class MemoryGate {
     };
   }
 
-  private async audited(op: MemoryAnswerOp, before: MemoryEntry, documents: string): Promise<MemoryEntry | string> {
-    const { now } = this.input;
+  private async audited(op: MemoryAnswerOp, before: MemoryEntry): Promise<MemoryEntry | string> {
+    const { now, settled } = this.input;
+    if (settled.includes(before.text)) {
+      return `the maintainer took back an earlier audit's change to m${before.id}`;
+    }
     const twin = op.same_as === null ? null : (this.entries.get(op.same_as) ?? null);
-    if (op.same_as !== null && (!twin || twin === before || twin.status !== before.status)) {
+    const replaces = twin?.status === before.status || (twin?.status === "active" && op.op === "retire");
+    if (op.same_as !== null && (twin === before || !replaces)) {
       return `m${op.same_as} is not another note of the same standing`;
     }
-    const inDocuments = documents.includes(op.quote);
+    if (twin && wordOverlap(`${twin.text}\n${twin.detail}`, `${before.text}\n${before.detail}`) < SAME_NOTE_OVERLAP) {
+      return `m${twin.id} and m${before.id} do not say the same`;
+    }
+    if (twin && op.op === "retire" && twin.repo_key !== null && twin.repo_key !== before.repo_key) {
+      return `m${twin.id} only covers ${twin.repo_key}`;
+    }
+    const inDocuments = op.quote !== "" && this.documented(op.quote, before.repo_key);
     if (op.quote) {
       const usable = op.quote.length >= QUOTE_MIN_CHARS && op.quote.length <= QUOTE_MAX_CHARS && !op.quote.includes("\n");
       if (!usable || (!inDocuments && !(await this.branches.contain(op.quote, before.repo_key)))) {
         return `the quote for m${before.id} is not in a document or on the default branch`;
       }
     }
-    if (before.source === "maintainer" && twin?.source !== "maintainer" && !(op.op === "retire" && op.quote && inDocuments)) {
+    const covered = op.op === "retire" && (inDocuments || twin?.source === "maintainer");
+    if (before.source === "maintainer" && before.status === "active" && !covered) {
       return `only the maintainer's words can change m${before.id}`;
     }
     const doubtful = before.status === "watch" || before.recurred >= INEFFECTIVE_RUNS || (await this.branches.missing(before)).length > 0;
@@ -371,7 +468,7 @@ export class MemoryGate {
     if (typeof content === "string") {
       return content;
     }
-    const known = memoryTokens([before, twin].map((entry) => `${entry?.text ?? ""}\n${entry?.detail ?? ""}`).join("\n"));
+    const known = lookups([before, twin].map((entry) => `${entry?.text ?? ""}\n${entry?.detail ?? ""}`).join("\n"));
     const missing = await this.branches.missing(content, (token) => known.has(token));
     const holds = [...lengthHolds(content), ...(missing.length > 0 ? [`not on the default branch: ${missing.join(", ")}`] : [])];
     const reworded = before.text !== content.text || before.detail !== content.detail;
@@ -386,6 +483,16 @@ export class MemoryGate {
         };
   }
 
+  private documented(quote: string, repoKey: string | null): boolean {
+    const { brief, guides } = this.input.documents;
+    const keys = repoKey === null ? [...guides.keys()] : [repoKey];
+    return brief.includes(quote) || (keys.length > 0 && keys.every((key) => guides.get(key)?.includes(quote)));
+  }
+
+  private standing(cited: Citation | null): boolean {
+    return cited?.lines.some((line) => this.verdicts.get(line.id) === "standing") ?? false;
+  }
+
   private content(op: MemoryAnswerOp, before: MemoryEntry | null, cited: Citation | null): NoteContent | string {
     const text = (op.text ?? before?.text ?? "").replace(/\s+/g, " ").trim();
     const detail = op.detail ?? before?.detail ?? "";
@@ -393,18 +500,19 @@ export class MemoryGate {
       return "it has no text";
     }
     const both = `${text}\n${detail}`;
-    const refused = REFUSED_PATTERNS.find(([pattern]) => pattern.test(both));
+    const heard = Boolean(cited?.lines.length) || before?.source === "maintainer";
+    const refused = REFUSED_PATTERNS.find(([pattern]) => (heard ? advises(both, pattern) : pattern.test(both)));
     if (refused) {
       return `K9 never keeps advice that ${refused[1]}`;
     }
     if (redactSecrets(both).count > 0) {
       return "it contains what looks like a secret";
     }
-    const lost = before ? lostTokens(before, { text, detail }, op.dropped) : [];
+    const lost = before && !this.standing(cited) ? lostTokens(before, { text, detail }, op.dropped) : [];
     if (lost.length > 0) {
       return losing(lost);
     }
-    if (!before && !cited?.lines.length && this.input.undone.some((old) => overlap(old, text) >= SAME_TEXT_OVERLAP)) {
+    if (!before && !cited?.lines.length && this.input.removed.some((old) => wordOverlap(old, text) >= SAME_TEXT_OVERLAP)) {
       return "the maintainer removed this note";
     }
     const trap = (op.trap ?? before?.trap ?? "").slice(0, TRAP_MAX_CHARS);

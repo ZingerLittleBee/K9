@@ -11397,9 +11397,7 @@ export async function followupTaskAction(
     attachments: resolvedScreenshots.map((s) => s.filename),
     createdAt: nowIso,
     source: requestedBy,
-    ...(options.typed && !history.some((item) => item.role === "user" && !item.typed && item.content === trimmedMessage)
-      ? { typed: true }
-      : {}),
+    ...(options.typed ? { typed: true } : {}),
   };
   const assistantPlaceholder: FollowupMessage = reusedAssistant || {
     id: makeFollowupMessageId("a"),

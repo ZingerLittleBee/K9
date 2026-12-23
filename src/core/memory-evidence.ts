@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import type { FinishedRunRow, K9Database } from "./db";
 import { getFollowupHistory, isSelfAuthoredPR } from "./engine";
 import { tryScopeConfigForTask } from "./projects";
+import { parseRelatedPRs } from "./prompts";
 import { scrubOutput } from "./repo-reader";
 import { RETRY_INSTRUCTION } from "./rex";
 import { readRunTranscript, type TranscriptRow } from "./transcript";
@@ -57,6 +58,7 @@ type Scrub = (text: string) => string;
 const LATE_LINE_MS = 4 * 24 * 60 * 60_000;
 const WINDOW_MAX_CHARS = 120_000;
 const FIX_WINDOW = 12;
+const SAME_SCRIPT_OVERLAP = 0.3;
 const EPISODES_PER_RUN = 12;
 const COMMAND_CHARS = 400;
 const OUTPUT_CHARS = 700;
@@ -67,13 +69,19 @@ const CONTEXT_CHARS = 300;
 
 const MASKED_EXIT = /[|;\n]/;
 const MASKED_ERROR = /^(?:fatal|error): |^[^"'(\n]{0,60}: (?:command not found|unknown command)|^\S+: error: /m;
+const SCRIPT_ERROR = /^Traceback \(most recent call last\)|^(?:\w+\.)*[A-Z]\w*Error: |^unknown (?:option|command)\b/m;
 const ERROR_LINE =
   /error|fatal|unknown (?:command|option)|not found|no such file|usage:|refus|denied|failed|cannot|unable|traceback|timed out|timeout|invalid|exists/i;
 const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[\s\S]*?(?:\n\2\b|$)/g;
 const QUOTED = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g;
 const RUNNER = /^(?:python[\d.]*|bash|sh|zsh|node|bun|ruby|uv)$/;
 const HELP = /(?:^|\s)(?:--help|-h)(?:\s|$)/;
-const CLAUDE_BACKGROUND = /^Command running in background with ID/;
+const NOT_RUN = /^(?:#.*|done|fi|esac|[})]+)?$/;
+const PASSES_ON_EXIT = /^(?:exit|return|wait)\b/;
+const STOPS_ON_ERROR = /\bset -\w*e/;
+const RUN_INSTRUCTION = /\/runs\/([^/\s]+)\/PROMPT\.md carefully/;
+const COMMAND_LINE = /^(?:!|\/[\w:-]+(?:\s|$))/;
+const CLAUDE_BACKGROUND = /running in background with ID|moved to the background \(ID/;
 const CLAUDE_SCRATCH = /(?:\/private)?\/tmp\/claude-\d+\/[^\s/'"]+\/[0-9a-f]{8}-[0-9a-f-]{27}/g;
 const OUTSIDE_PROGRAMS = new Set(["gh", "curl", "wget"]);
 const GIT_READS = new Set(["status", "diff", "log", "show", "branch", "rev-parse", "grep", "blame"]);
@@ -86,6 +94,17 @@ const QUIET_PROGRAMS = new Set(
   )
 );
 
+function wordSet(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[a-z0-9_-]{3,}|[\u4e00-\u9fff]/g) ?? []);
+}
+
+export function wordOverlap(left: string, right: string): number {
+  const a = wordSet(left);
+  const b = wordSet(right);
+  const shared = [...a].filter((word) => b.has(word)).length;
+  return shared / Math.max(1, a.size + b.size - shared);
+}
+
 function squash(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -94,19 +113,45 @@ function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+function bareCommand(command: string): string {
+  return command
+    .replace(HEREDOC, "\n")
+    .replace(QUOTED, (part) => (/^["'][\w./~-]+["']$/.test(part) ? part.slice(1, -1) : "_"));
+}
+
+function simpleCommands(command: string): Array<{ name: string; rest: string[] }> {
+  return bareCommand(command)
+    .split(/\|\||&&|[|;\n&()`]/)
+    .flatMap((part) => {
+      let words = part.trim().split(/\s+/).filter(Boolean);
+      while (words.length > 0 && (/^\w+=/.test(words[0]) || PREFIXES.has(words[0]))) words = words.slice(1);
+      if (words[0] === "timeout") {
+        words = words.slice(words.findIndex((word, index) => index > 0 && !/^[-\d]/.test(word)));
+      }
+      const name = words[0]?.split("/").pop();
+      return name ? [{ name, rest: words.slice(1) }] : [];
+    });
+}
+
+function onlyQuietPartFailed(command: string): boolean {
+  if (STOPS_ON_ERROR.test(command)) {
+    return false;
+  }
+  const last = bareCommand(command.replace(/\\\n/g, " "))
+    .replace(/(&&|\|)\s*\n/g, "$1 ")
+    .split(/[;\n]/)
+    .map((part) => part.trim())
+    .findLast((part) => !NOT_RUN.test(part));
+  if (!last || PASSES_ON_EXIT.test(last)) {
+    return false;
+  }
+  const exiting = last.split(/&&|\|\|/).map((step) => (command.includes("pipefail") ? step : (step.split("|").pop() ?? "")));
+  return exiting.flatMap(simpleCommands).every(({ name }) => QUIET_PROGRAMS.has(name));
+}
+
 function commandPrograms(command: string): Set<string> {
   const programs = new Set<string>();
-  const bare = command
-    .replace(HEREDOC, " ")
-    .replace(QUOTED, (part) => (/^["'][\w./~-]+["']$/.test(part) ? part.slice(1, -1) : "_"));
-  for (const part of bare.split(/\|\||&&|[|;\n&()`]/)) {
-    let words = part.trim().split(/\s+/).filter(Boolean);
-    while (words.length > 0 && (/^\w+=/.test(words[0]) || PREFIXES.has(words[0]))) words = words.slice(1);
-    if (words[0] === "timeout") {
-      words = words.slice(words.findIndex((word, index) => index > 0 && !/^[-\d]/.test(word)));
-    }
-    let name = words[0]?.split("/").pop() ?? "";
-    let rest = words.slice(1);
+  for (let { name, rest } of simpleCommands(command)) {
     if (!/^[A-Za-z][\w.+-]*$/.test(name) || QUIET_PROGRAMS.has(name)) continue;
     if (RUNNER.test(name)) {
       const script = rest.findIndex((word) => /^[^-].*\.\w{2,4}$/.test(word));
@@ -135,11 +180,19 @@ function commandOf(row: TranscriptRow): string {
 }
 
 function failureCode(row: TranscriptRow): number | null {
+  const command = commandOf(row);
+  const output = row.output ?? "";
   if (row.status === "failed") {
-    return row.exit_code ? row.exit_code : null;
+    const real = !onlyQuietPartFailed(command) || MASKED_ERROR.test(output) || SCRIPT_ERROR.test(output);
+    return (real && row.exit_code) || null;
   }
-  const masked = row.status === "done" && MASKED_EXIT.test(commandOf(row)) && MASKED_ERROR.test(row.output ?? "");
-  return masked ? 0 : null;
+  return row.status === "done" && MASKED_EXIT.test(command) && MASKED_ERROR.test(output) ? 0 : null;
+}
+
+function sharesProgram(row: TranscriptRow, failed: string, programs: Set<string>): boolean {
+  const command = commandOf(row);
+  const shared = [...commandPrograms(command)].filter((name) => programs.has(name));
+  return shared.some((name) => !RUNNER.test(name)) || (shared.length > 0 && wordOverlap(command, failed) >= SAME_SCRIPT_OVERLAP);
 }
 
 function findFix(rows: TranscriptRow[], index: number, programs: Set<string>): string {
@@ -155,7 +208,7 @@ function findFix(rows: TranscriptRow[], index: number, programs: Set<string>): s
       !HELP.test(commandOf(row)) &&
       !CLAUDE_BACKGROUND.test(row.output ?? "") &&
       squash(commandOf(row)) !== failed &&
-      [...commandPrograms(commandOf(row))].some((name) => programs.has(name))
+      sharesProgram(row, failed, programs)
   );
   return fix ? commandOf(fix) : "";
 }
@@ -203,7 +256,7 @@ function typedText(raw: string): string | null {
     .replace(/^>.*$/gm, " ")
     .replace(/\[(?:Pasted text|Image|Attached file)[^\]]*\]/g, " ")
     .trim();
-  return !text || text.length > TYPED_MAX_CHARS || /^[/!]\S*(?:\s|$)/.test(text) ? null : text;
+  return !text || text.length > TYPED_MAX_CHARS || COMMAND_LINE.test(text) ? null : text;
 }
 
 function typedRows(source: RunSource, rows: TranscriptRow[], scrub: Scrub): Omit<MemoryLine, "id">[] {
@@ -241,11 +294,22 @@ function runScrubber({ task, config }: RunSource): Scrub {
   return scrubber([task.worktree_path ?? "", config.repo_path]);
 }
 
-function runsOwnCode(config: RepoScopedConfig, db: K9Database, task: TaskRecord): boolean {
+async function runRows(config: K9Config, db: K9Database, { run, task }: RunSource, changedSinceMs: number): Promise<TranscriptRow[]> {
+  const rows = (await readRunTranscript(config, db, task, run.id, changedSinceMs))?.rows ?? [];
+  const next = rows.findIndex((row) => {
+    const taskId = row.type === "user" ? row.text?.match(RUN_INSTRUCTION)?.[1] : undefined;
+    return taskId !== undefined && taskId !== task.id;
+  });
+  return next < 0 ? rows : rows.slice(0, next);
+}
+
+function runsOwnCode(db: K9Database, { run, task, config }: RunSource): boolean {
   if (task.kind === "pr") {
     return isSelfAuthoredPR(config, task.author);
   }
-  if (task.existing_fix_ref) {
+  const triesFixes = task.kind === "issue_bug" || run.kind === "implement";
+  const offered = parseRelatedPRs(task.related_prs_json).some((pr) => pr.state !== "MERGED" && !isSelfAuthoredPR(config, pr.author));
+  if (task.existing_fix_ref || (triesFixes && offered)) {
     return false;
   }
   if (!task.base_branch || task.base_branch === config.base_branch) {
@@ -347,9 +411,9 @@ export async function collectTypedLines(
 ): Promise<MemoryLine[]> {
   const lines = [...appLines(config, db, project, since, until), ...workbenchLines(config, db, project, since, until)];
   for (const source of finishedRuns(config, db, project, earlier(since, LATE_LINE_MS), until)) {
-    const transcript = await readRunTranscript(config, db, source.task, source.run.id, Date.parse(since));
     const inWindow = source.run.finished_at > since;
-    const typed = typedRows(source, transcript?.rows ?? [], runScrubber(source));
+    const rows = await runRows(config, db, source, inWindow ? 0 : Date.parse(since));
+    const typed = typedRows(source, rows, runScrubber(source));
     lines.push(...typed.filter((line) => line.at <= until && (inWindow || line.at > since)));
   }
   return numbered(lines);
@@ -374,15 +438,14 @@ export async function collectMemoryWindow(
       break;
     }
     previous = run.finished_at;
-    if (!runsOwnCode(source.config, db, task)) continue;
+    if (!runsOwnCode(db, source)) continue;
     runs.push({
       id: run.id,
       repo_key: source.config.repo_key,
       started_at: run.started_at,
       memory_ids: JSON.parse(run.memory_ids ?? "[]") as number[],
     });
-    const transcript = await readRunTranscript(config, db, task, run.id, 0);
-    for (const episode of runEpisodes(source, transcript?.rows ?? [], runScrubber(source))) {
+    for (const episode of runEpisodes(source, await runRows(config, db, source, 0), runScrubber(source))) {
       episodes.push({ ...episode, id: `E${episodes.length + 1}` });
       chars += episode.command.length + episode.output.length + episode.remark.length + episode.fix.length + 80;
     }

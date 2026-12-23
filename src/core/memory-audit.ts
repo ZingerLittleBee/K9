@@ -1,5 +1,14 @@
 import type { K9Database } from "./db";
-import { askMemoryAgent, iso, noteLine, projectSections, section, type MemoryHost } from "./memory-agent";
+import {
+  askMemoryAgent,
+  iso,
+  noteLine,
+  projectDocuments,
+  section,
+  settledTexts,
+  type MemoryHost,
+  type ProjectDocuments,
+} from "./memory-agent";
 import { DefaultBranches, MEMORY_DETAIL_MAX_CHARS, MEMORY_TEXT_MAX_CHARS, MemoryGate, parseMemoryAnswer } from "./memory-gate";
 import type { K9Config, MemoryBatch, MemoryChange, MemoryEntry, ProjectConfig } from "./types";
 
@@ -26,9 +35,9 @@ Do not polish wording. Do not add anything that is neither in a note nor in the 
 
 # What K9 accepts
 - "quote": one line of ten to 300 characters, copied exactly from the project document, an agent guide or a file on the default branch, that shows why the change is right. K9 looks it up and refuses the change when it is not there.
-- "same_as": the id of the other note when two notes say the same. To merge, first update the note that stays, with "same_as" naming the other one, then retire the other one with "same_as" naming the note that stays.
+- "same_as": the id of the other note when two notes say the same. To merge, first update the note that stays, with "same_as" naming the other one, then retire the other one with "same_as" naming the note that stays. K9 compares the two texts.
 - Every change needs one of the two, except retiring a watched note, a note that names something not found on the default branch, or a note whose failure came back in two or more runs that had it.
-- A note from the maintainer changes only when the project document or another note from the maintainer says the same. Their newer words are handled elsewhere.
+- A note in use from the maintainer is never reworded. It can only be retired: when the project document or an agent guide says the same, or as a duplicate of another note from the maintainer. Their newer words are handled elsewhere.
 - "text" stays one English sentence of at most ${MEMORY_TEXT_MAX_CHARS - 40} characters that names the situation and the conclusion, "detail" at most ${MEMORY_DETAIL_MAX_CHARS} characters. List every flag, file, link or variable that the new wording leaves out in "dropped".
 
 # Answer
@@ -37,13 +46,28 @@ Reply with only this JSON object. A field you leave out of an update stays as it
   {"op":"update","id":"m7","text":"...","detail":"...","dropped":["--old-flag"],"quote":"parser.add_argument(\\"--strict\\")","reason":""},
   {"op":"retire","id":"m5","quote":"","same_as":"m7","reason":""}]}`;
 
-async function auditorInput(project: ProjectConfig, entries: MemoryEntry[], documents: string): Promise<string> {
+async function auditorInput(
+  project: ProjectConfig,
+  entries: MemoryEntry[],
+  documents: ProjectDocuments,
+  settled: string[]
+): Promise<string> {
   const branches = new DefaultBranches(project.repos);
-  const notes = async (status: MemoryEntry["status"]) => {
-    const listed = entries.filter((entry) => entry.status === status);
-    return (await Promise.all(listed.map(async (entry) => noteLine(entry, await branches.missing(entry))))).join("\n");
-  };
-  return [documents, section("Notes in use", await notes("active")), section("Watched notes", await notes("watch"))].join("\n\n");
+  const lines: Record<MemoryEntry["status"], string[]> = { active: [], watch: [], retired: [] };
+  for (const entry of entries) {
+    const missing = await branches.missing(entry);
+    const remarks = [
+      ...(missing.length > 0 ? [`not found on the default branch: ${missing.join(", ")}`] : []),
+      ...(settled.includes(entry.text) ? ["the maintainer took back what an earlier audit changed here, so leave it as it is"] : []),
+    ];
+    lines[entry.status].push(noteLine(entry, remarks));
+  }
+  return [
+    documents.brief,
+    ...documents.guides.values(),
+    section("Notes in use", lines.active.join("\n")),
+    section("Watched notes", lines.watch.join("\n")),
+  ].join("\n\n");
 }
 
 export function auditDue(db: K9Database, project: ProjectConfig, now: number): boolean {
@@ -65,18 +89,24 @@ export async function auditMemory(
 ): Promise<MemoryBatch | null> {
   const entries = db.listMemories(project.id).filter((entry) => entry.status !== "retired");
   const sessionId = `memory-audit-${project.id}-${now.toString(36)}`;
-  const changes: MemoryChange[] = [];
+  let changes: MemoryChange[] = [];
   let error: string | null = null;
   try {
-    const documents = (await projectSections(project)).join("\n\n");
-    const prompt = await auditorInput(project, entries, documents);
+    const documents = await projectDocuments(project);
+    const settled = settledTexts(db, project);
+    const prompt = await auditorInput(project, entries, documents, settled);
     const { ops, verdicts } = parseMemoryAnswer(
       await askMemoryAgent(config, db, project, sessionId, AUDITOR_PROMPT, prompt, host.signal)
     );
-    const gate = new MemoryGate({ project, now: iso(now), entries, undone: [], episodes: [], lines: [] }, verdicts);
+    const gate = new MemoryGate(
+      { project, now: iso(now), documents, entries, removed: [], settled, episodes: [], lines: [] },
+      verdicts
+    );
+    const audited: MemoryChange[] = [];
     for (const op of ops) {
-      changes.push(await gate.audit(op, documents));
+      audited.push(await gate.audit(op));
     }
+    changes = audited;
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }
