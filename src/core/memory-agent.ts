@@ -11,12 +11,17 @@ import {
   type RepoReaderToolName,
 } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv } from "./secret-guard";
-import type { K9Config, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
+import type { K9Config, MemoryBatch, MemoryEntry, ProjectConfig, RepoConfig } from "./types";
 import { dayStart, formatUsd } from "./usage";
 
 export interface ProjectDocuments {
   brief: string;
   guides: Map<string, string>;
+}
+
+export interface TakenBack {
+  text: string;
+  at: string;
 }
 
 export interface MemoryHost {
@@ -44,7 +49,6 @@ const LIMITS: RepoReaderLimits = {
 const FINAL_PROMPT = "K9: stop reading now. Reply with only the JSON object, and nothing else.";
 const NUDGE_PROMPT = "K9: your last reply was empty. Reply with only the JSON object.";
 const LINK_TARGET = /^\S+\.md$/;
-const TAKEN_BACK = "the maintainer took back an earlier change to this note, so only their newer words change it";
 
 export function overMemoryBudget(db: K9Database): boolean {
   const { cost_usd, unpriced_calls } = db.apiUsageTotals("purpose = 'memory' AND created_at >= ?", dayStart().toISOString());
@@ -59,8 +63,9 @@ export function section(title: string, body: string): string {
   return `# ${title}\n${body.trim() || "(none)"}`;
 }
 
-export function noteLine(entry: MemoryEntry, settled: string[], missing: string[] = []): string {
+export function noteLine(entry: MemoryEntry, settled: TakenBack[], doubt = ""): string {
   const tasks = [...new Set(entry.evidence.map((item) => item.task_id).filter(Boolean))];
+  const takenBackAt = settled.reduce((newest, { text, at }) => (text === entry.text && at > newest ? at : newest), "");
   const facts = [
     entry.topic,
     entry.repo_key ?? "all repositories",
@@ -70,8 +75,8 @@ export function noteLine(entry: MemoryEntry, settled: string[], missing: string[
     entry.active_since ? `in use since ${entry.active_since.slice(0, 10)}, given to ${entry.shown} runs on own code` : "",
     entry.trap ? `trap "${entry.trap}" came back in ${entry.recurred} of them` : "",
     entry.hold ? `held back: ${entry.hold}` : "",
-    missing.length > 0 ? `not found on the default branch: ${missing.join(", ")}` : "",
-    settled.includes(entry.text) ? TAKEN_BACK : "",
+    doubt,
+    takenBackAt ? `the maintainer took back a change to it at ${takenBackAt.slice(0, 16)}, so only what they typed later changes it` : "",
   ].filter(Boolean);
   const heard = entry.evidence
     .filter((item) => item.kind === "line")
@@ -110,9 +115,21 @@ export async function projectDocuments(project: ProjectConfig): Promise<ProjectD
   return { brief: section("Project", renderProjectBrief(project)), guides };
 }
 
-export function settledTexts(db: K9Database, project: ProjectConfig): string[] {
-  const changes = db.listUndoneMemoryBatches(project.id).flatMap((batch) => batch.changes);
-  return changes.flatMap(({ op, before, refused }) => (before && op !== "seen" && !refused ? [before.text] : []));
+export function refusedLast(last: MemoryBatch | null): string {
+  const refused = (last?.changes ?? []).filter((change) => change.refused);
+  const lines = refused.map(({ op, memory_id, reason }) => `- ${op}${memory_id === null ? "" : ` m${memory_id}`}: ${reason}`);
+  return lines.length > 0 ? section("What K9 refused last time", lines.join("\n")) : "";
+}
+
+export function takenBack(db: K9Database, project: ProjectConfig): { settled: TakenBack[]; removed: TakenBack[] } {
+  const settled: TakenBack[] = [];
+  const removed: TakenBack[] = [];
+  for (const { op, before, after, undone_at: at } of db.listUndoneMemoryBatches(project.id).flatMap((batch) => batch.changes)) {
+    if (!at || op === "seen") continue;
+    if (before) settled.push({ text: before.text, at });
+    if (after && after.text !== before?.text) removed.push({ text: after.text, at });
+  }
+  return { settled, removed };
 }
 
 export async function askMemoryAgent(

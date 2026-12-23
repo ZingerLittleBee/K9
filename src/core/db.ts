@@ -828,7 +828,7 @@ export class K9Database {
         `SELECT * FROM memory_batches
          WHERE EXISTS (
            SELECT 1 FROM json_each(changes_json)
-           WHERE json_extract(value, '$.memory_id') = ? AND NOT json_extract(value, '$.refused')
+           WHERE ?1 IN (json_extract(value, '$.memory_id'), json_extract(value, '$.same_as')) AND NOT json_extract(value, '$.refused')
          ) ORDER BY id DESC`
       )
       .all(memoryId) as MemoryBatchRow[];
@@ -890,44 +890,64 @@ export class K9Database {
         if (!row) {
           throw new Error(`There is no memory batch ${id}`);
         }
+        const { changes, undone_at } = memoryBatch(row);
+        const open = changes.filter((change) => change.after && !change.undone_at);
         const undo: MemoryUndo = { batch_id: id, restored: [], removed: [], kept: [] };
-        for (const { op, after, before } of memoryBatch(row).changes) {
-          const current = after && op !== "seen" ? this.getMemory(after.id) : null;
-          if (!current || current.hold === hold || current.updated_at === before?.updated_at) continue;
-          const later = this.listMemoryBatchesOf(current.id).find(
-            (batch) =>
-              batch.id > id &&
-              !batch.undone_at &&
-              batch.changes.some(
-                (change) =>
-                  change.memory_id === current.id &&
-                  !change.refused &&
-                  (change.op === "update" || (change.op === "retire" && before))
-              )
-          );
-          if (later) {
-            undo.kept.push({ memory_id: current.id, batch_id: later.id });
-            continue;
+        for (const change of open) {
+          const { op, before } = change;
+          const current = this.getMemory(Number(change.memory_id));
+          if (current && current.hold !== hold && op !== "seen") {
+            const retired = current.status === "retired";
+            const later = before || !retired ? this.memoryBatchBuiltOn(id, change, current.id) : undefined;
+            if (later) {
+              undo.kept.push({ memory_id: current.id, batch_id: later.id, retired });
+              continue;
+            }
+            const counted =
+              before?.active_since === current.active_since
+                ? { shown: current.shown, recurred: current.recurred }
+                : { active_since: before?.active_since ? now : null, shown: 0, recurred: 0 };
+            this.updateMemory(
+              before
+                ? { ...before, ...counted }
+                : { ...current, status: "retired", hold, active_since: null, updated_at: now },
+              current.updated_at
+            );
+            (before ? undo.restored : undo.removed).push(current.id);
           }
-          const counted = before?.active_since === current.active_since ? { shown: current.shown, recurred: current.recurred } : {};
-          this.updateMemory(
-            before
-              ? { ...before, ...counted }
-              : { ...current, status: "retired", hold, active_since: null, updated_at: now },
-            current.updated_at
-          );
-          (before ? undo.restored : undo.removed).push(current.id);
+          change.undone_at = now;
         }
-        const [kept] = undo.kept;
-        if (undo.restored.length + undo.removed.length === 0 && (kept || row.undone_at)) {
+        const blocked = undo.kept.find((item) => !item.retired);
+        if (open.every((change) => !change.undone_at) && (blocked || undone_at)) {
           throw new Error(
-            kept ? `batch ${kept.batch_id} changed m${kept.memory_id} again, undo that batch first` : `Memory batch ${id} is already undone`
+            blocked
+              ? `batch ${blocked.batch_id} built on m${blocked.memory_id}, undo that batch first`
+              : `Memory batch ${id} is already undone`
           );
         }
-        this.db.query("UPDATE memory_batches SET undone_at = ? WHERE id = ?").run(now, id);
+        this.db
+          .query("UPDATE memory_batches SET undone_at = ?, changes_json = ? WHERE id = ?")
+          .run(now, JSON.stringify(changes), id);
         return undo;
       })
       .immediate();
+  }
+
+  private memoryBatchBuiltOn(batchId: number, change: MemoryChange, memoryId: number): MemoryBatch | undefined {
+    const { before, after } = change;
+    const onlyStatus = before?.text === after?.text && before?.detail === after?.detail;
+    const builtOn = (next: MemoryChange) =>
+      before ? next.op !== "seen" || onlyStatus : next.op === "update" && next.before?.text !== next.after?.text;
+    return this.listMemoryBatchesOf(memoryId).find(
+      (batch) =>
+        batch.id > batchId &&
+        batch.changes.some(
+          (next) =>
+            !next.refused &&
+            !next.undone_at &&
+            (next.memory_id === memoryId ? builtOn(next) : next.same_as === memoryId && next.op === "retire")
+        )
+    );
   }
 
   private applyMemoryChange(change: MemoryChange): MemoryChange {

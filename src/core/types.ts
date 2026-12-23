@@ -1045,8 +1045,10 @@ export interface MemoryEntry {
 export interface MemoryChange {
   op: MemoryOp;
   memory_id: number | null;
+  same_as: number | null;
   refused: boolean;
   reason: string;
+  undone_at: string | null;
   before: MemoryEntry | null;
   after: MemoryEntry | null;
 }
@@ -1074,7 +1076,7 @@ export interface MemoryUndo {
   batch_id: number;
   restored: number[];
   removed: number[];
-  kept: Array<{ memory_id: number; batch_id: number }>;
+  kept: Array<{ memory_id: number; batch_id: number; retired: boolean }>;
 }
 
 export interface MemoryReport {

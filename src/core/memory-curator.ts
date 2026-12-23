@@ -4,17 +4,18 @@ import {
   iso,
   noteLine,
   projectDocuments,
+  refusedLast,
   section,
-  settledTexts,
+  takenBack,
   type MemoryHost,
   type ProjectDocuments,
+  type TakenBack,
 } from "./memory-agent";
 import { collectMemoryWindow, collectTypedLines, type MemoryLine, type MemoryWindow } from "./memory-evidence";
 import { MEMORY_DETAIL_MAX_CHARS, MEMORY_TEXT_MAX_CHARS, MemoryGate, parseMemoryAnswer } from "./memory-gate";
 import { RepoReaderError } from "./repo-reader";
 import type { K9Config, MemoryBatch, MemoryChange, MemoryEntry, ProjectConfig } from "./types";
 
-export const MEMORY_UNDONE = "undone";
 const QUIET_MS = 10 * 60_000;
 const MIN_GAP_MS = 2 * 60 * 60_000;
 const MAX_GAP_MS = 12 * 60 * 60_000;
@@ -124,29 +125,28 @@ function renderEpisodes(window: MemoryWindow): string {
 function curatorInput(
   documents: ProjectDocuments,
   entries: MemoryEntry[],
-  settled: string[],
+  { settled, removed }: { settled: TakenBack[]; removed: TakenBack[] },
   last: MemoryBatch | null,
   window: MemoryWindow
 ): string {
-  const refused = (last?.changes ?? []).filter((change) => change.refused).map((change) => `- ${change.op}: ${change.reason}`);
-  const removed = removedTexts(entries).map((text) => `- ${text}`);
   const notes = (status: MemoryEntry["status"]) => entries.filter((entry) => entry.status === status).map((entry) => noteLine(entry, settled)).join("\n");
   return [
     documents.brief,
     ...documents.guides.values(),
     section("Notes in use", notes("active")),
     section("Watched notes", notes("watch")),
-    removed.length > 0 ? section("Notes the maintainer removed. Do not add them again unless a line below asks for it", removed.join("\n")) : "",
-    refused.length > 0 ? section("What K9 refused last time", refused.join("\n")) : "",
+    removed.length > 0
+      ? section(
+          "What the maintainer took back. Do not write it again unless a line typed after that time asks for it",
+          removed.map(({ text, at }) => `- (${at.slice(0, 16)}) ${text}`).join("\n")
+        )
+      : "",
+    refusedLast(last),
     section("Commands that failed (data)", renderEpisodes(window)),
     section("Lines the maintainer typed (data)", renderLines(window.lines)),
   ]
     .filter(Boolean)
     .join("\n\n");
-}
-
-function removedTexts(entries: MemoryEntry[]): string[] {
-  return entries.filter((entry) => entry.status === "retired" && entry.hold === MEMORY_UNDONE).map((entry) => entry.text);
 }
 
 export async function dueWindow(
@@ -214,8 +214,8 @@ export async function learnMemory(
   if (window.episodes.length > 0 || window.lines.length > 0) {
     try {
       const documents = await projectDocuments(project);
-      const settled = settledTexts(db, project);
-      const prompt = curatorInput(documents, entries, settled, last, window);
+      const undone = takenBack(db, project);
+      const prompt = curatorInput(documents, entries, undone, last, window);
       const answer = parseMemoryAnswer(await askMemoryAgent(config, db, project, sessionId, CURATOR_PROMPT, prompt, host.signal));
       const gate = new MemoryGate(
         {
@@ -223,8 +223,7 @@ export async function learnMemory(
           now: iso(now),
           documents,
           entries: entries.filter((entry) => entry.status !== "retired"),
-          removed: removedTexts(entries),
-          settled,
+          ...undone,
           ...window,
         },
         answer.verdicts

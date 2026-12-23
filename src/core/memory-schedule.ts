@@ -1,9 +1,11 @@
 import type { K9Database } from "./db";
 import { overMemoryBudget, type MemoryHost } from "./memory-agent";
 import { auditDue, auditMemory } from "./memory-audit";
-import { dueWindow, learnMemory, MEMORY_UNDONE } from "./memory-curator";
+import { dueWindow, learnMemory } from "./memory-curator";
 import { describeMemoryBatch, summarizeMemoryBatch } from "./memory-report";
 import type { K9Config, MemoryBatch, MemoryUndo, ProjectConfig } from "./types";
+
+const UNDONE = "undone";
 
 async function runNext(config: K9Config, db: K9Database, project: ProjectConfig, host: MemoryHost): Promise<MemoryBatch | null> {
   const now = Date.now();
@@ -29,5 +31,5 @@ export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: 
 }
 
 export function undoMemoryBatch(db: K9Database, id: number): MemoryUndo {
-  return db.undoMemoryBatch(id, new Date().toISOString(), MEMORY_UNDONE);
+  return db.undoMemoryBatch(id, new Date().toISOString(), UNDONE);
 }

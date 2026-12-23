@@ -92,9 +92,13 @@ export function printMemoryUndo(undo: MemoryUndo): void {
     [undo.restored, "restored"],
   ] as Array<[number[], string]>;
   const outcome = parts.filter(([ids]) => ids.length > 0).map(([ids, what]) => `${ids.map((id) => `m${id}`).join(", ")} ${what}`);
-  console.log(`Undid batch ${undo.batch_id}: ${outcome.join("; ") || "it had changed nothing"}`);
-  for (const { memory_id, batch_id } of undo.kept) {
-    console.log(`Kept m${memory_id}, which batch ${batch_id} changed again. Undo batch ${batch_id}, then batch ${undo.batch_id} once more, to take it back too.`);
+  console.log(`Undid batch ${undo.batch_id}: ${outcome.join("; ") || "nothing to take back"}`);
+  for (const { memory_id, batch_id, retired } of undo.kept) {
+    console.log(
+      retired
+        ? `m${memory_id} is already retired`
+        : `Kept m${memory_id}, because batch ${batch_id} built on it. Undo batch ${batch_id}, then batch ${undo.batch_id} once more, to take it back too.`
+    );
   }
 }
 
@@ -110,7 +114,7 @@ export function printMemoryEntry(report: MemoryReport, id: number): boolean {
     if (entry.hold) {
       console.log(`Held back: ${entry.hold}`);
     }
-    if (entry.active_since) {
+    if (entry.status === "active" && entry.active_since) {
       console.log(`In use since ${localTime(entry.active_since)}, ${entry.shown} runs since`);
     }
     if (entry.trap) {

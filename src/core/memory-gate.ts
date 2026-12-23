@@ -1,6 +1,6 @@
 import { resolveMainRef } from "./disk-audit";
 import { runCommand } from "./exec";
-import type { ProjectDocuments } from "./memory-agent";
+import type { ProjectDocuments, TakenBack } from "./memory-agent";
 import { wordOverlap, type MemoryEpisode, type MemoryLine } from "./memory-evidence";
 import { RepoReaderError } from "./repo-reader";
 import { GIT_TIMEOUT_MS, gitEnv, redactSecrets } from "./secret-guard";
@@ -35,8 +35,8 @@ export interface GateInput {
   now: string;
   documents: ProjectDocuments;
   entries: MemoryEntry[];
-  removed: string[];
-  settled: string[];
+  removed: TakenBack[];
+  settled: TakenBack[];
   episodes: MemoryEpisode[];
   lines: MemoryLine[];
 }
@@ -61,7 +61,7 @@ const WATCH_LIMIT = 60;
 const QUOTE_MIN_CHARS = 10;
 const QUOTE_MAX_CHARS = 300;
 const INEFFECTIVE_RUNS = 2;
-const SAME_TEXT_OVERLAP = 0.6;
+const SAME_TEXT_OVERLAP = 0.4;
 const DEFAULT_TOPIC = "general";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
@@ -233,8 +233,8 @@ function newestLine(evidence: MemoryEvidence[]): string {
   return evidence.reduce((newest, item) => (item.kind === "line" && item.at > newest ? item.at : newest), "");
 }
 
-function takenBack(note: MemoryEntry): string {
-  return `the maintainer took back an earlier change to m${note.id}`;
+function lockedNote(note: MemoryEntry): string {
+  return `the maintainer took back a change to m${note.id} and typed nothing about it since`;
 }
 
 function losing(tokens: string[]): string {
@@ -268,9 +268,15 @@ export class DefaultBranches {
   private refs = new Map<string, Promise<string>>();
   private files = new Map<string, Promise<string>>();
   private repos: RepoConfig[];
+  private unread: Set<string | null>;
 
   constructor(project: ProjectConfig, { guides }: ProjectDocuments) {
     this.repos = project.repos.filter((repo) => guides.has(repo.key));
+    this.unread = new Set(project.repos.filter((repo) => !guides.has(repo.key)).map((repo) => repo.key));
+  }
+
+  couldNotRead(repoKey: string | null): boolean {
+    return this.unread.has(repoKey);
   }
 
   async missing(entry: Pick<MemoryEntry, "text" | "detail" | "repo_key">, known: (token: string) => boolean = () => false): Promise<string[]> {
@@ -357,8 +363,10 @@ export class MemoryGate {
     return {
       op: op.op === "seen" && !refused && result.status !== before?.status ? "update" : op.op,
       memory_id: before?.id ?? null,
+      same_as: op.same_as,
       refused,
       reason: refused ? (op.text ? `${result}: ${clip(redactSecrets(op.text).text)}` : result) : op.reason,
+      undone_at: null,
       before,
       after: refused ? null : result,
     };
@@ -371,8 +379,8 @@ export class MemoryGate {
       return `${cited.unknown} is not part of this batch`;
     }
     const inUse = before?.status === "active";
-    if (before && this.settled(before) && cited.lines.length === 0 && !(inUse && op.op === "seen")) {
-      return takenBack(before);
+    if (before && this.isLocked(before, newestLine(cited.evidence)) && !(inUse && op.op === "seen")) {
+      return lockedNote(before);
     }
     const byDocument = op.op === "retire" && op.quote !== "" && cited.lines.length === 0;
     if (before?.source === "maintainer" && inUse && op.op !== "seen" && !byDocument) {
@@ -446,8 +454,11 @@ export class MemoryGate {
 
   private async audited(op: MemoryAnswerOp, before: MemoryEntry): Promise<MemoryEntry | string> {
     const { now } = this.input;
-    if (this.settled(before)) {
-      return takenBack(before);
+    if (this.isLocked(before, "")) {
+      return lockedNote(before);
+    }
+    if (this.branches.couldNotRead(before.repo_key)) {
+      return `the default branch of ${before.repo_key} could not be read`;
     }
     const twin = op.same_as === null ? null : (this.entries.get(op.same_as) ?? null);
     const replaces = twin?.status === before.status || (twin?.status === "active" && op.op === "retire");
@@ -499,8 +510,15 @@ export class MemoryGate {
         };
   }
 
-  private settled(note: MemoryEntry): boolean {
-    return this.input.settled.includes(note.text);
+  private isLocked(note: MemoryEntry, heardAt: string): boolean {
+    return this.input.settled.some(({ text, at }) => text === note.text && heardAt <= at);
+  }
+
+  private bringsBack(text: string, before: MemoryEntry | null, heardAt: string): boolean {
+    const isSame = (one: string, other: string) => wordOverlap(one, other) >= SAME_TEXT_OVERLAP;
+    return [...this.input.removed, ...(before ? [] : this.input.settled)].some(
+      (old) => heardAt <= old.at && isSame(old.text, text) && !(before && isSame(old.text, before.text))
+    );
   }
 
   private says(note: MemoryEntry, quote: string): boolean {
@@ -538,8 +556,8 @@ export class MemoryGate {
     if (lost.length > 0) {
       return losing(lost);
     }
-    if (!before && !cited?.lines.length && this.input.removed.some((old) => wordOverlap(old, text) >= SAME_TEXT_OVERLAP)) {
-      return "the maintainer removed this note";
+    if (this.bringsBack(text, before, newestLine(cited?.evidence ?? []))) {
+      return "the maintainer took this back and typed nothing about it since";
     }
     const trap = (op.trap ?? before?.trap ?? "").slice(0, TRAP_MAX_CHARS);
     const trapSeen = trap === before?.trap || cited?.episodes.some((episode) => episode.output.includes(trap));
