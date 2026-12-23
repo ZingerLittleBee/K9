@@ -897,23 +897,24 @@ export class K9Database {
           const { op, before } = change;
           const current = this.getMemory(Number(change.memory_id));
           if (current && current.hold !== hold && op !== "seen") {
-            const retired = current.status === "retired";
-            const later = before || !retired ? this.memoryBatchBuiltOn(id, change, current.id) : undefined;
+            const later = this.memoryBatchBuiltOn(id, change, current);
             if (later) {
-              undo.kept.push({ memory_id: current.id, batch_id: later.id, retired });
-              continue;
+              undo.kept.push({ memory_id: current.id, ...later });
+              if (!later.retired) continue;
+            } else {
+              const standing = before && this.standingMemory(id, before);
+              const counted =
+                standing?.active_since === current.active_since
+                  ? { shown: current.shown, recurred: current.recurred }
+                  : { active_since: standing?.active_since ? now : null, shown: 0, recurred: 0 };
+              this.updateMemory(
+                standing
+                  ? { ...standing, ...counted }
+                  : { ...current, status: "retired", hold, active_since: null, updated_at: now },
+                current.updated_at
+              );
+              (standing ? undo.restored : undo.removed).push(current.id);
             }
-            const counted =
-              before?.active_since === current.active_since
-                ? { shown: current.shown, recurred: current.recurred }
-                : { active_since: before?.active_since ? now : null, shown: 0, recurred: 0 };
-            this.updateMemory(
-              before
-                ? { ...before, ...counted }
-                : { ...current, status: "retired", hold, active_since: null, updated_at: now },
-              current.updated_at
-            );
-            (before ? undo.restored : undo.removed).push(current.id);
           }
           change.undone_at = now;
         }
@@ -933,21 +934,46 @@ export class K9Database {
       .immediate();
   }
 
-  private memoryBatchBuiltOn(batchId: number, change: MemoryChange, memoryId: number): MemoryBatch | undefined {
-    const { before, after } = change;
+  private memoryBatchBuiltOn(
+    batchId: number,
+    { before, after }: MemoryChange,
+    { id, status }: MemoryEntry
+  ): { batch_id: number; retired: boolean } | undefined {
     const onlyStatus = before?.text === after?.text && before?.detail === after?.detail;
+    const reworded = ({ before: from, after: to }: MemoryChange) =>
+      from?.text !== to?.text || (from?.status === "active" && from.detail !== to?.detail);
     const builtOn = (next: MemoryChange) =>
-      before ? next.op !== "seen" || onlyStatus : next.op === "update" && next.before?.text !== next.after?.text;
-    return this.listMemoryBatchesOf(memoryId).find(
-      (batch) =>
-        batch.id > batchId &&
-        batch.changes.some(
-          (next) =>
-            !next.refused &&
-            !next.undone_at &&
-            (next.memory_id === memoryId ? builtOn(next) : next.same_as === memoryId && next.op === "retire")
-        )
-    );
+      next.memory_id !== id
+        ? next.op === "retire"
+        : before
+          ? next.op !== "seen" || onlyStatus
+          : next.op === "update" && reworded(next);
+    const later = this.listMemoryBatchesOf(id)
+      .filter((batch) => batch.id > batchId)
+      .flatMap((batch) => batch.changes.map((next) => ({ next, batch_id: batch.id })))
+      .filter(({ next }) => [next.memory_id, next.same_as].includes(id) && !next.refused && !next.undone_at);
+    const moved = later.find(({ next }) => next.memory_id !== id && next.op === "update");
+    if (moved) {
+      return { batch_id: moved.batch_id, retired: false };
+    }
+    const retired = status === "retired";
+    const found = before || !retired ? later.find(({ next }) => builtOn(next)) : undefined;
+    return found && { batch_id: found.batch_id, retired };
+  }
+
+  private standingMemory(batchId: number, before: MemoryEntry): MemoryEntry {
+    const earlier = this.listMemoryBatchesOf(before.id)
+      .filter((batch) => batch.id < batchId)
+      .flatMap((batch) => batch.changes)
+      .filter((change) => change.memory_id === before.id && change.op !== "seen" && !change.refused);
+    let standing = before;
+    for (const { before: from, after: to, undone_at } of earlier) {
+      if (!undone_at) break;
+      if (from && to?.text === standing.text && to.detail === standing.detail) {
+        standing = from;
+      }
+    }
+    return standing;
   }
 
   private applyMemoryChange(change: MemoryChange): MemoryChange {
