@@ -63,6 +63,7 @@ const QUOTE_MAX_CHARS = 300;
 const INEFFECTIVE_RUNS = 2;
 const SAME_TEXT_OVERLAP = 0.4;
 const DEFAULT_TOPIC = "general";
+const TAKEN_BACK = "the maintainer took back a note like this and typed nothing about it since";
 const OPS = new Set<string>(["add", "update", "seen", "retire"]);
 const VERDICTS = new Set<string>(["standing", "once", "case", "documented"]);
 
@@ -437,6 +438,9 @@ export class MemoryGate {
     if (!proven(evidence)) {
       holds.push(lines.length > 0 ? "the maintainer said it once" : "seen in one task, and nothing worked afterwards");
     }
+    if (!inUse && this.bringsBack(content.text, null, newestLine(evidence))) {
+      holds.push(TAKEN_BACK);
+    }
     const heard = [...cited.lines, ...lines].map((line) => line.text).join("\n");
     const kept = lookups(inUse ? `${before.text}\n${before.detail}` : "");
     const missing = await this.branches.missing(
@@ -576,8 +580,9 @@ export class MemoryGate {
     if (lost.length > 0) {
       return losing(lost);
     }
-    if (this.bringsBack(text, before, newestLine(cited?.evidence ?? []))) {
-      return "the maintainer took this back and typed nothing about it since";
+    const canWait = Boolean(cited?.lines.length) && before?.status !== "active";
+    if (!canWait && this.bringsBack(text, before, newestLine(cited?.evidence ?? []))) {
+      return TAKEN_BACK;
     }
     const trap = (op.trap ?? before?.trap ?? "").slice(0, TRAP_MAX_CHARS);
     const trapSeen = trap === before?.trap || cited?.episodes.some((episode) => episode.output.includes(trap));
