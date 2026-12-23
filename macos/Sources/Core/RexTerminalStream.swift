@@ -229,6 +229,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private var sizeWaitWork: DispatchWorkItem?
     private var seedRetryWork: DispatchWorkItem?
     private var reseedingLive = false
+    private var quietResyncInFlight = false
 
     private var outputSinceSeed = false
     private var outputMark: UInt64 = 0
@@ -236,6 +237,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     private var lastQuietResyncAt: DispatchTime?
     private var quietWork: DispatchWorkItem?
     private var quietResyncHandler: (@Sendable (UInt64) -> Void)?
+    private var quietResyncConfirmHandler: (@Sendable (@escaping @Sendable (Bool) -> Void) -> Void)?
 
     private var localGrid: RexGrid?
     private var remoteColumns = 0
@@ -402,11 +404,17 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         }
     }
 
+    func setQuietResyncConfirmHandler(_ handler: @escaping @Sendable (@escaping @Sendable (Bool) -> Void) -> Void) {
+        queue.async {
+            self.quietResyncConfirmHandler = handler
+        }
+    }
+
     func resyncWhileQuiet(mark: UInt64) {
         queue.async {
             guard mark == self.outputMark, self.canResyncWhileQuiet else { return }
             self.lastQuietResyncAt = .now()
-            self.startSeed()
+            self.startSeed(quiet: true)
         }
     }
 
@@ -701,6 +709,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         seedRetryWork?.cancel()
         seedRetryWork = nil
         reseedingLive = false
+        quietResyncInFlight = false
         quietWork?.cancel()
         quietWork = nil
     }
@@ -1352,7 +1361,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         seedAfterHandshake = true
     }
 
-    private func startSeed() {
+    private func startSeed(quiet: Bool = false) {
         guard !awaitingHandshakeReply else {
             deferSeedUntilHandshake()
             return
@@ -1369,6 +1378,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         if phase == .live {
             reseedingLive = true
         }
+        quietResyncInFlight = quiet
         quietWork?.cancel()
         quietWork = nil
         phase = .seeding
@@ -1390,6 +1400,29 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         guard seedId == seedAttempt, phase == .seeding, !isShutDown else { return }
         switch result {
         case .success(let content):
+            if quietResyncInFlight {
+                if !seedBuffer.isEmpty || resizedDuringSeed {
+                    abortQuietResync()
+                    return
+                }
+                if let confirm = quietResyncConfirmHandler {
+                    armReceive()
+                    confirm { [weak self] allowed in
+                        guard let self else { return }
+                        self.queue.async {
+                            guard seedId == self.seedAttempt, self.phase == .seeding, !self.isShutDown else { return }
+                            if allowed {
+                                self.applySeed(content)
+                            } else {
+                                self.abortQuietResync()
+                            }
+                        }
+                    }
+                    return
+                }
+                applySeed(content)
+                return
+            }
             if !seedBuffer.isEmpty || resizedDuringSeed, seedRaces < Self.seedRacesAllowed {
                 seedRaces += 1
                 startSeed()
@@ -1403,6 +1436,10 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             finish(permanently: true)
             return
         case .failure(let error):
+            if quietResyncInFlight {
+                abortQuietResync()
+                return
+            }
             seedFailures += 1
             if seedFailures >= 3 {
                 status.problem = .screenLoadFailed
@@ -1423,6 +1460,32 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         armReceive()
     }
 
+    private func abortQuietResync() {
+        let hadResize = resizedDuringSeed
+        quietResyncInFlight = false
+        reseedingLive = false
+        resizedDuringSeed = false
+        phase = .live
+        seedRaces = 0
+        seedFailures = 0
+        if !seedBuffer.isEmpty {
+            terminal?.receiveReplay(seedBuffer)
+            seedBuffer = Data()
+            noteLiveOutput()
+        }
+        publish()
+        if hadResize {
+            if remoteColumns > 0, !remoteMatchesLocal {
+                mirrorSizeMismatch = true
+            }
+            evaluateSizeMatch()
+        }
+        if phase == .live {
+            scheduleQuietResync(after: Self.quietResyncDelay)
+        }
+        armReceive()
+    }
+
     private func applySeed(_ content: String) {
         let fitted = Self.fitSeedContent(content, remoteRows: remoteRows, localRows: localGrid?.rows ?? 0)
         var payload = Data(Self.seedPrelude.utf8)
@@ -1438,6 +1501,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
         lastOutputAt = .now()
         seedBuffer = Data()
         reseedingLive = false
+        quietResyncInFlight = false
         phase = .live
         seedRaces = 0
         seedFailures = 0

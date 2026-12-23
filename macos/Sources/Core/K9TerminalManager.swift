@@ -203,6 +203,15 @@ private final class RexStreamRelay: @unchecked Sendable {
         }
     }
 
+    func confirmQuietResync(_ completion: @escaping @Sendable (Bool) -> Void) {
+        let session = currentSession()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                completion(session?.canApplyQuietResync ?? false)
+            }
+        }
+    }
+
     private func currentSession() -> K9TerminalSession? {
         lock.lock()
         defer { lock.unlock() }
@@ -213,6 +222,10 @@ private final class RexStreamRelay: @unchecked Sendable {
 final class K9TerminalView: TerminalView {
     var onAttachToWindow: (@MainActor () -> Void)?
     var onMouseDownFocus: (@MainActor () -> Void)?
+    var onUserScroll: (@MainActor (NSEvent) -> Void)?
+    var onExplicitScrollNavigation: (@MainActor () -> Void)?
+    var onNonNavigationInput: (@MainActor () -> Void)?
+    var onPointerDragChanged: (@MainActor (Bool) -> Void)?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -226,10 +239,21 @@ final class K9TerminalView: TerminalView {
 
     override func mouseDown(with event: NSEvent) {
         onMouseDownFocus?()
+        onPointerDragChanged?(false)
         if event.modifierFlags.contains(.command), !isMouseCaptured {
             sendMousePos(x: -1, y: -1, modifiers: [])
         }
         super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onPointerDragChanged?(true)
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        onPointerDragChanged?(false)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -240,6 +264,51 @@ final class K9TerminalView: TerminalView {
     override func otherMouseDown(with event: NSEvent) {
         onMouseDownFocus?()
         super.otherMouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        onUserScroll?(event)
+        super.scrollWheel(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if Self.isExplicitScrollNavigationEvent(event) {
+            onExplicitScrollNavigation?()
+        } else {
+            onNonNavigationInput?()
+        }
+        super.keyDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Self.isExplicitScrollNavigationEvent(event) {
+            onExplicitScrollNavigation?()
+        } else if event.type == .keyDown {
+            onNonNavigationInput?()
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        onNonNavigationInput?()
+        super.paste(sender)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        onNonNavigationInput?()
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private static func isExplicitScrollNavigationEvent(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        switch event.keyCode {
+        case 115, 116, 119, 121:
+            return modifiers.contains(.shift) || modifiers.contains(.command)
+        case 125, 126:
+            return modifiers.contains(.command)
+        default:
+            return false
+        }
     }
 }
 
@@ -257,6 +326,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     private static let demoReplayPrelude = "\u{1B}c"
     private static let appliedGridFallbackMilliseconds = 180
+    private static let userScrollGraceSeconds: TimeInterval = 0.45
+    private static let userScrollGestureCapSeconds: TimeInterval = 1.0
+    private static let manualResyncGraceSeconds: TimeInterval = 2.0
 
     public let id: String
     public let kind: K9TerminalTabKind
@@ -278,6 +350,17 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private var pendingSurfaceReseed = false
     private var appliedGridFallbackTask: Task<Void, Never>?
     private var surfaceSizeObservation: AnyCancellable?
+    private var scrollbarObservation: AnyCancellable?
+    private var lastScrollbar: TerminalScrollbar?
+    private var isUserScrollingGestureActive = false
+    private var lastUserScrollAt: TimeInterval = 0
+    private var isUserScrollingDownActive = false
+    private var lastUserScrollDownAt: TimeInterval = 0
+    private var lastExplicitScrollNavigationAt: TimeInterval = 0
+    private var isPointerDragging = false
+    private var lastPointerDragAt: TimeInterval = 0
+    private var lastSurfaceResizeAt: TimeInterval = 0
+    private var lastManualResyncAt: TimeInterval = 0
     private weak var knownSurface: TerminalSurface?
     private var hasKnownSurface = false
     private var appearance: K9TerminalAppearance
@@ -363,6 +446,9 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             stream.setQuietResyncHandler { mark in
                 relay.quietResyncDue(mark: mark)
             }
+            stream.setQuietResyncConfirmHandler { completion in
+                relay.confirmQuietResync(completion)
+            }
             stream.setThemeRequest(appearance.requestedColors(dark: prefersDarkColors))
             self.stream = stream
             self.demoReplay = nil
@@ -376,15 +462,13 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
                 backend: .exec,
                 workingDirectory: workingDirectory,
                 envVars: ["TERM_PROGRAM": "K9"],
-                context: .window
+                context: .window,
+                scrollBehavior: .restsAnywhere
             )
             state.makePlatformView = { [weak self] in
-                let view = K9TerminalView(frame: .zero)
-                view.onMouseDownFocus = { [weak self] in
-                    self?.onMouseDownFocus?()
-                }
-                return view
+                self?.makeTerminalView(includeAttachHook: false) ?? K9TerminalView(frame: .zero)
             }
+            observeScrollState(includeRexResize: false)
             state.onClose = { [weak self] _ in
                 Task { @MainActor in
                     self?.hasExited = true
@@ -398,22 +482,56 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         viewState.configuration = TerminalSurfaceOptions(
             backend: .inMemory(terminal),
             context: .window,
-            resizeThrottleMilliseconds: 60
+            resizeThrottleMilliseconds: 60,
+            scrollBehavior: .restsAnywhere
         )
         relay.bind(self)
         viewState.makePlatformView = { [weak self] in
-            let view = K9TerminalView(frame: .zero)
+            self?.makeTerminalView(includeAttachHook: true) ?? K9TerminalView(frame: .zero)
+        }
+        observeScrollState(includeRexResize: true)
+    }
+
+    private func makeTerminalView(includeAttachHook: Bool) -> K9TerminalView {
+        let view = K9TerminalView(frame: .zero)
+        if includeAttachHook {
             view.onAttachToWindow = { [weak self] in
                 self?.checkSurfaceIdentity()
             }
-            view.onMouseDownFocus = { [weak self] in
-                self?.onMouseDownFocus?()
-            }
-            return view
         }
+        view.onMouseDownFocus = { [weak self] in
+            self?.onMouseDownFocus?()
+        }
+        view.onUserScroll = { [weak self] event in
+            self?.noteUserScroll(event)
+        }
+        view.onExplicitScrollNavigation = { [weak self] in
+            self?.noteExplicitScrollNavigation()
+        }
+        view.onNonNavigationInput = { [weak self] in
+            self?.noteNonNavigationInput()
+        }
+        view.onPointerDragChanged = { [weak self] dragging in
+            self?.notePointerDragChanged(dragging)
+        }
+        return view
+    }
+
+    private func observeScrollState(includeRexResize: Bool) {
         surfaceSizeObservation = viewState.$surfaceSize.sink { [weak self] size in
             MainActor.assumeIsolated {
-                self?.surfaceSizeDidChange(size)
+                guard let self else { return }
+                if size != nil {
+                    self.lastSurfaceResizeAt = ProcessInfo.processInfo.systemUptime
+                }
+                if includeRexResize {
+                    self.surfaceSizeDidChange(size)
+                }
+            }
+        }
+        scrollbarObservation = viewState.$scrollbar.sink { [weak self] scrollbar in
+            MainActor.assumeIsolated {
+                self?.handleScrollbarChange(scrollbar)
             }
         }
     }
@@ -481,6 +599,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     }
 
     public func resync() {
+        lastManualResyncAt = ProcessInfo.processInfo.systemUptime
         recordSurface()
         stream?.resync()
         feedDemoReplay()
@@ -489,6 +608,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     public func cleanup() {
         cancelAppliedGridFallback()
         surfaceSizeObservation = nil
+        scrollbarObservation = nil
         stream?.shutdown()
         viewState.isSurfaceVisible = false
         viewState.attachedPlatformView?.delegate = nil
@@ -553,16 +673,127 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     fileprivate func quietResyncDue(mark: UInt64) {
         guard let stream, viewState.isSurfaceVisible else { return }
-        if isViewportAtBottom, viewState.surface?.hasSelection() != true {
+        if canApplyQuietResync {
             stream.resyncWhileQuiet(mark: mark)
         } else {
             stream.postponeQuietResync(mark: mark)
         }
     }
 
+    fileprivate var canApplyQuietResync: Bool {
+        guard viewState.isSurfaceVisible else { return false }
+        guard !isUserScrollingRecently else { return false }
+        guard isViewportAtBottom else { return false }
+        guard viewState.surface?.hasSelection() != true else { return false }
+        return true
+    }
+
     private var isViewportAtBottom: Bool {
         guard let scrollbar = viewState.scrollbar else { return true }
         return scrollbar.offset + scrollbar.len >= scrollbar.total
+    }
+
+    private var isUserScrollingRecently: Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - lastUserScrollAt
+        if isUserScrollingGestureActive, elapsed < Self.userScrollGestureCapSeconds {
+            return true
+        }
+        return elapsed < Self.userScrollGraceSeconds
+    }
+
+    private var isUserScrollingDownRecently: Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - lastUserScrollDownAt
+        if isUserScrollingDownActive, elapsed < Self.userScrollGestureCapSeconds {
+            return true
+        }
+        return elapsed < Self.userScrollGraceSeconds
+    }
+
+    private var isPointerDraggingRecently: Bool {
+        if isPointerDragging, NSEvent.pressedMouseButtons != 0 {
+            return true
+        }
+        return (ProcessInfo.processInfo.systemUptime - lastPointerDragAt) < Self.userScrollGraceSeconds
+    }
+
+    private func noteUserScroll(_ event: NSEvent) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lastUserScrollAt = now
+        let activeGesture: NSEvent.Phase = [.mayBegin, .began, .changed, .stationary]
+        let activeMomentum: NSEvent.Phase = [.began, .changed]
+        let isActive = !event.phase.isDisjoint(with: activeGesture) || !event.momentumPhase.isDisjoint(with: activeMomentum)
+        let isEnded = !event.momentumPhase.isDisjoint(with: [.ended, .cancelled])
+            || !event.phase.isDisjoint(with: [.ended, .cancelled])
+        if isActive {
+            isUserScrollingGestureActive = true
+        } else if isEnded {
+            isUserScrollingGestureActive = false
+        }
+        if event.scrollingDeltaY < 0 {
+            lastUserScrollDownAt = now
+            isUserScrollingDownActive = isActive
+        } else if event.scrollingDeltaY > 0 {
+            isUserScrollingDownActive = false
+            lastUserScrollDownAt = 0
+        } else if isEnded {
+            isUserScrollingDownActive = false
+        }
+    }
+
+    private func noteExplicitScrollNavigation() {
+        lastExplicitScrollNavigationAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    private func noteNonNavigationInput() {
+        isUserScrollingDownActive = false
+        lastUserScrollDownAt = 0
+    }
+
+    private func notePointerDragChanged(_ dragging: Bool) {
+        isPointerDragging = dragging
+        if dragging {
+            lastPointerDragAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
+    private func handleScrollbarChange(_ next: TerminalScrollbar?) {
+        guard let next else {
+            lastScrollbar = nil
+            return
+        }
+        guard let previous = lastScrollbar else {
+            lastScrollbar = next
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let recentlyManualResync = (now - lastManualResyncAt) < Self.manualResyncGraceSeconds
+        if recentlyManualResync {
+            lastScrollbar = next
+            return
+        }
+        let wasScrolledUp = previous.total > previous.len && previous.offset + previous.len < previous.total
+        let jumpedToBottom = next.total > next.len && next.offset + next.len >= next.total
+        let sameViewportRows = next.len == previous.len
+        let recentlyResized = (now - lastSurfaceResizeAt) < Self.userScrollGraceSeconds
+        let recentlyNavigated = (now - lastExplicitScrollNavigationAt) < Self.userScrollGraceSeconds
+        if wasScrolledUp,
+           jumpedToBottom,
+           sameViewportRows,
+           !isUserScrollingDownRecently,
+           !recentlyNavigated,
+           !isPointerDraggingRecently,
+           !recentlyResized
+        {
+            let maxOffset = next.total - next.len
+            let restoredOffset = min(previous.offset, maxOffset)
+            if restoredOffset < maxOffset,
+               viewState.scrollToRow(UInt(truncatingIfNeeded: restoredOffset))
+            {
+                lastScrollbar = TerminalScrollbar(total: next.total, offset: restoredOffset, len: next.len)
+                return
+            }
+        }
+        lastScrollbar = next
     }
 
     private func recordSurface() {
@@ -809,6 +1040,10 @@ public final class K9TerminalManager {
         }
     }
     public var isRailCollapsed: Bool = false
+    public var isFocusSuspendedBySideChat: Bool = false
+    public var shouldSuppressTerminalAutoFocus: Bool {
+        isFocusSuspendedBySideChat || (lastStore?.isSideChatFocused == true)
+    }
     public var appearance: K9TerminalAppearance {
         didSet {
             let clamped = appearance.clamped()
@@ -1130,7 +1365,9 @@ public final class K9TerminalManager {
                 requestRexViewSync(sessionId: meta.sessionId)
             }
             claimActiveRexSessionsIfNeeded()
-            activeSession?.focusTerminal()
+            if !shouldSuppressTerminalAutoFocus {
+                activeSession?.focusTerminal()
+            }
         }
     }
 
@@ -1154,7 +1391,9 @@ public final class K9TerminalManager {
         updateSurfaceVisibility()
         if let tabId {
             claimActiveRexSessionsIfNeeded()
-            focusedSession(forTabId: tabId)?.focusTerminal()
+            if !shouldSuppressTerminalAutoFocus {
+                focusedSession(forTabId: tabId)?.focusTerminal()
+            }
         }
     }
 
@@ -1415,7 +1654,9 @@ public final class K9TerminalManager {
             if focused.kind.isRex, !isLiveRexTabVisible {
                 focused.claimIfNeeded(force: true)
             }
-            focused.focusTerminal()
+            if !shouldSuppressTerminalAutoFocus {
+                focused.focusTerminal()
+            }
         }
     }
 
@@ -2163,7 +2404,9 @@ public final class K9TerminalManager {
                         requestRexViewSync(sessionId: targetSessionId)
                     }
                     claimActiveRexSessionsIfNeeded(force: true)
-                    focusedSession(forTabId: newTabId)?.focusTerminal()
+                    if !shouldSuppressTerminalAutoFocus {
+                        focusedSession(forTabId: newTabId)?.focusTerminal()
+                    }
                 } else if inspectorVisibleTabId == newTabId {
                     _ = ensureSession(for: movedDescriptor)
                     updateSurfaceVisibility()
@@ -2558,6 +2801,7 @@ public final class K9TerminalManager {
     }
 
     private func requestPaneFocus(_ paneId: String) {
+        guard !shouldSuppressTerminalAutoFocus else { return }
         pendingFocusPaneId = paneId
         focusRequestNonce += 1
         paneSessionsById[paneId]?.focusTerminal()
