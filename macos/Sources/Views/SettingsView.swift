@@ -1196,7 +1196,7 @@ struct SettingsView: View {
             return [SettingsChip(text: store.agentModelMissingText, tone: .amber)]
         }
         if settings.memoryWaiting == "budget" {
-            return [SettingsChip(text: String(localized: "Spending is ahead of the monthly budget"), tone: .amber)]
+            return [SettingsChip(text: String(localized: "Paused to save the monthly budget"), tone: .amber)]
         }
         return []
     }

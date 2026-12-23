@@ -16,11 +16,9 @@ export function memoryHold(config: K9Config, db: K9Database, paused: boolean): M
   if (listRepos(config).length === 0) {
     return { reason: "repository", text: "No project has a repository yet." };
   }
-  if (paused) {
-    return { reason: "paused", text: "Polling is paused." };
-  }
   const channel = resolveAgentModel(config).name;
-  return aheadOfBudget(config, db, channel)
-    ? { reason: "budget", text: `This month's spending on ${channel} is ahead of its monthly budget.` }
-    : null;
+  if (aheadOfBudget(config, db, channel)) {
+    return { reason: "budget", text: `This month's budget for ${channel} is being saved for other work.` };
+  }
+  return paused ? { reason: "paused", text: "Polling is paused." } : null;
 }

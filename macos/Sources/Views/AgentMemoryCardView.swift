@@ -69,7 +69,7 @@ struct AgentMemoryCardView: View {
                     .foregroundStyle(K9Hue.amber.textColor)
                     .help(store.agentModelMissingHelp)
             } else if pause == .budget {
-                Text("This month's spending on the K9 Agent's provider is ahead of its monthly budget, so K9 learns nothing new for now. It goes on once the month catches up, or when you raise the budget in Settings › API Providers.")
+                Text("K9 is keeping the rest of this month's budget on the K9 Agent's provider for other work, so it learns nothing new for now. Learning goes on when there is room again, next month at the latest, or when you raise the budget in Settings › API Providers.")
                     .foregroundStyle(K9Hue.amber.textColor)
             }
             if !report.enabled || pause != nil {

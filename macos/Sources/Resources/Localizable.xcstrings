@@ -7345,6 +7345,23 @@
         }
       }
     },
+    "K9 is keeping the rest of this month's budget on the K9 Agent's provider for other work, so it learns nothing new for now. Learning goes on when there is room again, next month at the latest, or when you raise the budget in Settings › API Providers.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 is keeping the rest of this month's budget on the K9 Agent's provider for other work, so it learns nothing new for now. Learning goes on when there is room again, next month at the latest, or when you raise the budget in Settings › API Providers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 把 K9 Agent 所用通道的本月剩余预算留给其他工作，所以暂时不会学习新内容。等预算有余量（最迟下个月），或者你在 设置 › API 通道 中调高预算后，学习会继续。"
+          }
+        }
+      }
+    },
     "K9 Is on It": {
       "extractionState": "manual",
       "localizations": {
@@ -8093,6 +8110,23 @@
         }
       }
     },
+    "Paused to save the monthly budget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused to save the monthly budget"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为节省本月预算而暂停"
+          }
+        }
+      }
+    },
     "Pick a local clone. K9 reads its GitHub origin and starts watching it right away. It handles pull requests and issues opened from now on; enqueue older ones with ⌘N.": {
       "extractionState": "manual",
       "localizations": {
@@ -8807,23 +8841,6 @@
         }
       }
     },
-    "Spending is ahead of the monthly budget": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spending is ahead of the monthly budget"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本月花费超过预算进度"
-          }
-        }
-      }
-    },
     "Start Using K9": {
       "extractionState": "manual",
       "localizations": {
@@ -9228,23 +9245,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这份分析针对的是更早的提交。PR 之后有了新改动，决策简报描述的是当前提交。"
-          }
-        }
-      }
-    },
-    "This month's spending on the K9 Agent's provider is ahead of its monthly budget, so K9 learns nothing new for now. It goes on once the month catches up, or when you raise the budget in Settings › API Providers.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This month's spending on the K9 Agent's provider is ahead of its monthly budget, so K9 learns nothing new for now. It goes on once the month catches up, or when you raise the budget in Settings › API Providers."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "K9 Agent 所用通道的本月花费超过了预算进度，K9 暂时不会学习新内容。等花费回到进度之内，或者你在 设置 › API 通道 中调高预算后，学习会继续。"
           }
         }
       }
