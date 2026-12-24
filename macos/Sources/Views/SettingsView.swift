@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case repository
     case autonomy
     case providers
+    case skills
     case engines
     case simulators
     case terminal
@@ -23,6 +24,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .repository: return String(localized: "Repository")
         case .autonomy: return String(localized: "Autonomy")
         case .providers: return String(localized: "API Providers")
+        case .skills: return String(localized: "Skills")
         case .engines: return String(localized: "Rex Engines")
         case .simulators: return String(localized: "Simulators & Build")
         case .terminal: return String(localized: "Terminal Appearance")
@@ -37,6 +39,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .repository: return String(localized: "The GitHub repository K9 watches, the local clone and your own PRs.")
         case .autonomy: return String(localized: "How far K9 can move forward on its own without your confirmation.")
         case .providers: return String(localized: "Model providers used for triage, summaries, agent memory and the K9 Agent.")
+        case .skills: return String(localized: "Skills you installed for your coding agents, for the K9 Agent to use.")
         case .engines: return String(localized: "Command-line agents that write the code in Rex tabs.")
         case .simulators: return String(localized: "Simulators assigned to tasks, and the shared build cache.")
         case .terminal: return String(localized: "How terminals in Live Rex look. Saved on this Mac, not in config.toml.")
@@ -51,6 +54,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .repository: return "folder"
         case .autonomy: return "slider.horizontal.3"
         case .providers: return "cpu"
+        case .skills: return "puzzlepiece.extension"
         case .engines: return "terminal"
         case .simulators: return "iphone"
         case .terminal: return "paintbrush"
@@ -77,6 +81,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case providers
     case providerUsage
     case providerFallback
+    case skills
     case engines
     case engineFallback
     case simulatorPool
@@ -97,6 +102,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge: return .autonomy
         case .subscriptions, .providers, .providerUsage, .providerFallback: return .providers
+        case .skills: return .skills
         case .engines, .engineFallback: return .engines
         case .simulatorPool, .buildCache: return .simulators
         case .terminalFont, .terminalCursor, .terminalColors, .terminalPadding: return .terminal
@@ -123,6 +129,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .providers: return String(localized: "Providers")
         case .providerUsage: return String(localized: "Usage")
         case .providerFallback, .engineFallback: return String(localized: "Fallback & Effort")
+        case .skills: return String(localized: "Installed Skills")
         case .engines: return String(localized: "Engines")
         case .simulatorPool: return String(localized: "Simulator Pool")
         case .buildCache: return String(localized: "Build Cache")
@@ -156,6 +163,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .providers: return "cpu"
         case .providerUsage: return "chart.bar"
         case .providerFallback, .engineFallback: return "list.number"
+        case .skills: return "puzzlepiece.extension"
         case .engines: return "terminal"
         case .simulatorPool: return "iphone"
         case .buildCache: return "shippingbox"
@@ -405,6 +413,12 @@ final class SettingsSimulatorPoolState {
 
 @MainActor
 @Observable
+final class SettingsSkillsListState {
+    var showsAll = false
+}
+
+@MainActor
+@Observable
 final class SettingsTerminalFontState {
     var families: [String] = []
     var rexDefaults: K9TerminalAppearance?
@@ -482,6 +496,7 @@ struct SettingsView: View {
     @State private var scrollController = SettingsScrollController()
     @State private var filterCache = SettingsFilterCache()
     @State private var simulatorPoolState = SettingsSimulatorPoolState()
+    @State private var skillsListState = SettingsSkillsListState()
     @State private var terminalFontState = SettingsTerminalFontState()
     @State private var projectModals = ProjectSettingsModalState()
     @State private var pending: [String: JSONValue] = [:]
@@ -654,7 +669,7 @@ struct SettingsView: View {
     }
 
     private func compactCategoryBar(_ filter: SettingsFilter) -> some View {
-        let sections = SettingsSection.allCases.filter { $0 != .repository || store.settings?.projects == nil }
+        let sections = listedSections
         let availableSections = Set(SettingsSection.allCases.filter { filter.section($0) })
         let hasConfigProblems = store.settings?.configProblems?.isEmpty == false
 
@@ -756,7 +771,7 @@ struct SettingsView: View {
 
             SettingsCategoryList(
                 spy: spy,
-                sections: SettingsSection.allCases.filter { $0 != .repository || store.settings?.projects == nil },
+                sections: listedSections,
                 availableSections: Set(SettingsSection.allCases.filter { filter.section($0) }),
                 hasConfigProblems: store.settings?.configProblems?.isEmpty == false,
                 onSelect: jump(to:)
@@ -774,6 +789,17 @@ struct SettingsView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(K9Surface.listBackground(colorScheme))
+    }
+
+    private var listedSections: [SettingsSection] {
+        let settings = store.settings
+        return SettingsSection.allCases.filter { section in
+            switch section {
+            case .repository: return settings?.projects == nil
+            case .skills: return settings == nil || settings?.skills != nil
+            default: return true
+            }
+        }
     }
 
     private var searchField: some View {
@@ -953,6 +979,8 @@ struct SettingsView: View {
             return 380
         case .projects, .gates, .providers, .engines:
             return 280
+        case .skills:
+            return 520
         case .advance, .location, .buildCache, .terminalFont, .terminalColors, .simulatorPool:
             return 230
         default:
@@ -989,6 +1017,8 @@ struct SettingsView: View {
             } else {
                 kinds = []
             }
+        case .skills:
+            kinds = settings?.skills == nil ? [] : [.skills]
         case .engines:
             kinds = settings == nil ? [] : [.engines, .engineFallback]
         case .simulators:
@@ -1120,6 +1150,18 @@ struct SettingsView: View {
             }
         case .providerFallback:
             providerFallbackCard(settings, filter)
+        case .skills:
+            SettingsSkillsCardView(
+                skills: settings.skills ?? [],
+                disabled: stringsValue("skills.disabled", settings.values.skillsDisabled ?? []),
+                filter: filter,
+                listState: skillsListState,
+                rowErrors: rowErrors,
+                canWrite: canWrite,
+                onApply: { disabled, row in
+                    apply(["skills.disabled": jsonArray(disabled)], row: row)
+                }
+            )
         case .engines:
             enginesCard(settings, filter)
         case .engineFallback:
@@ -2578,6 +2620,20 @@ struct SettingsView: View {
             String(localized: "Uses the first Anthropic or Gemini provider with a configured key, or a ChatGPT sign-in, checking the active provider and then the fallback order."),
             ["workbench.model", settings.agentModel ?? ""]
         )
+
+        if let skills = settings.skills {
+            let skillTerms = ["skills", "skills.disabled", "SKILL.md"]
+            if skills.isEmpty {
+                add("skillsEmpty", .skills, SettingsCardKind.skills.title, nil, skillTerms)
+            }
+            for skill in skills {
+                add(
+                    SettingsSkillsCardView.rowID(skill.name), .skills, skill.name,
+                    skill.description,
+                    skillTerms + [skill.location]
+                )
+            }
+        }
 
         let engineEffort = stringValue("executor.effort", values.engineEffort)
         if settings.engines.isEmpty {
@@ -4355,6 +4411,196 @@ private struct SettingsSimulatorPoolCardView: View {
         onApply(changes, rowID(simulator)) { _ in
             poolState.simulatorDraft[udid] = nil
         }
+    }
+}
+
+private struct SettingsSkillsCardView: View {
+    let skills: [SettingsSkill]
+    let disabled: [String]
+    let filter: SettingsFilter
+    let listState: SettingsSkillsListState
+    let rowErrors: [String: String]
+    let canWrite: Bool
+    let onApply: ([String], String) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let bulkRowID = "skillsBulk"
+    private static let collapsedCount = 8
+    private static let collapseThreshold = 12
+
+    static func rowID(_ name: String) -> String {
+        "skill:\(name)"
+    }
+
+    var body: some View {
+        let off = Set(disabled)
+        let isSearching = !filter.query.isEmpty
+        let matching = skills.filter { filter.row(Self.rowID($0.name)) }
+        let collapses = !isSearching && skills.count > Self.collapseThreshold
+        let visible = collapses && !listState.showsAll ? Array(matching.prefix(Self.collapsedCount)) : matching
+        let onCount = skills.filter { !off.contains($0.name) }.count
+        let showEmpty = skills.isEmpty && filter.row("skillsEmpty")
+        let bulkError = rowErrors[Self.bulkRowID] ?? ""
+        SettingsCard(kind: .skills) {
+            if !skills.isEmpty {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(String(localized: "\(String(onCount))/\(String(skills.count)) on"))
+                        .font(.k9(.meta, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.secondary)
+                    if !isSearching {
+                        SettingsActionButton(
+                            title: String(localized: "Select All"),
+                            isEnabled: canWrite && onCount < skills.count
+                        ) {
+                            setAll(isOn: true)
+                        }
+                        SettingsActionButton(
+                            title: String(localized: "Deselect All"),
+                            isEnabled: canWrite && onCount > 0
+                        ) {
+                            setAll(isOn: false)
+                        }
+                    }
+                }
+            }
+        } rows: {
+            if showEmpty {
+                Text(String(localized: "No skills were found on this Mac."))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if !bulkError.isEmpty {
+                Text(bulkError)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9Hue.red.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsRowDivider()
+            }
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, skill in
+                if index > 0 {
+                    SettingsRowDivider()
+                }
+                SettingsSkillRow(
+                    skill: skill,
+                    isOn: !off.contains(skill.name),
+                    isEnabled: canWrite,
+                    error: rowErrors[Self.rowID(skill.name)],
+                    onToggle: { isOn in
+                        toggle(skill, isOn: isOn)
+                    }
+                )
+            }
+            if collapses, matching.count > Self.collapsedCount {
+                SettingsRowDivider()
+                moreSkillsButton(count: matching.count - Self.collapsedCount)
+            }
+        } note: {
+            Text("The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It has no shell, so it hands steps that need commands or file edits to a coding agent.")
+            Text("K9 looks in `~/.agents/skills`, `~/.pi/agent/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.gemini/antigravity/skills`. A skill you install later starts checked.")
+        }
+    }
+
+    private func moreSkillsButton(count: Int) -> some View {
+        Button {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                listState.showsAll.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(9.5, weight: .semibold))
+                    .rotationEffect(.degrees(listState.showsAll ? 90 : 0))
+                    .frame(width: 12, alignment: .center)
+                Text(
+                    listState.showsAll
+                        ? String(localized: "Show Fewer Skills")
+                        : (count == 1
+                            ? String(localized: "Show 1 more skill")
+                            : String(localized: "Show \(String(count)) more skills"))
+                )
+                .font(.k9(.caption, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(K9TextColor.secondary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggle(_ skill: SettingsSkill, isOn: Bool) {
+        guard canWrite else { return }
+        var next = disabled.filter { $0 != skill.name }
+        if !isOn {
+            next.append(skill.name)
+        }
+        onApply(next, Self.rowID(skill.name))
+    }
+
+    private func setAll(isOn: Bool) {
+        guard canWrite else { return }
+        let names = Set(skills.map(\.name))
+        var next = disabled.filter { !names.contains($0) }
+        if !isOn {
+            next.append(contentsOf: skills.map(\.name))
+        }
+        onApply(next, Self.bulkRowID)
+    }
+}
+
+private struct SettingsSkillRow: View {
+    let skill: SettingsSkill
+    let isOn: Bool
+    let isEnabled: Bool
+    let error: String?
+    let onToggle: (Bool) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            K9Checkbox(
+                isOn: Binding(get: { isOn }, set: { onToggle($0) }),
+                isDisabled: !isEnabled,
+                accessibilityTitle: skill.name
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .center, spacing: 6) {
+                    SettingsHighlightedText(text: skill.name)
+                        .font(.k9(.body, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if skill.byNameOnly {
+                        SettingsChipView(chip: SettingsChip(text: String(localized: "On Request Only"), tone: .gray))
+                            .fixedSize()
+                            .help(String(localized: "The skill's author marked it for use on request only, so the K9 Agent loads it only when you name it."))
+                    }
+                }
+                SettingsHighlightedText(text: skill.description)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .help("\(skill.description)\n\n\(skill.location)")
+                if let error, !error.isEmpty {
+                    Text(error)
+                        .font(.k9(.meta, weight: .medium))
+                        .foregroundStyle(K9Hue.red.textColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -41247,6 +41247,244 @@
           }
         }
       }
+    },
+    "Skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skills"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skills"
+          }
+        }
+      }
+    },
+    "Skills you installed for your coding agents, for the K9 Agent to use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skills you installed for your coding agents, for the K9 Agent to use."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你为编码 Agent 安装的 skill，K9 Agent 也可以使用。"
+          }
+        }
+      }
+    },
+    "Installed Skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed Skills"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的 Skills"
+          }
+        }
+      }
+    },
+    "%@/%@ on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@/%2$@ on"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启 %1$@/%2$@"
+          }
+        }
+      }
+    },
+    "Deselect All": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deselect All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消全选"
+          }
+        }
+      }
+    },
+    "No skills were found on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No skills were found on this Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 上没有找到 skill。"
+          }
+        }
+      }
+    },
+    "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It has no shell, so it hands steps that need commands or file edits to a coding agent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It has no shell, so it hands steps that need commands or file edits to a coding agent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每条发给 K9 Agent 的消息都会带上已勾选 skill 的名称和描述。只有请求与某个 skill 匹配，或你点名要用它时，K9 Agent 才会读取它的说明。K9 Agent 没有终端，需要执行命令或修改文件的步骤会交给编码 Agent。"
+          }
+        }
+      }
+    },
+    "K9 looks in `~/.agents/skills`, `~/.pi/agent/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.gemini/antigravity/skills`. A skill you install later starts checked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 looks in `~/.agents/skills`, `~/.pi/agent/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.gemini/antigravity/skills`. A skill you install later starts checked."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会查找 `~/.agents/skills`、`~/.pi/agent/skills`、`~/.claude/skills`、`~/.codex/skills`、`~/.gemini/skills` 和 `~/.gemini/antigravity/skills`。之后安装的 skill 默认勾选。"
+          }
+        }
+      }
+    },
+    "Show Fewer Skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Fewer Skills"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起其余 skill"
+          }
+        }
+      }
+    },
+    "Show 1 more skill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show 1 more skill"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示其余 1 个 skill"
+          }
+        }
+      }
+    },
+    "Show %@ more skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show %@ more skills"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示其余 %@ 个 skill"
+          }
+        }
+      }
+    },
+    "On Request Only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On Request Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅点名使用"
+          }
+        }
+      }
+    },
+    "The skill's author marked it for use on request only, so the K9 Agent loads it only when you name it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The skill's author marked it for use on request only, so the K9 Agent loads it only when you name it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 skill 的作者把它标记为仅在被要求时使用，所以只有你点名时 K9 Agent 才会读取它。"
+          }
+        }
+      }
+    },
+    "Read skill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read skill"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取 skill"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

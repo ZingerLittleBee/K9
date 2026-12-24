@@ -4591,6 +4591,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var agentModelBudgetBlocked: Bool?
     public var agentModelProblem: String?
     public var memoryWaiting: String?
+    public var skills: [SettingsSkill]?
     public var subscriptions: [SettingsSubscription]
     public var environment: SetupEnvironment?
 
@@ -4615,6 +4616,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case agentModelBudgetBlocked = "agent_model_budget_blocked"
         case agentModelProblem = "agent_model_problem"
         case memoryWaiting = "memory_waiting"
+        case skills
         case subscriptions
         case environment
     }
@@ -4641,6 +4643,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)
         agentModelProblem = (try? container.decodeIfPresent(String.self, forKey: .agentModelProblem)).flatMap { $0.isEmpty ? nil : $0 }
         memoryWaiting = try? container.decodeIfPresent(String.self, forKey: .memoryWaiting)
+        skills = (try? container.decodeIfPresent(K9LossyArray<SettingsSkill>.self, forKey: .skills))?.elements
         subscriptions = (try? container.decodeIfPresent(K9LossyArray<SettingsSubscription>.self, forKey: .subscriptions))?.elements ?? []
         environment = try? container.decodeIfPresent(SetupEnvironment.self, forKey: .environment)
     }
@@ -4696,6 +4699,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var macosPopup: Bool
     public var memoryEnabled: Bool?
     public var memoryDailyLimitUsd: Int?
+    public var skillsDisabled: [String]?
     public var selfAuthors: [String]
     public var selfPrMode: String
     public var autonomy: AutonomyConfig
@@ -4728,6 +4732,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case macosPopup = "macos_popup"
         case memoryEnabled = "memory_enabled"
         case memoryDailyLimitUsd = "memory_daily_limit_usd"
+        case skillsDisabled = "skills_disabled"
         case selfAuthors = "self_authors"
         case selfPrMode = "self_pr_mode"
         case autonomy
@@ -5081,6 +5086,24 @@ public struct SettingsEngine: Codable, Hashable, Sendable, Identifiable {
         case promptMode = "prompt_mode"
         case installed
         case commandPath = "command_path"
+    }
+}
+
+public struct SettingsSkill: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    public var description: String
+    public var location: String
+    public var byNameOnly: Bool
+    public var enabled: Bool
+
+    public var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case description
+        case location
+        case byNameOnly = "by_name_only"
+        case enabled
     }
 }
 
