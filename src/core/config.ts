@@ -124,6 +124,9 @@ auto_restack_children = true
 enabled = true
 daily_limit_usd = 3
 
+[skills]
+disabled = []
+
 [dispatcher]
 active_provider = "claude"
 fallback_providers = ["gemini"]
@@ -585,6 +588,15 @@ function parseConfig(raw: string): K9Config {
     problems.push(`[memory]: daily_limit_usd must be a whole number from 1 to 100; using ${memoryLimit}`);
   }
 
+  const rawDisabledSkills: unknown = parsed.skills?.disabled ?? [];
+  const listedSkills: unknown[] = Array.isArray(rawDisabledSkills) ? rawDisabledSkills : [];
+  const disabledSkills = [
+    ...new Set(listedSkills.filter((name): name is string => typeof name === "string" && name.trim() !== "")),
+  ];
+  if (!Array.isArray(rawDisabledSkills) || listedSkills.some((name) => typeof name !== "string")) {
+    problems.push("[skills]: disabled must be a list of skill names; other values are ignored");
+  }
+
   const maxConcurrency = Math.max(1, Number(parsed.max_concurrency || 2));
 
   return guardInstanceConfig({
@@ -614,6 +626,9 @@ function parseConfig(raw: string): K9Config {
     memory: {
       enabled: parsed.memory?.enabled !== false,
       daily_limit_usd: memoryLimit,
+    },
+    skills: {
+      disabled: disabledSkills,
     },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",

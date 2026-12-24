@@ -102,6 +102,15 @@ import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
 import { discoverGitRepos } from "./repo-discovery";
 import { captureRexTaskTail } from "./rex";
 import {
+  SKILL_FILE,
+  enabledSkills,
+  listSkills,
+  resolveSkillFile,
+  skillFiles,
+  skillsPrompt,
+  type Skill,
+} from "./skills";
+import {
   GIT_TIMEOUT_MS,
   REDACTED,
   gitEnv,
@@ -387,7 +396,7 @@ const ACTION_RESULT_LIMIT = 2400;
 const ACTION_INTERRUPTED = "K9 stopped while this was running. Check the item before asking again.";
 const CONFIRM_NOTE = "It waits for the maintainer's confirmation in the app instead of running when called.";
 const GUARDED_SETTING =
-  /^(pr_policy|autonomy|memory)\.|^(draft_only|auto_poll_github|repo_path|dispatcher\.(active_provider|fallback_providers)|executor\.(active_engine|fallback_engines))$/;
+  /^(pr_policy|autonomy|memory|skills)\.|^(draft_only|auto_poll_github|repo_path|dispatcher\.(active_provider|fallback_providers)|executor\.(active_engine|fallback_engines))$/;
 const UNACCEPTED_PR_STATUSES = new Set<TaskStatus>(["needs_decision", "security_blocked", "close_recommended", "on_hold"]);
 const ACTION_ALREADY: Record<Exclude<WorkbenchActionState, "pending">, string> = {
   running: "This action is already running",
@@ -1268,12 +1277,13 @@ function toolProject(ctx: RepoToolContext, input: Record<string, unknown>, field
 }
 
 const SETTING_KEYS_HELP =
-  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), github_language (the language K9 writes the maintainer's GitHub comments in: en, zh-CN, zh-TW, ja, ko, es, fr, de, pt-BR or ru), notifications.macos_popup, memory.enabled (K9 learns notes from its runs and the maintainer's messages and gives them to later runs), memory.daily_limit_usd (1-100, whole US dollars; learning stops once it has cost this much in a day, and goes on the next day), pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), simulators.max_in_use (1-32, Simulators tasks hold at once; unset follows max_concurrency), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
+  "max_concurrency (1-32), poll_interval_seconds (15-86400), stall_timeout_minutes (5-1440), finished_tab_close_minutes (5-1440), draft_only, auto_poll_github, report_language (en or zh-CN), github_language (the language K9 writes the maintainer's GitHub comments in: en, zh-CN, zh-TW, ja, ko, es, fr, de, pt-BR or ru), notifications.macos_popup, memory.enabled (K9 learns notes from its runs and the maintainer's messages and gives them to later runs), memory.daily_limit_usd (1-100, whole US dollars; learning stops once it has cost this much in a day, and goes on the next day), skills.disabled (names of the maintainer's skills that are turned off for you, the whole list each time; get_settings lists every skill under skills), pr_policy.self_authors (GitHub logins), pr_policy.self_pr_mode (track_only, ignore or auto), autonomy.default_level (manual, babysit or autopilot), autonomy.auto_fix_ci_and_conflicts, autonomy.auto_triage_review_threads, autonomy.auto_advance_reproduced_issue, autonomy.auto_followup_new_comments, autonomy.auto_verify_after_qa, autonomy.auto_interrogate_high_risk, autonomy.comment_gate, autonomy.auto_fix_gate_findings, autonomy.auto_ship_after_gates, autonomy.require_independent_verifier, autonomy.auto_restack_children, autonomy.verifier_harness (engine name), dispatcher.active_provider, dispatcher.fallback_providers (provider names), dispatcher.effort and executor.effort (low, medium, high, xhigh or max), executor.active_engine, executor.fallback_engines (engine names), simulators.names and simulators.udids (the Simulator pool; both empty picks automatically), simulators.max_in_use (1-32, Simulators tasks hold at once; unset follows max_concurrency), build_cache.enabled, build_cache.enable_cas, build_cache.root and build_cache.device_derived_path (absolute paths), and in the legacy single-repository layout repo_path and worktree_root. Keys without a listed range are true or false. A repository's folders, base branch, platform and commands change with upsert_repository.";
 
 const SETTING_KEY_NAMES: Record<string, string> = {
   macos_popup: "notifications.macos_popup",
   memory_enabled: "memory.enabled",
   memory_daily_limit_usd: "memory.daily_limit_usd",
+  skills_disabled: "skills.disabled",
   self_authors: "pr_policy.self_authors",
   self_pr_mode: "pr_policy.self_pr_mode",
   active_provider: "dispatcher.active_provider",
@@ -1328,6 +1338,12 @@ function settingsView(settings: unknown, includeSimulators: boolean): unknown {
     if (field === "api_usage") continue;
     if (field === "values") {
       view.settings = settingKeyValues(settings);
+    } else if (field === "skills" && Array.isArray(value)) {
+      const skills = value.filter(isRecord);
+      view.skills = {
+        on: skills.filter((skill) => skill.enabled === true).map((skill) => skill.name),
+        off: skills.filter((skill) => skill.enabled !== true).map((skill) => skill.name),
+      };
     } else if (field === "simulators" && Array.isArray(value)) {
       const shown = includeSimulators ? value : value.filter((sim) => isRecord(sim) && sim.in_pool === true);
       view.simulators = shown.map(compactSimulator);
@@ -1507,20 +1523,26 @@ export async function listRepoFiles(ctx: RepoToolContext, input: Record<string, 
   return { repo: scoped.repo_key, path: relativePath, depth, entries, total_files: files.length, truncated };
 }
 
-export async function readRepoFile(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
-  const rawPath = optionalString(input, "path");
-  if (!rawPath) {
-    throw new Error("path is required");
-  }
-  const scoped = readableRepo(ctx, input);
-  const { repoRoot, targetPath, relativePath } = resolveRepoPath(scoped.repo_path, rawPath);
-  await refuseHiddenFile(repoRoot, relativePath);
+interface TextWindow {
+  total_lines: number;
+  start_line: number;
+  end_line: number;
+  truncated: boolean;
+  content: string;
+}
+
+function readTextWindow(
+  targetPath: string,
+  relativePath: string,
+  input: Record<string, unknown>,
+  tooLargeHint: string
+): TextWindow {
   const stat = statSync(targetPath);
   if (!stat.isFile()) {
     throw new Error(`Not a regular file: ${relativePath}`);
   }
   if (stat.size > REPO_FILE_MAX_BYTES) {
-    throw new Error(`File is too large to read directly (${stat.size} bytes). Use search_repo instead.`);
+    throw new Error(`File is too large to read directly (${stat.size} bytes).${tooLargeHint}`);
   }
   const buffer = readFileSync(targetPath);
   const sampleLen = Math.min(buffer.length, 8192);
@@ -1533,15 +1555,7 @@ export async function readRepoFile(ctx: RepoToolContext, input: Record<string, u
   const totalLines = allLines.length;
   const startLine = Math.max(1, Math.floor(Number(input.start_line) || 1));
   if (startLine > totalLines) {
-    return {
-      repo: scoped.repo_key,
-      path: relativePath,
-      total_lines: totalLines,
-      start_line: startLine,
-      end_line: startLine - 1,
-      truncated: false,
-      content: "",
-    };
+    return { total_lines: totalLines, start_line: startLine, end_line: startLine - 1, truncated: false, content: "" };
   }
   const parsedEnd = input.end_line !== undefined ? Number(input.end_line) : NaN;
   const requestedEnd = Number.isFinite(parsedEnd)
@@ -1564,13 +1578,52 @@ export async function readRepoFile(ctx: RepoToolContext, input: Record<string, u
     actualEnd = lineNo;
   }
   return {
-    repo: scoped.repo_key,
-    path: relativePath,
     total_lines: totalLines,
     start_line: startLine,
     end_line: actualEnd,
     truncated,
     content: rendered.join("\n"),
+  };
+}
+
+export async function readRepoFile(ctx: RepoToolContext, input: Record<string, unknown>): Promise<unknown> {
+  const rawPath = optionalString(input, "path");
+  if (!rawPath) {
+    throw new Error("path is required");
+  }
+  const scoped = readableRepo(ctx, input);
+  const { repoRoot, targetPath, relativePath } = resolveRepoPath(scoped.repo_path, rawPath);
+  await refuseHiddenFile(repoRoot, relativePath);
+  return {
+    repo: scoped.repo_key,
+    path: relativePath,
+    ...readTextWindow(targetPath, relativePath, input, " Use search_repo instead."),
+  };
+}
+
+function readSkill(config: K9Config, input: Record<string, unknown>): unknown {
+  const name = optionalString(input, "skill");
+  if (!name) {
+    throw new Error("skill is required");
+  }
+  const skills = listSkills(config);
+  const skill = skills.find((entry) => entry.name === name);
+  if (!skill) {
+    const on = skills.filter((entry) => entry.enabled).map((entry) => entry.name);
+    throw new Error(`Unknown skill: ${name}. Skills that are on: ${on.join(", ") || "none"}`);
+  }
+  if (!skill.enabled) {
+    throw new Error(`The ${name} skill is turned off in Settings > Skills`);
+  }
+  const { root, path, relativePath } = resolveSkillFile(skill, optionalString(input, "path"));
+  const located = { skill: skill.name, directory: skill.directory, path: relativePath };
+  if (statSync(path).isDirectory()) {
+    return { ...located, ...skillFiles(path, relativePath) };
+  }
+  return {
+    ...located,
+    ...readTextWindow(path, relativePath, input, ""),
+    ...(relativePath === SKILL_FILE && input.start_line === undefined ? skillFiles(root, ".") : {}),
   };
 }
 
@@ -2158,6 +2211,24 @@ const TOOLS: ToolHandler[] = [
     },
     effect: "read",
     run: async (input, ctx) => readRepoFile(ctx, input),
+  },
+  {
+    name: "read_skill",
+    description:
+      "Read one of the maintainer's skills that are on in Settings > Skills: its SKILL.md, or with path another text file in the skill's folder that the instructions point to, with optional 1-based line range (max 400 lines per call). Without path the result also lists the folder's files, and a path that names a folder inside the skill lists that folder. directory is the skill's folder on this Mac, for a coding agent you dispatch. Secret files are refused and secret-looking values come back as [REDACTED].",
+    parameters: {
+      type: "object",
+      properties: {
+        skill: { type: "string", description: "Skill name exactly as the system prompt lists it" },
+        path: { type: "string", description: "Relative path of a file or folder inside the skill's folder, default SKILL.md" },
+        start_line: { type: "integer", minimum: 1, description: "1-based start line (default 1)" },
+        end_line: { type: "integer", minimum: 1, description: "1-based end line (max 400 lines per call)" },
+      },
+      required: ["skill"],
+      additionalProperties: false,
+    },
+    effect: "read",
+    run: async (input, ctx) => readSkill(ctx.config, input),
   },
   {
     name: "search_repo",
@@ -3371,7 +3442,7 @@ const TOOLS: ToolHandler[] = [
   },
   {
     name: "update_settings",
-    description: `Change K9 settings, as Settings in the app does; the server checks every value and applies all changes or none. A null value resets a key to its default (not active_provider, active_engine or the legacy repo folders). Changes to pr_policy, autonomy, memory, draft_only, auto_poll_github, repo_path or the active and fallback providers and engines wait for the maintainer's confirmation in the app, together with the rest of the list. Keys: ${SETTING_KEYS_HELP}`,
+    description: `Change K9 settings, as Settings in the app does; the server checks every value and applies all changes or none. A null value resets a key to its default (not active_provider, active_engine or the legacy repo folders). Changes to pr_policy, autonomy, memory, skills, draft_only, auto_poll_github, repo_path or the active and fallback providers and engines wait for the maintainer's confirmation in the app, together with the rest of the list. Keys: ${SETTING_KEYS_HELP}`,
     parameters: {
       type: "object",
       properties: {
@@ -4000,6 +4071,7 @@ const TOOLS: ToolHandler[] = [
 export function describeInput(name: string, input: Record<string, unknown>): string {
   const parts: string[] = [];
   if (typeof input.task_id === "string") parts.push(input.task_id);
+  if (typeof input.skill === "string") parts.push(clip(input.skill, 64) ?? input.skill);
   if (typeof input.repo === "string") parts.push(`repo=${input.repo}`);
   if (typeof input.project === "string") parts.push(`project=${input.project}`);
   if (input.number !== undefined) parts.push(`#${String(input.number)}`);
@@ -4247,9 +4319,12 @@ const GITHUB_TOOLS = new Set([
   "dismiss_draft",
 ]);
 
-function toolAllowed(tool: ToolHandler, config: K9Config, hasPendingDrafts: boolean): boolean {
+function toolAllowed(tool: ToolHandler, config: K9Config, hasPendingDrafts: boolean, hasSkills: boolean): boolean {
   if (CORE_TOOLS.has(tool.name)) {
     return true;
+  }
+  if (tool.name === "read_skill") {
+    return hasSkills;
   }
   if (PROJECT_ONLY_TOOLS.has(tool.name)) {
     return config.projects.length > 0;
@@ -4562,7 +4637,8 @@ function duplicateAction(sessionId: string, tool: string, input: Record<string, 
 
 function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
   const hasPendingDrafts = ctx.host.db.listDrafts("pending").length > 0;
-  const tools = TOOLS.filter((tool) => toolAllowed(tool, ctx.config, hasPendingDrafts));
+  const hasSkills = enabledSkills(ctx.config).length > 0;
+  const tools = TOOLS.filter((tool) => toolAllowed(tool, ctx.config, hasPendingDrafts, hasSkills));
   return tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
@@ -4614,7 +4690,8 @@ function projectScopeBlock(config: K9Config, project: ProjectConfig | null, note
   ].join("\n");
 }
 
-function buildSystemPrompt(config: K9Config, project: ProjectConfig | null, notes: string): string {
+function buildSystemPrompt(config: K9Config, project: ProjectConfig | null, notes: string, skills: Skill[]): string {
+  const skillsBlock = skillsPrompt(skills);
   const confirmed = TOOLS.filter((tool) => tool.confirm === true).map((tool) => tool.name).join(", ");
   const guarded = TOOLS.filter((tool) => typeof tool.confirm === "function").map((tool) => tool.name).join(", ");
   return [
@@ -4655,6 +4732,7 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null, note
     "",
     "Each maintainer message ends with a [Context] line giving the time it was sent and the polling state. Tasks the maintainer attached to a message follow it under [Attached tasks] as JSON, one per line. Images the maintainer attached are shown with the message and listed under [Attached images] with their file paths; when you dispatch or follow up on work that depends on them, pass those paths in image_paths so the coding agent can open them.",
     "",
+    ...(skillsBlock ? [skillsBlock, ""] : []),
     "Project context:",
     projectScopeBlock(config, project, notes),
   ].join("\n");
@@ -5042,7 +5120,12 @@ async function execute(run: LiveRun): Promise<void> {
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
     const only = config.projects.length === 1 ? config.projects[0] : null;
     const isRead = run.conversation.projectId ? run.project !== null : only !== null;
-    systemPrompt = buildSystemPrompt(config, run.project, maintainerNotes(config, run.project ?? only, isRead, run.host));
+    systemPrompt = buildSystemPrompt(
+      config,
+      run.project,
+      maintainerNotes(config, run.project ?? only, isRead, run.host),
+      enabledSkills(config)
+    );
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));

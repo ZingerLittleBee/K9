@@ -55,6 +55,7 @@ import {
   type PoolReason,
   type SimDevice,
 } from "./sim-pool";
+import { listSkills } from "./skills";
 import {
   SUBSCRIPTIONS,
   channelReadiness,
@@ -99,6 +100,7 @@ export interface SettingsValues {
   macos_popup: boolean;
   memory_enabled: boolean;
   memory_daily_limit_usd: number;
+  skills_disabled: string[];
   self_authors: string[];
   self_pr_mode: SelfPRMode;
   autonomy: AutonomyConfig;
@@ -199,6 +201,14 @@ export interface SettingsSubscription {
   channels: string[];
 }
 
+export interface SettingsSkill {
+  name: string;
+  description: string;
+  location: string;
+  by_name_only: boolean;
+  enabled: boolean;
+}
+
 export interface SettingsPayload {
   config_path: string;
   k9_home: string;
@@ -211,6 +221,7 @@ export interface SettingsPayload {
   agent_model_budget_blocked: boolean;
   agent_model_problem: string | null;
   memory_waiting: MemoryHold["reason"] | null;
+  skills: SettingsSkill[];
   github_login: string | null;
   server: SettingsServerInfo;
   simulators: SettingsSimulator[];
@@ -670,6 +681,7 @@ function settingsValues(config: K9Config): SettingsValues {
     macos_popup: config.notifications.macos_popup,
     memory_enabled: config.memory.enabled,
     memory_daily_limit_usd: config.memory.daily_limit_usd,
+    skills_disabled: config.skills.disabled,
     self_authors: config.pr_policy.self_authors,
     self_pr_mode: config.pr_policy.self_pr_mode,
     autonomy: config.autonomy,
@@ -812,6 +824,13 @@ export async function buildSettingsPayload(
     agent_model_budget_blocked: agentBudgetBlocked(config),
     agent_model_problem: agentModelProblem(config),
     memory_waiting: config.memory.enabled ? (memoryHold(config, db, server.paused)?.reason ?? null) : null,
+    skills: listSkills(config).map(({ name, description, location, by_name_only, enabled }) => ({
+      name,
+      description,
+      location,
+      by_name_only,
+      enabled,
+    })),
     github_login: githubLogin,
     server,
     ...simulatorSettings(config, db, catalog),
@@ -1001,6 +1020,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "notifications.macos_popup": rule(flag),
   "memory.enabled": rule(flag),
   "memory.daily_limit_usd": rule(wholeNumber(1, 100)),
+  "skills.disabled": rule(stringList()),
   "pr_policy.self_authors": rule(githubLogins),
   "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),
   "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),

@@ -110,6 +110,91 @@ export function seedPlatform(ctx: SeedContext): void {
   seedServerLog(scene, ledger);
   ctx.projectDocument("sprout", SPROUT_DOCUMENT.join("\n"));
   ctx.projectDocument("fernleaf-web", FERNLEAF_WEB_DOCUMENT.join("\n"));
+  seedSkills(ctx);
+}
+
+interface SkillSeed {
+  name: string;
+  description: string;
+  onRequestOnly?: boolean;
+  steps: string[];
+}
+
+const SKILLS: SkillSeed[] = [
+  {
+    name: "api-contract",
+    description:
+      "Check that a change to the Go API keeps the OpenAPI contract and the iOS client in step. Use when a pull request changes a handler, a model or a route.",
+    steps: [
+      "Diff `api/openapi.yaml` against the handlers the change touches.",
+      "List every field the iOS client decodes that the change renames, removes or makes optional.",
+      "Report each mismatch with the file and line on both sides.",
+    ],
+  },
+  {
+    name: "incident-notes",
+    description: "Turn a production incident into a timeline, a cause and follow-up tasks.",
+    onRequestOnly: true,
+    steps: [
+      "Collect the alerts, deploys and reverts of the incident window in order.",
+      "State the cause in one sentence and what would have caught it earlier.",
+      "Open one follow-up task per gap.",
+    ],
+  },
+  {
+    name: "localization-check",
+    description:
+      "Find user-facing strings that are missing from the string catalog and translations that overflow their layout. Use before a release or after copy changes.",
+    steps: [
+      "Search the change for string literals shown to people.",
+      "Compare them with `Localizable.xcstrings` for every supported language.",
+      "Run the app in the longest language and capture any clipped label.",
+    ],
+  },
+  {
+    name: "release-notes",
+    description:
+      "Write release notes for a Sprout build from the pull requests merged since the last tag. Use when cutting a TestFlight or App Store release.",
+    steps: [
+      "List the pull requests merged since the last tag.",
+      "Keep what a person using the app notices, and drop refactors and tooling.",
+      "Write one line per change, the fix or feature first.",
+    ],
+  },
+  {
+    name: "screenshot-pass",
+    description:
+      "Capture the App Store screenshot set on the Simulators in every supported language. Use when the marketing screens change.",
+    steps: [
+      "Boot the Simulators the listing needs.",
+      "Load the demo garden and walk the five listing screens.",
+      "Save one PNG per screen and language under `fastlane/screenshots`.",
+    ],
+  },
+  {
+    name: "swiftui-review",
+    description:
+      "Review SwiftUI changes for state ownership, accessibility labels and Dynamic Type. Use on pull requests that touch views.",
+    steps: [
+      "Check that each piece of state has one owner.",
+      "Check that every control has an accessibility label and scales with Dynamic Type.",
+      "Flag view bodies that do work on every render.",
+    ],
+  },
+];
+
+function seedSkills(ctx: SeedContext): void {
+  for (const skill of SKILLS) {
+    const frontmatter = [
+      "---",
+      `name: ${skill.name}`,
+      `description: ${JSON.stringify(skill.description)}`,
+      ...(skill.onRequestOnly ? ["disable-model-invocation: true"] : []),
+      "---",
+    ];
+    const body = ["", `# ${skill.name}`, "", ...skill.steps.map((step, index) => `${index + 1}. ${step}`), ""];
+    ctx.writeAgentFile(`.agents/skills/${skill.name}/SKILL.md`, [...frontmatter, ...body].join("\n"));
+  }
 }
 
 const SIMULATOR_SCREENS: Record<string, ScreenAsset> = {

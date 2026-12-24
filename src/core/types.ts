@@ -243,6 +243,10 @@ export interface MemoryConfig {
   daily_limit_usd: number;
 }
 
+export interface SkillsConfig {
+  disabled: string[];
+}
+
 export interface PRPolicyConfig {
   self_authors: string[];
   self_pr_mode: SelfPRMode;
@@ -293,6 +297,7 @@ export interface K9Config {
   pr_policy: PRPolicyConfig;
   autonomy: AutonomyConfig;
   memory: MemoryConfig;
+  skills: SkillsConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
