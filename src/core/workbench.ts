@@ -4114,7 +4114,7 @@ export function describeInput(name: string, input: Record<string, unknown>): str
   if (typeof input.task_id === "string") parts.push(input.task_id);
   if (typeof input.skill === "string") parts.push(clip(input.skill, 64) ?? input.skill);
   if (name === "run_shell" && typeof input.command === "string") {
-    const line = input.command.replace(/\s+/g, " ").trim();
+    const line = redactSecrets(input.command).text.replace(/\s+/g, " ").trim();
     parts.push(clip(line, 120) ?? line);
   }
   if (typeof input.repo === "string") parts.push(`repo=${input.repo}`);
@@ -4170,7 +4170,7 @@ export function describeInput(name: string, input: Record<string, unknown>): str
   if (input.clean_unavailable_simulators === false) parts.push("skip simulators");
   if (input.clean_orphan_derived_data === false) parts.push("skip DerivedData");
   const command = optionalString(input, "command");
-  if (command) parts.push(`command=${clip(command, 60)}`);
+  if (command && name !== "run_shell") parts.push(`command=${clip(command, 60)}`);
   if (Array.isArray(input.args) && typeof input.subcommand !== "string") {
     parts.push(`args=${clip(input.args.map(String).join(" "), 80) ?? ""}`);
   }
