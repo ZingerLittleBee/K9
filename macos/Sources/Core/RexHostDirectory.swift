@@ -79,7 +79,7 @@ final class RexHostDirectory {
     }
 
     private func startReload() {
-        guard isActive else { return }
+        guard isActive, control.status == .online else { return }
         if isReloading {
             reloadPending = true
             return
@@ -114,12 +114,17 @@ final class RexHostDirectory {
                     onChange?()
                 }
             case .failure(let error):
-                let reason = (error as? RexCallError).map { String(describing: $0.kind) } ?? "unknown"
+                let reason = (error as? RexCallError)?.logLabel ?? "unknown"
                 logger.error("rex host list load failed: \(reason, privacy: .public)")
             }
         }
         if reloadPending {
             reloadPending = false
+            if case .failure(let error) = result, let kind = (error as? RexCallError)?.kind,
+               kind == .connectionLost || kind == .notConnected
+            {
+                return
+            }
             startReload()
         }
     }

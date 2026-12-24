@@ -375,7 +375,7 @@ struct RexWindowLayoutSnapshot: Equatable, Sendable {
 }
 
 enum K9TerminalPathNormalizer {
-    static func normalizeWorkingDirectory(_ raw: String?) -> String? {
+    static func normalizeWorkingDirectory(_ raw: String?, expandsTilde: Bool = true) -> String? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -392,7 +392,7 @@ enum K9TerminalPathNormalizer {
                 let rawPath = String(withoutScheme[slashIndex...])
                 extractedPath = rawPath.removingPercentEncoding ?? rawPath
             }
-        } else if trimmed == "~" || trimmed.hasPrefix("~/") {
+        } else if expandsTilde, trimmed == "~" || trimmed.hasPrefix("~/") {
             extractedPath = (trimmed as NSString).expandingTildeInPath
         } else {
             extractedPath = trimmed

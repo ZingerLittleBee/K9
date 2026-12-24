@@ -27,6 +27,25 @@ struct RexCallError: Error {
     var isGone: Bool {
         code == "not_found" || code == "session_not_found"
     }
+
+    var logLabel: String {
+        switch kind {
+        case .server(_, let status):
+            return "server error \(status)"
+        case .connectionLost:
+            return "connection lost"
+        case .notConnected:
+            return "not connected"
+        case .timedOut:
+            return "timed out"
+        case .tooLarge:
+            return "too large"
+        case .invalidResponse:
+            return "invalid response"
+        case .incompatible:
+            return "incompatible"
+        }
+    }
 }
 
 struct RexResponse {
@@ -456,6 +475,8 @@ final class RexControlClient: @unchecked Sendable {
     private var sweep: [RexEndpoint] = []
     private var sweepIndex = 0
     private var sweepWorst: SweepFailure?
+    private var sweepUntrustedAddresses: Set<String> = []
+    private var tlsWelcomedHosts: Set<String> = []
     private var sweepDeadline: DispatchWorkItem?
     private var currentEndpoint: RexEndpoint?
     private var reconnectTokenEndpoint: RexEndpoint?
@@ -808,6 +829,7 @@ final class RexControlClient: @unchecked Sendable {
 
     private static func shellBlockSpec(
         cwd: String?,
+        expandsTilde: Bool,
         size: RexGrid? = nil,
         theme: [String: Any]? = nil
     ) -> [String: Any] {
@@ -815,7 +837,7 @@ final class RexControlClient: @unchecked Sendable {
             "flavor": "com.superlogical.terminal.shell",
         ]
         var options: [String: Any] = [:]
-        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd) {
+        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd, expandsTilde: expandsTilde) {
             options["cwd"] = normalizedCwd
         }
         if let size, size.columns > 0, size.rows > 0 {
@@ -846,7 +868,7 @@ final class RexControlClient: @unchecked Sendable {
         theme: [String: Any]? = nil,
         focus: Bool = true
     ) async throws -> RexCreatedWindow {
-        let blockSpec = Self.shellBlockSpec(cwd: cwd, size: size, theme: theme)
+        let blockSpec = Self.shellBlockSpec(cwd: cwd, expandsTilde: host.isLocal, size: size, theme: theme)
         var payload: [String: Any] = [
             "session_id": sessionId,
             "focus": focus,
@@ -874,7 +896,7 @@ final class RexControlClient: @unchecked Sendable {
         size: RexGrid? = nil,
         theme: [String: Any]? = nil
     ) async throws -> RexCreatedSession {
-        let blockSpec = Self.shellBlockSpec(cwd: cwd, size: size, theme: theme)
+        let blockSpec = Self.shellBlockSpec(cwd: cwd, expandsTilde: host.isLocal, size: size, theme: theme)
         var initialWindow: [String: Any] = [
             "layout": ["block": blockSpec],
         ]
@@ -978,7 +1000,7 @@ final class RexControlClient: @unchecked Sendable {
         var blockSpec: [String: Any] = [
             "flavor": "com.superlogical.terminal.shell",
         ]
-        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd) {
+        if let normalizedCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(cwd, expandsTilde: host.isLocal) {
             blockSpec["options"] = ["cwd": normalizedCwd]
         }
         let payload: [String: Any] = [
@@ -1139,7 +1161,7 @@ final class RexControlClient: @unchecked Sendable {
         ) else {
             return nil
         }
-        return K9TerminalPathNormalizer.normalizeWorkingDirectory(response.object["pwd"] as? String)
+        return K9TerminalPathNormalizer.normalizeWorkingDirectory(response.object["pwd"] as? String, expandsTilde: host.isLocal)
     }
 
     func queryTerminalProcessCwd(
@@ -1166,7 +1188,7 @@ final class RexControlClient: @unchecked Sendable {
         if let foreground = object["foreground"] as? [String: Any] {
             let name = (foreground["name"] as? String)?.lowercased() ?? ""
             if !skippedNames.contains(name),
-               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground["cwd"] as? String)
+               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground["cwd"] as? String, expandsTilde: host.isLocal)
             {
                 return cwd
             }
@@ -1177,13 +1199,13 @@ final class RexControlClient: @unchecked Sendable {
                 if skippedNames.contains(name) {
                     continue
                 }
-                if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor["cwd"] as? String) {
+                if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor["cwd"] as? String, expandsTilde: host.isLocal) {
                     return cwd
                 }
             }
         }
         if let child = object["child"] as? [String: Any],
-           let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(child["cwd"] as? String)
+           let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(child["cwd"] as? String, expandsTilde: host.isLocal)
         {
             return cwd
         }
@@ -1382,6 +1404,7 @@ final class RexControlClient: @unchecked Sendable {
         sweep = []
         sweepIndex = 0
         sweepWorst = nil
+        sweepUntrustedAddresses = []
         sweepDeadline?.cancel()
         sweepDeadline = nil
     }
@@ -1419,9 +1442,12 @@ final class RexControlClient: @unchecked Sendable {
         reconnectWork?.cancel()
         reconnectWork = nil
         if sweepIndex >= sweep.count {
-            sweep = (preferred.map { [$0] } ?? []) + candidates.filter { $0 != preferred }
+            let usable = candidates.filter { !isDowngrade($0) }
+            let ordered = (preferred.map { [$0] } ?? []) + usable.filter { $0 != preferred }
+            sweep = ordered.isEmpty ? candidates : ordered
             sweepIndex = 0
             sweepWorst = nil
+            sweepUntrustedAddresses = []
             if !host.isLocal, !isStatusUnreachable {
                 armSweepDeadline()
             }
@@ -1451,8 +1477,26 @@ final class RexControlClient: @unchecked Sendable {
         })
     }
 
+    private func isDowngrade(_ endpoint: RexEndpoint) -> Bool {
+        guard endpoint.isPlainTCP, let host = endpoint.tcpHost else { return false }
+        return tlsWelcomedHosts.contains(host)
+    }
+
+    private func isRefusedAfterUntrustedCertificate(_ endpoint: RexEndpoint) -> Bool {
+        guard endpoint.isPlainTCP, let address = endpoint.tcpAddress else { return false }
+        return sweepUntrustedAddresses.contains(address)
+    }
+
+    private func hasTLSCandidate(forHostOf endpoint: RexEndpoint) -> Bool {
+        guard let host = endpoint.tcpHost else { return false }
+        return candidates.contains { $0.usesTLS && $0.tcpHost == host }
+    }
+
     private func advanceSweep() {
         sweepIndex += 1
+        while sweepIndex < sweep.count, isRefusedAfterUntrustedCertificate(sweep[sweepIndex]) {
+            sweepIndex += 1
+        }
         if sweepIndex < sweep.count {
             connectNow()
         } else {
@@ -1520,6 +1564,9 @@ final class RexControlClient: @unchecked Sendable {
             link = .waitingToReconnect
             announceDown()
             guard host.isLocal else {
+                if error.isCertificateFailure, let address = currentEndpoint?.tcpAddress {
+                    sweepUntrustedAddresses.insert(address)
+                }
                 recordSweepFailure(SweepFailure(error))
                 advanceSweep()
                 return
@@ -1629,7 +1676,14 @@ final class RexControlClient: @unchecked Sendable {
         welcomed = true
         downAnnounced = false
         link = .open
-        preferred = currentEndpoint
+        if let endpoint = currentEndpoint, endpoint.usesTLS, let host = endpoint.tcpHost {
+            tlsWelcomedHosts.insert(host)
+        }
+        if let endpoint = currentEndpoint, endpoint.isPlainTCP, hasTLSCandidate(forHostOf: endpoint) {
+            preferred = nil
+        } else {
+            preferred = currentEndpoint
+        }
         stateLock.lock()
         publishedDataEndpoint = currentEndpoint
         stateLock.unlock()
@@ -2104,7 +2158,8 @@ final class RexControlClient: @unchecked Sendable {
                     self.sendThemeOnQueue(payload, key: key, signature: signature, epoch: epoch, retryOnConflict: false)
                     return
                 }
-                self.logger.error("rex set_theme failed: \(error.message, privacy: .public)")
+                let detail = self.host.isLocal ? error.message : error.logLabel
+                self.logger.error("rex set_theme failed: \(detail, privacy: .public)")
                 self.forgetThemeSent(key, signature: signature, epoch: epoch)
             }
         }
@@ -2349,7 +2404,7 @@ final class RexControlClient: @unchecked Sendable {
             case .connectionLost, .notConnected, .incompatible:
                 break
             default:
-                logger.error("rex session.attach_all failed: \(String(describing: error.kind), privacy: .public)")
+                logger.error("rex session.attach_all failed: \(error.logLabel, privacy: .public)")
                 for entry in held {
                     deliverServer(entry.event)
                 }

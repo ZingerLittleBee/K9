@@ -188,7 +188,7 @@ final class RexSessionCatalog {
         case .sessionList(let list):
             applySessionList(list)
         case .sessionListFailed:
-            guard loadState == .loading else { return }
+            guard !isListApplied else { return }
             loadState = .failed
             onChange?()
         case .sessionCreated(let summary):

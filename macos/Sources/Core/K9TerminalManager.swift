@@ -2319,10 +2319,15 @@ public final class K9TerminalManager {
         }
     }
 
+    private func wasNeverSent(_ error: Error) -> Bool {
+        guard let error = error as? RexCallError else { return false }
+        return error.kind == .notConnected || error.kind == .incompatible
+    }
+
     private func errorMessage(for error: Error, host: RexHostID, opensTerminal: Bool) -> String {
         if case .remote(let hostId) = host, isUnreachableError(error) {
             let label = remoteHosts[hostId]?.record.label ?? hostId
-            return opensTerminal
+            return opensTerminal && wasNeverSent(error)
                 ? String(localized: "Couldn't reach \(label), so no terminal was opened.")
                 : String(localized: "Couldn't reach \(label).")
         }
@@ -2361,19 +2366,19 @@ public final class K9TerminalManager {
         if let blockId,
            !blockId.isEmpty,
            let cachedProcess = blockProcess(host: host, sessionId: sessionId, blockId: blockId, store: store),
-           let cachedCwd = Self.workingDirectory(from: cachedProcess)
+           let cachedCwd = Self.workingDirectory(from: cachedProcess, expandsTilde: host.isLocal)
         {
             return cachedCwd
         }
         return nil
     }
 
-    private static func workingDirectory(from process: RexTerminalProcess) -> String? {
+    private static func workingDirectory(from process: RexTerminalProcess, expandsTilde: Bool) -> String? {
         let skippedNames: Set<String> = ["ssh", "mosh-client"]
         if let foreground = process.foreground {
             let name = foreground.name?.lowercased() ?? ""
             if !skippedNames.contains(name),
-               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground.cwd)
+               let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(foreground.cwd, expandsTilde: expandsTilde)
             {
                 return cwd
             }
@@ -2383,11 +2388,11 @@ public final class K9TerminalManager {
             if skippedNames.contains(name) {
                 continue
             }
-            if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor.cwd) {
+            if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(ancestor.cwd, expandsTilde: expandsTilde) {
                 return cwd
             }
         }
-        if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(process.child?.cwd) {
+        if let cwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(process.child?.cwd, expandsTilde: expandsTilde) {
             return cwd
         }
         return nil
@@ -3955,10 +3960,20 @@ public final class K9TerminalManager {
 
     private func deriveRemoteHostState() -> Bool {
         let localStatus = hostDirectory.localStatus
-        var shownIds: [String] = []
+        var mountedSessionIdsByHostId: [String: Set<String>] = [:]
+        for tabId in sessionsById.keys {
+            guard let meta = rexTabMetadataByTabId[tabId], let hostId = meta.host.remoteId else { continue }
+            mountedSessionIdsByHostId[hostId, default: []].insert(meta.sessionId)
+        }
+        var inUseIds = Set(mountedSessionIdsByHostId.keys)
+        if let activeTabId, let activeHostId = K9TerminalTabKind.rexHost(ofTabId: activeTabId)?.remoteId {
+            inUseIds.insert(activeHostId)
+        }
+        let visitOrder = remoteHostOrder.filter { inUseIds.contains($0) }
+            + remoteHostOrder.filter { !inUseIds.contains($0) }
         var shownStatuses: [RexServerStatus] = []
         var hiddenIds: Set<String> = []
-        for hostId in remoteHostOrder {
+        for hostId in visitOrder {
             guard let entry = remoteHosts[hostId] else { continue }
             let serverStatus = entry.catalog.serverStatus
             var isHidden = false
@@ -3976,13 +3991,11 @@ public final class K9TerminalManager {
             }
             if isHidden {
                 hiddenIds.insert(hostId)
-            } else {
-                shownIds.append(hostId)
-                if let serverStatus {
-                    shownStatuses.append(serverStatus)
-                }
+            } else if let serverStatus {
+                shownStatuses.append(serverStatus)
             }
         }
+        let shownIds = remoteHostOrder.filter { remoteHosts[$0] != nil && !hiddenIds.contains($0) }
 
         let mirror = shownIds.compactMap { hostId in
             remoteHosts[hostId].map { RemoteHostSessions(hostId: hostId, sessions: $0.catalog.sessions) }
@@ -3991,12 +4004,6 @@ public final class K9TerminalManager {
         if mirror != remoteHostSessions {
             remoteHostSessions = mirror
             mirrorChanged = true
-        }
-
-        var mountedSessionIdsByHostId: [String: Set<String>] = [:]
-        for tabId in sessionsById.keys {
-            guard let meta = rexTabMetadataByTabId[tabId], let hostId = meta.host.remoteId else { continue }
-            mountedSessionIdsByHostId[hostId, default: []].insert(meta.sessionId)
         }
 
         var demandIds: Set<String> = []

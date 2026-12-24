@@ -8,6 +8,26 @@ enum RexEndpoint: Hashable, Sendable {
 
     static let defaultPort: UInt16 = 7297
 
+    var tcpHost: String? {
+        if case .tcp(let host, _, _, _) = self { return host.lowercased() }
+        return nil
+    }
+
+    var tcpAddress: String? {
+        if case .tcp(let host, let port, _, _) = self { return "\(host.lowercased()) \(port)" }
+        return nil
+    }
+
+    var usesTLS: Bool {
+        if case .tcp(_, _, true, _) = self { return true }
+        return false
+    }
+
+    var isPlainTCP: Bool {
+        if case .tcp(_, _, false, _) = self { return true }
+        return false
+    }
+
     static func local(environment: [String: String] = ProcessInfo.processInfo.environment) -> RexEndpoint {
         if let raw = environment["REX_SERVER"], raw.hasPrefix("unix://"),
            let url = URL(string: raw), !url.path.isEmpty

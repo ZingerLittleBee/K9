@@ -1816,9 +1816,11 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             "args": ["data": String(decoding: chunk, as: UTF8.self)],
         ]
         let logger = logger
+        let logsServerText = control.host.isLocal
         control.callAttached(sessionId, "com.superlogical.terminal.write", payload) { [weak self] result in
             if case .failure(let error) = result {
-                logger.error("rex terminal write failed: \(error.message, privacy: .public)")
+                let detail = logsServerText ? error.message : error.logLabel
+                logger.error("rex terminal write failed: \(detail, privacy: .public)")
             }
             guard let self else { return }
             self.queue.async {
