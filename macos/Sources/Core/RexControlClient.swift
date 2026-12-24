@@ -276,6 +276,40 @@ extension RexControlListener {
     func rexControlWindowCreated(sessionId: String, windowId: String) {}
 }
 
+enum RexServerEvent: Sendable {
+    case statusChanged(RexConnectionStatus)
+    case linkUp
+    case sessionList([RexSessionSummary])
+    case sessionListFailed
+    case sessionCreated(RexSessionSummary)
+    case sessionDestroyed(sessionId: String)
+    case sessionMoved(sessionId: String, beforeSessionId: String?)
+    case sessionLabelChanged(sessionId: String, label: String)
+    case sessionViewChanged(sessionId: String, revision: Int)
+    case hostsChanged(hash: String)
+    case eventDropped(eventType: String, sessionId: String?)
+}
+
+protocol RexServerListener: AnyObject {
+    func rexServer(_ event: RexServerEvent)
+}
+
+final class RexServerEventRelay: RexServerListener, @unchecked Sendable {
+    private let handler: @MainActor (RexServerEvent) -> Void
+
+    init(handler: @escaping @MainActor (RexServerEvent) -> Void) {
+        self.handler = handler
+    }
+
+    func rexServer(_ event: RexServerEvent) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                self.handler(event)
+            }
+        }
+    }
+}
+
 final class RexOnce: @unchecked Sendable {
     private let lock = NSLock()
     private var action: (() -> Void)?
@@ -301,6 +335,9 @@ final class RexControlClient: @unchecked Sendable {
     private static let pingIntervalSeconds: TimeInterval = 30
     private static let pongTimeoutSeconds: TimeInterval = 20
     private static let welcomeTimeoutSeconds: TimeInterval = 5
+    private static let openTimeoutSeconds: TimeInterval = 5
+    private static let sweepDeadlineSeconds: TimeInterval = 10
+    private static let stableLinkSeconds: TimeInterval = 10
     private static let themeBaselinesDefaultsKey = "k9.terminal.rexThemeBaselines"
     private static let themeBaselineLimit = 64
 
@@ -310,7 +347,45 @@ final class RexControlClient: @unchecked Sendable {
         case open
         case waitingToReconnect
         case incompatible
+        case denied
         case shutDown
+    }
+
+    private enum SweepFailure: Equatable {
+        case denied
+        case unreachable(RexUnreachableReason)
+
+        init(_ error: RexTransportError) {
+            switch error {
+            case .accessDenied:
+                self = .denied
+            case .localNetworkDenied:
+                self = .unreachable(.localNetworkDenied)
+            case .handshakeFailed:
+                self = .unreachable(.notRex)
+            case .hostNotFound:
+                self = .unreachable(.hostNotFound)
+            default:
+                self = .unreachable(error.isCertificateFailure ? .untrustedCertificate : .noAnswer)
+            }
+        }
+
+        var rank: Int {
+            switch self {
+            case .denied:
+                return 5
+            case .unreachable(.localNetworkDenied):
+                return 4
+            case .unreachable(.untrustedCertificate):
+                return 3
+            case .unreachable(.notRex):
+                return 2
+            case .unreachable(.hostNotFound):
+                return 1
+            case .unreachable:
+                return 0
+            }
+        }
     }
 
     private enum AttachPhase {
@@ -350,6 +425,10 @@ final class RexControlClient: @unchecked Sendable {
         let sessionId: String
     }
 
+    private struct ServerListenerEntry {
+        weak var listener: RexServerListener?
+    }
+
     private struct ThemeKey: Hashable, Codable {
         let sessionId: String
         let blockId: String
@@ -362,9 +441,32 @@ final class RexControlClient: @unchecked Sendable {
     }
 
     let queue = DispatchQueue(label: "dev.bybee.k9.rex.control", qos: .userInitiated)
+    let host: RexHostID
+    private let candidates: [RexEndpoint]
+    private let themeBaselinesKey: String
     private let logger = Logger(subsystem: "dev.bybee.k9", category: "rex.control")
     private let limitLock = NSLock()
     private var messageLimit = 65536
+
+    private let stateLock = NSLock()
+    private var publishedStatus: RexConnectionStatus
+    private var publishedDataEndpoint: RexEndpoint?
+
+    private var preferred: RexEndpoint?
+    private var sweep: [RexEndpoint] = []
+    private var sweepIndex = 0
+    private var sweepWorst: SweepFailure?
+    private var sweepDeadline: DispatchWorkItem?
+    private var currentEndpoint: RexEndpoint?
+    private var reconnectTokenEndpoint: RexEndpoint?
+    private var welcomedAt: DispatchTime?
+    private var linkRefCount = 0
+    private var sessionEventsRefCount = 0
+    private var attachAllActive = false
+    private var attachAllPending = false
+    private var attachAllAgain = false
+    private var heldServerEvents: [(seq: Int, event: RexServerEvent)] = []
+    private var serverListeners: [ObjectIdentifier: ServerListenerEntry] = [:]
 
     private var link: LinkState = .idle
     private var socket: RexWebSocket?
@@ -394,8 +496,21 @@ final class RexControlClient: @unchecked Sendable {
 
     private let themeLock = NSLock()
     private var themeEpoch = 0
-    private var themeBaselines: [ThemeKey: ThemeBaseline] = RexControlClient.loadThemeBaselines()
+    private var themeBaselines: [ThemeKey: ThemeBaseline]
     private var themeSent: [ThemeKey: String] = [:]
+    private var storesBaselines = true
+
+    init(host: RexHostID = .local, candidates: [RexEndpoint] = [RexEndpoint.local()]) {
+        self.host = host
+        self.candidates = candidates
+        let baselinesKey = host.remoteId.map { Self.themeBaselinesDefaultsKey + "." + $0 } ?? Self.themeBaselinesDefaultsKey
+        themeBaselinesKey = baselinesKey
+        themeBaselines = Self.loadThemeBaselines(key: baselinesKey)
+        let localEndpoint = host.isLocal ? candidates.first : nil
+        preferred = localEndpoint
+        publishedDataEndpoint = localEndpoint
+        publishedStatus = candidates.isEmpty ? .unsupported : .idle
+    }
 
     var maxMessageBytes: Int {
         limitLock.lock()
@@ -403,16 +518,131 @@ final class RexControlClient: @unchecked Sendable {
         return messageLimit
     }
 
+    var status: RexConnectionStatus {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return publishedStatus
+    }
+
+    var dataEndpoint: RexEndpoint? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return publishedDataEndpoint
+    }
+
     func allowAutostart() {
+        guard host.isLocal else { return }
         queue.async {
             self.autostartAllowed = true
-            self.resetIncompatible()
+            self.resetParked()
+            if self.link == .waitingToReconnect, !self.autostartRunning {
+                self.reconnectWork?.cancel()
+                self.reconnectWork = nil
+                self.reconnectAttempt = 0
+                self.scheduleReconnectOrIdle()
+            }
         }
     }
 
-    func retryAfterIncompatible() {
+    func retryNow() {
         queue.async {
-            self.resetIncompatible()
+            self.resetParked()
+            guard !self.host.isLocal, !self.restartSweepIfWaiting() else { return }
+            if self.link == .idle, self.hasDemand {
+                self.connectNow()
+            }
+        }
+    }
+
+    func verifyLink() {
+        guard !host.isLocal else { return }
+        queue.async {
+            guard self.link == .open, self.welcomed, let socket = self.socket else {
+                self.restartSweepIfWaiting()
+                return
+            }
+            let generation = self.socketGeneration
+            socket.ping(timeout: 3) {
+                guard generation == self.socketGeneration else { return }
+                self.logger.error("rex control wake check timed out")
+                self.socket?.abort()
+                self.reconnectToken = nil
+                self.reconnectTokenEndpoint = nil
+                self.handleLinkEnded(code: nil, reason: "wake check", generation: generation)
+            }
+        }
+    }
+
+    func retire(removingStoredState: Bool) {
+        themeLock.lock()
+        storesBaselines = false
+        if removingStoredState {
+            UserDefaults.standard.removeObject(forKey: themeBaselinesKey)
+        }
+        themeLock.unlock()
+        queue.asyncAfter(deadline: .now() + 3) {
+            self.shutDown(completion: nil)
+            self.publishStatus(self.restingStatus)
+        }
+    }
+
+    func addServerListener(_ listener: RexServerListener) {
+        queue.async {
+            self.serverListeners[ObjectIdentifier(listener)] = ServerListenerEntry(listener: listener)
+            listener.rexServer(.statusChanged(self.status))
+            if self.link == .open, self.welcomed {
+                listener.rexServer(.linkUp)
+            }
+        }
+    }
+
+    func removeServerListener(_ listener: RexServerListener) {
+        let key = ObjectIdentifier(listener)
+        queue.async {
+            self.serverListeners.removeValue(forKey: key)
+        }
+    }
+
+    func retainLink() {
+        queue.async {
+            self.linkRefCount += 1
+            self.idleCloseWork?.cancel()
+            self.idleCloseWork = nil
+            self.connectIfNeeded()
+        }
+    }
+
+    func releaseLink() {
+        queue.async {
+            self.linkRefCount = max(0, self.linkRefCount - 1)
+            self.scheduleIdleCloseIfUnused()
+        }
+    }
+
+    func retainSessionEvents() {
+        queue.async {
+            self.sessionEventsRefCount += 1
+            self.idleCloseWork?.cancel()
+            self.idleCloseWork = nil
+            if self.link == .open, self.welcomed {
+                self.sendAttachAll()
+            } else {
+                self.connectIfNeeded()
+            }
+        }
+    }
+
+    func releaseSessionEvents() {
+        queue.async {
+            self.sessionEventsRefCount = max(0, self.sessionEventsRefCount - 1)
+            self.scheduleIdleCloseIfUnused()
+        }
+    }
+
+    func refreshSessionList() {
+        queue.async {
+            guard self.sessionEventsRefCount > 0, self.link == .open, self.welcomed else { return }
+            self.sendAttachAll()
         }
     }
 
@@ -537,6 +767,31 @@ final class RexControlClient: @unchecked Sendable {
             ["session_id": sessionId]
         )
         return response.object
+    }
+
+    func fetchSessionViewUnattached(sessionId: String) async throws -> [String: Any] {
+        let response = try await callAsync("session.view", ["session_id": sessionId])
+        return response.object
+    }
+
+    func hostsList() async throws -> RexHostsList {
+        let response = try await callAsync("hosts.list", [:])
+        let object = response.object
+        var seenIds: Set<String> = []
+        let hosts = (object["hosts"] as? [[String: Any]] ?? [])
+            .compactMap { RexHostRecord($0) }
+            .filter { seenIds.insert($0.id).inserted }
+        return RexHostsList(hosts: hosts, hash: object["hash"] as? String ?? "")
+    }
+
+    func serverStatus() async throws -> RexServerStatus {
+        let response = try await callAsync("server.status", [:])
+        let object = response.object
+        guard let instanceId = object["instance_id"] as? String, !instanceId.isEmpty else {
+            throw RexCallError(kind: .invalidResponse, message: "missing instance_id in server.status response")
+        }
+        let hostId = object["host_id"] as? String ?? ""
+        return RexServerStatus(hostId: hostId.isEmpty ? nil : hostId, instanceId: instanceId)
     }
 
     func listSessions() async throws -> [(sessionId: String, label: String)] {
@@ -763,13 +1018,15 @@ final class RexControlClient: @unchecked Sendable {
         )
     }
 
-    func setWindowLabel(sessionId: String, windowId: String, label: String) async throws {
+    @discardableResult
+    func setWindowLabel(sessionId: String, windowId: String, label: String) async throws -> Int {
         let payload: [String: Any] = [
             "session_id": sessionId,
             "window_id": windowId,
             "label": label,
         ]
-        _ = try await callAttachedAsync(sessionId, "session.set_window_label", payload)
+        let response = try await callAttachedAsync(sessionId, "session.set_window_label", payload)
+        return RexJSON.int(response.object["revision"]) ?? 0
     }
 
     func moveWindow(sessionId: String, windowId: String, beforeWindowId: String?) async throws {
@@ -1039,18 +1296,41 @@ final class RexControlClient: @unchecked Sendable {
     func closeForTermination(group: DispatchGroup) {
         group.enter()
         queue.async {
-            self.link = .shutDown
-            self.cancelTimers()
-            self.failAllCalls(RexCallError(kind: .connectionLost, message: "shutting down"))
-            guard let socket = self.socket else {
-                group.leave()
-                return
-            }
-            self.socket = nil
-            self.socketGeneration += 1
-            socket.close(code: 1000, timeout: 0.4) {
+            self.shutDown {
                 group.leave()
             }
+        }
+    }
+
+    private func shutDown(completion: (() -> Void)?) {
+        link = .shutDown
+        cancelTimers()
+        failAllCalls(RexCallError(kind: .connectionLost, message: "shutting down"))
+        guard let socket else {
+            completion?()
+            return
+        }
+        self.socket = nil
+        socketGeneration += 1
+        socket.close(code: 1000, timeout: 0.4, completion: completion)
+    }
+
+    private var restingStatus: RexConnectionStatus {
+        candidates.isEmpty ? .unsupported : .idle
+    }
+
+    private var isStatusUnreachable: Bool {
+        if case .unreachable = status { return true }
+        return false
+    }
+
+    private func publishStatus(_ next: RexConnectionStatus) {
+        stateLock.lock()
+        let changed = publishedStatus != next
+        publishedStatus = next
+        stateLock.unlock()
+        if changed {
+            deliverServer(.statusChanged(next))
         }
     }
 
@@ -1060,11 +1340,36 @@ final class RexControlClient: @unchecked Sendable {
         }
     }
 
-    private func resetIncompatible() {
-        guard link == .incompatible else { return }
+    private func resetParked() {
+        guard link == .incompatible || link == .denied else { return }
         link = .idle
         downAnnounced = false
         reconnectToken = nil
+        reconnectTokenEndpoint = nil
+        if !host.isLocal {
+            reconnectAttempt = 0
+        }
+        publishStatus(restingStatus)
+    }
+
+    @discardableResult
+    private func restartSweepIfWaiting() -> Bool {
+        if link == .connecting, !welcomed, isStatusUnreachable {
+            socketGeneration += 1
+            socket?.abort()
+            socket = nil
+            welcomeTimer?.cancel()
+            welcomeTimer = nil
+            link = .waitingToReconnect
+        }
+        guard link == .waitingToReconnect else { return false }
+        reconnectWork?.cancel()
+        reconnectWork = nil
+        reconnectAttempt = 0
+        clearSweepState()
+        publishStatus(.connecting)
+        connectNow()
+        return true
     }
 
     private func announceDown() {
@@ -1073,28 +1378,125 @@ final class RexControlClient: @unchecked Sendable {
         broadcast(.linkDown)
     }
 
+    private func clearSweepState() {
+        sweep = []
+        sweepIndex = 0
+        sweepWorst = nil
+        sweepDeadline?.cancel()
+        sweepDeadline = nil
+    }
+
+    private func recordSweepFailure(_ failure: SweepFailure) {
+        if let worst = sweepWorst, worst.rank >= failure.rank {
+            return
+        }
+        sweepWorst = failure
+    }
+
+    private func armSweepDeadline() {
+        sweepDeadline?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.sweep.isEmpty, !self.welcomed else { return }
+            self.sweepDeadline = nil
+            var reason = RexUnreachableReason.noAnswer
+            if case .unreachable(let worst) = self.sweepWorst {
+                reason = worst
+            }
+            self.announceDown()
+            self.failWaitingWork(RexCallError(kind: .notConnected, message: "Rex host did not answer in time"))
+            self.publishStatus(.unreachable(reason))
+        }
+        sweepDeadline = work
+        queue.asyncAfter(deadline: .now() + Self.sweepDeadlineSeconds, execute: work)
+    }
+
     private func connectNow() {
         guard link == .idle || link == .waitingToReconnect else { return }
+        guard !candidates.isEmpty else {
+            failWaitingWork(RexCallError(kind: .notConnected, message: "Rex host has no supported address"))
+            return
+        }
         reconnectWork?.cancel()
         reconnectWork = nil
+        if sweepIndex >= sweep.count {
+            sweep = (preferred.map { [$0] } ?? []) + candidates.filter { $0 != preferred }
+            sweepIndex = 0
+            sweepWorst = nil
+            if !host.isLocal, !isStatusUnreachable {
+                armSweepDeadline()
+            }
+        }
+        let endpoint = sweep[sweepIndex]
+        currentEndpoint = endpoint
+        if status == .idle {
+            publishStatus(.connecting)
+        }
         link = .connecting
         welcomed = false
         closingIntentionally = false
         socketGeneration += 1
         let generation = socketGeneration
         let webSocket = RexWebSocket(
-            socketPath: RexServerEndpoint.socketPath(),
+            endpoint: endpoint,
             path: "/api/control",
             subprotocol: "rex.control.v1",
             queue: queue,
             maximumMessageSize: 16 << 20
         )
         socket = webSocket
-        webSocket.open(timeout: 5, onEvent: { [weak self] event in
+        webSocket.open(timeout: Self.openTimeoutSeconds, onEvent: { [weak self] event in
             self?.handleSocketEvent(event, generation: generation)
         }, completion: { [weak self] result in
             self?.handleOpen(result, socket: webSocket, generation: generation)
         })
+    }
+
+    private func advanceSweep() {
+        sweepIndex += 1
+        if sweepIndex < sweep.count {
+            connectNow()
+        } else {
+            finishFailedSweep()
+        }
+    }
+
+    private func finishFailedSweep() {
+        let worst = sweepWorst
+        clearSweepState()
+        announceDown()
+        failWaitingWork(RexCallError(kind: .notConnected, message: "Rex host is unreachable"))
+        if worst == .denied {
+            link = .denied
+            cancelTimers()
+            publishStatus(.denied)
+            return
+        }
+        var reason = RexUnreachableReason.noAnswer
+        if case .unreachable(let worstReason) = worst {
+            reason = worstReason
+        }
+        publishStatus(.unreachable(reason))
+        reconnectAttempt = max(reconnectAttempt, 1)
+        link = .waitingToReconnect
+        scheduleReconnectOrIdle()
+    }
+
+    private func failWaitingWork(_ error: RexCallError) {
+        let calls = queued
+        queued = []
+        for call in calls {
+            call.timeout.cancel()
+            call.completion(.failure(error))
+        }
+        for (sessionId, var attachment) in attachments {
+            attachment.phase = .detached
+            let waiters = attachment.waiters
+            attachment.waiters = []
+            attachments[sessionId] = attachment
+            for waiter in waiters {
+                waiter(.failure(error))
+            }
+        }
     }
 
     private func handleOpen(_ result: Result<Void, RexTransportError>, socket webSocket: RexWebSocket, generation: Int) {
@@ -1117,7 +1519,14 @@ final class RexControlClient: @unchecked Sendable {
             socket = nil
             link = .waitingToReconnect
             announceDown()
-            if error == .socketUnavailable, autostartAllowed, !autostartRunning {
+            guard host.isLocal else {
+                recordSweepFailure(SweepFailure(error))
+                advanceSweep()
+                return
+            }
+            publishStatus(.unreachable(.noAnswer))
+            clearSweepState()
+            if error == .socketUnavailable, hasActiveDemand, autostartAllowed, !autostartRunning {
                 autostartAllowed = false
                 autostartRunning = true
                 Task.detached(priority: .userInitiated) { [weak self] in
@@ -1151,7 +1560,7 @@ final class RexControlClient: @unchecked Sendable {
                 "version": String(version.prefix(32)),
             ],
         ]
-        if let reconnectToken {
+        if let reconnectToken, reconnectTokenEndpoint == currentEndpoint {
             hello["reconnect_token"] = reconnectToken
         }
         guard let body = RexJSON.encode(hello) else { return }
@@ -1204,6 +1613,7 @@ final class RexControlClient: @unchecked Sendable {
         let resumed = client["resumed"] as? Bool ?? false
         if let token = client["reconnect_token"] as? String {
             reconnectToken = token
+            reconnectTokenEndpoint = currentEndpoint
         }
         if let limits = object["limits"] as? [String: Any], let limit = RexJSON.int(limits["max_message_bytes"]), limit > 0 {
             limitLock.lock()
@@ -1212,19 +1622,34 @@ final class RexControlClient: @unchecked Sendable {
         }
         if !resumed || newClientId != clientId || clientEpoch == 0 {
             clientEpoch += 1
+            attachAllActive = false
             resetThemeRequests(epoch: clientEpoch)
         }
         clientId = newClientId
         welcomed = true
         downAnnounced = false
         link = .open
-        reconnectAttempt = 0
+        preferred = currentEndpoint
+        stateLock.lock()
+        publishedDataEndpoint = currentEndpoint
+        stateLock.unlock()
+        clearSweepState()
+        publishStatus(.online)
+        if host.isLocal {
+            reconnectAttempt = 0
+        } else {
+            welcomedAt = .now()
+        }
         for key in owners.keys {
             owners[key] = [:]
         }
         schedulePing(generation: generation)
         broadcast(.linkUp(clientEpoch: clientEpoch))
+        deliverServer(.linkUp)
         flushQueuedCalls()
+        if sessionEventsRefCount > 0 {
+            sendAttachAll()
+        }
         for (sessionId, attachment) in attachments {
             if attachment.refCount > 0 || !attachment.waiters.isEmpty {
                 if attachment.phase == .detached {
@@ -1240,9 +1665,11 @@ final class RexControlClient: @unchecked Sendable {
     private func enterIncompatible() {
         link = .incompatible
         cancelTimers()
+        clearSweepState()
         socketGeneration += 1
         socket?.close(code: 1000, timeout: 0.5)
         socket = nil
+        publishStatus(.incompatible)
         failAllCalls(RexCallError(kind: .incompatible, message: "incompatible Rex server"))
         broadcast(.incompatible)
     }
@@ -1251,6 +1678,7 @@ final class RexControlClient: @unchecked Sendable {
         guard generation == socketGeneration else { return }
         socketGeneration += 1
         socket = nil
+        let wasWelcomed = welcomed
         welcomed = false
         welcomeTimer?.cancel()
         welcomeTimer = nil
@@ -1275,12 +1703,32 @@ final class RexControlClient: @unchecked Sendable {
             }
             return
         }
+        if !host.isLocal {
+            guard wasWelcomed else {
+                recordSweepFailure(.unreachable(reason == "no welcome" ? .noAnswer : .notRex))
+                link = .waitingToReconnect
+                advanceSweep()
+                return
+            }
+            clearSweepState()
+            if let welcomedAt, DispatchTime.now() >= welcomedAt + Self.stableLinkSeconds {
+                reconnectAttempt = 0
+            }
+            if reconnectAttempt > 0 {
+                failWaitingWork(RexCallError(kind: .notConnected, message: "Rex host connection was lost"))
+                publishStatus(.unreachable(.noAnswer))
+            }
+        }
         link = .waitingToReconnect
         scheduleReconnectOrIdle()
     }
 
+    private var hasActiveDemand: Bool {
+        attachments.values.contains { $0.refCount > 0 } || !queued.isEmpty || sessionEventsRefCount > 0
+    }
+
     private var hasDemand: Bool {
-        attachments.values.contains { $0.refCount > 0 } || !queued.isEmpty
+        hasActiveDemand || linkRefCount > 0
     }
 
     private func scheduleReconnectOrIdle() {
@@ -1288,7 +1736,14 @@ final class RexControlClient: @unchecked Sendable {
             becomeIdle()
             return
         }
-        let delay: TimeInterval = reconnectAttempt == 0 ? 0 : min(5, 0.25 * pow(2, Double(reconnectAttempt - 1)))
+        let delay: TimeInterval
+        if reconnectAttempt == 0 {
+            delay = 0
+        } else if host.isLocal {
+            delay = min(5, 0.25 * pow(2, Double(reconnectAttempt - 1)))
+        } else {
+            delay = min(30, 2 * pow(2, Double(reconnectAttempt - 1)))
+        }
         reconnectAttempt += 1
         link = .waitingToReconnect
         let work = DispatchWorkItem { [weak self] in
@@ -1309,22 +1764,9 @@ final class RexControlClient: @unchecked Sendable {
         reconnectAttempt = 0
         reconnectWork?.cancel()
         reconnectWork = nil
-        let error = RexCallError(kind: .notConnected, message: "Rex control connection is idle")
-        let calls = queued
-        queued = []
-        for call in calls {
-            call.timeout.cancel()
-            call.completion(.failure(error))
-        }
-        for (sessionId, var attachment) in attachments {
-            attachment.phase = .detached
-            let waiters = attachment.waiters
-            attachment.waiters = []
-            attachments[sessionId] = attachment
-            for waiter in waiters {
-                waiter(.failure(error))
-            }
-        }
+        clearSweepState()
+        publishStatus(restingStatus)
+        failWaitingWork(RexCallError(kind: .notConnected, message: "Rex control connection is idle"))
     }
 
     private func schedulePing(generation: Int) {
@@ -1363,6 +1805,7 @@ final class RexControlClient: @unchecked Sendable {
         idleCloseWork = nil
         closingIntentionally = true
         reconnectToken = nil
+        reconnectTokenEndpoint = nil
         pingWork?.cancel()
         pingWork = nil
         socketGeneration += 1
@@ -1384,6 +1827,8 @@ final class RexControlClient: @unchecked Sendable {
         pingWork = nil
         idleCloseWork?.cancel()
         idleCloseWork = nil
+        sweepDeadline?.cancel()
+        sweepDeadline = nil
     }
 
     private func enqueueCall(
@@ -1396,8 +1841,20 @@ final class RexControlClient: @unchecked Sendable {
             completion(.failure(RexCallError(kind: .incompatible, message: "incompatible Rex server")))
             return
         }
+        guard link != .denied else {
+            completion(.failure(RexCallError(kind: .notConnected, message: "access denied")))
+            return
+        }
         guard link != .shutDown else {
             completion(.failure(RexCallError(kind: .notConnected, message: "Rex control connection unavailable")))
+            return
+        }
+        guard !candidates.isEmpty else {
+            completion(.failure(RexCallError(kind: .notConnected, message: "Rex host has no supported address")))
+            return
+        }
+        guard host.isLocal || !isStatusUnreachable else {
+            completion(.failure(RexCallError(kind: .notConnected, message: "Rex host is unreachable")))
             return
         }
         nextCallId += 1
@@ -1608,7 +2065,9 @@ final class RexControlClient: @unchecked Sendable {
             }
             self.enqueueCall(method, payload, timeoutSeconds: timeoutSeconds) { [weak self] result in
                 guard let self else { return }
-                if case .failure(let error) = result, error.isConflict, retryOnConflict {
+                if case .failure(let error) = result, retryOnConflict,
+                   error.isConflict || (method == "session.own_block" && self.attachAllActive && error.code == "bad_request")
+                {
                     self.markDetached(sessionId)
                     self.callAttachedOnQueue(
                         sessionId,
@@ -1708,17 +2167,18 @@ final class RexControlClient: @unchecked Sendable {
     }
 
     private func saveThemeBaselinesLocked() {
+        guard storesBaselines else { return }
         let defaults = UserDefaults.standard
         guard !themeBaselines.isEmpty else {
-            defaults.removeObject(forKey: Self.themeBaselinesDefaultsKey)
+            defaults.removeObject(forKey: themeBaselinesKey)
             return
         }
         guard let data = try? JSONEncoder().encode(Array(themeBaselines.values)) else { return }
-        defaults.set(data, forKey: Self.themeBaselinesDefaultsKey)
+        defaults.set(data, forKey: themeBaselinesKey)
     }
 
-    private static func loadThemeBaselines() -> [ThemeKey: ThemeBaseline] {
-        guard let data = UserDefaults.standard.data(forKey: themeBaselinesDefaultsKey),
+    private static func loadThemeBaselines(key: String) -> [ThemeKey: ThemeBaseline] {
+        guard let data = UserDefaults.standard.data(forKey: key),
               let entries = try? JSONDecoder().decode([ThemeBaseline].self, from: data)
         else { return [:] }
         return Dictionary(entries.map { ($0.key, $0) }, uniquingKeysWith: { $0.recordedAt >= $1.recordedAt ? $0 : $1 })
@@ -1800,9 +2260,107 @@ final class RexControlClient: @unchecked Sendable {
         case "session_destroyed":
             if let sessionId = fields["session_id"] as? String {
                 handleSessionEvent(type, fields: fields, sessionId: sessionId, seq: seq)
+                emitServer(.sessionDestroyed(sessionId: sessionId), seq: seq)
             }
         default:
+            handleServerEvent(type, fields: fields, seq: seq)
+        }
+    }
+
+    private func handleServerEvent(_ type: String, fields: [String: Any], seq: Int) {
+        guard !serverListeners.isEmpty else { return }
+        switch type {
+        case "session_created":
+            guard let session = fields["session"] as? [String: Any],
+                  let sessionId = session["session_id"] as? String, !sessionId.isEmpty
+            else { return }
+            let summary = RexSessionSummary(sessionId: sessionId, label: session["label"] as? String ?? "")
+            emitServer(.sessionCreated(summary), seq: seq)
+        case "session_moved":
+            guard let sessionId = fields["session_id"] as? String else { return }
+            emitServer(
+                .sessionMoved(sessionId: sessionId, beforeSessionId: fields["before_session_id"] as? String),
+                seq: seq
+            )
+        case "hosts_changed":
+            emitServer(.hostsChanged(hash: fields["hash"] as? String ?? ""), seq: seq)
+        case "event_dropped":
+            guard let eventType = fields["event_type"] as? String else { return }
+            emitServer(.eventDropped(eventType: eventType, sessionId: fields["session_id"] as? String), seq: seq)
+        default:
             break
+        }
+    }
+
+    private func emitServer(_ event: RexServerEvent, seq: Int) {
+        guard !serverListeners.isEmpty else { return }
+        if attachAllPending {
+            switch event {
+            case .sessionCreated, .sessionDestroyed, .sessionMoved, .sessionLabelChanged:
+                heldServerEvents.append((seq: seq, event: event))
+                return
+            default:
+                break
+            }
+        }
+        deliverServer(event)
+    }
+
+    private func deliverServer(_ event: RexServerEvent) {
+        for (key, entry) in serverListeners {
+            guard let listener = entry.listener else {
+                serverListeners.removeValue(forKey: key)
+                continue
+            }
+            listener.rexServer(event)
+        }
+    }
+
+    private func sendAttachAll() {
+        guard !attachAllPending else {
+            attachAllAgain = true
+            return
+        }
+        attachAllPending = true
+        attachAllAgain = false
+        attachAllActive = true
+        heldServerEvents = []
+        enqueueCall("session.attach_all", ["event_scope": "session"]) { [weak self] result in
+            self?.finishAttachAll(result)
+        }
+    }
+
+    private func finishAttachAll(_ result: Result<RexResponse, RexCallError>) {
+        let held = heldServerEvents
+        heldServerEvents = []
+        attachAllPending = false
+        switch result {
+        case .success(let response):
+            let sessions = (response.object["sessions"] as? [[String: Any]] ?? []).compactMap { entry -> RexSessionSummary? in
+                guard let sessionId = entry["session_id"] as? String, !sessionId.isEmpty else { return nil }
+                return RexSessionSummary(sessionId: sessionId, label: entry["label"] as? String ?? "")
+            }
+            deliverServer(.sessionList(sessions))
+            for entry in held where entry.seq > response.seq {
+                deliverServer(entry.event)
+            }
+        case .failure(let error):
+            switch error.kind {
+            case .connectionLost, .notConnected, .incompatible:
+                break
+            default:
+                logger.error("rex session.attach_all failed: \(String(describing: error.kind), privacy: .public)")
+                for entry in held {
+                    deliverServer(entry.event)
+                }
+                deliverServer(.sessionListFailed)
+            }
+        }
+        if attachAllAgain {
+            attachAllAgain = false
+            if link == .open, welcomed, sessionEventsRefCount > 0 {
+                sendAttachAll()
+            }
         }
     }
 
@@ -1865,7 +2423,12 @@ final class RexControlClient: @unchecked Sendable {
                 break
             }
         case "session_view_changed":
-            dispatch(.viewChanged(revision: RexJSON.int(fields["revision"]) ?? 0), sessionId: sessionId)
+            let revision = RexJSON.int(fields["revision"]) ?? 0
+            dispatch(.viewChanged(revision: revision), sessionId: sessionId)
+            emitServer(.sessionViewChanged(sessionId: sessionId, revision: revision), seq: seq)
+        case "session_label_changed":
+            guard let label = fields["label"] as? String else { return }
+            emitServer(.sessionLabelChanged(sessionId: sessionId, label: label), seq: seq)
         default:
             break
         }

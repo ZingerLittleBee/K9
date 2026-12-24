@@ -393,7 +393,7 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
             self.invalidateConnectionWork()
             self.phase = .connecting
             self.publish()
-            self.control.retryAfterIncompatible()
+            self.control.retryNow()
             self.beginRestart()
         }
     }
@@ -917,8 +917,14 @@ final class RexTerminalStream: @unchecked Sendable, RexControlListener {
     }
 
     private func openSocket(handshake: Handshake, message: Data, attempt: Int) {
+        guard let endpoint = control.dataEndpoint else {
+            socket = nil
+            awaitingHandshakeReply = false
+            scheduleRestart()
+            return
+        }
         let webSocket = RexWebSocket(
-            socketPath: RexServerEndpoint.socketPath(),
+            endpoint: endpoint,
             path: "/api/data",
             subprotocol: "rex.data.terminal.v1",
             queue: queue,

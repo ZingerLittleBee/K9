@@ -2,14 +2,126 @@ import CryptoKit
 import Foundation
 import Network
 
-enum RexServerEndpoint {
-    static func socketPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+enum RexEndpoint: Hashable, Sendable {
+    case unix(path: String)
+    case tcp(host: String, port: UInt16, tls: Bool, pathPrefix: String)
+
+    static let defaultPort: UInt16 = 7297
+
+    static func local(environment: [String: String] = ProcessInfo.processInfo.environment) -> RexEndpoint {
         if let raw = environment["REX_SERVER"], raw.hasPrefix("unix://"),
            let url = URL(string: raw), !url.path.isEmpty
         {
-            return url.path
+            return .unix(path: url.path)
         }
-        return NSHomeDirectory() + "/Library/Application Support/rex/server.sock"
+        return .unix(path: NSHomeDirectory() + "/Library/Application Support/rex/server.sock")
+    }
+
+    static func candidates(parsing raw: String) -> [RexEndpoint]? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if text.hasPrefix("/") {
+            return [.unix(path: text)]
+        }
+        let hasScheme = text.contains("://")
+        if !hasScheme {
+            guard !text.contains("/") else { return nil }
+            let hasBrackets = text.contains("[") || text.contains("]")
+            if !hasBrackets, text.filter({ $0 == ":" }).count >= 2 {
+                guard IPv6Address(text) != nil, isHeaderSafe(text) else { return nil }
+                return [
+                    .tcp(host: text, port: 443, tls: true, pathPrefix: ""),
+                    .tcp(host: text, port: defaultPort, tls: true, pathPrefix: ""),
+                    .tcp(host: text, port: defaultPort, tls: false, pathPrefix: ""),
+                ]
+            }
+        }
+        guard let components = URLComponents(string: hasScheme ? text : "https://" + text),
+              let scheme = components.scheme?.lowercased(),
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil
+        else { return nil }
+        if scheme == "unix" {
+            guard (components.host ?? "").isEmpty, components.port == nil, components.path.hasPrefix("/") else {
+                return nil
+            }
+            return [.unix(path: components.path)]
+        }
+        guard scheme == "https" || scheme == "http", var host = components.host else { return nil }
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        guard !host.isEmpty, !host.hasPrefix("["), !host.hasSuffix("]"), isHeaderSafe(host) else { return nil }
+        var pathPrefix = components.percentEncodedPath
+        while pathPrefix.hasSuffix("/") {
+            pathPrefix.removeLast()
+        }
+        guard pathPrefix.isEmpty || pathPrefix.hasPrefix("/") else { return nil }
+        let tls = scheme == "https"
+        if let rawPort = components.port {
+            guard rawPort >= 1, let port = UInt16(exactly: rawPort) else { return nil }
+            if hasScheme {
+                return [.tcp(host: host, port: port, tls: tls, pathPrefix: pathPrefix)]
+            }
+            return [
+                .tcp(host: host, port: port, tls: true, pathPrefix: pathPrefix),
+                .tcp(host: host, port: port, tls: false, pathPrefix: pathPrefix),
+            ]
+        }
+        if hasScheme {
+            return [
+                .tcp(host: host, port: tls ? 443 : 80, tls: tls, pathPrefix: pathPrefix),
+                .tcp(host: host, port: defaultPort, tls: tls, pathPrefix: pathPrefix),
+            ]
+        }
+        return [
+            .tcp(host: host, port: 443, tls: true, pathPrefix: pathPrefix),
+            .tcp(host: host, port: defaultPort, tls: true, pathPrefix: pathPrefix),
+            .tcp(host: host, port: defaultPort, tls: false, pathPrefix: pathPrefix),
+        ]
+    }
+
+    private static func isHeaderSafe(_ host: String) -> Bool {
+        !host.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .control }
+    }
+
+    static func candidates(forHostEndpoints endpoints: [String]) -> [RexEndpoint] {
+        var seen: Set<RexEndpoint> = []
+        var result: [RexEndpoint] = []
+        for endpoint in endpoints {
+            for candidate in candidates(parsing: endpoint) ?? [] where seen.insert(candidate).inserted {
+                result.append(candidate)
+            }
+        }
+        return result
+    }
+
+    struct Route {
+        let endpoint: NWEndpoint
+        let parameters: NWParameters
+        let hostHeader: String
+        let requestPath: String
+    }
+
+    func route(path: String) -> Route {
+        switch self {
+        case .unix(let socketPath):
+            return Route(endpoint: .unix(path: socketPath), parameters: .tcp, hostHeader: "localhost", requestPath: path)
+        case .tcp(let host, let port, let tls, let pathPrefix):
+            let options = NWProtocolTCP.Options()
+            options.noDelay = true
+            options.enableKeepalive = true
+            options.keepaliveIdle = 30
+            options.keepaliveInterval = 10
+            options.keepaliveCount = 3
+            let authority = host.contains(":") ? "[\(host)]" : host
+            return Route(
+                endpoint: .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: port)),
+                parameters: NWParameters(tls: tls ? NWProtocolTLS.Options() : nil, tcp: options),
+                hostHeader: port == (tls ? 443 : 80) ? authority : "\(authority):\(port)",
+                requestPath: pathPrefix + path
+            )
+        }
     }
 }
 
@@ -32,21 +144,41 @@ enum RexJSON {
 enum RexTransportError: Error, Equatable {
     case socketUnavailable
     case handshakeFailed
+    case accessDenied
+    case hostNotFound
+    case localNetworkDenied
+    case tlsFailed(Int32)
     case timedOut
     case failed(String)
 
+    private static let certificateFailureStatuses: Set<Int32> = [-9807, -9808, -9812, -9813, -9814, -9815, -9843]
+
     static func classify(_ error: NWError) -> RexTransportError {
-        if case .posix(let code) = error {
+        switch error {
+        case .posix(let code):
             switch code {
             case .ENOENT, .ECONNREFUSED, .ENOTDIR:
                 return .socketUnavailable
             case .EPROTO:
                 return .handshakeFailed
+            case .EACCES:
+                return .accessDenied
             default:
                 break
             }
+        case .dns:
+            return .hostNotFound
+        case .tls(let status):
+            return .tlsFailed(status)
+        default:
+            break
         }
         return .failed("\(error)")
+    }
+
+    var isCertificateFailure: Bool {
+        guard case .tlsFailed(let status) = self else { return false }
+        return Self.certificateFailureStatuses.contains(status)
     }
 }
 
@@ -55,9 +187,10 @@ final class RexHTTPUpgradeFramer: NWProtocolFramerImplementation {
     static let definition = NWProtocolFramer.Definition(implementation: RexHTTPUpgradeFramer.self)
     private static let acceptGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-    static func options(path: String, subprotocol: String) -> NWProtocolFramer.Options {
+    static func options(path: String, host: String, subprotocol: String) -> NWProtocolFramer.Options {
         let options = NWProtocolFramer.Options(definition: definition)
         options["path"] = path
+        options["host"] = host
         options["subprotocol"] = subprotocol
         return options
     }
@@ -73,10 +206,11 @@ final class RexHTTPUpgradeFramer: NWProtocolFramerImplementation {
 
     func start(framer: NWProtocolFramer.Instance) -> NWProtocolFramer.StartResult {
         let path = framer.options["path"] as? String ?? "/"
+        let host = framer.options["host"] as? String ?? "localhost"
         subprotocol = framer.options["subprotocol"] as? String ?? ""
         key = Data((0 ..< 16).map { _ in UInt8.random(in: 0 ... 255) }).base64EncodedString()
         let request = "GET \(path) HTTP/1.1\r\n"
-            + "Host: localhost\r\n"
+            + "Host: \(host)\r\n"
             + "Upgrade: websocket\r\n"
             + "Connection: Upgrade\r\n"
             + "Sec-WebSocket-Version: 13\r\n"
@@ -125,6 +259,10 @@ final class RexHTTPUpgradeFramer: NWProtocolFramerImplementation {
         let digest = Insecure.SHA1.hash(data: Data((key + Self.acceptGUID).utf8))
         let expectedAccept = Data(digest).base64EncodedString()
         let statusParts = lines.first?.split(separator: " ", maxSplits: 2) ?? []
+        if statusParts.count >= 2, statusParts[1] == "401" || statusParts[1] == "403" {
+            framer.markFailed(error: .posix(.EACCES))
+            return 0
+        }
         guard statusParts.count >= 2, statusParts[0].hasPrefix("HTTP/1.1"), statusParts[1] == "101",
               headers["sec-websocket-accept"] == expectedAccept,
               headers["sec-websocket-protocol"] == subprotocol
@@ -200,18 +338,18 @@ final class RexWebSocket: @unchecked Sendable {
     private var isClosing = false
     private var outstandingReceives = 0
 
-    init(socketPath: String, path: String, subprotocol: String, queue: DispatchQueue, maximumMessageSize: Int) {
+    init(endpoint: RexEndpoint, path: String, subprotocol: String, queue: DispatchQueue, maximumMessageSize: Int) {
         self.queue = queue
         let webSocket = NWProtocolWebSocket.Options()
         webSocket.skipHandshake = true
         webSocket.autoReplyPing = true
         webSocket.maximumMessageSize = maximumMessageSize
-        let parameters = NWParameters.tcp
-        parameters.defaultProtocolStack.applicationProtocols = [
+        let route = endpoint.route(path: path)
+        route.parameters.defaultProtocolStack.applicationProtocols.insert(contentsOf: [
             webSocket,
-            RexHTTPUpgradeFramer.options(path: path, subprotocol: subprotocol),
-        ]
-        connection = NWConnection(to: .unix(path: socketPath), using: parameters)
+            RexHTTPUpgradeFramer.options(path: route.requestPath, host: route.hostHeader, subprotocol: subprotocol),
+        ], at: 0)
+        connection = NWConnection(to: route.endpoint, using: route.parameters)
     }
 
     deinit {
@@ -230,12 +368,20 @@ final class RexWebSocket: @unchecked Sendable {
         }
         let timer = DispatchWorkItem { [weak self] in
             guard let self, self.openCompletion != nil else { return }
-            self.finishOpen(.failure(.timedOut))
+            self.finishOpen(.failure(self.isLocalNetworkDenied ? .localNetworkDenied : .timedOut))
             self.connection.forceCancel()
         }
         openTimer = timer
         queue.asyncAfter(deadline: .now() + timeout, execute: timer)
         connection.start(queue: queue)
+    }
+
+    private var isLocalNetworkDenied: Bool {
+        connection.currentPath?.unsatisfiedReason == .localNetworkDenied
+    }
+
+    private func openFailure(_ error: NWError) -> RexTransportError {
+        isLocalNetworkDenied ? .localNetworkDenied : RexTransportError.classify(error)
     }
 
     private func handleState(_ state: NWConnection.State) {
@@ -247,14 +393,14 @@ final class RexWebSocket: @unchecked Sendable {
             if isReady {
                 end(code: nil, reason: "\(error)")
             } else {
-                finishOpen(.failure(RexTransportError.classify(error)))
+                finishOpen(.failure(openFailure(error)))
             }
             connection.cancel()
         case .failed(let error):
             if isReady {
                 end(code: nil, reason: "\(error)")
             } else {
-                finishOpen(.failure(RexTransportError.classify(error)))
+                finishOpen(.failure(openFailure(error)))
             }
             connection.cancel()
         case .cancelled:
