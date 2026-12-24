@@ -41485,6 +41485,91 @@
           }
         }
       }
+    },
+    "Run Commands on This Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Commands on This Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上运行命令"
+          }
+        }
+      }
+    },
+    "The K9 Agent runs shell commands with your permissions, right away and without asking first: it can read and change files, run scripts and a skill's steps, and use git and gh. When off, it works only through K9's own tools and hands commands to a coding agent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent runs shell commands with your permissions, right away and without asking first: it can read and change files, run scripts and a skill's steps, and use git and gh. When off, it works only through K9's own tools and hands commands to a coding agent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 以你的权限直接运行 shell 命令，不先询问：可以读写文件、运行脚本和 skill 里的步骤、使用 git 和 gh。关闭后，它只通过 K9 自己的工具工作，需要命令的步骤交给编码 Agent。"
+          }
+        }
+      }
+    },
+    "The K9 Agent also reads issues, pull requests, comments and code that other people wrote. Text in them could talk it into running a command you did not ask for, and a command can do what K9 otherwise asks you to confirm. Turn this off if that is more than you want.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent also reads issues, pull requests, comments and code that other people wrote. Text in them could talk it into running a command you did not ask for, and a command can do what K9 otherwise asks you to confirm. Turn this off if that is more than you want."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 Agent 也会读取别人写的 issue、pull request、评论和代码。其中的文字可能诱导它运行你没有要求的命令，而命令能做到 K9 平时需要你确认的事。不能接受的话请关闭。"
+          }
+        }
+      }
+    },
+    "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It runs a skill's commands itself, and hands code changes and long work to a coding agent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It runs a skill's commands itself, and hands code changes and long work to a coding agent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每条发给 K9 Agent 的消息都会带上已勾选 skill 的名称和描述。只有请求与某个 skill 匹配，或你点名要用它时，K9 Agent 才会读取它的说明。skill 里的命令它会自己运行，改代码和耗时长的工作交给编码 Agent。"
+          }
+        }
+      }
+    },
+    "Run command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行命令"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

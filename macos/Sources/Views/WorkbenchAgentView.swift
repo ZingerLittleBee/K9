@@ -215,6 +215,7 @@ enum WorkbenchFormat {
         case "list_repo_files": return String(localized: "List files")
         case "read_repo_file": return String(localized: "Read file")
         case "read_skill": return String(localized: "Read skill")
+        case "run_shell": return String(localized: "Run command")
         case "search_repo": return String(localized: "Search repository")
         case "run_git_read": return String(localized: "Git history")
         case "get_project_context": return String(localized: "Project context")
@@ -310,6 +311,7 @@ enum WorkbenchFormat {
         case "read_repo_file", "get_project_document": return "doc.text"
         case "search_repo": return "magnifyingglass"
         case "read_skill": return "puzzlepiece.extension"
+        case "run_shell": return "terminal"
         case "run_git_read": return "clock.arrow.circlepath"
         case "get_project_context": return "square.stack.3d.up"
         case "get_settings": return "gearshape"

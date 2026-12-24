@@ -4700,6 +4700,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     public var memoryEnabled: Bool?
     public var memoryDailyLimitUsd: Int?
     public var skillsDisabled: [String]?
+    public var k9AgentShell: Bool?
     public var selfAuthors: [String]
     public var selfPrMode: String
     public var autonomy: AutonomyConfig
@@ -4733,6 +4734,7 @@ public struct SettingsValues: Codable, Hashable, Sendable {
         case memoryEnabled = "memory_enabled"
         case memoryDailyLimitUsd = "memory_daily_limit_usd"
         case skillsDisabled = "skills_disabled"
+        case k9AgentShell = "k9_agent_shell"
         case selfAuthors = "self_authors"
         case selfPrMode = "self_pr_mode"
         case autonomy

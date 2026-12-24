@@ -68,6 +68,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
     case sync
     case scheduling
     case memory
+    case agentShell
     case language
     case projects
     case location
@@ -97,7 +98,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
 
     var section: SettingsSection {
         switch self {
-        case .server, .sync, .scheduling, .memory, .language: return .general
+        case .server, .sync, .scheduling, .memory, .agentShell, .language: return .general
         case .projects: return .projects
         case .location, .myPRs: return .repository
         case .level, .advance, .gates, .verification, .afterMerge: return .autonomy
@@ -116,6 +117,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .sync: return String(localized: "GitHub Sync")
         case .scheduling: return String(localized: "Task Scheduling")
         case .memory: return String(localized: "Agent Memory")
+        case .agentShell: return String(localized: "K9 Agent")
         case .language: return String(localized: "Language & Notifications")
         case .projects: return String(localized: "Projects")
         case .location: return String(localized: "Location")
@@ -150,6 +152,7 @@ enum SettingsCardKind: String, CaseIterable, Hashable {
         case .sync: return "arrow.triangle.2.circlepath"
         case .scheduling: return "square.3.layers.3d"
         case .memory: return "brain"
+        case .agentShell: return "terminal"
         case .language: return "bell"
         case .projects: return "square.stack.3d.up"
         case .location: return "folder"
@@ -1003,7 +1006,10 @@ struct SettingsView: View {
         let kinds: [SettingsCardKind]
         switch section {
         case .general:
-            kinds = settings == nil ? [.server, .language] : [.server, .sync, .scheduling, .memory, .language]
+            let all: [SettingsCardKind] = [.server, .sync, .scheduling, .memory, .agentShell, .language]
+            kinds = settings == nil
+                ? [.server, .language]
+                : all.filter { $0 != .agentShell || settings?.values.k9AgentShell != nil }
         case .projects:
             kinds = settings?.projects == nil ? [.projects] : [.projects, .myPRs]
         case .repository:
@@ -1117,6 +1123,8 @@ struct SettingsView: View {
             schedulingCard(settings, filter)
         case .memory:
             memoryCard(settings, filter)
+        case .agentShell:
+            agentShellCard(settings, filter)
         case .location:
             locationCard(settings, filter)
         case .myPRs:
@@ -1154,6 +1162,7 @@ struct SettingsView: View {
             SettingsSkillsCardView(
                 skills: settings.skills ?? [],
                 disabled: stringsValue("skills.disabled", settings.values.skillsDisabled ?? []),
+                hasShell: boolValue("k9_agent.shell", settings.values.k9AgentShell ?? false),
                 filter: filter,
                 listState: skillsListState,
                 rowErrors: rowErrors,
@@ -1272,6 +1281,19 @@ struct SettingsView: View {
                     store.selectTab(.runtime)
                 }
             }
+        }
+    }
+
+    private func agentShellCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
+        let saved = settings.values.k9AgentShell ?? true
+        return SettingsCard(kind: .agentShell) {
+            if filter.row("agentShell") {
+                row("agentShell", filter) {
+                    toggle("k9_agent.shell", saved, row: "agentShell", in: filter)
+                }
+            }
+        } note: {
+            Text("The K9 Agent also reads issues, pull requests, comments and code that other people wrote. Text in them could talk it into running a command you did not ask for, and a command can do what K9 otherwise asks you to confirm. Turn this off if that is more than you want.")
         }
     }
 
@@ -2427,6 +2449,13 @@ struct SettingsView: View {
                 "agentMemory", .memory, String(localized: "Learn From Runs and Your Messages"),
                 String(localized: "K9 keeps short notes for each project, such as what works when a command fails or a preference you stated, and gives them to later agent runs. When off, it learns nothing new and runs get no notes. Existing notes are kept. When you turn it on again, K9 also reads what happened in between, up to seven days back."),
                 ["memory.enabled", "k9 memory", "notes", "learn"]
+            )
+        }
+        if values.k9AgentShell != nil {
+            add(
+                "agentShell", .agentShell, String(localized: "Run Commands on This Mac"),
+                String(localized: "The K9 Agent runs shell commands with your permissions, right away and without asking first: it can read and change files, run scripts and a skill's steps, and use git and gh. When off, it works only through K9's own tools and hands commands to a coding agent."),
+                ["k9_agent.shell", "shell", "terminal", "bash", "command"]
             )
         }
         if values.memoryDailyLimitUsd != nil {
@@ -4417,6 +4446,7 @@ private struct SettingsSimulatorPoolCardView: View {
 private struct SettingsSkillsCardView: View {
     let skills: [SettingsSkill]
     let disabled: [String]
+    let hasShell: Bool
     let filter: SettingsFilter
     let listState: SettingsSkillsListState
     let rowErrors: [String: String]
@@ -4502,7 +4532,11 @@ private struct SettingsSkillsCardView: View {
                 moreSkillsButton(count: matching.count - Self.collapsedCount)
             }
         } note: {
-            Text("The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It has no shell, so it hands steps that need commands or file edits to a coding agent.")
+            Text(
+                hasShell
+                    ? "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It runs a skill's commands itself, and hands code changes and long work to a coding agent."
+                    : "The K9 Agent gets the name and description of every checked skill with each message, and reads a skill's instructions when a request matches it or you name the skill. It has no shell, so it hands steps that need commands or file edits to a coding agent."
+            )
             Text("K9 looks in `~/.agents/skills`, `~/.pi/agent/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` and `~/.gemini/antigravity/skills`. A skill you install later starts checked.")
         }
     }
