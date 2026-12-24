@@ -41570,6 +41570,261 @@
           }
         }
       }
+    },
+    "This Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac"
+          }
+        }
+      }
+    },
+    "New Session on This Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Session on This Mac"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上新建会话"
+          }
+        }
+      }
+    },
+    "New Session on %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Session on %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上新建会话"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接…"
+          }
+        }
+      }
+    },
+    "No answer. Check that this Mac and the host are on the same network or VPN, and that Rex is running on the host.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No answer. Check that this Mac and the host are on the same network or VPN, and that Rex is running on the host."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有应答。请确认这台 Mac 和主机在同一网络或 VPN 中，并且主机上正在运行 Rex。"
+          }
+        }
+      }
+    },
+    "Couldn't find this host. Check this Mac's network or VPN first, then the host's address in Rex.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't find this host. Check this Mac's network or VPN first, then the host's address in Rex."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到这台主机。请先检查这台 Mac 的网络或 VPN，再在 Rex 中检查主机地址。"
+          }
+        }
+      }
+    },
+    "Certificate not trusted, so K9 did not connect. Check this host's address in Rex.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Certificate not trusted, so K9 did not connect. Check this host's address in Rex."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "证书不受信任，K9 没有连接。请在 Rex 中检查这台主机的地址。"
+          }
+        }
+      }
+    },
+    "Something answered, but it is not a Rex server. Check this host's address in Rex.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something answered, but it is not a Rex server. Check this host's address in Rex."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有应答，但不是 Rex 服务器。请在 Rex 中检查这台主机的地址。"
+          }
+        }
+      }
+    },
+    "macOS is keeping K9 off the local network. Allow K9 in System Settings > Privacy & Security > Local Network, then retry.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS is keeping K9 off the local network. Allow K9 in System Settings > Privacy & Security > Local Network, then retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 不允许 K9 访问本地网络。请在“系统设置 > 隐私与安全性 > 本地网络”中允许 K9，然后重试。"
+          }
+        }
+      }
+    },
+    "Connected, but K9 couldn't load this host's sessions. Retry, or update Rex on this host.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected, but K9 couldn't load this host's sessions. Retry, or update Rex on this host."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接，但 K9 无法加载这台主机的会话。请重试，或更新这台主机上的 Rex。"
+          }
+        }
+      }
+    },
+    "This host refused the connection. Check its Rex access settings, then retry.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This host refused the connection. Check its Rex access settings, then retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台主机拒绝了连接。请检查它的 Rex 访问设置，然后重试。"
+          }
+        }
+      }
+    },
+    "Rex on this host uses an API version K9 can't work with. Update Rex on this host, or update K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rex on this host uses an API version K9 can't work with. Update Rex on this host, or update K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台主机上的 Rex 与 K9 的 API 版本不兼容。请更新这台主机上的 Rex，或更新 K9。"
+          }
+        }
+      }
+    },
+    "K9 can't use this kind of address. Add an http or https address for this host in Rex.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 can't use this kind of address. Add an http or https address for this host in Rex."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 无法使用这种地址。请在 Rex 中为这台主机添加 http 或 https 地址。"
+          }
+        }
+      }
+    },
+    "Couldn't reach %@, so no terminal was opened.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't reach %@, so no terminal was opened."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 %@，没有打开终端。"
+          }
+        }
+      }
+    },
+    "Couldn't reach %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't reach %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 %@。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

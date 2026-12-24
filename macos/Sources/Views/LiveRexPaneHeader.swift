@@ -70,6 +70,14 @@ struct LiveRexPaneHeader: View {
         descriptor?.matchedTaskId.flatMap { store.task(for: $0) }
     }
 
+    private var remoteHostSection: K9RemoteHostSection? {
+        manager.remoteHostSections.first { $0.host == session.kind.rexHost }
+    }
+
+    private var remoteHostLabel: String? {
+        remoteHostSection?.label
+    }
+
     private var programKey: String? {
         if session.kind.isRex {
             return paneMeta?.programKey
@@ -139,7 +147,7 @@ struct LiveRexPaneHeader: View {
         Tool.allCases.filter { tool in
             switch tool {
             case .viewTask: return linkedTask != nil
-            case .openInRex: return session.kind.isRex
+            case .openInRex: return session.kind.rexHost?.isLocal == true
             case .zoom: return paneCount > 1
             case .splitRight, .splitDown, .close: return true
             }
@@ -193,7 +201,7 @@ struct LiveRexPaneHeader: View {
             .contentShape(Rectangle())
             .help(helpText(title: title))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: title.text))
+            .accessibilityLabel(Text(verbatim: [title.text, remoteHostLabel].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityAddTraits(isFocusedPane ? [.isHeader, .isSelected] : .isHeader)
 
             indicators
@@ -237,6 +245,10 @@ struct LiveRexPaneHeader: View {
 
     @ViewBuilder
     private var indicators: some View {
+        if let section = remoteHostSection {
+            K9MetaTag(text: section.label, symbolName: section.symbolName)
+                .accessibilityHidden(true)
+        }
         if isMuted {
             Image(systemName: "speaker.slash")
                 .font(.k9Icon(10.5, weight: .medium))
@@ -278,7 +290,9 @@ struct LiveRexPaneHeader: View {
                 Label("Resync Terminal", systemImage: "arrow.triangle.2.circlepath")
             }
             .disabled(session.hasExited)
-            menuButton(.openInRex)
+            if session.kind.rexHost?.isLocal == true {
+                menuButton(.openInRex)
+            }
         }
         Divider()
         menuButton(.close)
@@ -358,6 +372,9 @@ struct LiveRexPaneHeader: View {
 
     private func helpText(title: PaneTitle) -> String {
         var context: [String] = []
+        if let remoteHostLabel {
+            context.append(remoteHostLabel)
+        }
         if let sessionLabel = descriptor?.sessionLabel, !sessionLabel.isEmpty {
             context.append(sessionLabel)
         }
@@ -378,13 +395,14 @@ struct LiveRexPaneToolButton: View {
     var side: CGFloat = 24
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbolName)
                 .font(.k9Icon(12, weight: .regular))
-                .foregroundStyle(tint ?? ink.opacity(isHovered ? 0.95 : restingOpacity))
+                .foregroundStyle(tint ?? ink.opacity(isHovered && isEnabled ? 0.95 : restingOpacity))
                 .frame(width: side, height: side)
                 .background {
                     if let tint {
@@ -393,7 +411,7 @@ struct LiveRexPaneToolButton: View {
                             .padding(1)
                     } else {
                         RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(ink.opacity(isHovered ? 0.1 : 0))
+                            .fill(ink.opacity(isHovered && isEnabled ? 0.1 : 0))
                     }
                 }
                 .contentShape(Rectangle())

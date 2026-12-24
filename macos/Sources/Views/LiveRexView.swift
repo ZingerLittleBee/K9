@@ -48,16 +48,20 @@ struct LiveRexView: View {
         allDescriptors.filter { $0.kind.isRex && !$0.isK9Session && !$0.isRemote }
     }
 
-    private var railDescriptors: [K9TerminalDescriptor] {
+    private var thisMacDescriptors: [K9TerminalDescriptor] {
         allDescriptors.filter { !$0.isRemote }
     }
 
     private var otherRexSessionGroups: [LiveRexSessionGroup] {
+        sessionGroups(from: otherRexDescriptors)
+    }
+
+    private func sessionGroups(from descriptors: [K9TerminalDescriptor]) -> [LiveRexSessionGroup] {
         var order: [String] = []
         var labelsBySessionId: [String: String] = [:]
         var descriptorsBySessionId: [String: [K9TerminalDescriptor]] = [:]
 
-        for descriptor in otherRexDescriptors {
+        for descriptor in descriptors {
             guard let sessionId = descriptor.kind.rexSessionId else { continue }
             if descriptorsBySessionId[sessionId] == nil {
                 order.append(sessionId)
@@ -79,9 +83,25 @@ struct LiveRexView: View {
         }
     }
 
+    private func remoteDescriptors(for section: K9RemoteHostSection) -> [K9TerminalDescriptor] {
+        allDescriptors.filter { $0.host == section.host }
+    }
+
+    private var railTabCount: Int {
+        var count = thisMacDescriptors.count
+        for section in manager.remoteHostSections where !section.isCollapsed && section.phase == .sessions {
+            count += remoteDescriptors(for: section).count
+        }
+        return count
+    }
+
     private var activeDescriptor: K9TerminalDescriptor? {
         guard let activeId = manager.activeTabId else { return nil }
         return allDescriptors.first(where: { $0.id == activeId })
+    }
+
+    private var isCreatingOnActiveHost: Bool {
+        manager.isCreating(on: activeDescriptor?.host ?? .local)
     }
 
     private var activeFocusedSession: K9TerminalSession? {
@@ -336,8 +356,8 @@ struct LiveRexView: View {
                         .font(.k9(.body, weight: .semibold))
                 }
 
-                if !railDescriptors.isEmpty {
-                    Text(String(railDescriptors.count))
+                if railTabCount > 0 {
+                    Text(String(railTabCount))
                         .font(.k9(.meta, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
@@ -349,6 +369,7 @@ struct LiveRexView: View {
                 Spacer()
 
                 Button {
+                    manager.reloadHostLists()
                     Task { await store.refreshSnapshot() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -375,7 +396,7 @@ struct LiveRexView: View {
 
             Divider()
 
-            if railDescriptors.isEmpty {
+            if !manager.showsHostHeaders && thisMacDescriptors.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "terminal")
                         .font(.k9Icon(24, weight: .light))
@@ -393,24 +414,10 @@ struct LiveRexView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        if !k9Descriptors.isEmpty {
-                            railSection(
-                                title: String(localized: "K9 Rex Session"),
-                                count: k9Descriptors.count,
-                                descriptors: k9Descriptors
-                            )
-                        }
-
-                        if !localDescriptors.isEmpty {
-                            railSection(
-                                title: String(localized: "Local Ghostty Shells"),
-                                count: localDescriptors.count,
-                                descriptors: localDescriptors
-                            )
-                        }
-
-                        ForEach(otherRexSessionGroups) { group in
-                            rexSessionSection(group)
+                        if manager.showsHostHeaders {
+                            hostSections
+                        } else {
+                            localRailGroups
                         }
                     }
                     .padding(8)
@@ -418,6 +425,103 @@ struct LiveRexView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder
+    private var localRailGroups: some View {
+        if !k9Descriptors.isEmpty {
+            railSection(
+                title: String(localized: "K9 Rex Session"),
+                count: k9Descriptors.count,
+                descriptors: k9Descriptors
+            )
+        }
+
+        if !localDescriptors.isEmpty {
+            railSection(
+                title: String(localized: "Local Ghostty Shells"),
+                count: localDescriptors.count,
+                descriptors: localDescriptors
+            )
+        }
+
+        ForEach(otherRexSessionGroups) { group in
+            rexSessionSection(group)
+        }
+    }
+
+    @ViewBuilder
+    private var hostSections: some View {
+        LiveRexHostHeader(
+            title: String(localized: "This Mac"),
+            symbolName: "laptopcomputer",
+            isCollapsed: manager.isLocalHostCollapsed,
+            newSessionHelp: String(localized: "New Session on This Mac"),
+            canCreateSession: !manager.isCreating(on: .local),
+            onToggle: {
+                toggleHost(.local, isCollapsed: manager.isLocalHostCollapsed)
+            },
+            onNewSession: {
+                Task {
+                    await manager.createNewRexSession(store: store)
+                }
+            }
+        )
+
+        if !manager.isLocalHostCollapsed {
+            if thisMacDescriptors.isEmpty {
+                LiveRexHostStatusRow(kind: .note(String(localized: "No Open Terminals")))
+            } else {
+                localRailGroups
+            }
+        }
+
+        ForEach(manager.remoteHostSections) { section in
+            LiveRexHostHeader(
+                title: section.label,
+                symbolName: section.symbolName,
+                isCollapsed: section.isCollapsed,
+                newSessionHelp: String(localized: "New Session on \(section.label)"),
+                canCreateSession: section.canCreateSession && !manager.isCreating(on: section.host),
+                onToggle: {
+                    toggleHost(section.host, isCollapsed: section.isCollapsed)
+                },
+                onNewSession: {
+                    Task {
+                        await manager.createNewRexSession(host: section.host, store: store)
+                    }
+                }
+            )
+
+            if !section.isCollapsed {
+                remoteHostBody(section)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func remoteHostBody(_ section: K9RemoteHostSection) -> some View {
+        switch section.phase {
+        case .connecting:
+            LiveRexHostStatusRow(kind: .connecting)
+        case .sessions:
+            ForEach(sessionGroups(from: remoteDescriptors(for: section))) { group in
+                rexSessionSection(group)
+            }
+        case .empty:
+            LiveRexHostStatusRow(kind: .note(String(localized: "No Open Terminals")))
+        case .unreachable, .denied, .incompatible, .unsupported:
+            LiveRexHostStatusRow(
+                kind: .problem(section.phase.liveRexProblemMessage ?? ""),
+                onRetry: section.phase.liveRexAllowsRetry ? { manager.retryHost(section.id) } : nil
+            )
+        }
+    }
+
+    private func toggleHost(_ host: RexHostID, isCollapsed: Bool) {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+            manager.setHostCollapsed(!isCollapsed, host: host)
+        }
     }
 
     private var newTerminalMenu: some View {
@@ -432,52 +536,14 @@ struct LiveRexView: View {
             } label: {
                 Label("New Tab", systemImage: "rectangle.badge.plus")
             }
-            .disabled(manager.isCreatingTab)
+            .disabled(isCreatingOnActiveHost)
 
-            Button {
-                Task {
-                    await manager.createNewRexSession(store: store)
+            if manager.showsHostHeaders {
+                Section(String(localized: "This Mac")) {
+                    thisMacMenuItems
                 }
-            } label: {
-                Label("New Session", systemImage: "plus.rectangle.on.rectangle")
-            }
-            .disabled(manager.isCreatingTab)
-
-            Button {
-                manager.openLocalShell(
-                    title: nil,
-                    workingDirectory: defaultWorkingDirectory
-                )
-            } label: {
-                Label("New Local Ghostty Shell", systemImage: "terminal")
-            }
-
-            if !worktreeTasks.isEmpty {
-                Divider()
-                Menu("Open Task Worktree") {
-                    ForEach(worktreeTasks.prefix(12)) { task in
-                        if let wt = task.worktreePath {
-                            Menu("\(task.rexDisplayTabLabel) · \(task.title)") {
-                                Button {
-                                    Task {
-                                        await store.openTaskInLiveRex(task)
-                                    }
-                                } label: {
-                                    Label("Open in Rex (k9)", systemImage: "rectangle.badge.plus")
-                                }
-                                Button {
-                                    manager.openLocalShell(
-                                        title: task.rexDisplayTabLabel,
-                                        workingDirectory: wt,
-                                        matchedTaskId: task.id
-                                    )
-                                } label: {
-                                    Label("Open Local Ghostty Shell", systemImage: "terminal")
-                                }
-                            }
-                        }
-                    }
-                }
+            } else {
+                thisMacMenuItems
             }
         } label: {
             Image(systemName: "plus")
@@ -488,6 +554,55 @@ struct LiveRexView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(String(localized: "New Terminal Tab"))
+    }
+
+    @ViewBuilder
+    private var thisMacMenuItems: some View {
+        Button {
+            Task {
+                await manager.createNewRexSession(store: store)
+            }
+        } label: {
+            Label("New Session", systemImage: "plus.rectangle.on.rectangle")
+        }
+        .disabled(manager.isCreating(on: .local))
+
+        Button {
+            manager.openLocalShell(
+                title: nil,
+                workingDirectory: defaultWorkingDirectory
+            )
+        } label: {
+            Label("New Local Ghostty Shell", systemImage: "terminal")
+        }
+
+        if !worktreeTasks.isEmpty {
+            Divider()
+            Menu("Open Task Worktree") {
+                ForEach(worktreeTasks.prefix(12)) { task in
+                    if let wt = task.worktreePath {
+                        Menu("\(task.rexDisplayTabLabel) · \(task.title)") {
+                            Button {
+                                Task {
+                                    await store.openTaskInLiveRex(task)
+                                }
+                            } label: {
+                                Label("Open in Rex (k9)", systemImage: "rectangle.badge.plus")
+                            }
+                            Button {
+                                manager.openLocalShell(
+                                    title: task.rexDisplayTabLabel,
+                                    workingDirectory: wt,
+                                    matchedTaskId: task.id
+                                )
+                            } label: {
+                                Label("Open Local Ghostty Shell", systemImage: "terminal")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static func loadCollapsedRexSessionIds() -> Set<String> {
@@ -516,7 +631,7 @@ struct LiveRexView: View {
 
     private func ensureActiveRexSessionExpanded() {
         guard let activeId = manager.activeTabId,
-              let descriptor = otherRexDescriptors.first(where: { $0.id == activeId }),
+              let descriptor = allDescriptors.first(where: { $0.id == activeId && $0.kind.isRex && !$0.isK9Session }),
               let sessionId = descriptor.kind.rexSessionId,
               collapsedRexSessionIds.contains(sessionId)
         else {
@@ -771,11 +886,11 @@ struct LiveRexView: View {
                         title: String(localized: "New Tab"),
                         symbolName: "rectangle.badge.plus",
                         weight: .semibold,
-                        isLoading: manager.isCreatingTab
+                        isLoading: isCreatingOnActiveHost
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(manager.isCreatingTab)
+                .disabled(isCreatingOnActiveHost)
 
                 Button {
                     Task {
@@ -788,7 +903,7 @@ struct LiveRexView: View {
                     )
                 }
                 .buttonStyle(.bordered)
-                .disabled(manager.isCreatingTab)
+                .disabled(manager.isCreating(on: .local))
 
                 Button {
                     manager.openLocalShell(
@@ -1527,34 +1642,36 @@ private struct LiveRexRailRowView: View {
         .contextMenu {
             Button("Rename Tab…", action: onRename)
 
-            Button(
-                isMuted ? String(localized: "Unmute Tab") : String(localized: "Mute Tab"),
-                action: onToggleMute
-            )
+            if !descriptor.isRemote {
+                Button(
+                    isMuted ? String(localized: "Unmute Tab") : String(localized: "Mute Tab"),
+                    action: onToggleMute
+                )
 
-            Button(
-                isUnread ? String(localized: "Mark as Read") : String(localized: "Mark as Unread"),
-                action: onToggleUnread
-            )
-            .keyboardShortcut("u", modifiers: [.option, .command])
+                Button(
+                    isUnread ? String(localized: "Mark as Read") : String(localized: "Mark as Unread"),
+                    action: onToggleUnread
+                )
+                .keyboardShortcut("u", modifiers: [.option, .command])
 
-            Divider()
+                Divider()
 
-            Button("Move Tab Up", action: onMoveUp)
-                .keyboardShortcut(.upArrow, modifiers: [.control, .shift])
-                .disabled(!canMoveUp)
+                Button("Move Tab Up", action: onMoveUp)
+                    .keyboardShortcut(.upArrow, modifiers: [.control, .shift])
+                    .disabled(!canMoveUp)
 
-            Button("Move Tab Down", action: onMoveDown)
-                .keyboardShortcut(.downArrow, modifiers: [.control, .shift])
-                .disabled(!canMoveDown)
+                Button("Move Tab Down", action: onMoveDown)
+                    .keyboardShortcut(.downArrow, modifiers: [.control, .shift])
+                    .disabled(!canMoveDown)
 
-            if !destinationSessions.isEmpty {
-                Menu("Move to Session") {
-                    ForEach(destinationSessions, id: \.sessionId) { session in
-                        Button {
-                            onMoveToSession(session.sessionId)
-                        } label: {
-                            Text(verbatim: session.label.isEmpty ? session.sessionId : session.label)
+                if !destinationSessions.isEmpty {
+                    Menu("Move to Session") {
+                        ForEach(destinationSessions, id: \.sessionId) { session in
+                            Button {
+                                onMoveToSession(session.sessionId)
+                            } label: {
+                                Text(verbatim: session.label.isEmpty ? session.sessionId : session.label)
+                            }
                         }
                     }
                 }

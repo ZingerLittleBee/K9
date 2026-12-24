@@ -293,7 +293,7 @@ struct K9App: App {
                     guard canTriggerTerminalMenuShortcut, let active = activeLiveRexDescriptor else { return }
                     store.toggleLiveRexTabMute(active.id)
                 }
-                .disabled(activeLiveRexDescriptor == nil)
+                .disabled(activeLiveRexDescriptor.map(\.isRemote) ?? true)
 
                 Button(
                     activeLiveRexDescriptor.map { store.isLiveRexTabUnread($0.id) } == true
@@ -304,7 +304,7 @@ struct K9App: App {
                     store.toggleLiveRexTabUnread(active.id, isActiveTab: true)
                 }
                 .keyboardShortcut("u", modifiers: [.option, .command])
-                .disabled(activeLiveRexDescriptor == nil)
+                .disabled(activeLiveRexDescriptor.map(\.isRemote) ?? true)
 
                 Divider()
 
