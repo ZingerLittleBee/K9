@@ -323,7 +323,7 @@ struct InspectorLiveRexPane: View {
 
             Button {
                 if let descriptor = boundDescriptor,
-                   case .rex(let sessionId, _, let windowId, _) = descriptor.kind
+                   case .rex(_, let sessionId, _, let windowId, _) = descriptor.kind
                 {
                     Task {
                         await store.openRexWindowInExternalApp(

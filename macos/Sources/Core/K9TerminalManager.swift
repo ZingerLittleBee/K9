@@ -5,20 +5,56 @@ import GhosttyTerminal
 import Observation
 
 public enum K9TerminalTabKind: Hashable, Sendable {
-    case rex(sessionId: String, sessionLabel: String, windowId: String, blockId: String)
+    case rex(host: RexHostID, sessionId: String, sessionLabel: String, windowId: String, blockId: String)
     case localShell(id: String, workingDirectory: String)
+
+    private static let hostIdAllowedCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._"
+    )
 
     public var id: String {
         switch self {
-        case .rex(let sessionId, _, let windowId, _):
-            return Self.rexTabId(sessionId: sessionId, windowId: windowId)
+        case .rex(let host, let sessionId, _, let windowId, _):
+            return Self.rexTabId(host: host, sessionId: sessionId, windowId: windowId)
         case .localShell(let id, _):
             return "local:\(id)"
         }
     }
 
-    static func rexTabId(sessionId: String, windowId: String) -> String {
-        "rex:\(sessionId):\(windowId)"
+    public var rexHost: RexHostID? {
+        if case .rex(let host, _, _, _, _) = self {
+            return host
+        }
+        return nil
+    }
+
+    static func rexTabId(host: RexHostID = .local, sessionId: String, windowId: String) -> String {
+        rexTabIdPrefix(host: host) + "\(sessionId):\(windowId)"
+    }
+
+    static func rexTabIdPrefix(host: RexHostID) -> String {
+        switch host {
+        case .local:
+            return "rex:"
+        case .remote(let id):
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: hostIdAllowedCharacters) ?? ""
+            return "rex@\(encoded):"
+        }
+    }
+
+    static func rexHost(ofTabId tabId: String) -> RexHostID? {
+        if tabId.hasPrefix("rex:") {
+            return .local
+        }
+        guard tabId.hasPrefix("rex@") else { return nil }
+        let rest = tabId.dropFirst(4)
+        guard let end = rest.firstIndex(of: ":"),
+              let decoded = String(rest[..<end]).removingPercentEncoding,
+              !decoded.isEmpty
+        else {
+            return nil
+        }
+        return .remote(decoded)
     }
 
     public var isRex: Bool {
@@ -32,14 +68,14 @@ public enum K9TerminalTabKind: Hashable, Sendable {
     }
 
     public var rexSessionId: String? {
-        if case .rex(let sessionId, _, _, _) = self {
+        if case .rex(_, let sessionId, _, _, _) = self {
             return sessionId
         }
         return nil
     }
 
     public var rexWindowId: String? {
-        if case .rex(_, _, let windowId, _) = self {
+        if case .rex(_, _, _, let windowId, _) = self {
             return windowId
         }
         return nil
@@ -80,6 +116,50 @@ public struct K9TerminalDescriptor: Identifiable, Hashable, Sendable {
         self.matchedTaskId = matchedTaskId
         self.isK9Session = isK9Session
         self.customTitle = customTitle
+    }
+}
+
+extension K9TerminalDescriptor {
+    public var host: RexHostID? {
+        kind.rexHost
+    }
+
+    public var isRemote: Bool {
+        if case .remote = kind.rexHost {
+            return true
+        }
+        return false
+    }
+}
+
+public enum K9RemoteHostPhase: Equatable, Sendable {
+    case connecting
+    case sessions
+    case empty
+    case unreachable(RexUnreachableReason)
+    case denied
+    case incompatible
+    case unsupported
+}
+
+public struct K9RemoteHostSection: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let label: String
+    public let symbolName: String
+    public let phase: K9RemoteHostPhase
+    public let isCollapsed: Bool
+
+    public var host: RexHostID {
+        .remote(id)
+    }
+
+    public var canCreateSession: Bool {
+        switch phase {
+        case .connecting, .sessions, .empty:
+            return true
+        case .unreachable, .denied, .incompatible, .unsupported:
+            return false
+        }
     }
 }
 
@@ -369,6 +449,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private var remoteTheme: RexTerminalTheme?
     private var reportedRexTheme: RexTerminalTheme?
     private let onRexTheme: (@MainActor (RexTerminalTheme) -> Void)?
+    private let allowsLocalFiles: Bool
 
     init(
         kind: K9TerminalTabKind,
@@ -387,8 +468,10 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         self.lastRexTheme = lastRexTheme
         self.prefersDarkColors = prefersDarkColors
         self.onRexTheme = onRexTheme
+        let allowsLocalFiles = kind.rexHost?.isLocal ?? true
+        self.allowsLocalFiles = allowsLocalFiles
 
-        if case .rex(_, _, _, let blockId) = kind, !blockId.isEmpty {
+        if case .rex(_, _, _, _, let blockId) = kind, !blockId.isEmpty {
             self.resolvedBlockId = blockId
         } else {
             self.resolvedBlockId = nil
@@ -400,12 +483,12 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             terminalConfiguration: appearance.terminalConfiguration()
         )
         state.onOpenURL = { url, kind in
-            Self.openTerminalURL(url, kind: kind)
+            Self.openTerminalURL(url, kind: kind, allowsLocalFiles: allowsLocalFiles)
         }
         self.viewState = state
 
         switch kind {
-        case .rex(_, _, let windowId, _) where K9DemoMode.isEnabled:
+        case .rex(_, _, _, let windowId, _) where K9DemoMode.isEnabled:
             let relay = RexStreamRelay()
             let terminal = InMemoryTerminalSession(
                 write: { _ in },
@@ -421,7 +504,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
             self.isConnected = true
             attachRexSurface(terminal: terminal, relay: relay)
 
-        case .rex(let sessionId, _, let windowId, let blockId):
+        case .rex(_, let sessionId, _, let windowId, let blockId):
             let relay = RexStreamRelay()
             let stream = RexTerminalStream(
                 sessionId: sessionId,
@@ -494,6 +577,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     private func makeTerminalView(includeAttachHook: Bool) -> K9TerminalView {
         let view = K9TerminalView(frame: .zero)
+        view.acceptsFileDrops = allowsLocalFiles
         if includeAttachHook {
             view.onAttachToWindow = { [weak self] in
                 self?.checkSurfaceIdentity()
@@ -879,7 +963,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         demoReplay.terminal.receiveReplay(demoReplay.bytes)
     }
 
-    private static func openTerminalURL(_ rawURL: String, kind: TerminalOpenURLKind) -> Bool {
+    private static func openTerminalURL(_ rawURL: String, kind: TerminalOpenURLKind, allowsLocalFiles: Bool) -> Bool {
         switch kind {
         case .text, .html:
             return false
@@ -890,6 +974,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         guard !trimmed.isEmpty else { return false }
 
         if trimmed.hasPrefix("~/") || trimmed.hasPrefix("/") {
+            guard allowsLocalFiles else { return false }
             return openLocalPath(trimmed)
         }
 
@@ -903,7 +988,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         case "http", "https", "mailto":
             return NSWorkspace.shared.open(url)
         case "file":
-            guard isLocalHostName(url.host ?? "") else {
+            guard allowsLocalFiles, isLocalHostName(url.host ?? "") else {
                 return false
             }
             if url.host?.isEmpty != false, NSWorkspace.shared.open(url) {
@@ -1006,6 +1091,8 @@ private final class RexLayoutSessionWatcher: RexControlListener, @unchecked Send
 @MainActor
 public final class K9TerminalManager {
     private static let lastRexThemeDefaultsKey = "k9.terminal.lastRexTheme"
+    private static let collapsedHostIdsDefaultsKey = "k9.liveRex.collapsedHostIds"
+    private static let localHostCollapsedDefaultsKey = "k9.liveRex.localHostCollapsed"
     private static let maxKeptAliveRexSessions = 4
     private static let maxRecentTabIds = 64
     private static let idleTeardownSeconds: TimeInterval = 60
@@ -1018,12 +1105,34 @@ public final class K9TerminalManager {
         let tasksVersion: Int
         let rexSessionsVersion: Int
         let localTabsVersion: Int
+        let remoteSessionsVersion: Int
     }
 
     private struct RexTabMetadata: Equatable {
+        let host: RexHostID
         let sessionId: String
         let sessionLabel: String
         let windowId: String
+    }
+
+    private struct RemoteHostSessions: Equatable {
+        let hostId: String
+        let sessions: [RexSessionInfo]
+    }
+
+    private struct RemoteMonitorInput: Equatable {
+        let sessions: [RexSessionInfo]
+        let isActive: Bool
+    }
+
+    private struct RemoteHost {
+        var record: RexHostRecord
+        let candidates: [RexEndpoint]
+        let control: RexControlClient
+        let catalog: RexSessionCatalog
+        var monitor: K9LiveRexMetadataMonitor?
+        var monitorInput: RemoteMonitorInput?
+        var lastSettledPhase: K9RemoteHostPhase?
     }
 
     private enum TabGroupKey: Hashable {
@@ -1076,8 +1185,36 @@ public final class K9TerminalManager {
     public private(set) var newSessionRequestNonce: Int = 0
     public var renameTabRequest: K9TerminalDescriptor? = nil
     public var isCreatingTab: Bool = false
+    public private(set) var remoteHostSections: [K9RemoteHostSection] = []
+    public private(set) var isLocalHostCollapsed: Bool
+    public var showsHostHeaders: Bool {
+        !remoteHostSections.isEmpty
+    }
+
+    private(set) var remoteWindowMetaByTabId: [String: K9LiveRexWindowMeta] = [:]
+    private var remoteHostSessions: [RemoteHostSessions] = [] {
+        didSet {
+            remoteSessionsVersion += 1
+        }
+    }
+    private var creatingRemoteHostIds: Set<String> = []
 
     @ObservationIgnored let rexControl = RexControlClient()
+    @ObservationIgnored private lazy var hostDirectory: RexHostDirectory = {
+        let directory = RexHostDirectory(control: rexControl)
+        directory.onChange = { [weak self] in
+            self?.hostDirectoryDidChange()
+        }
+        return directory
+    }()
+    @ObservationIgnored private lazy var detachedRemoteControl = RexControlClient(host: .remote(""), candidates: [])
+    @ObservationIgnored private var remoteHosts: [String: RemoteHost] = [:]
+    @ObservationIgnored private var remoteHostOrder: [String] = []
+    @ObservationIgnored private var collapsedHostIds: Set<String>
+    @ObservationIgnored private var remoteSessionsVersion = 0
+    @ObservationIgnored private var isRefreshingRemoteHosts = false
+    @ObservationIgnored private var needsRemoteHostsRefresh = false
+    @ObservationIgnored nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var appAppearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private var prefersDarkColors = false
     @ObservationIgnored private var isAppForegroundActive = false
@@ -1112,12 +1249,23 @@ public final class K9TerminalManager {
     public init() {
         self.appearance = K9TerminalAppearance.load()
         self.lastRexTheme = Self.loadLastRexTheme()
+        if K9DemoMode.isEnabled {
+            self.isLocalHostCollapsed = false
+            self.collapsedHostIds = []
+        } else {
+            let defaults = UserDefaults.standard
+            self.isLocalHostCollapsed = defaults.bool(forKey: Self.localHostCollapsedDefaultsKey)
+            self.collapsedHostIds = Set(defaults.stringArray(forKey: Self.collapsedHostIdsDefaultsKey) ?? [])
+        }
     }
 
     deinit {
         let center = NotificationCenter.default
         for observer in activationObservers {
             center.removeObserver(observer)
+        }
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
     }
 
@@ -1229,7 +1377,7 @@ public final class K9TerminalManager {
            let meta = rexTabMetadataByTabId[tabId],
            let blockId = resolveRexBlockId(tabId: tabId, paneId: paneId)
         {
-            let control = rexControl
+            let control = controlClient(for: meta.host)
             Task {
                 try? await control.focusBlock(sessionId: meta.sessionId, blockId: blockId)
             }
@@ -1260,7 +1408,7 @@ public final class K9TerminalManager {
         else {
             return
         }
-        let control = rexControl
+        let control = controlClient(for: meta.host)
         Task {
             try? await control.zoomBlock(sessionId: meta.sessionId, blockId: blockId, zoom: zooms)
         }
@@ -1285,7 +1433,7 @@ public final class K9TerminalManager {
         else {
             return
         }
-        let control = rexControl
+        let control = controlClient(for: meta.host)
         Task {
             try? await control.resizePane(
                 sessionId: meta.sessionId,
@@ -1312,18 +1460,21 @@ public final class K9TerminalManager {
                 initialWorkingDirectory: initialWorkingDirectory,
                 direction: direction
             )
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else { return }
             guard !splittingTabIds.contains(tabId) else { return }
             splittingTabIds.insert(tabId)
             let focusedPaneId = layout(forTabId: tabId).focusedPaneId
             let knownAnchor = resolveRexBlockId(tabId: tabId, paneId: focusedPaneId)
-            let surfaceCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(focused.viewState.workingDirectory)
+            let surfaceCwd = host.isLocal
+                ? K9TerminalPathNormalizer.normalizeWorkingDirectory(focused.viewState.workingDirectory)
+                : nil
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer { self.splittingTabIds.remove(tabId) }
                 await self.performRexSplit(
                     tabId: tabId,
+                    host: host,
                     sessionId: sessionId,
                     windowId: windowId,
                     knownAnchorBlockId: knownAnchor,
@@ -1357,6 +1508,9 @@ public final class K9TerminalManager {
         } else if !isAnyRexSurfaceVisible {
             evictExcessRexSessions()
             scheduleIdleTeardownIfNeeded()
+        }
+        if !K9DemoMode.isEnabled {
+            hostDirectory.setActive(visible)
         }
         syncLayoutWatchers()
         updateSurfaceVisibility()
@@ -1413,11 +1567,13 @@ public final class K9TerminalManager {
         let tasks = store.allTasks
         let rexSessions = store.rexSessions
         let currentLocalTabs = localTabs
+        let currentRemoteSessions = remoteHostSessions
         let key = DescriptorsCacheKey(
             storeId: ObjectIdentifier(store),
             tasksVersion: store.tasksVersion,
             rexSessionsVersion: store.rexSessionsVersion,
-            localTabsVersion: localTabsVersion
+            localTabsVersion: localTabsVersion,
+            remoteSessionsVersion: remoteSessionsVersion
         )
         if cachedDescriptorsKey == key {
             return cachedDescriptors
@@ -1462,6 +1618,7 @@ public final class K9TerminalManager {
                 let title = window.label.isEmpty ? session.label : window.label
                 let subtitle = matchedTask?.title ?? session.label
                 let kind = K9TerminalTabKind.rex(
+                    host: .local,
                     sessionId: session.sessionId,
                     sessionLabel: session.label,
                     windowId: window.windowId,
@@ -1477,6 +1634,28 @@ public final class K9TerminalManager {
                         isK9Session: isK9
                     )
                 )
+            }
+        }
+
+        for hostSessions in currentRemoteSessions {
+            for session in hostSessions.sessions {
+                for window in session.windowList {
+                    let kind = K9TerminalTabKind.rex(
+                        host: .remote(hostSessions.hostId),
+                        sessionId: session.sessionId,
+                        sessionLabel: session.label,
+                        windowId: window.windowId,
+                        blockId: window.focusedBlockId ?? ""
+                    )
+                    result.append(
+                        K9TerminalDescriptor(
+                            kind: kind,
+                            title: window.label.isEmpty ? session.label : window.label,
+                            subtitle: session.label,
+                            sessionLabel: session.label
+                        )
+                    )
+                }
             }
         }
 
@@ -1509,12 +1688,12 @@ public final class K9TerminalManager {
             let successor = Self.successorDescriptor(
                 closingTabId: activeTabId,
                 previous: previous,
-                remaining: current,
+                remaining: autoSelectable(current),
                 recentTabIds: recentTabIds
             )
             self.activeTabId = successor?.id
             successorOnActiveLoss = successor
-        } else if activeTabId == nil, let first = current.first {
+        } else if activeTabId == nil, let first = current.first(where: { !$0.isRemote }) {
             self.activeTabId = first.id
         }
 
@@ -1548,8 +1727,9 @@ public final class K9TerminalManager {
     @discardableResult
     public func ensureSession(for descriptor: K9TerminalDescriptor) -> K9TerminalSession {
         if let existing = sessionsById[descriptor.id] {
-            if case .rex(let sessionId, let sessionLabel, let windowId, _) = descriptor.kind {
+            if case .rex(let host, let sessionId, let sessionLabel, let windowId, _) = descriptor.kind {
                 rexTabMetadataByTabId[descriptor.id] = RexTabMetadata(
+                    host: host,
                     sessionId: sessionId,
                     sessionLabel: sessionLabel,
                     windowId: windowId
@@ -1568,7 +1748,7 @@ public final class K9TerminalManager {
         observeAppActivation()
 
         switch descriptor.kind {
-        case .rex(let sessionId, let sessionLabel, let windowId, let blockId):
+        case .rex(let host, let sessionId, let sessionLabel, let windowId, let blockId):
             let paneId = blockId.isEmpty ? tabId : Self.rexPaneId(tabId: tabId, blockId: blockId)
             let session = K9TerminalSession(
                 kind: descriptor.kind,
@@ -1577,16 +1757,15 @@ public final class K9TerminalManager {
                 appearance: appearance,
                 lastRexTheme: lastRexTheme,
                 prefersDarkColors: prefersDarkColors,
-                control: rexControl,
-                onRexTheme: { [weak self] theme in
-                    self?.noteRexTheme(theme)
-                }
+                control: controlClient(for: host),
+                onRexTheme: rexThemeHandler(for: host)
             )
             session.setAppActive(isAppForegroundActive)
             session.onMouseDownFocus = { [weak self] in
                 self?.focusPane(tabId: tabId, paneId: paneId)
             }
             rexTabMetadataByTabId[tabId] = RexTabMetadata(
+                host: host,
                 sessionId: sessionId,
                 sessionLabel: sessionLabel,
                 windowId: windowId
@@ -1636,12 +1815,21 @@ public final class K9TerminalManager {
         }
     }
 
-    public func selectDescriptor(_ descriptor: K9TerminalDescriptor) {
+    public func selectDescriptor(_ descriptor: K9TerminalDescriptor, revealsHost: Bool = true) {
+        if revealsHost {
+            if case .remote(let hostId) = descriptor.host {
+                if collapsedHostIds.contains(hostId) {
+                    setHostCollapsed(false, host: .remote(hostId))
+                }
+            } else if isLocalHostCollapsed {
+                setHostCollapsed(false, host: .local)
+            }
+        }
         _ = ensureSession(for: descriptor)
         activeTabId = descriptor.id
         syncLayoutWatchers()
         updateSurfaceVisibility()
-        if case .rex(let sessionId, _, _, _) = descriptor.kind,
+        if case .rex(_, let sessionId, _, _, _) = descriptor.kind,
            isLiveRexTabVisible,
            !K9DemoMode.isEnabled
         {
@@ -1661,6 +1849,7 @@ public final class K9TerminalManager {
     }
 
     public func selectRexWindow(
+        host: RexHostID = .local,
         sessionId: String,
         sessionLabel: String,
         windowId: String,
@@ -1670,6 +1859,7 @@ public final class K9TerminalManager {
     ) {
         let descriptor = K9TerminalDescriptor(
             kind: .rex(
+                host: host,
                 sessionId: sessionId,
                 sessionLabel: sessionLabel,
                 windowId: windowId,
@@ -1679,13 +1869,14 @@ public final class K9TerminalManager {
             subtitle: sessionLabel,
             sessionLabel: sessionLabel,
             matchedTaskId: matchedTaskId,
-            isK9Session: sessionLabel == "k9"
+            isK9Session: host.isLocal && sessionLabel == "k9"
         )
         selectDescriptor(descriptor)
     }
 
     @discardableResult
     public func ensureRexWindowSession(
+        host: RexHostID = .local,
         sessionId: String,
         sessionLabel: String,
         windowId: String,
@@ -1695,6 +1886,7 @@ public final class K9TerminalManager {
     ) -> K9TerminalDescriptor {
         let descriptor = K9TerminalDescriptor(
             kind: .rex(
+                host: host,
                 sessionId: sessionId,
                 sessionLabel: sessionLabel,
                 windowId: windowId,
@@ -1704,7 +1896,7 @@ public final class K9TerminalManager {
             subtitle: sessionLabel,
             sessionLabel: sessionLabel,
             matchedTaskId: matchedTaskId,
-            isK9Session: sessionLabel == "k9"
+            isK9Session: host.isLocal && sessionLabel == "k9"
         )
         _ = ensureSession(for: descriptor)
         return descriptor
@@ -1781,7 +1973,7 @@ public final class K9TerminalManager {
         let successor = Self.successorDescriptor(
             closingTabId: id,
             previous: previous,
-            remaining: remaining,
+            remaining: autoSelectable(remaining),
             recentTabIds: recentTabIds
         )
         if let successor {
@@ -1815,18 +2007,18 @@ public final class K9TerminalManager {
                     requestPaneFocus(descriptor.id)
                     return
 
-                case .rex(let sessionId, let sessionLabel, _, _):
+                case .rex(let host, let sessionId, let sessionLabel, _, _):
                     guard !K9DemoMode.isEnabled else {
                         store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                         return
                     }
-                    guard !isCreatingTab else { return }
-                    isCreatingTab = true
-                    defer { isCreatingTab = false }
+                    guard beginCreating(on: host) else { return }
+                    defer { endCreating(on: host) }
 
                     let currentLayout = layout(forTabId: tabId)
                     let focusedBlockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
                     let inheritedCwd = await resolveInheritedWorkingDirectory(
+                        host: host,
                         sessionId: sessionId,
                         blockId: focusedBlockId,
                         focusedSession: focused,
@@ -1848,6 +2040,7 @@ public final class K9TerminalManager {
                         )
                     }()
                     await createRexWindow(
+                        host: host,
                         inSessionId: sessionId,
                         sessionLabel: sessionLabel,
                         cwd: inheritedCwd,
@@ -1868,22 +2061,23 @@ public final class K9TerminalManager {
                     requestPaneFocus(created.id)
                     return
 
-                case .rex(let sessionId, let sessionLabel, _, let blockId):
+                case .rex(let host, let sessionId, let sessionLabel, _, let blockId):
                     guard !K9DemoMode.isEnabled else {
                         store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                         return
                     }
-                    guard !isCreatingTab else { return }
-                    isCreatingTab = true
-                    defer { isCreatingTab = false }
+                    guard beginCreating(on: host) else { return }
+                    defer { endCreating(on: host) }
 
                     let inheritedCwd = await resolveInheritedWorkingDirectory(
+                        host: host,
                         sessionId: sessionId,
                         blockId: blockId.isEmpty ? nil : blockId,
                         focusedSession: nil,
                         store: store
                     )
                     await createRexWindow(
+                        host: host,
                         inSessionId: sessionId,
                         sessionLabel: sessionLabel,
                         cwd: inheritedCwd,
@@ -1905,6 +2099,7 @@ public final class K9TerminalManager {
 
         if let existing = store.rexSessions.first(where: { $0.label == "k9" }) ?? store.rexSessions.first {
             await createRexWindow(
+                host: .local,
                 inSessionId: existing.sessionId,
                 sessionLabel: existing.label,
                 cwd: nil,
@@ -1919,6 +2114,7 @@ public final class K9TerminalManager {
            let remote = listed.first(where: { $0.label == "k9" }) ?? listed.first
         {
             await createRexWindow(
+                host: .local,
                 inSessionId: remote.sessionId,
                 sessionLabel: remote.label,
                 cwd: nil,
@@ -1928,22 +2124,63 @@ public final class K9TerminalManager {
             return
         }
 
-        await performCreateRexSession(store: store)
+        await performCreateRexSession(host: .local, store: store)
     }
 
-    public func createNewRexSession(store: K9Store) async {
+    public func createNewRexSession(host: RexHostID = .local, store: K9Store) async {
         guard !K9DemoMode.isEnabled else {
             store.errorMessage = K9DemoMode.unavailableMessage("Rex")
             return
         }
-        guard !isCreatingTab else { return }
-        isCreatingTab = true
-        defer { isCreatingTab = false }
+        if case .remote(let hostId) = host,
+           !remoteHostSections.contains(where: { $0.id == hostId })
+        {
+            return
+        }
+        guard beginCreating(on: host) else { return }
+        defer { endCreating(on: host) }
 
-        await performCreateRexSession(store: store)
+        if case .remote(let hostId) = host {
+            if collapsedHostIds.remove(hostId) != nil {
+                saveCollapsedHostIds()
+            }
+            controlClient(for: host).retryNow()
+            refreshRemoteHosts()
+        }
+        await performCreateRexSession(host: host, store: store)
+    }
+
+    public func isCreating(on host: RexHostID) -> Bool {
+        switch host {
+        case .local:
+            return isCreatingTab
+        case .remote(let hostId):
+            return creatingRemoteHostIds.contains(hostId)
+        }
+    }
+
+    private func beginCreating(on host: RexHostID) -> Bool {
+        guard !isCreating(on: host) else { return false }
+        switch host {
+        case .local:
+            isCreatingTab = true
+        case .remote(let hostId):
+            creatingRemoteHostIds.insert(hostId)
+        }
+        return true
+    }
+
+    private func endCreating(on host: RexHostID) {
+        switch host {
+        case .local:
+            isCreatingTab = false
+        case .remote(let hostId):
+            creatingRemoteHostIds.remove(hostId)
+        }
     }
 
     private func createRexWindow(
+        host: RexHostID,
         inSessionId sessionId: String,
         sessionLabel: String,
         cwd: String?,
@@ -1951,10 +2188,11 @@ public final class K9TerminalManager {
         store: K9Store
     ) async {
         observeAppAppearance()
-        rexControl.allowAutostart()
+        let control = controlClient(for: host)
+        control.allowAutostart()
         let themeArgs = appearance.requestedColors(dark: prefersDarkColors)?.rexThemeArgs()
         do {
-            let created = try await rexControl.newWindow(
+            let created = try await control.newWindow(
                 sessionId: sessionId,
                 windowLabel: nil,
                 cwd: cwd,
@@ -1962,92 +2200,152 @@ public final class K9TerminalManager {
                 theme: themeArgs,
                 focus: true
             )
+            guard isCurrent(control, for: host) else { return }
             if !created.blockIds.isEmpty {
-                try? await rexControl.ownBlocks(sessionId, blockIds: created.blockIds)
+                try? await control.ownBlocks(sessionId, blockIds: created.blockIds)
+                guard isCurrent(control, for: host) else { return }
             }
             let blockId = created.blockIds.first ?? ""
             let defaultWindowLabel = "Window \(created.windowId.suffix(8))"
-            store.upsertRexWindow(
-                sessionId: sessionId,
-                sessionLabel: sessionLabel,
-                windowId: created.windowId,
-                windowLabel: defaultWindowLabel,
-                focusedBlockId: blockId.isEmpty ? nil : blockId
-            )
+            switch host {
+            case .local:
+                store.upsertRexWindow(
+                    sessionId: sessionId,
+                    sessionLabel: sessionLabel,
+                    windowId: created.windowId,
+                    windowLabel: defaultWindowLabel,
+                    focusedBlockId: blockId.isEmpty ? nil : blockId
+                )
+            case .remote(let hostId):
+                remoteHosts[hostId]?.catalog.upsertWindow(
+                    sessionId: sessionId,
+                    sessionLabel: sessionLabel,
+                    window: RexWindowInfo(
+                        windowId: created.windowId,
+                        label: defaultWindowLabel,
+                        focusedBlockId: blockId.isEmpty ? nil : blockId
+                    ),
+                    revision: created.revision
+                )
+                refreshRemoteHosts()
+            }
             selectRexWindow(
+                host: host,
                 sessionId: sessionId,
                 sessionLabel: sessionLabel,
                 windowId: created.windowId,
                 blockId: blockId,
                 label: defaultWindowLabel
             )
-            let newTabId = K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: created.windowId)
+            let newTabId = K9TerminalTabKind.rexTabId(host: host, sessionId: sessionId, windowId: created.windowId)
             let newPaneId = blockId.isEmpty ? newTabId : Self.rexPaneId(tabId: newTabId, blockId: blockId)
             requestPaneFocus(newPaneId)
-        } catch let error as RexCallError {
-            store.errorMessage = error.message
         } catch {
-            store.errorMessage = error.localizedDescription
+            guard isCurrent(control, for: host) else { return }
+            store.errorMessage = errorMessage(for: error, host: host, opensTerminal: true)
         }
     }
 
-    private func performCreateRexSession(store: K9Store) async {
+    private func performCreateRexSession(host: RexHostID, store: K9Store) async {
         observeAppAppearance()
-        rexControl.allowAutostart()
+        let control = controlClient(for: host)
+        control.allowAutostart()
         let themeArgs = appearance.requestedColors(dark: prefersDarkColors)?.rexThemeArgs()
         do {
-            let created = try await rexControl.createSession(
+            let created = try await control.createSession(
                 label: nil,
                 windowLabel: nil,
                 cwd: nil,
                 size: nil,
                 theme: themeArgs
             )
+            guard isCurrent(control, for: host) else { return }
             guard let firstWindow = created.initialWindows.first else {
                 store.errorMessage = String(localized: "Failed to create Rex session")
                 return
             }
             let blockId = firstWindow.blockIds.first ?? ""
             let defaultWindowLabel = "Window \(firstWindow.windowId.suffix(8))"
-            store.upsertRexWindow(
-                sessionId: created.sessionId,
-                sessionLabel: created.label,
-                windowId: firstWindow.windowId,
-                windowLabel: defaultWindowLabel,
-                focusedBlockId: blockId.isEmpty ? nil : blockId
-            )
+            switch host {
+            case .local:
+                store.upsertRexWindow(
+                    sessionId: created.sessionId,
+                    sessionLabel: created.label,
+                    windowId: firstWindow.windowId,
+                    windowLabel: defaultWindowLabel,
+                    focusedBlockId: blockId.isEmpty ? nil : blockId
+                )
+            case .remote(let hostId):
+                remoteHosts[hostId]?.catalog.upsertWindow(
+                    sessionId: created.sessionId,
+                    sessionLabel: created.label,
+                    window: RexWindowInfo(
+                        windowId: firstWindow.windowId,
+                        label: defaultWindowLabel,
+                        focusedBlockId: blockId.isEmpty ? nil : blockId
+                    ),
+                    revision: firstWindow.revision
+                )
+                refreshRemoteHosts()
+            }
             selectRexWindow(
+                host: host,
                 sessionId: created.sessionId,
                 sessionLabel: created.label,
                 windowId: firstWindow.windowId,
                 blockId: blockId,
                 label: defaultWindowLabel
             )
-            let newTabId = K9TerminalTabKind.rexTabId(sessionId: created.sessionId, windowId: firstWindow.windowId)
+            let newTabId = K9TerminalTabKind.rexTabId(
+                host: host,
+                sessionId: created.sessionId,
+                windowId: firstWindow.windowId
+            )
             let newPaneId = blockId.isEmpty ? newTabId : Self.rexPaneId(tabId: newTabId, blockId: blockId)
             requestPaneFocus(newPaneId)
-        } catch let error as RexCallError {
-            store.errorMessage = error.message
         } catch {
-            store.errorMessage = error.localizedDescription
+            guard isCurrent(control, for: host) else { return }
+            store.errorMessage = errorMessage(for: error, host: host, opensTerminal: true)
         }
     }
 
+    private func isUnreachableError(_ error: Error) -> Bool {
+        guard let error = error as? RexCallError else { return false }
+        switch error.kind {
+        case .notConnected, .connectionLost, .timedOut, .incompatible:
+            return true
+        case .server, .tooLarge, .invalidResponse:
+            return false
+        }
+    }
+
+    private func errorMessage(for error: Error, host: RexHostID, opensTerminal: Bool) -> String {
+        if case .remote(let hostId) = host, isUnreachableError(error) {
+            let label = remoteHosts[hostId]?.record.label ?? hostId
+            return opensTerminal
+                ? String(localized: "Couldn't reach \(label), so no terminal was opened.")
+                : String(localized: "Couldn't reach \(label).")
+        }
+        return (error as? RexCallError)?.message ?? error.localizedDescription
+    }
+
     private func resolveInheritedWorkingDirectory(
+        host: RexHostID,
         sessionId: String,
         blockId: String?,
         focusedSession: K9TerminalSession?,
         store: K9Store
     ) async -> String? {
         if let blockId, !blockId.isEmpty {
-            if let livePwd = await rexControl.queryTerminalPwd(
+            let control = controlClient(for: host)
+            if let livePwd = await control.queryTerminalPwd(
                 sessionId: sessionId,
                 blockId: blockId,
                 timeoutSeconds: 0.5
             ) {
                 return livePwd
             }
-            if let liveProcessCwd = await rexControl.queryTerminalProcessCwd(
+            if let liveProcessCwd = await control.queryTerminalProcessCwd(
                 sessionId: sessionId,
                 blockId: blockId,
                 timeoutSeconds: 0.4
@@ -2055,12 +2353,14 @@ public final class K9TerminalManager {
                 return liveProcessCwd
             }
         }
-        if let surfaceCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(focusedSession?.viewState.workingDirectory) {
+        if host.isLocal,
+           let surfaceCwd = K9TerminalPathNormalizer.normalizeWorkingDirectory(focusedSession?.viewState.workingDirectory)
+        {
             return surfaceCwd
         }
         if let blockId,
            !blockId.isEmpty,
-           let cachedProcess = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId),
+           let cachedProcess = blockProcess(host: host, sessionId: sessionId, blockId: blockId, store: store),
            let cachedCwd = Self.workingDirectory(from: cachedProcess)
         {
             return cachedCwd
@@ -2121,8 +2421,15 @@ public final class K9TerminalManager {
                 return custom
             }
             return descriptor.title
-        case .rex(let sessionId, _, let windowId, _):
-            if let session = store.rexSessions.first(where: { $0.sessionId == sessionId }),
+        case .rex(let host, let sessionId, _, let windowId, _):
+            let sessions: [RexSessionInfo]
+            switch host {
+            case .local:
+                sessions = store.rexSessions
+            case .remote(let hostId):
+                sessions = remoteHostSessions.first(where: { $0.hostId == hostId })?.sessions ?? []
+            }
+            if let session = sessions.first(where: { $0.sessionId == sessionId }),
                let window = session.windowList.first(where: { $0.windowId == windowId })
             {
                 let trimmed = window.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2159,9 +2466,31 @@ public final class K9TerminalManager {
             )
             lastSyncedDescriptors = descriptors(from: store)
 
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                return
+            }
+            if case .remote(let hostId) = host {
+                let control = controlClient(for: host)
+                do {
+                    let revision = try await control.setWindowLabel(
+                        sessionId: sessionId,
+                        windowId: windowId,
+                        label: trimmed
+                    )
+                    guard isCurrent(control, for: host) else { return }
+                    remoteHosts[hostId]?.catalog.relabelWindow(
+                        sessionId: sessionId,
+                        windowId: windowId,
+                        label: trimmed,
+                        revision: revision
+                    )
+                    refreshRemoteHosts()
+                } catch {
+                    guard isCurrent(control, for: host) else { return }
+                    store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
+                }
                 return
             }
             let previousLabel = store.rexSessions
@@ -2195,8 +2524,9 @@ public final class K9TerminalManager {
                 return false
             }
             return index > 0
-        case .rex(let sessionId, _, let windowId, _):
-            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+        case .rex(let host, let sessionId, _, let windowId, _):
+            guard host.isLocal,
+                  let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
                   windows.count > 1,
                   let index = windows.firstIndex(where: { $0.windowId == windowId })
             else {
@@ -2215,8 +2545,9 @@ public final class K9TerminalManager {
                 return false
             }
             return index < localTabs.count - 1
-        case .rex(let sessionId, _, let windowId, _):
-            guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
+        case .rex(let host, let sessionId, _, let windowId, _):
+            guard host.isLocal,
+                  let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
                   windows.count > 1,
                   let index = windows.firstIndex(where: { $0.windowId == windowId })
             else {
@@ -2238,7 +2569,8 @@ public final class K9TerminalManager {
             localTabs.swapAt(index, index - 1)
             lastSyncedDescriptors = descriptors(from: store)
 
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
+            guard host.isLocal else { return }
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
@@ -2280,7 +2612,8 @@ public final class K9TerminalManager {
             localTabs.swapAt(index, index + 1)
             lastSyncedDescriptors = descriptors(from: store)
 
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
+            guard host.isLocal else { return }
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
@@ -2311,7 +2644,7 @@ public final class K9TerminalManager {
     }
 
     public func destinationSessions(for descriptor: K9TerminalDescriptor, store: K9Store) -> [RexSessionInfo] {
-        guard case .rex(let currentSessionId, _, _, _) = descriptor.kind else {
+        guard case .rex(let host, let currentSessionId, _, _, _) = descriptor.kind, host.isLocal else {
             return []
         }
         let ordered = store.rexSessions.filter { $0.label == "k9" } + store.rexSessions.filter { $0.label != "k9" }
@@ -2319,7 +2652,7 @@ public final class K9TerminalManager {
     }
 
     public func moveTab(_ descriptor: K9TerminalDescriptor, toSession targetSessionId: String, store: K9Store) async {
-        guard case .rex(let sourceSessionId, _, let windowId, _) = descriptor.kind else {
+        guard case .rex(let host, let sourceSessionId, _, let windowId, _) = descriptor.kind, host.isLocal else {
             return
         }
         guard sourceSessionId != targetSessionId else { return }
@@ -2367,6 +2700,7 @@ public final class K9TerminalManager {
         cleanupTab(tabId: oldTabId)
         replaceRecentTabId(from: oldTabId, to: newTabId)
         rexTabMetadataByTabId[newTabId] = RexTabMetadata(
+            host: .local,
             sessionId: targetSessionId,
             sessionLabel: targetSession.label,
             windowId: windowId
@@ -2456,7 +2790,7 @@ public final class K9TerminalManager {
                 }
             }
 
-        case .rex(let sessionId, _, _, let fallbackBlockId):
+        case .rex(let host, let sessionId, _, _, let fallbackBlockId):
             let windowMeta = store.liveRexWindowMeta(for: descriptor.id)
             var statusesToCheck: [K9LiveRexAgentStatus] = []
             if let windowStatus = windowMeta?.agentStatus {
@@ -2488,10 +2822,15 @@ public final class K9TerminalManager {
                 }
             }
             for blockId in blockIds {
-                if let cachedStatuses = store.liveRexBlockProgramStatuses(sessionId: sessionId, blockId: blockId) {
+                if let cachedStatuses = blockProgramStatuses(
+                    host: host,
+                    sessionId: sessionId,
+                    blockId: blockId,
+                    store: store
+                ) {
                     let active = cachedStatuses.filter { $0.state == .working || $0.state == .blocked }
                     if let aggregated = K9LiveRexAgentStatus.aggregate(active) {
-                        let process = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId)
+                        let process = blockProcess(host: host, sessionId: sessionId, blockId: blockId, store: store)
                         let name = Self.resolvedAgentDisplayName(app: aggregated.app, process: process)
                         if aggregated.state == .blocked {
                             return String(localized: "\(name) is waiting for a response in this tab.")
@@ -2499,7 +2838,7 @@ public final class K9TerminalManager {
                         return String(localized: "\(name) is still working in this tab.")
                     }
                 }
-                if let process = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId),
+                if let process = blockProcess(host: host, sessionId: sessionId, blockId: blockId, store: store),
                    let artwork = Self.detectedAgentArtwork(from: process)
                 {
                     return String(localized: "\(artwork.displayName) is still running in this tab.")
@@ -2541,7 +2880,7 @@ public final class K9TerminalManager {
         switch descriptor.kind {
         case .localShell:
             closeLocalTab(id: descriptor.id, store: store)
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
@@ -2550,25 +2889,32 @@ public final class K9TerminalManager {
             closingTabIds.insert(descriptor.id)
             defer { closingTabIds.remove(descriptor.id) }
 
+            let control = controlClient(for: host)
             var isClosed = false
             do {
-                try await rexControl.closeWindow(sessionId: sessionId, windowId: windowId)
+                try await control.closeWindow(sessionId: sessionId, windowId: windowId)
                 isClosed = true
             } catch let error as RexCallError where error.isGone {
                 isClosed = true
             } catch {
-                isClosed = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
-                if !isClosed {
-                    isClosed = await isRexWindowGone(sessionId: sessionId, windowId: windowId)
+                guard isCurrent(control, for: host) else { return }
+                if host.isLocal {
+                    isClosed = await RexCLIRunner.closeWindow(sessionId: sessionId, windowId: windowId)
                 }
                 if !isClosed {
-                    store.errorMessage = (error as? RexCallError)?.message ?? error.localizedDescription
+                    isClosed = await isRexWindowGone(control: control, sessionId: sessionId, windowId: windowId)
+                }
+                guard isCurrent(control, for: host) else { return }
+                if !isClosed {
+                    store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
                     return
                 }
             }
-            guard isClosed else { return }
+            guard isClosed, isCurrent(control, for: host) else { return }
             removeClosedRexTabs([descriptor.id], store: store)
-            await store.refreshSnapshot()
+            if host.isLocal {
+                await store.refreshSnapshot()
+            }
         }
     }
 
@@ -2679,13 +3025,30 @@ public final class K9TerminalManager {
             }
             return currentBeforeHide
         }()
-        store.hideClosedRexTabs(tabIds)
+        var localTabIds: Set<String> = []
+        var remoteTabIdsByHostId: [String: Set<String>] = [:]
+        for tabId in tabIds {
+            if case .remote(let hostId) = K9TerminalTabKind.rexHost(ofTabId: tabId) {
+                remoteTabIdsByHostId[hostId, default: []].insert(tabId)
+            } else {
+                localTabIds.insert(tabId)
+            }
+        }
+        if !localTabIds.isEmpty {
+            store.hideClosedRexTabs(localTabIds)
+        }
+        for (hostId, hostTabIds) in remoteTabIdsByHostId {
+            remoteHosts[hostId]?.catalog.removeTabs(hostTabIds)
+        }
+        if !remoteTabIdsByHostId.isEmpty {
+            refreshRemoteHosts(resync: false)
+        }
         let remaining = descriptors(from: store)
         let successor = closedActiveTabId.flatMap { closedId in
             Self.successorDescriptor(
                 closingTabId: closedId,
                 previous: previous,
-                remaining: remaining,
+                remaining: autoSelectable(remaining),
                 recentTabIds: recentTabIds
             )
         }
@@ -2698,9 +3061,9 @@ public final class K9TerminalManager {
         }
     }
 
-    private func isRexWindowGone(sessionId: String, windowId: String) async -> Bool {
+    private func isRexWindowGone(control: RexControlClient, sessionId: String, windowId: String) async -> Bool {
         do {
-            let view = try await rexControl.fetchSessionView(sessionId: sessionId)
+            let view = try await control.fetchSessionView(sessionId: sessionId)
             applyRexSessionView(view, sessionId: sessionId)
             return !RexControlClient.windowExists(in: view, windowId: windowId)
         } catch {
@@ -2734,6 +3097,28 @@ public final class K9TerminalManager {
         stopAllLayoutWatchers()
         for session in paneSessionsById.values {
             session.cleanup()
+        }
+        if !K9DemoMode.isEnabled {
+            hostDirectory.stop()
+        }
+        for entry in remoteHosts.values {
+            entry.catalog.stop()
+            entry.monitor?.stop()
+            entry.control.retire(removingStoredState: false)
+        }
+        remoteHosts.removeAll()
+        remoteHostOrder.removeAll()
+        if !remoteHostSessions.isEmpty {
+            remoteHostSessions = []
+        }
+        if !remoteHostSections.isEmpty {
+            remoteHostSections = []
+        }
+        if !remoteWindowMetaByTabId.isEmpty {
+            remoteWindowMetaByTabId = [:]
+        }
+        if !creatingRemoteHostIds.isEmpty {
+            creatingRemoteHostIds = []
         }
         paneSessionsById.removeAll()
         sessionsById.removeAll()
@@ -2770,6 +3155,9 @@ public final class K9TerminalManager {
             session.closeForTermination(group: group)
         }
         rexControl.closeForTermination(group: group)
+        for entry in remoteHosts.values {
+            entry.control.closeForTermination(group: group)
+        }
         _ = group.wait(timeout: .now() + timeout)
     }
 
@@ -2785,7 +3173,7 @@ public final class K9TerminalManager {
             if let resolved = session.resolvedBlockId, !resolved.isEmpty {
                 return resolved
             }
-            if case .rex(_, _, _, let blockId) = session.kind, !blockId.isEmpty {
+            if case .rex(_, _, _, _, let blockId) = session.kind, !blockId.isEmpty {
                 return blockId
             }
         }
@@ -2793,7 +3181,7 @@ public final class K9TerminalManager {
             if let resolved = session.resolvedBlockId, !resolved.isEmpty {
                 return resolved
             }
-            if case .rex(_, _, _, let blockId) = session.kind, !blockId.isEmpty {
+            if case .rex(_, _, _, _, let blockId) = session.kind, !blockId.isEmpty {
                 return blockId
             }
         }
@@ -2928,11 +3316,13 @@ public final class K9TerminalManager {
             }
             return nil
 
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else { return nil }
+            let control = controlClient(for: host)
             var blockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
             if blockId == nil || blockId?.isEmpty == true {
-                if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+                if let view = try? await control.fetchSessionView(sessionId: sessionId) {
+                    guard isCurrent(control, for: host) else { return nil }
                     applyRexSessionView(view, sessionId: sessionId)
                     blockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
                 }
@@ -2943,22 +3333,23 @@ public final class K9TerminalManager {
             var statuses: [RexProgramStatus] = []
             var process: RexTerminalProcess?
             if let blockId, !blockId.isEmpty {
-                let cachedStatuses = store.liveRexBlockProgramStatuses(sessionId: sessionId, blockId: blockId)
-                let cachedProcess = store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId)
+                let cachedStatuses = blockProgramStatuses(host: host, sessionId: sessionId, blockId: blockId, store: store)
+                let cachedProcess = blockProcess(host: host, sessionId: sessionId, blockId: blockId, store: store)
                 if let cachedStatuses, let cachedProcess {
                     statuses = cachedStatuses
                     process = cachedProcess
                 } else if let cachedStatuses {
                     statuses = cachedStatuses
-                    process = await rexControl.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
+                    process = await control.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
                 } else if let cachedProcess {
                     process = cachedProcess
-                    statuses = await rexControl.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
+                    statuses = await control.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
                 } else {
-                    async let fetchedStatuses = rexControl.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
-                    async let fetchedProcess = rexControl.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
+                    async let fetchedStatuses = control.queryTerminalProgramStatus(sessionId: sessionId, blockId: blockId)
+                    async let fetchedProcess = control.queryTerminalProcess(sessionId: sessionId, blockId: blockId)
                     (statuses, process) = await (fetchedStatuses, fetchedProcess)
                 }
+                guard isCurrent(control, for: host) else { return nil }
             }
 
             let activeStatuses = statuses.filter { $0.state == .working || $0.state == .blocked }
@@ -3020,7 +3411,7 @@ public final class K9TerminalManager {
                 closeLocalTab(id: tabId, store: store)
             }
 
-        case .rex(let sessionId, _, let windowId, _):
+        case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
                 store.errorMessage = K9DemoMode.unavailableMessage("Rex")
                 return
@@ -3029,28 +3420,30 @@ public final class K9TerminalManager {
             closingTabIds.insert(tabId)
             defer { closingTabIds.remove(tabId) }
 
+            let control = controlClient(for: host)
             var blockId = resolveRexBlockId(tabId: tabId, paneId: currentLayout.focusedPaneId)
             if blockId == nil || blockId?.isEmpty == true {
-                if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+                if let view = try? await control.fetchSessionView(sessionId: sessionId) {
+                    guard isCurrent(control, for: host) else { return }
                     applyRexSessionView(view, sessionId: sessionId)
                     blockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
                 }
             }
             if let blockId, !blockId.isEmpty {
                 do {
-                    try await rexControl.closeBlock(sessionId: sessionId, blockId: blockId)
-                } catch let error as RexCallError {
-                    guard error.isGone else {
-                        store.errorMessage = error.message
+                    try await control.closeBlock(sessionId: sessionId, blockId: blockId)
+                } catch {
+                    guard isCurrent(control, for: host) else { return }
+                    guard (error as? RexCallError)?.isGone == true else {
+                        store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
                         return
                     }
-                } catch {
-                    store.errorMessage = error.localizedDescription
-                    return
                 }
             }
 
-            guard await isRexWindowGone(sessionId: sessionId, windowId: windowId) else { return }
+            guard isCurrent(control, for: host) else { return }
+            guard await isRexWindowGone(control: control, sessionId: sessionId, windowId: windowId) else { return }
+            guard isCurrent(control, for: host) else { return }
             removeClosedRexTabs([tabId], store: store)
         }
     }
@@ -3178,7 +3571,7 @@ public final class K9TerminalManager {
     }
 
     private func focusActivatedTab(_ descriptor: K9TerminalDescriptor) {
-        selectDescriptor(descriptor)
+        selectDescriptor(descriptor, revealsHost: false)
         if let focused = focusedSession(forTabId: descriptor.id) {
             requestPaneFocus(focused.id)
         }
@@ -3186,7 +3579,7 @@ public final class K9TerminalManager {
 
     private static func tabGroupKey(for descriptor: K9TerminalDescriptor) -> TabGroupKey {
         switch descriptor.kind {
-        case .rex(let sessionId, _, _, _):
+        case .rex(_, let sessionId, _, _, _):
             return .rexSession(sessionId)
         case .localShell:
             return .local
@@ -3200,14 +3593,15 @@ public final class K9TerminalManager {
         if tabId.hasPrefix("local:") {
             return .local
         }
-        guard tabId.hasPrefix("rex:") else {
+        guard let host = K9TerminalTabKind.rexHost(ofTabId: tabId) else {
             return nil
         }
+        let prefix = K9TerminalTabKind.rexTabIdPrefix(host: host)
         var matchedSessionId: String?
         for descriptor in remaining {
-            if case .rex(let sessionId, _, _, _) = descriptor.kind,
+            if case .rex(_, let sessionId, _, _, _) = descriptor.kind,
                !sessionId.isEmpty,
-               tabId.hasPrefix("rex:\(sessionId):"),
+               tabId.hasPrefix("\(prefix)\(sessionId):"),
                sessionId.count > (matchedSessionId?.count ?? 0)
             {
                 matchedSessionId = sessionId
@@ -3216,7 +3610,7 @@ public final class K9TerminalManager {
         if let matchedSessionId {
             return .rexSession(matchedSessionId)
         }
-        let remainder = tabId.dropFirst(4)
+        let remainder = tabId.dropFirst(prefix.count)
         if let windowRange = remainder.range(of: ":window:") {
             let sessionId = String(remainder[..<windowRange.lowerBound])
             if !sessionId.isEmpty {
@@ -3334,30 +3728,32 @@ public final class K9TerminalManager {
 
     private func performRexSplit(
         tabId: String,
+        host: RexHostID,
         sessionId: String,
         windowId: String,
         knownAnchorBlockId: String?,
         fallbackSurfaceCwd: String?,
         direction: K9SplitDirection
     ) async {
+        let control = controlClient(for: host)
         var anchorBlockId = knownAnchorBlockId
         if anchorBlockId == nil {
-            if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+            if let view = try? await control.fetchSessionView(sessionId: sessionId) {
                 applyRexSessionView(view, sessionId: sessionId)
                 anchorBlockId = RexControlClient.focusedBlock(in: view, windowId: windowId)
             }
         }
         guard let anchorBlockId, !anchorBlockId.isEmpty else { return }
 
-        var resolvedCwd = await rexControl.queryTerminalPwd(sessionId: sessionId, blockId: anchorBlockId)
+        var resolvedCwd = await control.queryTerminalPwd(sessionId: sessionId, blockId: anchorBlockId)
         if resolvedCwd == nil {
-            resolvedCwd = await rexControl.queryTerminalProcessCwd(sessionId: sessionId, blockId: anchorBlockId)
+            resolvedCwd = await control.queryTerminalProcessCwd(sessionId: sessionId, blockId: anchorBlockId)
         }
         if resolvedCwd == nil {
             resolvedCwd = fallbackSurfaceCwd
         }
 
-        guard let createdBlockIds = try? await rexControl.newSplit(
+        guard let createdBlockIds = try? await control.newSplit(
             sessionId: sessionId,
             anchorBlockId: anchorBlockId,
             direction: direction,
@@ -3369,32 +3765,400 @@ public final class K9TerminalManager {
         }
 
         let targetBlockId = createdBlockIds.first
-        if let view = try? await rexControl.fetchSessionView(sessionId: sessionId) {
+        if let view = try? await control.fetchSessionView(sessionId: sessionId) {
             applyRexSessionView(view, sessionId: sessionId, focusNewlyAppearedBlockId: targetBlockId)
         } else {
             requestRexViewSync(sessionId: sessionId)
         }
     }
 
+    private func controlClient(for host: RexHostID) -> RexControlClient {
+        switch host {
+        case .local:
+            return rexControl
+        case .remote(let hostId):
+            return remoteHosts[hostId]?.control ?? detachedRemoteControl
+        }
+    }
+
+    private func host(forSessionId sessionId: String) -> RexHostID? {
+        rexTabMetadataByTabId.values.first(where: { $0.sessionId == sessionId })?.host
+    }
+
+    private func isCurrent(_ control: RexControlClient, for host: RexHostID) -> Bool {
+        switch host {
+        case .local:
+            return true
+        case .remote(let hostId):
+            return remoteHosts[hostId]?.control === control
+        }
+    }
+
+    private func blockProcess(
+        host: RexHostID,
+        sessionId: String,
+        blockId: String,
+        store: K9Store
+    ) -> RexTerminalProcess? {
+        switch host {
+        case .local:
+            return store.liveRexBlockProcess(sessionId: sessionId, blockId: blockId)
+        case .remote(let hostId):
+            return remoteHosts[hostId]?.monitor?.blockProcess(sessionId: sessionId, blockId: blockId)
+        }
+    }
+
+    private func blockProgramStatuses(
+        host: RexHostID,
+        sessionId: String,
+        blockId: String,
+        store: K9Store
+    ) -> [RexProgramStatus]? {
+        switch host {
+        case .local:
+            return store.liveRexBlockProgramStatuses(sessionId: sessionId, blockId: blockId)
+        case .remote(let hostId):
+            return remoteHosts[hostId]?.monitor?.blockProgramStatuses(sessionId: sessionId, blockId: blockId)
+        }
+    }
+
+    private func autoSelectable(_ descriptors: [K9TerminalDescriptor]) -> [K9TerminalDescriptor] {
+        descriptors.filter { descriptor in
+            guard case .remote(let hostId)? = descriptor.host else { return true }
+            guard sessionsById[descriptor.id] != nil,
+                  let section = remoteHostSections.first(where: { $0.id == hostId })
+            else {
+                return false
+            }
+            return !section.isCollapsed && section.phase == .sessions
+        }
+    }
+
+    public func setHostCollapsed(_ collapsed: Bool, host: RexHostID) {
+        guard !K9DemoMode.isEnabled else { return }
+        switch host {
+        case .local:
+            guard isLocalHostCollapsed != collapsed else { return }
+            isLocalHostCollapsed = collapsed
+            UserDefaults.standard.set(collapsed, forKey: Self.localHostCollapsedDefaultsKey)
+        case .remote(let hostId):
+            if collapsed {
+                guard collapsedHostIds.insert(hostId).inserted else { return }
+            } else {
+                guard collapsedHostIds.remove(hostId) != nil else { return }
+                remoteHosts[hostId]?.control.retryNow()
+            }
+            saveCollapsedHostIds()
+            refreshRemoteHosts()
+        }
+    }
+
+    public func retryHost(_ hostId: String) {
+        guard let entry = remoteHosts[hostId] else { return }
+        entry.control.retryNow()
+        if entry.catalog.isRunning {
+            entry.catalog.retry()
+        }
+        refreshRemoteHosts()
+    }
+
+    public func reloadHostLists() {
+        guard !K9DemoMode.isEnabled else { return }
+        hostDirectory.reload()
+        for section in remoteHostSections where !section.isCollapsed {
+            switch section.phase {
+            case .unreachable, .denied, .incompatible:
+                retryHost(section.id)
+            case .connecting, .sessions, .empty, .unsupported:
+                if let entry = remoteHosts[section.id], entry.catalog.isRunning {
+                    entry.control.refreshSessionList()
+                }
+            }
+        }
+    }
+
+    private func saveCollapsedHostIds() {
+        guard !K9DemoMode.isEnabled else { return }
+        UserDefaults.standard.set(collapsedHostIds.sorted(), forKey: Self.collapsedHostIdsDefaultsKey)
+    }
+
+    private func hostDirectoryDidChange() {
+        let records = hostDirectory.hosts
+        var candidatesById: [String: [RexEndpoint]] = [:]
+        for record in records {
+            candidatesById[record.id] = record.candidates
+        }
+
+        var retired: [(control: RexControlClient, removesStoredState: Bool)] = []
+        for (hostId, entry) in remoteHosts {
+            let candidates = candidatesById[hostId]
+            guard candidates != entry.candidates else { continue }
+            entry.catalog.stop()
+            entry.monitor?.stop()
+            remoteHosts.removeValue(forKey: hostId)
+            applyRemoteWindowMeta([:], hostId: hostId)
+            retired.append((entry.control, candidates == nil))
+        }
+
+        for record in records {
+            let hostId = record.id
+            if remoteHosts[hostId] != nil {
+                remoteHosts[hostId]?.record = record
+                continue
+            }
+            let candidates = candidatesById[hostId] ?? []
+            let control = RexControlClient(host: .remote(hostId), candidates: candidates)
+            let catalog = RexSessionCatalog(host: .remote(hostId), control: control)
+            catalog.onChange = { [weak self] in
+                self?.refreshRemoteHosts()
+            }
+            remoteHosts[hostId] = RemoteHost(
+                record: record,
+                candidates: candidates,
+                control: control,
+                catalog: catalog
+            )
+        }
+        remoteHostOrder = records.map(\.id)
+
+        if hostDirectory.isLoaded {
+            let listed = collapsedHostIds.intersection(remoteHostOrder)
+            if listed != collapsedHostIds {
+                collapsedHostIds = listed
+                saveCollapsedHostIds()
+            }
+        }
+
+        refreshRemoteHosts()
+
+        for item in retired {
+            item.control.retire(removingStoredState: item.removesStoredState)
+        }
+    }
+
+    private func refreshRemoteHosts(resync: Bool = true) {
+        guard !remoteHosts.isEmpty || !remoteHostSections.isEmpty else { return }
+        if isRefreshingRemoteHosts {
+            needsRemoteHostsRefresh = true
+            return
+        }
+        isRefreshingRemoteHosts = true
+        defer { isRefreshingRemoteHosts = false }
+        repeat {
+            needsRemoteHostsRefresh = false
+            let mirrorChanged = deriveRemoteHostState()
+            if mirrorChanged, resync, let lastStore {
+                syncWithStore(lastStore)
+            }
+        } while needsRemoteHostsRefresh
+    }
+
+    private func deriveRemoteHostState() -> Bool {
+        let localStatus = hostDirectory.localStatus
+        var shownIds: [String] = []
+        var shownStatuses: [RexServerStatus] = []
+        var hiddenIds: Set<String> = []
+        for hostId in remoteHostOrder {
+            guard let entry = remoteHosts[hostId] else { continue }
+            let serverStatus = entry.catalog.serverStatus
+            var isHidden = false
+            if let recordedHostId = entry.record.recordedHostId,
+               let localHostId = localStatus?.hostId,
+               recordedHostId == localHostId
+            {
+                isHidden = true
+            } else if let serverStatus {
+                if let localStatus, serverStatus.isSameServer(as: localStatus) {
+                    isHidden = true
+                } else if shownStatuses.contains(where: { serverStatus.isSameServer(as: $0) }) {
+                    isHidden = true
+                }
+            }
+            if isHidden {
+                hiddenIds.insert(hostId)
+            } else {
+                shownIds.append(hostId)
+                if let serverStatus {
+                    shownStatuses.append(serverStatus)
+                }
+            }
+        }
+
+        let mirror = shownIds.compactMap { hostId in
+            remoteHosts[hostId].map { RemoteHostSessions(hostId: hostId, sessions: $0.catalog.sessions) }
+        }
+        var mirrorChanged = false
+        if mirror != remoteHostSessions {
+            remoteHostSessions = mirror
+            mirrorChanged = true
+        }
+
+        var mountedSessionIdsByHostId: [String: Set<String>] = [:]
+        for tabId in sessionsById.keys {
+            guard let meta = rexTabMetadataByTabId[tabId], let hostId = meta.host.remoteId else { continue }
+            mountedSessionIdsByHostId[hostId, default: []].insert(meta.sessionId)
+        }
+
+        var demandIds: Set<String> = []
+        for hostId in remoteHostOrder {
+            guard let entry = remoteHosts[hostId] else { continue }
+            let wantsRows = isLiveRexTabVisible && !collapsedHostIds.contains(hostId)
+            let isMounted = mountedSessionIdsByHostId[hostId] != nil
+            let hasDemand = !K9DemoMode.isEnabled
+                && !hiddenIds.contains(hostId)
+                && !entry.candidates.isEmpty
+                && (wantsRows || isMounted)
+            if hasDemand {
+                demandIds.insert(hostId)
+                if !entry.catalog.isRunning {
+                    entry.catalog.start()
+                }
+            } else if entry.catalog.isRunning {
+                entry.catalog.stop()
+            }
+        }
+
+        var sections: [K9RemoteHostSection] = []
+        for hostId in shownIds {
+            guard let entry = remoteHosts[hostId] else { continue }
+            let resolved = resolvedPhase(for: entry, hasDemand: demandIds.contains(hostId))
+            if resolved.isSettled {
+                remoteHosts[hostId]?.lastSettledPhase = resolved.phase
+            }
+            sections.append(
+                K9RemoteHostSection(
+                    id: hostId,
+                    label: entry.record.label,
+                    symbolName: entry.record.symbolName,
+                    phase: resolved.phase,
+                    isCollapsed: collapsedHostIds.contains(hostId)
+                )
+            )
+        }
+        if sections != remoteHostSections {
+            remoteHostSections = sections
+        }
+
+        for hostId in remoteHostOrder {
+            guard let entry = remoteHosts[hostId] else { continue }
+            var watched: [RexSessionInfo] = []
+            if let section = sections.first(where: { $0.id == hostId }) {
+                if !section.isCollapsed, section.phase == .sessions {
+                    watched = entry.catalog.sessions
+                } else if let mountedSessionIds = mountedSessionIdsByHostId[hostId] {
+                    watched = entry.catalog.sessions.filter { mountedSessionIds.contains($0.sessionId) }
+                }
+            }
+            guard !watched.isEmpty else {
+                if let monitor = entry.monitor {
+                    remoteHosts[hostId]?.monitor = nil
+                    remoteHosts[hostId]?.monitorInput = nil
+                    monitor.stop()
+                }
+                applyRemoteWindowMeta([:], hostId: hostId)
+                continue
+            }
+            let monitor = entry.monitor ?? makeRemoteMonitor(hostId: hostId, control: entry.control)
+            if entry.monitor == nil {
+                remoteHosts[hostId]?.monitor = monitor
+            }
+            let input = RemoteMonitorInput(sessions: watched, isActive: isLiveRexTabVisible)
+            if entry.monitorInput != input {
+                remoteHosts[hostId]?.monitorInput = input
+                monitor.sync(sessions: watched, isActive: isLiveRexTabVisible, activeTabId: nil)
+            }
+        }
+
+        return mirrorChanged
+    }
+
+    private func resolvedPhase(
+        for entry: RemoteHost,
+        hasDemand: Bool
+    ) -> (phase: K9RemoteHostPhase, isSettled: Bool) {
+        let status = entry.control.status
+        if entry.candidates.isEmpty || status == .unsupported {
+            return (.unsupported, true)
+        }
+        if hasDemand {
+            switch status {
+            case .denied:
+                return (.denied, true)
+            case .incompatible:
+                return (.incompatible, true)
+            case .unreachable(let reason):
+                return (.unreachable(reason), true)
+            case .online:
+                switch entry.catalog.loadState {
+                case .failed:
+                    return (.unreachable(.sessionsUnavailable), true)
+                case .loaded:
+                    return (entry.catalog.hasWindows ? .sessions : .empty, true)
+                case .idle, .loading:
+                    break
+                }
+            case .idle, .connecting, .unsupported:
+                break
+            }
+        }
+        switch entry.lastSettledPhase {
+        case .sessions?, .empty?:
+            return (entry.catalog.hasWindows ? .sessions : .empty, false)
+        default:
+            return (.connecting, false)
+        }
+    }
+
+    private func makeRemoteMonitor(hostId: String, control: RexControlClient) -> K9LiveRexMetadataMonitor {
+        K9LiveRexMetadataMonitor(
+            host: .remote(hostId),
+            control: control,
+            onChange: { [weak self] meta in
+                self?.applyRemoteWindowMeta(meta, hostId: hostId)
+            },
+            onTabsClosed: { [weak self] tabIds in
+                guard let self, let store = self.lastStore else { return }
+                self.removeClosedRexTabs(tabIds, store: store)
+            },
+            isTabMuted: { _ in true }
+        )
+    }
+
+    private func applyRemoteWindowMeta(_ meta: [String: K9LiveRexWindowMeta], hostId: String) {
+        if meta.isEmpty, remoteWindowMetaByTabId.isEmpty {
+            return
+        }
+        let prefix = K9TerminalTabKind.rexTabIdPrefix(host: .remote(hostId))
+        var next = remoteWindowMetaByTabId.filter { !$0.key.hasPrefix(prefix) }
+        next.merge(meta) { _, new in new }
+        if next != remoteWindowMetaByTabId {
+            remoteWindowMetaByTabId = next
+        }
+    }
+
     private func syncLayoutWatchers() {
+        defer { refreshRemoteHosts() }
         guard isLiveRexTabVisible, !K9DemoMode.isEnabled else {
             stopAllLayoutWatchers()
             return
         }
-        var neededSessions: Set<String> = []
+        var neededSessions: [String: RexHostID] = [:]
         for tabId in sessionsById.keys {
             if let meta = rexTabMetadataByTabId[tabId] {
-                neededSessions.insert(meta.sessionId)
+                neededSessions[meta.sessionId] = meta.host
             }
         }
-        for (sessionId, watcher) in layoutWatchers where !neededSessions.contains(sessionId) {
+        for (sessionId, watcher) in layoutWatchers where neededSessions[sessionId] == nil {
             watcher.stop()
             layoutWatchers.removeValue(forKey: sessionId)
             sessionViewRevisions.removeValue(forKey: sessionId)
             pendingViewSyncSessions.remove(sessionId)
         }
-        for sessionId in neededSessions where layoutWatchers[sessionId] == nil {
-            let watcher = RexLayoutSessionWatcher(sessionId: sessionId, control: rexControl) { [weak self] event in
+        for (sessionId, host) in neededSessions where layoutWatchers[sessionId] == nil {
+            let watcher = RexLayoutSessionWatcher(
+                sessionId: sessionId,
+                control: controlClient(for: host)
+            ) { [weak self] event in
                 self?.handleLayoutControlEvent(event, sessionId: sessionId)
             }
             layoutWatchers[sessionId] = watcher
@@ -3434,6 +4198,8 @@ public final class K9TerminalManager {
 
     private func requestRexViewSync(sessionId: String) {
         guard !K9DemoMode.isEnabled else { return }
+        guard let host = host(forSessionId: sessionId) else { return }
+        let control = controlClient(for: host)
         if inFlightViewSyncSessions.contains(sessionId) {
             pendingViewSyncSessions.insert(sessionId)
             return
@@ -3449,7 +4215,7 @@ public final class K9TerminalManager {
                     self.requestRexViewSync(sessionId: sessionId)
                 }
             }
-            guard let view = try? await self.rexControl.fetchSessionView(sessionId: sessionId) else {
+            guard let view = try? await control.fetchSessionView(sessionId: sessionId) else {
                 return
             }
             self.applyRexSessionView(view, sessionId: sessionId)
@@ -3529,6 +4295,7 @@ public final class K9TerminalManager {
                 observeAppActivation()
                 let paneSession = K9TerminalSession(
                     kind: .rex(
+                        host: meta.host,
                         sessionId: sessionId,
                         sessionLabel: meta.sessionLabel,
                         windowId: meta.windowId,
@@ -3539,10 +4306,8 @@ public final class K9TerminalManager {
                     appearance: appearance,
                     lastRexTheme: lastRexTheme,
                     prefersDarkColors: prefersDarkColors,
-                    control: rexControl,
-                    onRexTheme: { [weak self] theme in
-                        self?.noteRexTheme(theme)
-                    }
+                    control: controlClient(for: meta.host),
+                    onRexTheme: rexThemeHandler(for: meta.host)
                 )
                 paneSession.setAppActive(isAppForegroundActive)
                 paneSession.onMouseDownFocus = { [weak self] in
@@ -3626,6 +4391,13 @@ public final class K9TerminalManager {
         rexSessionLRU.removeAll { $0 == tabId }
     }
 
+    private func rexThemeHandler(for host: RexHostID) -> (@MainActor (RexTerminalTheme) -> Void)? {
+        guard host.isLocal else { return nil }
+        return { [weak self] theme in
+            self?.noteRexTheme(theme)
+        }
+    }
+
     private func noteRexTheme(_ theme: RexTerminalTheme) {
         guard !theme.isBuiltIn, theme != lastRexTheme else { return }
         lastRexTheme = theme
@@ -3678,6 +4450,21 @@ public final class K9TerminalManager {
             }
         }
         activationObservers = [becomeActive, resignActive, becomeKey]
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.verifyRemoteLinks()
+            }
+        }
+    }
+
+    private func verifyRemoteLinks() {
+        for entry in remoteHosts.values {
+            entry.control.verifyLink()
+        }
     }
 
     private func handleAppActivationChanged(_ active: Bool) {
@@ -3782,6 +4569,7 @@ public final class K9TerminalManager {
                 }
             }
         }
+        refreshRemoteHosts()
     }
 
     private func cancelIdleTeardown() {
@@ -3809,6 +4597,7 @@ public final class K9TerminalManager {
             cleanupTab(tabId: id)
         }
         rexSessionLRU.removeAll()
+        refreshRemoteHosts()
     }
 
     private func updateSurfaceVisibility() {

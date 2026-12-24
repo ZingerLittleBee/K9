@@ -150,6 +150,7 @@ extension K9Store {
     }
 
     public func toggleLiveRexTabMute(_ tabId: String) {
+        if case .remote = K9TerminalTabKind.rexHost(ofTabId: tabId) { return }
         if mutedLiveRexTabIds.contains(tabId) {
             mutedLiveRexTabIds.remove(tabId)
         } else {
@@ -174,6 +175,7 @@ extension K9Store {
     }
 
     public func toggleLiveRexTabUnread(_ tabId: String, isActiveTab: Bool) {
+        if case .remote = K9TerminalTabKind.rexHost(ofTabId: tabId) { return }
         if isLiveRexTabUnread(tabId) {
             manualUnreadLiveRexTabIds.remove(tabId)
             heldUnreadLiveRexTabIds.remove(tabId)
@@ -259,7 +261,7 @@ extension K9Store {
     }
 
     func liveRexWindowMeta(for tabId: String) -> K9LiveRexWindowMeta? {
-        liveRexWindowMetaByTabId[tabId]
+        liveRexWindowMetaByTabId[tabId] ?? terminalManager.remoteWindowMetaByTabId[tabId]
     }
 
     func liveRexBlockProcess(sessionId: String, blockId: String) -> RexTerminalProcess? {

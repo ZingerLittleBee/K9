@@ -117,6 +117,7 @@ final class K9LiveRexMetadataMonitor {
         "fish", "zsh", "bash", "sh", "nu", "tcsh", "dash", "ksh", "csh", "login", "tmux",
     ]
 
+    private let host: RexHostID
     private let control: RexControlClient
     private let onChange: @MainActor ([String: K9LiveRexWindowMeta]) -> Void
     private let onTabsClosed: @MainActor (Set<String>) -> Void
@@ -142,6 +143,7 @@ final class K9LiveRexMetadataMonitor {
     private var published: [String: K9LiveRexWindowMeta] = [:]
 
     init(
+        host: RexHostID = .local,
         control: RexControlClient,
         onChange: @escaping @MainActor ([String: K9LiveRexWindowMeta]) -> Void,
         onTabsClosed: @escaping @MainActor (Set<String>) -> Void,
@@ -149,6 +151,7 @@ final class K9LiveRexMetadataMonitor {
         isTabMuted: @escaping @MainActor (String) -> Bool = { _ in false },
         onWindowLabelChanged: @escaping @MainActor (String, String, String) -> Void = { _, _, _ in }
     ) {
+        self.host = host
         self.control = control
         self.onChange = onChange
         self.onTabsClosed = onTabsClosed
@@ -173,7 +176,7 @@ final class K9LiveRexMetadataMonitor {
                     label: window.label,
                     focusedBlockId: window.focusedBlockId
                 )
-                validTabIds.insert(K9TerminalTabKind.rexTabId(sessionId: session.sessionId, windowId: window.windowId))
+                validTabIds.insert(tabId(sessionId: session.sessionId, windowId: window.windowId))
             }
             if !windows.isEmpty {
                 nextSnapshots[session.sessionId] = windows
@@ -574,12 +577,17 @@ final class K9LiveRexMetadataMonitor {
     private func reportClosedWindows(_ windowIds: Set<String>, sessionId: String) {
         let filtered = windowIds.filter { !isWindowTransferInFlight(sessionId, $0) }
         guard !filtered.isEmpty else { return }
-        onTabsClosed(Set(filtered.map { K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: $0) }))
+        onTabsClosed(Set(filtered.map { tabId(sessionId: sessionId, windowId: $0) }))
+    }
+
+    private func tabId(sessionId: String, windowId: String) -> String {
+        K9TerminalTabKind.rexTabId(host: host, sessionId: sessionId, windowId: windowId)
     }
 
     private func resolveRexTabParts(_ tabId: String) -> (sessionId: String, windowId: String)? {
-        guard tabId.hasPrefix("rex:") else { return nil }
-        let rest = tabId.dropFirst(4)
+        let prefix = K9TerminalTabKind.rexTabIdPrefix(host: host)
+        guard tabId.hasPrefix(prefix) else { return nil }
+        let rest = tabId.dropFirst(prefix.count)
         if let range = rest.range(of: ":window:") {
             let sessionId = String(rest[..<range.lowerBound])
             let windowId = String(rest[rest.index(after: range.lowerBound)...])
@@ -588,12 +596,12 @@ final class K9LiveRexMetadataMonitor {
             }
         }
         for (sessionId, windows) in snapshotWindowsBySession {
-            for windowId in windows.keys where K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId) == tabId {
+            for windowId in windows.keys where self.tabId(sessionId: sessionId, windowId: windowId) == tabId {
                 return (sessionId, windowId)
             }
         }
         for (sessionId, windows) in liveWindowsBySession {
-            for windowId in windows.keys where K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId) == tabId {
+            for windowId in windows.keys where self.tabId(sessionId: sessionId, windowId: windowId) == tabId {
                 return (sessionId, windowId)
             }
         }
@@ -718,7 +726,7 @@ final class K9LiveRexMetadataMonitor {
             guard windowBlockIds.contains(blockKey.blockId) else {
                 continue
             }
-            let tabId = K9TerminalTabKind.rexTabId(sessionId: blockKey.sessionId, windowId: windowId)
+            let tabId = self.tabId(sessionId: blockKey.sessionId, windowId: windowId)
             let statuses = windowBlockIds.flatMap { bid -> [RexProgramStatus] in
                 let key = BlockKey(sessionId: blockKey.sessionId, blockId: bid)
                 return programStatusesByBlock[key].map { Array($0.values) } ?? []
@@ -746,7 +754,7 @@ final class K9LiveRexMetadataMonitor {
         var next: [String: K9LiveRexWindowMeta] = [:]
         for (sessionId, windows) in snapshotWindowsBySession {
             for (windowId, snapshot) in windows {
-                let tabId = K9TerminalTabKind.rexTabId(sessionId: sessionId, windowId: windowId)
+                let tabId = self.tabId(sessionId: sessionId, windowId: windowId)
                 let label = resolvedWindowLabel(sessionId: sessionId, windowId: windowId, fallback: snapshot.label)
                 let focusedBlockId = resolvedFocusedBlockId(sessionId: sessionId, windowId: windowId, fallback: snapshot.focusedBlockId)
                 let allBlockIds = resolvedBlockIds(sessionId: sessionId, windowId: windowId, fallbackFocused: snapshot.focusedBlockId)

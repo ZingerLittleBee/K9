@@ -298,7 +298,7 @@ struct LiveRexPaneHeader: View {
             guard let linkedTask else { return }
             store.jumpToTaskDetail(linkedTask)
         case .openInRex:
-            guard case .rex(let sessionId, _, let windowId, _) = session.kind else { return }
+            guard case .rex(let host, let sessionId, _, let windowId, _) = session.kind, host.isLocal else { return }
             let label = windowMeta?.displayTitle ?? descriptor?.title ?? title.text
             Task {
                 await store.openRexWindowInExternalApp(

@@ -1021,7 +1021,7 @@ public final class K9Store {
         case .workbench:
             return nil
         case .liveRex:
-            if let descriptor = terminalManager.activeDescriptor(in: self) {
+            if let descriptor = terminalManager.activeDescriptor(in: self), !descriptor.isRemote {
                 let title = terminalManager.currentEditableTitle(for: descriptor, store: self)
                 let resolvedTitle = title.isEmpty ? descriptor.title : title
                 let rawCwd = terminalManager.activeSession?.viewState.workingDirectory

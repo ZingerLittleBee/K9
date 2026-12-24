@@ -45,7 +45,11 @@ struct LiveRexView: View {
     }
 
     private var otherRexDescriptors: [K9TerminalDescriptor] {
-        allDescriptors.filter { $0.kind.isRex && !$0.isK9Session }
+        allDescriptors.filter { $0.kind.isRex && !$0.isK9Session && !$0.isRemote }
+    }
+
+    private var railDescriptors: [K9TerminalDescriptor] {
+        allDescriptors.filter { !$0.isRemote }
     }
 
     private var otherRexSessionGroups: [LiveRexSessionGroup] {
@@ -332,8 +336,8 @@ struct LiveRexView: View {
                         .font(.k9(.body, weight: .semibold))
                 }
 
-                if !allDescriptors.isEmpty {
-                    Text(String(allDescriptors.count))
+                if !railDescriptors.isEmpty {
+                    Text(String(railDescriptors.count))
                         .font(.k9(.meta, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
@@ -371,7 +375,7 @@ struct LiveRexView: View {
 
             Divider()
 
-            if allDescriptors.isEmpty {
+            if railDescriptors.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "terminal")
                         .font(.k9Icon(24, weight: .light))
