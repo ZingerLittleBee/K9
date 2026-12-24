@@ -101,6 +101,7 @@ export interface SettingsValues {
   memory_enabled: boolean;
   memory_daily_limit_usd: number;
   skills_disabled: string[];
+  k9_agent_shell: boolean;
   self_authors: string[];
   self_pr_mode: SelfPRMode;
   autonomy: AutonomyConfig;
@@ -682,6 +683,7 @@ function settingsValues(config: K9Config): SettingsValues {
     memory_enabled: config.memory.enabled,
     memory_daily_limit_usd: config.memory.daily_limit_usd,
     skills_disabled: config.skills.disabled,
+    k9_agent_shell: config.k9_agent.shell,
     self_authors: config.pr_policy.self_authors,
     self_pr_mode: config.pr_policy.self_pr_mode,
     autonomy: config.autonomy,
@@ -1021,6 +1023,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "memory.enabled": rule(flag),
   "memory.daily_limit_usd": rule(wholeNumber(1, 100)),
   "skills.disabled": rule(stringList()),
+  "k9_agent.shell": rule(flag),
   "pr_policy.self_authors": rule(githubLogins),
   "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),
   "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),

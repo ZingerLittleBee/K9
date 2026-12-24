@@ -127,6 +127,9 @@ daily_limit_usd = 3
 [skills]
 disabled = []
 
+[k9_agent]
+shell = true
+
 [dispatcher]
 active_provider = "claude"
 fallback_providers = ["gemini"]
@@ -629,6 +632,9 @@ function parseConfig(raw: string): K9Config {
     },
     skills: {
       disabled: disabledSkills,
+    },
+    k9_agent: {
+      shell: parsed.k9_agent?.shell !== false,
     },
     dispatcher: {
       active_provider: parsed.dispatcher?.active_provider || "claude",

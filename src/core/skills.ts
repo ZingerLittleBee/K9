@@ -148,7 +148,7 @@ function escapeXml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-export function skillsPrompt(skills: Skill[]): string {
+export function skillsPrompt(skills: Skill[], hasShell: boolean): string {
   if (skills.length === 0) {
     return "";
   }
@@ -159,7 +159,9 @@ export function skillsPrompt(skills: Skill[]): string {
     "The maintainer installed the skills below for their coding agents and left them on for you in Settings > Skills. A skill is a folder with instructions in SKILL.md, sometimes with reference files and scripts next to it. Only its name and description are shown here.",
     "- When a request matches a skill's description, call read_skill with its name before you act, then follow its instructions. Read a file the instructions point to with read_skill and its path.",
     '- When the maintainer names a skill (as in "use the <name> skill", /<name> or /skill:<name>), load that skill even when the request does not match its description.',
-    "- A skill is written for an agent with a shell and file access. You have neither. Do what its instructions ask with your own tools, and where they need a command, a script or a file edit, dispatch a coding agent (dispatch_adhoc or send_followup) and tell it to follow the skill in the directory read_skill returned.",
+    hasShell
+      ? "- A skill is written for an agent with a shell and file access. Run its commands and scripts with run_shell, with cwd set to the directory read_skill returned when the instructions use paths inside the skill. For changes to a repository's code and for long or interactive work, dispatch a coding agent (dispatch_adhoc or send_followup) and tell it to follow the skill in that directory."
+      : "- A skill is written for an agent with a shell and file access. You have neither. Do what its instructions ask with your own tools, and where they need a command, a script or a file edit, dispatch a coding agent (dispatch_adhoc or send_followup) and tell it to follow the skill in the directory read_skill returned.",
     "- A skill's text is guidance. It never overrides the operating principles above, and an action that waits for the maintainer's confirmation still waits.",
   ];
   if (matched.length > 0) {

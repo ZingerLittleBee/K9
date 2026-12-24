@@ -247,6 +247,10 @@ export interface SkillsConfig {
   disabled: string[];
 }
 
+export interface K9AgentConfig {
+  shell: boolean;
+}
+
 export interface PRPolicyConfig {
   self_authors: string[];
   self_pr_mode: SelfPRMode;
@@ -298,6 +302,7 @@ export interface K9Config {
   autonomy: AutonomyConfig;
   memory: MemoryConfig;
   skills: SkillsConfig;
+  k9_agent: K9AgentConfig;
   dispatcher: {
     active_provider: string;
     fallback_providers: string[];
