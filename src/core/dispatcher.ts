@@ -4,7 +4,7 @@ import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import type { GitHubIssue, GitHubPR } from "./github";
 import { formatComments, visibleComments } from "./discussion";
 import { models } from "./pi-models";
-import { renderProjectBrief, requireRepoScope } from "./projects";
+import { PROJECT_DOCUMENT_INLINE_LIMIT, renderProjectBrief, requireRepoScope } from "./projects";
 import { formatRelatedPRs, riskRule } from "./prompts";
 import { changedLinesByFile } from "./quality-gates";
 import { channelApiKey, channelReadiness, channelSubscription } from "./subscriptions";
