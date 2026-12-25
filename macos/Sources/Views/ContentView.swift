@@ -487,7 +487,6 @@ struct ContentView: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .k9SettlesBesideLeadingColumn(isColumnShown: showsInlineSidebar)
 
                 if hasOverlayLivePanel {
                     livePanelOverlay
@@ -1668,6 +1667,7 @@ private struct ContentTabHostView: View {
     var body: some View {
         let activeTab = store.selectedTab
         let isTaskListActive = activeTab.showsTaskList
+        let isSidebarCollapsed = store.isSidebarCollapsed
         let hasTaskListPane = isTaskListActive || visitedTabs.contains(where: \.showsTaskList)
         let hasWorkbenchPane = activeTab == .workbench || visitedTabs.contains(.workbench)
         let hasCommentsPane = activeTab == .comments || visitedTabs.contains(.comments)
@@ -1677,7 +1677,7 @@ private struct ContentTabHostView: View {
 
         ZStack {
             if hasTaskListPane {
-                ContentTabPane(isActive: isTaskListActive) {
+                ContentTabPane(isActive: isTaskListActive, isSidebarCollapsed: isSidebarCollapsed) {
                     ContentTaskSplitPane(
                         store: store,
                         layoutMode: layoutMode,
@@ -1696,13 +1696,13 @@ private struct ContentTabHostView: View {
             }
 
             if hasCommentsPane {
-                ContentTabPane(isActive: activeTab == .comments) {
+                ContentTabPane(isActive: activeTab == .comments, isSidebarCollapsed: isSidebarCollapsed) {
                     CommentsPane(store: store, isActive: activeTab == .comments)
                 }
             }
 
             if hasWorkbenchPane {
-                ContentTabPane(isActive: activeTab == .workbench) {
+                ContentTabPane(isActive: activeTab == .workbench, isSidebarCollapsed: isSidebarCollapsed) {
                     ContentWorkbenchPane(
                         store: store,
                         onOpenLightbox: onOpenLightbox
@@ -1711,19 +1711,19 @@ private struct ContentTabHostView: View {
             }
 
             if hasLiveRexPane {
-                ContentTabPane(isActive: activeTab == .liveRex) {
+                ContentTabPane(isActive: activeTab == .liveRex, isSidebarCollapsed: isSidebarCollapsed) {
                     LiveRexView(store: store)
                 }
             }
 
             if hasRuntimePane {
-                ContentTabPane(isActive: activeTab == .runtime) {
+                ContentTabPane(isActive: activeTab == .runtime, isSidebarCollapsed: isSidebarCollapsed) {
                     RuntimeView(store: store)
                 }
             }
 
             if hasSettingsPane {
-                ContentTabPane(isActive: activeTab == .settings) {
+                ContentTabPane(isActive: activeTab == .settings, isSidebarCollapsed: isSidebarCollapsed) {
                     SettingsView(store: store, initialWidth: rightPaneWidth)
                 }
             }
@@ -1752,13 +1752,27 @@ private struct ContentTabHostView: View {
 
 private struct ContentTabPane<Content: View>: View {
     let isActive: Bool
+    let isSidebarCollapsed: Bool
     @ViewBuilder var content: Content
 
+    @State private var paneSize = K9TabPaneSize()
+
     var body: some View {
-        K9InactivePaneLayout(isActive: isActive) {
+        K9InactivePaneLayout(frozenSize: paneSize.frozenSize(isActive: isActive)) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction(value: isActive) { $0.animation = nil }
+        }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            paneSize.live = size
+        }
+        .k9SettlesWhenColumnToggles(isCollapsed: isSidebarCollapsed)
+        .transaction { transaction in
+            if !isActive {
+                transaction.animation = nil
+            }
         }
         .opacity(isActive ? 1 : 0)
         .allowsHitTesting(isActive)
@@ -1768,28 +1782,30 @@ private struct ContentTabPane<Content: View>: View {
     }
 }
 
+@MainActor
+private final class K9TabPaneSize {
+    var live: CGSize?
+    private var frozen: CGSize?
+
+    func frozenSize(isActive: Bool) -> CGSize? {
+        if isActive {
+            frozen = nil
+        } else if frozen == nil {
+            frozen = live
+        }
+        return frozen
+    }
+}
+
 private struct K9InactivePaneLayout: Layout {
-    var isActive: Bool
+    var frozenSize: CGSize?
 
-    struct Cache {
-        var size: CGSize?
-    }
-
-    func makeCache(subviews: Subviews) -> Cache {
-        Cache()
-    }
-
-    func updateCache(_ cache: inout Cache, subviews: Subviews) {}
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        if isActive || cache.size == nil {
-            cache.size = bounds.size
-        }
-        let size = cache.size ?? bounds.size
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let size = frozenSize ?? bounds.size
         for subview in subviews {
             subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(size))
         }
@@ -1797,8 +1813,8 @@ private struct K9InactivePaneLayout: Layout {
 }
 
 private extension View {
-    func k9SettlesBesideLeadingColumn(isColumnShown: Bool) -> some View {
-        transaction(value: isColumnShown) { $0.animation = nil }
+    func k9SettlesWhenColumnToggles(isCollapsed: Bool) -> some View {
+        transaction(value: isCollapsed) { $0.animation = nil }
             .geometryGroup()
     }
 }
@@ -1911,7 +1927,7 @@ private struct ContentTaskSplitPane: View {
                     }
 
                     detailPaneView(onBackToList: nil)
-                        .k9SettlesBesideLeadingColumn(isColumnShown: !isSecondaryCollapsed)
+                        .k9SettlesWhenColumnToggles(isCollapsed: store.isSecondarySidebarCollapsed)
                 }
                 .clipped()
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)
