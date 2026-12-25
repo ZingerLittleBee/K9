@@ -19,6 +19,8 @@ export const PROJECT_DOCUMENT_INLINE_LIMIT = 16000;
 export const PROJECT_DOCUMENT_MAX_CHARS = 262144;
 export const SCOPED_ONLY_KEYS = ["repo", "repo_path", "worktree_root", "base_branch", "platform", "repo_key", "project"] as const;
 
+const INSTANCE_CONFIG = Symbol("k9.instanceConfig");
+
 export type RepoTarget = RepoConfig | RepoScopedConfig;
 
 export function slugify(value: string): string {
@@ -119,17 +121,23 @@ export function legacyRepo(config: K9Config): RepoConfig | null {
   return listRepos(config).find((repo) => repo.legacy_task_ids) ?? null;
 }
 
+export function unscopeConfig(config: K9Config): K9Config {
+  return (config as { [INSTANCE_CONFIG]?: K9Config })[INSTANCE_CONFIG] ?? config;
+}
+
 export function scopeConfig(config: K9Config, repoKey: string): RepoScopedConfig {
   if (isRepoScoped(config) && config.repo_key === repoKey) {
     return config;
   }
-  const repo = findRepo(config, repoKey);
-  const project = repo ? findProject(config, repo.project_id) : null;
+  const base = unscopeConfig(config);
+  const repo = findRepo(base, repoKey);
+  const project = repo ? findProject(base, repo.project_id) : null;
   if (!repo || !project) {
     throw new Error(`Repository "${repoKey}" is not configured`);
   }
-  return {
-    ...config,
+  const scoped: RepoScopedConfig & { [INSTANCE_CONFIG]: K9Config } = {
+    ...base,
+    [INSTANCE_CONFIG]: base,
     project,
     current_repo: repo,
     repo_key: repo.key,
@@ -139,6 +147,7 @@ export function scopeConfig(config: K9Config, repoKey: string): RepoScopedConfig
     base_branch: repo.base_branch,
     platform: repo.platform,
   };
+  return scoped;
 }
 
 export function hasGitHubItem(task: Pick<TaskRecord, "kind" | "number">): boolean {

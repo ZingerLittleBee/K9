@@ -140,6 +140,7 @@ import {
   taskMatchesRepo,
   taskUrlSlug,
   tryScopeConfigForTask,
+  unscopeConfig,
 } from "./projects";
 import {
   formatRelatedPRs,
@@ -3818,7 +3819,8 @@ export function dispatchQueuedTasks(
   if (DEMO_MODE) {
     return Promise.resolve();
   }
-  return serializeDispatch(() => dispatchQueuedTasksOnce(config, db, log));
+  const instanceConfig = unscopeConfig(config);
+  return serializeDispatch(() => dispatchQueuedTasksOnce(instanceConfig, db, log));
 }
 
 function claimNextRun(db: K9Database, taskId: string): RunRecord {
