@@ -49,7 +49,7 @@ import {
   summarizeProjects,
 } from "./core/projects";
 import { runServerDaemon } from "./core/server";
-import { ensureSubscriptionChannel } from "./core/settings";
+import { ensureSubscriptionChannel, type SettingsPayload, type SettingsProject } from "./core/settings";
 import {
   abortablePrompt,
   channelReadiness,
@@ -60,10 +60,19 @@ import {
   requireSubscription,
   type SubscriptionDef,
 } from "./core/subscriptions";
-import type { K9Config, MemoryReport, MemoryUndo, ProjectConfig, RepoScopedConfig, SetupCheck } from "./core/types";
+import type {
+  K9Config,
+  MemoryReport,
+  MemoryUndo,
+  ProjectConfig,
+  RepoPolicy,
+  RepoScopedConfig,
+  SetupCheck,
+} from "./core/types";
 import { K9_VERSION } from "./core/version";
 import { DEFAULT_DEMO_HOME, runDemo, stopDemo } from "./demo/command";
 import { App } from "./tui/App";
+import { formatAge } from "./tui/format";
 import { createIpcWebBackend, startWebConsoleServer } from "./web/server";
 
 function printHelp(): void {
@@ -94,6 +103,11 @@ Usage:
   k9 merge-local <task_id> [--method squash|merge|rebase] [--message TEXT] [--delete-branch]
                                   Merge a completed local/ad-hoc/evaluation branch into base_branch
   k9 projects                     List projects, repositories and shared document paths
+  k9 project list [--json]        List projects with their state and the policy in effect
+  k9 project show <id> [--json]   Show one project with its repositories and where each policy value comes from
+  k9 project pause <id>           Pause a project; only runs you start yourself still run there
+  k9 project resume <id> [--skip-backlog]
+                                  Resume it; --skip-backlog leaves alone what came in during the pause
   k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
@@ -411,6 +425,133 @@ function printProjects(cfg: K9Config): void {
   for (const problem of cfg.config_problems) {
     console.log(`Config problem: ${problem}`);
   }
+}
+
+const PROJECT_USAGE = `Usage: k9 project list [--json]
+       k9 project show <id> [--json]
+       k9 project pause <id>
+       k9 project resume <id> [--skip-backlog]`;
+
+function onOff(value: boolean): string {
+  return value ? "on" : "off";
+}
+
+function pauseText(project: SettingsProject): string {
+  if (!project.paused) return "active";
+  if (!project.paused_since) return "paused";
+  return `paused since ${new Date(project.paused_since).toLocaleString()} (${formatAge(project.paused_since)})`;
+}
+
+function repoPolicyText(repo: RepoPolicy): string {
+  return [
+    `autonomy ${repo.effective_autonomy_level} (${repo.autonomy_level_source})`,
+    `auto-ship ${onOff(repo.effective_auto_ship_after_gates)} (${repo.auto_ship_after_gates_source})`,
+    `engine ${repo.effective_engine} (${repo.engine_source})`,
+  ].join(", ");
+}
+
+function printProjectList(projects: SettingsProject[]): void {
+  if (projects.length === 0) {
+    console.log("No projects are configured. Add one in K9.app Settings > Projects");
+  }
+  for (const project of projects) {
+    console.log(`${project.name} (${project.id})  ${pauseText(project)}`);
+    if (project.repos.length === 0) {
+      console.log("  no repositories");
+    }
+    for (const repo of project.repos) {
+      console.log(`  ${repo.key}  ${repo.repo}  ${repoPolicyText(repo)}`);
+    }
+  }
+}
+
+function printProject(project: SettingsProject): void {
+  const own = [
+    project.autonomy_level ? `autonomy ${project.autonomy_level}` : "",
+    project.auto_ship_after_gates === null ? "" : `auto-ship ${onOff(project.auto_ship_after_gates)}`,
+    project.engine ? `engine ${project.engine}` : "",
+  ].filter(Boolean);
+  console.log(`${project.name} (${project.id})`);
+  console.log(`  state:       ${pauseText(project)}`);
+  console.log(`  description: ${project.description || "(none)"}`);
+  console.log(`  document:    ${project.instructions_path} (${project.instructions_chars} characters)`);
+  console.log(`  policy set:  ${own.join(", ") || "none, everything is inherited"}`);
+  for (const repo of project.repos) {
+    console.log(`  ${repo.key}  ${repo.repo}${repo.role ? `  [${repo.role}]` : ""}`);
+    console.log(`    policy:    ${repoPolicyText(repo)}`);
+    console.log(`    platform:  ${repo.platform}, base branch ${repo.base_branch}, GitHub sync ${onOff(repo.github_sync)}`);
+    console.log(`    clone:     ${repo.repo_path}${repo.repo_path_ok ? "" : " (not found)"}`);
+    console.log(`    worktrees: ${repo.worktree_root}`);
+    console.log(`    tasks:     ${repo.open_task_count} open`);
+  }
+}
+
+async function runProjectCommand(args: string[]): Promise<void> {
+  const fail = (message: string): never => {
+    console.error(message);
+    process.exit(1);
+  };
+  const sub = args[0];
+  const boolFlags = sub === "list" || sub === "show" ? ["--json"] : sub === "resume" ? ["--skip-backlog"] : [];
+  let parsed: ReturnType<typeof parseCommandArgs>;
+  try {
+    parsed = parseCommandArgs(args, [], boolFlags);
+  } catch (err) {
+    return fail(`${err instanceof Error ? err.message : String(err)}\n${PROJECT_USAGE}`);
+  }
+  const { positionals, flags } = parsed;
+  if (!["list", "show", "pause", "resume"].includes(sub) || positionals.length !== (sub === "list" ? 0 : 1)) {
+    return fail(PROJECT_USAGE);
+  }
+  const request = async (action: "settings_get" | "settings_upsert_project", payload: Record<string, unknown>) => {
+    const res = await sendIpcRequest(action, payload, 60000).catch((err: Error) => ({ ok: false, error: err.message, data: null }));
+    return res.ok ? (res.data as SettingsPayload) : fail(res.error || `${action} failed`);
+  };
+  const { projects, server } = await request("settings_get", { probe_github: false });
+  if (sub === "list") {
+    if (flags.has("--json")) {
+      console.log(JSON.stringify({ projects }, null, 2));
+    } else {
+      printProjectList(projects);
+    }
+    return;
+  }
+  const id = positionals[0];
+  const project = projects.find((entry) => entry.id === id);
+  if (!project) {
+    return fail(`Unknown project: ${id}. Configured: ${projects.map((entry) => entry.id).join(", ") || "none"}`);
+  }
+  if (sub === "show") {
+    if (flags.has("--json")) {
+      console.log(JSON.stringify(project, null, 2));
+    } else {
+      printProject(project);
+    }
+    return;
+  }
+  const pausing = sub === "pause";
+  if (project.paused === pausing) {
+    console.log(`${project.name} (${id}) is ${pausing ? `already ${pauseText(project)}` : "not paused"}`);
+    return;
+  }
+  const skipBacklog = flags.has("--skip-backlog");
+  await request("settings_upsert_project", {
+    id,
+    paused: pausing,
+    ...(skipBacklog ? { skip_backlog: true } : {}),
+  });
+  if (pausing) {
+    console.log(`Paused ${project.name} (${id}). Only runs you start yourself still run there. Resume it with: k9 project resume ${id}`);
+    return;
+  }
+  const pausedFor = project.paused_since ? ` after ${formatAge(project.paused_since)}` : "";
+  const continues = server.paused ? "K9 continues what it held back once you resume polling" : "K9 continues what it held back";
+  console.log(`Resumed ${project.name} (${id})${pausedFor}. ${continues}.`);
+  console.log(
+    skipBacklog
+      ? "PRs, issues and comments that came in during the pause are left alone. New commits on PRs K9 already tracks are screened."
+      : "It also handles the PRs, issues and comments that came in during the pause. To leave those alone, resume with --skip-backlog."
+  );
 }
 
 interface ChannelLine {
@@ -1075,6 +1216,11 @@ async function main(): Promise<void> {
     console.log(
       `Merged ${taskId} into ${targetBranch}${shortSha ? ` (${shortSha})` : ""}${data?.method ? ` via ${data.method}` : ""}`
     );
+    return;
+  }
+
+  if (cmd === "project") {
+    await runProjectCommand(args.slice(1));
     return;
   }
 

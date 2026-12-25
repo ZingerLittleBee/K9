@@ -16,7 +16,9 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 preview start` / `stop` / `status <task_id>` | Start (or restart), stop, or inspect a web task's preview server ([Projects](projects.md)). `start` waits until the port answers and prints the URL, or prints the end of the preview log and exits non-zero. |
 | `k9 open <task_id>` | Open a task's HTML report |
 | `k9 approve <draft_id>` | Publish a pending comment or close draft |
-| `k9 projects [--json]` | List projects, repositories, document paths, and config problems |
+| `k9 projects [--json]` | List projects, repositories, document paths, and config problems (works without the server) |
+| `k9 project list [--json]` / `show <id> [--json]` | List the projects with their state and the policy in effect for each repository, or show one project in full. Each policy value says whether it comes from K9 (`global`), the project or the repository |
+| `k9 project pause <id>` / `resume <id> [--skip-backlog]` | Pause one project, or resume it ([Projects](projects.md)). Resuming continues what K9 held back and handles the PRs, issues and comments that came in during the pause; `--skip-backlog` leaves those alone |
 | `k9 gc` | Archive merged and closed items and remove their worktrees and Rex tabs (works without the server) |
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
 | `k9 memory list [--all]` / `show <id>` / `undo <batch>` | Show the notes K9 learned ([How K9 works](how-it-works.md)), show one note with its evidence and changes, or take back everything one batch changed. `--all` adds retired notes and earlier batches with their numbers. A note that a later batch built on stays as it is, and `undo` names that batch: undo it first, then this one once more. Needs the running server. |
