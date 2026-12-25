@@ -2999,6 +2999,29 @@ public struct RunResult: Codable, Hashable, Sendable {
         case recommendation
         case decisionCard = "decision_card"
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) -> String? {
+            try? container.decodeIfPresent(String.self, forKey: key)
+        }
+        taskId = try container.decode(String.self, forKey: .taskId)
+        kind = text(.kind) ?? ""
+        engine = text(.engine)
+        status = try container.decode(String.self, forKey: .status)
+        simulatorUdid = text(.simulatorUdid)
+        prTitle = text(.prTitle)
+        prBody = text(.prBody)
+        fixesAppliedByAgent = try? container.decodeIfPresent([String].self, forKey: .fixesAppliedByAgent)
+        checks = (try? container.decodeIfPresent(K9LossyArray<RunCheckItem>.self, forKey: .checks))?.elements
+        needsPhysicalDevice = try? container.decodeIfPresent(Bool.self, forKey: .needsPhysicalDevice)
+        summary = text(.summary) ?? ""
+        reply = text(.reply)
+        detailsMarkdown = text(.detailsMarkdown)
+        draftGithubComment = text(.draftGithubComment)
+        recommendation = text(.recommendation)
+        decisionCard = try? container.decodeIfPresent(DecisionCard.self, forKey: .decisionCard)
+    }
 }
 
 public struct ScreenshotManifest: Decodable, Hashable, Sendable {
