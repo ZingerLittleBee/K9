@@ -72,6 +72,8 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - An API provider whose `base_url` in `~/.k9/config.toml` is not text in quotes no longer makes the K9 Agent fail with an unclear error. The K9 Agent uses the next provider, and when there is none, Settings says what to correct.
 - K9.app shows a change to `~/.k9/config.toml` at once, whether it comes from the K9 Agent, the provider or engine menu, or an edit by hand. An open Settings page could show the old value for up to half a minute.
 - GitHub Login in Settings no longer says Not Signed In for up to half a minute after you change a setting while no repository is synced with GitHub.
+- A verification that rejects a change no longer shows up as a failed run when its agent also reported the status `failed`. The task now needs review, as with any other rejection, and K9 goes on with its automatic fix rounds, which such a result used to stop.
+- The card of a failed run shows why the run failed. It used to show the problem the change solves.
 
 ## [0.2.0] - 2026-12-21
 

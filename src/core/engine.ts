@@ -7619,7 +7619,8 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             result.verifier_verdict === "FAIL"
               ? result.verifier_verdict
               : null;
-          if (!runVerdict || (runVerdict === "FAIL" && result.status === "ready_to_merge")) {
+          const rejected = runVerdict === "FAIL" && ["ready_to_merge", "failed"].includes(result.status);
+          if (!runVerdict || rejected) {
             completionPatch.status = "needs_review";
             completionPatch.progress_step = "Finished (needs_review)";
           } else if (isPassingVerdict(runVerdict) && isIssueTask(task)) {
@@ -7776,6 +7777,10 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
               completionPatch.progress_step = "Finished (needs_review)";
             }
           }
+        }
+
+        if (completionPatch.status === "failed" && result.summary) {
+          completionPatch.summary = result.summary;
         }
 
         const completedRequest = parseJsonSafe<RunRequestPayload>(run?.request_json, {});

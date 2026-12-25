@@ -111,5 +111,5 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
 {{RISK_RULE}}
 `baseline_skip_reason` is optional: leave it `""` unless you skipped the before shot of a brand-new screen, or of an existing screen because "Base build for before shots" told you to skip the base build.
 Valid `verifier_verdict` values: `"PASS"`, `"PASS+NOTES"`, `"FAIL"`. The field is mandatory: K9 never infers a verdict from `status`, and a missing or invalid value leaves the change unverified. The verdict covers exactly the patch at the current `HEAD`; K9 discards it as soon as the patch changes.
-Valid `status` values: `"ready_to_merge"`, `"needs_device"`, `"needs_review"`, `"failed"`. K9 records `needs_review` instead of `ready_to_merge` whenever the verdict is `"FAIL"` or missing.
+Valid `status` values: `"ready_to_merge"`, `"needs_device"`, `"needs_review"`, `"failed"`. Use `"needs_review"` with the verdict `"FAIL"`; `"failed"` means that the verification itself could not run. K9 records `needs_review` instead of `ready_to_merge` or `failed` whenever the verdict is `"FAIL"`, and also when it is missing.
 Do NOT edit code, do NOT commit, do NOT push, and do NOT merge.
