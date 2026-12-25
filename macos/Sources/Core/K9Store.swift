@@ -5093,6 +5093,9 @@ public final class K9Store {
                 if settings != updatedSettings {
                     settings = updatedSettings
                 }
+                if let notice = updatedSettings.notice, !notice.isEmpty {
+                    noticeMessage = notice
+                }
                 if settingsLoadError != nil {
                     settingsLoadError = nil
                 }

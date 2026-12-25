@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { ensureK9Home } from "./config";
 import { DB_PATH } from "./paths";
+import { renamedTaskUrl } from "./projects";
 import type {
   ApiUsageDay,
   ApiUsageInsert,
@@ -560,6 +561,23 @@ export class K9Database {
       .query("UPDATE tasks SET repo_key = ?, url = replace(url, ?, ?) WHERE repo_key IS NULL AND instr(url, ?) > 0")
       .run(repoKey, from, `/${configuredSlug}/`, from);
     return Number(res.changes);
+  }
+
+  renameRepo(repoKey: string, from: string, to: string): number {
+    const rows = this.db.query("SELECT id, url FROM tasks WHERE repo_key = ?").all(repoKey) as Array<{
+      id: string;
+      url: string;
+    }>;
+    let moved = 0;
+    for (const { id, url } of rows) {
+      const renamed = renamedTaskUrl(url, from, to);
+      if (renamed !== null) {
+        this.db.query("UPDATE tasks SET url = ? WHERE id = ?").run(renamed, id);
+        moved += 1;
+      }
+    }
+    this.db.query("UPDATE repo_baselines SET repo = ? WHERE repo_key = ?").run(to, repoKey);
+    return moved;
   }
 
   unassignedOpenTaskUrls(): string[] {

@@ -211,6 +211,15 @@ export function taskUrlSlug(url: string | null | undefined): string | null {
   return host === "github.com" ? match[2] : `${host}/${match[2]}`;
 }
 
+export function renamedTaskUrl(url: string, from: string, to: string): string | null {
+  const slug = taskUrlSlug(url);
+  if (!slug || !sameRepoSlug(slug, from)) {
+    return null;
+  }
+  const name = to.split("/").slice(-2).join("/");
+  return url.replace(/^(https?:\/\/[^/]+\/)[^/]+\/[^/]+/, (_match, origin: string) => `${origin}${name}`);
+}
+
 export function taskMatchesRepo(task: Pick<TaskRecord, "url">, repo: RepoConfig): boolean {
   const slug = taskUrlSlug(task.url);
   return !slug || sameRepoSlug(slug, repo.repo);
@@ -238,7 +247,7 @@ export function scopeConfigForTask(
   if (!taskMatchesRepo(task, repo)) {
     const slug = taskUrlSlug(task.url);
     throw new Error(
-      `Task ${task.id} was created for ${slug}, but repository "${repo.key}" now points at ${repo.repo}. Set "repo" of "${repo.key}" back to ${slug} (a repository renamed on GitHub keeps working under its old name), or archive the task`
+      `Task ${task.id} was created for ${slug}, but repository "${repo.key}" now points at ${repo.repo}. Set "repo" of "${repo.key}" back to ${slug} in config.toml, then change the name in Settings > Projects if the repository was renamed on GitHub: that moves its tasks along. Otherwise archive the task`
     );
   }
   return scopeConfig(config, repo.key);

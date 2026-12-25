@@ -3692,7 +3692,11 @@ const TOOLS: ToolHandler[] = [
           description:
             "ios: Simulator-based prompts and a leased Simulator; web: a leased port, browser checks and a live preview; generic: neither. Optional when creating (auto-detected from repository files)",
         },
-        repo: { type: "string", description: "GitHub owner/name; defaults to the clone's origin" },
+        repo: {
+          type: "string",
+          description:
+            "GitHub owner/name; defaults to the clone's origin. After a rename or transfer on GitHub, pass the new name with the existing key: K9 checks it on GitHub and moves the tasks and the baseline along",
+        },
         base_branch: { type: "string", description: "Defaults to the clone's origin HEAD or current branch, else main" },
         worktree_root: { type: "string", description: "Folder for task worktrees (default ~/.k9/worktrees/<key>)" },
         role: { type: "string", description: "Short role in the project, e.g. iOS app or API (up to 60 characters)" },
@@ -3758,7 +3762,11 @@ const TOOLS: ToolHandler[] = [
             )
           : undefined) ??
         null;
-      return { project: projectId, repository: matched };
+      return prune({
+        project: projectId,
+        repository: matched,
+        notice: isRecord(settings) ? settings.notice ?? undefined : undefined,
+      });
     },
   },
   {

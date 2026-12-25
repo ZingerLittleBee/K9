@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { currentConfig } from "./agent-model";
 import {
   DEVICE_DERIVED_PATH_TOKEN,
   resolveDeviceDerivedPath,
@@ -360,7 +361,7 @@ function assertExistingRowInRepo(config: RepoScopedConfig, task: TaskRecord | nu
   const slug = taskUrlSlug(task.url);
   if (task.repo_key) {
     throw new Error(
-      `Task ${task.id} was created for ${slug} and keeps this id under "${config.repo_key}", which now points at ${config.repo}. Set "repo" of "${config.repo_key}" back to ${slug}; add ${config.repo} under a new key if it is a different repository`
+      `Task ${task.id} was created for ${slug} and keeps this id under "${config.repo_key}", which now points at ${config.repo}. Set "repo" of "${config.repo_key}" back to ${slug} in config.toml, then change the name in Settings > Projects if the repository was renamed on GitHub: that moves its tasks along. Add ${config.repo} under a new key if it is a different repository`
     );
   }
   const canonical = canonicalRepoSlugs.get(config.repo.toLowerCase());
@@ -9336,7 +9337,7 @@ const REPO_BASELINE_REMOVAL_GRACE_MS = 60 * 60 * 1000;
 
 function reconcileRepoBaselines(cfg: K9Config, db: K9Database, log: LogFn): void {
   const repos = new Map(
-    listRepos(cfg)
+    listRepos(currentConfig(cfg))
       .filter((repo) => isGitHubSyncEnabled(repo))
       .map((repo) => [repo.key, repo])
   );

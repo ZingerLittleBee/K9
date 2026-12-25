@@ -2462,6 +2462,7 @@ export async function runServerDaemon(): Promise<void> {
                 true,
                 await buildSettingsPayload(db, settingsServerInfo(), {
                   awaitSimulatorCatalog: req.action === "settings_create_simulator",
+                  notice: effects.notice,
                   onProbeUpdated: broadcastSettingsUpdated,
                 }),
                 undefined,

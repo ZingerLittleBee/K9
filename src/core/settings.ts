@@ -17,6 +17,7 @@ import { DEMO_MODE, readDemoState } from "./demo";
 import { getProviderOrder } from "./dispatcher";
 import type { LogFn } from "./engine";
 import { runCommand } from "./exec";
+import { getCanonicalRepoSlug } from "./github";
 import { memoryHold } from "./memory-hold";
 import { collapseHome, CONFIG_PATH, ENV_PATH, expandHome, K9_HOME, PROJECTS_DIR, WORKTREES_DIR } from "./paths";
 import {
@@ -41,6 +42,7 @@ import {
   taskUrlSlug,
 } from "./projects";
 import { forgetPause, notePauseStart, projectPausedSince } from "./project-pause";
+import { shellQuote } from "./prompts";
 import {
   detectGitBaseBranch,
   detectGitOrigin,
@@ -233,6 +235,7 @@ export interface SettingsPayload {
   projects: SettingsProject[];
   config_layout: ConfigLayout;
   config_problems: string[];
+  notice: string | null;
   document_inline_limit: number;
   api_usage: ApiUsageReport;
   environment: SetupEnvironment | null;
@@ -272,12 +275,14 @@ export interface SettingsEffects {
   decisionBriefs: boolean;
   simulatorPool: boolean;
   tick: boolean;
+  notice?: string;
 }
 
 export interface BuildSettingsOptions {
   awaitSimulatorCatalog?: boolean;
   awaitProbes?: boolean;
   probeGitHub?: boolean;
+  notice?: string;
   onProbeUpdated?: () => void;
 }
 
@@ -844,6 +849,7 @@ export async function buildSettingsPayload(
       ...config.config_problems,
       ...idFormProblems(config, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
     ],
+    notice: options?.notice ?? null,
     document_inline_limit: PROJECT_DOCUMENT_INLINE_LIMIT,
     api_usage: buildApiUsageReport(db, config),
     environment: lastSetupEnvironment,
@@ -1854,6 +1860,27 @@ function removeProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
   return NO_EFFECTS;
 }
 
+async function renameProblem(from: string, to: string): Promise<string | null> {
+  try {
+    const host = from.split("/").slice(0, -2).join("/");
+    const name = await getCanonicalRepoSlug(from);
+    const current = host ? `${host}/${name}` : name;
+    return sameRepoSlug(current, to) ? null : `GitHub knows ${from} as ${current}, not as ${to}`;
+  } catch (err) {
+    return `K9 could not check on GitHub whether ${from} is now ${to}: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+function originUpdateNotice(repoPath: string, originUrl: string, originSlug: string, slug: string): string {
+  const path = originSlug.split("/").slice(-2).join("/");
+  const at = originUrl.toLowerCase().lastIndexOf(path.toLowerCase());
+  const url =
+    at < 0
+      ? "<new URL>"
+      : `${originUrl.slice(0, at)}${slug.split("/").slice(-2).join("/")}${originUrl.slice(at + path.length)}`;
+  return `The origin of ${repoPath} is still ${originSlug}. GitHub redirects it; to update it, run: git -C ${shellQuote(expandHome(repoPath))} remote set-url origin ${shellQuote(url)}`;
+}
+
 async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise<SettingsEffects> {
   if (!db) {
     throw new Error("Settings mutation needs the database");
@@ -1898,6 +1925,18 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     throw new Error("base_branch cannot be empty");
   }
   const detectedBase = probePath && create && !baseText ? await detectGitBaseBranch(expandHome(probePath)) : null;
+  const wantedSlug = repoText || current?.repo || "";
+  const syncs = githubSync ?? current?.github_sync ?? true;
+  const renames = current !== null && !sameRepoSlug(current.repo, wantedSlug);
+  const originLags = originSlug !== null && wantedSlug !== "" && !sameRepoSlug(originSlug, wantedSlug);
+  const [renameError, originError] = await Promise.all([
+    renames && syncs ? renameProblem(current.repo, wantedSlug) : null,
+    originLags
+      ? syncs
+        ? renameProblem(originSlug, wantedSlug)
+        : `Update its origin first, or enter ${originSlug}`
+      : null,
+  ]);
 
   const config = loadConfig();
   if (!findProject(config, projectId)) {
@@ -1952,8 +1991,11 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   if (!REPO_SLUG_PATTERN.test(slug)) {
     throw new Error("Enter the repository as owner/name or host/group/name");
   }
-  if (originSlug && !sameRepoSlug(originSlug, slug)) {
-    throw new Error(`${probePath} tracks ${originSlug}, not ${slug}`);
+  if (existing && existing.repo !== current?.repo) {
+    throw new Error(`Repository ${key} changed while K9 checked the new values. Try again`);
+  }
+  if (originError) {
+    throw new Error(`${probePath} tracks ${originSlug}, not ${slug}. ${originError}`);
   }
   const others = listRepos(config).filter((repo) => repo.key !== key);
   const sameSlug = others.find((repo) => sameRepoSlug(repo.repo, slug));
@@ -1961,8 +2003,10 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     throw new Error(`${slug} is already configured as ${sameSlug.key}`);
   }
   const usage = db.repoKeyUsage(key);
-  if (existing && !sameRepoSlug(existing.repo, slug) && usage.total > 0) {
-    throw new Error(`${key} has ${usage.total} task(s) of ${existing.repo}. Add ${slug} under a new key`);
+  if (existing && renameError && usage.total > 0) {
+    throw new Error(
+      `${key} has ${usage.total} task(s) of ${existing.repo}. ${renameError}. If ${slug} is a different repository, add it under a new key`
+    );
   }
   const previousSlug = create && usage.total > 0 ? taskUrlSlug(usage.sample_url) : null;
   if (previousSlug && !sameRepoSlug(previousSlug, slug)) {
@@ -2027,13 +2071,24 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
     mkdirSync(expandHome(worktreeRoot), { recursive: true });
   }
   backupLegacyConfig(config);
-  writeConfigEdits(edits, removedTables);
+  const movedTasks = db.transaction(() => {
+    const moved = existing && renames && !renameError ? db.renameRepo(key, existing.repo, slug) : 0;
+    writeConfigEdits(edits, removedTables);
+    return moved;
+  });
   logEdits(edits, removedTables, log);
-  const effectiveGithubSync = githubSync ?? existing?.github_sync ?? true;
-  const shouldTick =
-    effectiveGithubSync &&
-    (existing === null || !sameRepoSlug(existing.repo, slug) || !existing.github_sync);
-  return { ...NO_EFFECTS, tick: shouldTick };
+  if (movedTasks > 0) {
+    log(`Settings: moved ${movedTasks} task(s) of ${key} from ${existing?.repo} to ${slug}`);
+  }
+  const notice =
+    originLags && probePath && detectedOrigin?.origin_url
+      ? originUpdateNotice(probePath, detectedOrigin.origin_url, originSlug, slug)
+      : undefined;
+  if (notice) {
+    log(`Settings: ${notice}`);
+  }
+  const shouldTick = syncs && (existing === null || renames || !existing.github_sync);
+  return { ...NO_EFFECTS, tick: shouldTick, notice };
 }
 
 export async function addReposBatch(
