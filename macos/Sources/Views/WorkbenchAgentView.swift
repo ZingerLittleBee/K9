@@ -1552,6 +1552,8 @@ struct WorkbenchTranscriptView: View {
     @State private var expandedDetails: Set<String> = []
     @State private var copiedItemId: String?
     @State private var lastScrolledSessionId: String?
+    @State private var landingTask: Task<Void, Never>?
+    @State private var isUserScrolling = false
     @State private var expandedUserMessages: Set<String> = []
 
     private static let bottomAnchor = "workbench-bottom"
@@ -1636,14 +1638,20 @@ struct WorkbenchTranscriptView: View {
                         }
                     }
                     Color.clear
-                        .frame(height: 1)
+                        .frame(height: 13)
                         .id(Self.bottomAnchor)
                 }
                 .frame(maxWidth: columnWidth, alignment: .leading)
                 .padding(.horizontal, horizontalPadding)
                 .padding(.top, topPadding)
-                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onScrollPhaseChange { _, newPhase in
+                let scrolling = newPhase == .tracking || newPhase == .interacting || newPhase == .decelerating
+                if isUserScrolling != scrolling {
+                    isUserScrolling = scrolling
+                }
             }
             .overlay(alignment: .top) {
                 if showsTopFade {
@@ -1668,16 +1676,16 @@ struct WorkbenchTranscriptView: View {
             })
             .onAppear {
                 lastScrolledSessionId = sessionId
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                landAtBottom(proxy)
             }
             .onChange(of: sessionId) { _, nextSessionId in
                 lastScrolledSessionId = nextSessionId
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                landAtBottom(proxy)
             }
-            .onChange(of: messages.count) {
-                if lastScrolledSessionId != sessionId {
+            .onChange(of: messages.count) { oldCount, _ in
+                if lastScrolledSessionId != sessionId || oldCount == 0 {
                     lastScrolledSessionId = sessionId
-                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                    landAtBottom(proxy)
                 } else {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
@@ -1693,6 +1701,18 @@ struct WorkbenchTranscriptView: View {
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
             .onChange(of: pendingMessage) {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+        }
+    }
+
+    private func landAtBottom(_ proxy: ScrollViewProxy) {
+        landingTask?.cancel()
+        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        landingTask = Task { @MainActor in
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled || isUserScrolling { return }
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
         }

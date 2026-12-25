@@ -690,7 +690,7 @@ struct SideChatView: View {
                     isBusy: isBusy,
                     history: userHistory,
                     focusRequest: store.sideChatFocusRequestId,
-                    autoFocus: false,
+                    autoFocus: store.isSideChatFocused,
                     compact: true,
                     externalDrop: externalDrop,
                     onConsumeExternalDrop: { externalDrop = nil },
@@ -861,6 +861,7 @@ struct SideChatView: View {
                 withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     store.dockSideChat()
                 }
+                store.returnKeyboardToLiveRexTerminal()
             }
         }
         .padding(.horizontal, 10)
@@ -1362,6 +1363,7 @@ struct SideChatView: View {
                 store.dockSideChat()
             }
         }
+        store.returnKeyboardToLiveRexTerminal()
     }
 
     private func rescheduleIdleAutoDock() {

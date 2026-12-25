@@ -1127,9 +1127,15 @@ public final class K9Store {
         guard !isSideChatSuppressed else { return }
         if isSideChatExpanded {
             dockSideChat()
+            returnKeyboardToLiveRexTerminal()
         } else {
             expandSideChat(focusComposer: focusComposer)
         }
+    }
+
+    public func returnKeyboardToLiveRexTerminal() {
+        guard selectedTab == .liveRex, let tabId = terminalManager.activeTabId else { return }
+        terminalManager.focusedSession(forTabId: tabId)?.focusTerminal()
     }
 
     public func expandSideChat(focusComposer: Bool = true) {
