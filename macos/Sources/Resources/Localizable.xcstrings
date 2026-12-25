@@ -42183,6 +42183,57 @@
         }
       }
     },
+    "Paused %@. K9 starts, fixes and merges nothing here by itself. Runs you start still run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused %@. K9 starts, fixes and merges nothing here by itself. Runs you start still run."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@暂停。K9 不会在这里自动启动、修复或合并任何内容，你手动启动的任务仍会运行。"
+          }
+        }
+      }
+    },
+    "Status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态"
+          }
+        }
+      }
+    },
+    "Waiting: project %@ is paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting: project %@ is paused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待中：项目 %@ 已暂停"
+          }
+        }
+      }
+    },
     "Resume %@?": {
       "extractionState": "manual",
       "localizations": {

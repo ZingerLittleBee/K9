@@ -2065,8 +2065,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var pausedProjectNotice: String? {
-        guard status == .queued, let step = progressStep, step.hasPrefix("Waiting: project ") else { return nil }
-        return step
+        guard status == .queued, let match = progressStep?.wholeMatch(of: #/Waiting: project (.+) is paused/#) else { return nil }
+        return String(localized: "Waiting: project \(String(match.1)) is paused")
     }
 
     public var pendingDecisionAfterRun: String? {

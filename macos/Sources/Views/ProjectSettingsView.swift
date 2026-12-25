@@ -259,7 +259,7 @@ struct ProjectSettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if project.paused {
                     SettingsRow(
-                        title: String(localized: "Paused"),
+                        title: String(localized: "Status"),
                         detail: pausedDetail(project),
                         chips: [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)]
                     ) {
@@ -300,9 +300,10 @@ struct ProjectSettingsView: View {
     }
 
     private func pausedDetail(_ project: ProjectSummary) -> String {
-        let rule = String(localized: "K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
-        guard let ago = modalState.pausedAgo(project) else { return rule }
-        return "\(String(localized: "Paused \(ago).")) \(rule)"
+        guard let ago = modalState.pausedAgo(project) else {
+            return String(localized: "K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
+        }
+        return String(localized: "Paused \(ago). K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
     }
 
     private func descriptionRow(_ project: ProjectSummary) -> some View {
