@@ -92,11 +92,14 @@ import {
   prTaskId,
   readProjectDocument,
   renderProjectBrief,
+  repoPolicy,
   resolveRepoSelector,
   sameRepoSlug,
   scopeConfig,
   scopeConfigForTask,
   writeProjectInstructions,
+  type ProjectOverrides,
+  type RepoOverrides,
 } from "./projects";
 import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
 import { discoverGitRepos } from "./repo-discovery";
@@ -137,6 +140,8 @@ import type {
   IpcRequest,
   K9Config,
   ProjectConfig,
+  RepoConfig,
+  RepoPolicy,
   RepoScopedConfig,
   RunRecord,
   TaskRecord,
@@ -991,6 +996,60 @@ async function tailLog(lines: number): Promise<string[]> {
     .slice(-lines);
 }
 
+const PROJECT_POLICY_FIELDS = ["autonomy_level", "auto_ship_after_gates", "engine"];
+const REPO_POLICY_FIELDS = ["autonomy_level", "engine"];
+const POLICY_LEVEL_SCHEMA = { anyOf: [{ type: "string", enum: ["manual", "babysit", "autopilot"] }, { type: "null" }] };
+
+function policyLines(policy: RepoPolicy): Record<string, string> {
+  return {
+    autonomy_level: `${policy.effective_autonomy_level} (${policy.autonomy_level_source})`,
+    auto_ship_after_gates: `${policy.effective_auto_ship_after_gates} (${policy.auto_ship_after_gates_source})`,
+    engine: `${policy.effective_engine} (${policy.engine_source})`,
+  };
+}
+
+function defaultAutonomyText(config: K9Config, task: TaskRecord): string {
+  const repo = findRepo(config, task.repo_key ?? "");
+  const policy = repoPolicy(config, repo && findProject(config, repo.project_id), repo);
+  return `default (${policy.effective_autonomy_level}, set by ${policy.autonomy_level_source})`;
+}
+
+function changesPolicy(input: Record<string, unknown>, fields: string[]): boolean {
+  return fields.some((field) => input[field] !== undefined);
+}
+
+function withOverrides<T extends object>(target: T | null, input: Record<string, unknown>, fields: string[]): T {
+  const overrides = fields
+    .filter((field) => input[field] !== undefined)
+    .map((field) => [field, input[field] === null || input[field] === "" ? undefined : input[field]]);
+  return { ...target, ...Object.fromEntries(overrides) } as T;
+}
+
+function policyEffect(config: K9Config, tool: string, input: Record<string, unknown>): string | undefined {
+  const forProject = tool === "upsert_project";
+  const fields = forProject ? PROJECT_POLICY_FIELDS : tool === "upsert_repository" ? REPO_POLICY_FIELDS : [];
+  const touched = fields.filter((field) => input[field] !== undefined);
+  if (touched.length === 0) {
+    return undefined;
+  }
+  const project = findProject(config, optionalString(input, forProject ? "id" : "project_id") ?? "");
+  const repo = forProject ? null : findRepo(config, optionalString(input, "key") ?? "");
+  const targets: Array<{ name: string; repo: RepoConfig | null }> = forProject
+    ? project?.repos.length
+      ? project.repos.map((entry) => ({ name: entry.key, repo: entry }))
+      : [{ name: optionalString(input, "id") ?? "project", repo: null }]
+    : [{ name: optionalString(input, "key") ?? "new repository", repo }];
+  const nextProject = forProject ? withOverrides<ProjectOverrides>(project, input, fields) : project;
+  const lines = targets.flatMap((target) => {
+    const before = policyLines(repoPolicy(config, project, target.repo));
+    const after = policyLines(
+      repoPolicy(config, nextProject, forProject ? target.repo : withOverrides<RepoOverrides>(target.repo, input, fields))
+    );
+    return touched.map((field) => `${target.name} · ${field}: ${before[field]} → ${after[field]}`);
+  });
+  return ["In effect, now → after:", ...lines].join("\n");
+}
+
 async function overview(ctx: ToolContext): Promise<unknown> {
   const { host, config, project } = ctx;
   const tasks = host.db.listTasks(false);
@@ -1012,6 +1071,7 @@ async function overview(ctx: ToolContext): Promise<unknown> {
         role: repo.role,
         platform: repo.platform,
         github_sync: repo.github_sync,
+        policy: policyLines(repoPolicy(config, findProject(config, repo.project_id), repo)),
         open_tasks: tasks.filter((task) => task.repo_key === repo.key).length,
       })
     ),
@@ -1140,7 +1200,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
     stack: task.stack_id
       ? prune({ id: task.stack_id, position: task.stack_order ? `${task.stack_order}/${task.stack_total ?? "?"}` : undefined })
       : undefined,
-    autonomy: task.autonomy_level ?? `default (${config.autonomy.default_level})`,
+    autonomy: task.autonomy_level ?? defaultAutonomyText(config, task),
     preview: previewDetail(host.db, task.id),
     ci_checks: checks?.slice(0, 15).map((check) => `${check.name}: ${check.conclusion || check.status}`),
     auto_merge: task.auto_merge_method
@@ -2957,7 +3017,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "set_task_autonomy",
     description:
-      "Set one task's autonomy level (manual, babysit or autopilot), or default to follow autonomy.default_level from the settings. Any level other than manual waits for the maintainer's confirmation in the app.",
+      "Set one task's autonomy level (manual, babysit or autopilot), or default to follow the level of its repository, its project or the K9-wide autonomy.default_level, in that order. Any level other than manual waits for the maintainer's confirmation in the app.",
     parameters: taskSchema(
       { level: { type: "string", enum: ["manual", "babysit", "autopilot", "default"] } },
       ["level"]
@@ -3537,7 +3597,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_project",
     description:
-      "Create a project (create: true) or change an existing project's name or description (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. Changing the name or description of an existing project waits for the maintainer's confirmation in the app.",
+      "Create a project (create: true) or change an existing project's name, description or policy (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. autonomy_level, auto_ship_after_gates and engine apply to every repository of the project instead of the K9-wide settings; null removes one, so the K9-wide value applies again. Passing any of these three, also on create or as null, or changing the name or description of an existing project, waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
@@ -3547,6 +3607,12 @@ const TOOLS: ToolHandler[] = [
         },
         name: { type: "string", description: "Display name, up to 60 characters (required when creating)" },
         description: { type: "string", description: "One line, up to 300 characters" },
+        autonomy_level: { ...POLICY_LEVEL_SCHEMA, description: "Default autonomy of the project's tasks; null inherits" },
+        auto_ship_after_gates: {
+          type: ["boolean", "null"],
+          description: "Whether K9 pushes fixes and opens PRs by itself once the quality gates pass; null inherits",
+        },
+        engine: { type: ["string", "null"], description: "Coding engine name from get_settings; null inherits" },
         create: { type: "boolean", description: "true to create the project; omit to edit an existing one" },
       },
       required: ["id"],
@@ -3554,12 +3620,14 @@ const TOOLS: ToolHandler[] = [
     },
     effect: "change",
     reconfigures: true,
-    confirm: (input) => input.create !== true && (input.name !== undefined || input.description !== undefined),
+    confirm: (input) =>
+      changesPolicy(input, PROJECT_POLICY_FIELDS) ||
+      (input.create !== true && (input.name !== undefined || input.description !== undefined)),
     run: async (input, { host }) => {
       const id = optionalString(input, "id") ?? "";
       const settings = await host.request(
         "settings_upsert_project",
-        pickFields(input, ["id", "name", "description", "create"])
+        pickFields(input, ["id", "name", "description", "create", ...PROJECT_POLICY_FIELDS])
       );
       return { project: settingsEntry(settings, "projects", "id", id) };
     },
@@ -3588,7 +3656,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_repository",
     description:
-      "Add a Git repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the repository; key (derived from folder name), platform (auto-detected ios/web/generic), repo (owner/name) and base_branch are auto-detected when left out on create. On an existing repository pass key and only the fields to change. Setting device_install_command or preview_command, changing repo, repo_path, platform, role or description of an existing repository, or turning on github_sync for an existing repository that has it off, waits for the maintainer's confirmation in the app.",
+      "Add a Git repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the repository; key (derived from folder name), platform (auto-detected ios/web/generic), repo (owner/name) and base_branch are auto-detected when left out on create. On an existing repository pass key and only the fields to change. Setting device_install_command or preview_command, changing repo, repo_path, platform, role or description of an existing repository, or turning on github_sync for an existing repository that has it off, waits for the maintainer's confirmation in the app. So does passing autonomy_level or engine, also on create or as null; they apply to this repository instead of the project's or the K9-wide value.",
     parameters: {
       type: "object",
       properties: {
@@ -3626,12 +3694,15 @@ const TOOLS: ToolHandler[] = [
           type: "boolean",
           description: "Whether to sync GitHub PRs and issues (default true for GitHub origins, false for non-GitHub remotes)",
         },
+        autonomy_level: { ...POLICY_LEVEL_SCHEMA, description: "Default autonomy of the repository's tasks; null inherits" },
+        engine: { type: ["string", "null"], description: "Coding engine name from get_settings; null inherits" },
       },
       additionalProperties: false,
     },
     effect: "change",
     reconfigures: true,
     confirm: (input, ctx) =>
+      changesPolicy(input, REPO_POLICY_FIELDS) ||
       Boolean(optionalString(input, "device_install_command") || optionalString(input, "preview_command")) ||
       (input.create !== true &&
         (["repo", "repo_path", "platform", "role", "description"].some((field) => input[field] !== undefined) ||
@@ -3654,6 +3725,7 @@ const TOOLS: ToolHandler[] = [
           "device_install_command",
           "preview_command",
           "github_sync",
+          ...REPO_POLICY_FIELDS,
         ]),
         project_id: projectId,
       });
@@ -3677,7 +3749,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "add_repositories",
     description:
-      "Add multiple Git repositories to a project in one atomic update. Pass parent_path to discover and add all addable Git repositories under that folder, or pass repositories with each repo_path (or path); key, platform, repo and base_branch are auto-detected when omitted. Returns added, skipped and errors per repository without failing the whole batch. It sets no commands: set device_install_command or preview_command afterwards with upsert_repository, which waits for the maintainer's confirmation in the app.",
+      "Add multiple Git repositories to a project in one atomic update. Pass parent_path to discover and add all addable Git repositories under that folder, or pass repositories with each repo_path (or path); key, platform, repo and base_branch are auto-detected when omitted. Returns added, skipped and errors per repository without failing the whole batch. It sets no commands and no policy: set device_install_command, preview_command, autonomy_level or engine afterwards with upsert_repository, which waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
@@ -4425,7 +4497,8 @@ async function proposeAction(
   const live = liveContext(ctx, tool);
   const scoped = { ...input, ...scopePins(live, tool, input) };
   const pinned = { ...scoped, ...(tool.prepare ? await tool.prepare(scoped, live) : {}) };
-  const preview = actionPreview(pinned);
+  const effect = policyEffect(live.config, tool.name, pinned);
+  const preview = [actionPreview(pinned), effect].filter(Boolean).join("\n\n") || undefined;
   if (preview && preview.length > ACTION_TEXT_LIMIT) {
     throw new Error(
       `The text and values this action would send have ${preview.length} characters, more than the ${ACTION_TEXT_LIMIT} a confirmation card shows. Shorten it${tool.name === "update_project_document" ? ", or pass edits instead of the whole text" : ""}. Nothing was done`
@@ -4593,6 +4666,10 @@ async function targetState(ctx: ToolContext, tool: ToolHandler, input: Record<st
       label: `${repo.key} (${repo.repo}) · ${openTaskCount(open)}${archive ? " to archive" : ""}`,
       fingerprint: archive ? { open_tasks: open } : {},
     };
+  }
+  const policy = policyEffect(ctx.config, tool.name, input);
+  if (policy) {
+    return { fingerprint: { policy } };
   }
   if (props.project === PROJECT_PROPERTY) {
     const project = findProject(ctx.config, optionalString(input, "project") ?? "");

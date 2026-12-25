@@ -3,10 +3,12 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { collapseHome } from "./paths";
 import type {
   K9Config,
+  PolicySource,
   ProjectConfig,
   ProjectDocumentPayload,
   ProjectSummary,
   RepoConfig,
+  RepoPolicy,
   RepoScopedConfig,
   TaskRecord,
 } from "./types";
@@ -125,6 +127,45 @@ export function unscopeConfig(config: K9Config): K9Config {
   return (config as { [INSTANCE_CONFIG]?: K9Config })[INSTANCE_CONFIG] ?? config;
 }
 
+export type ProjectOverrides = Pick<ProjectConfig, "autonomy_level" | "auto_ship_after_gates" | "engine">;
+export type RepoOverrides = Pick<RepoConfig, "autonomy_level" | "engine">;
+
+export function repoPolicy(
+  config: K9Config,
+  project?: ProjectOverrides | null,
+  repo?: RepoOverrides | null
+): RepoPolicy {
+  const base = unscopeConfig(config);
+  const pick = <T>(repoValue: T | undefined, projectValue: T | undefined, globalValue: T): [T, PolicySource] =>
+    repoValue !== undefined
+      ? [repoValue, "repo"]
+      : projectValue !== undefined
+        ? [projectValue, "project"]
+        : [globalValue, "global"];
+  const [level, levelSource] = pick(repo?.autonomy_level, project?.autonomy_level, base.autonomy.default_level);
+  const [ship, shipSource] = pick(undefined, project?.auto_ship_after_gates, base.autonomy.auto_ship_after_gates);
+  const [engine, engineSource] = pick(repo?.engine, project?.engine, base.executor.active_engine);
+  return {
+    effective_autonomy_level: level,
+    autonomy_level_source: levelSource,
+    effective_auto_ship_after_gates: ship,
+    auto_ship_after_gates_source: shipSource,
+    effective_engine: engine,
+    engine_source: engineSource,
+  };
+}
+
+function scopedExecutor(base: K9Config, project: ProjectConfig, engine: string): K9Config["executor"] {
+  const executor = base.executor;
+  if (engine === executor.active_engine) {
+    return executor;
+  }
+  const fallbacks = [project.engine, executor.active_engine, ...executor.fallback_engines].filter(
+    (name): name is string => Boolean(name) && name !== engine && Object.hasOwn(executor.engines, name as string)
+  );
+  return { ...executor, active_engine: engine, fallback_engines: [...new Set(fallbacks)] };
+}
+
 export function scopeConfig(config: K9Config, repoKey: string): RepoScopedConfig {
   if (isRepoScoped(config) && config.repo_key === repoKey) {
     return config;
@@ -135,9 +176,16 @@ export function scopeConfig(config: K9Config, repoKey: string): RepoScopedConfig
   if (!repo || !project) {
     throw new Error(`Repository "${repoKey}" is not configured`);
   }
+  const policy = repoPolicy(base, project, repo);
   const scoped: RepoScopedConfig & { [INSTANCE_CONFIG]: K9Config } = {
     ...base,
     [INSTANCE_CONFIG]: base,
+    autonomy: {
+      ...base.autonomy,
+      default_level: policy.effective_autonomy_level,
+      auto_ship_after_gates: policy.effective_auto_ship_after_gates,
+    },
+    executor: scopedExecutor(base, project, policy.effective_engine),
     project,
     current_repo: repo,
     repo_key: repo.key,
@@ -339,6 +387,9 @@ export function summarizeProjects(config: K9Config): ProjectSummary[] {
     id: project.id,
     name: project.name,
     description: project.description,
+    autonomy_level: project.autonomy_level ?? null,
+    auto_ship_after_gates: project.auto_ship_after_gates ?? null,
+    engine: project.engine ?? null,
     instructions_path: collapseHome(project.instructions_path),
     repos: project.repos.map((repo) => ({
       key: repo.key,
@@ -354,6 +405,9 @@ export function summarizeProjects(config: K9Config): ProjectSummary[] {
       legacy_task_ids: repo.legacy_task_ids,
       device_install_command: repo.device_install_command,
       preview_command: repo.preview_command,
+      autonomy_level: repo.autonomy_level ?? null,
+      engine: repo.engine ?? null,
+      ...repoPolicy(config, project, repo),
       label_suffix: rexLabelSuffix(repo),
     })),
   }));

@@ -237,11 +237,51 @@ function absolutePath(value: string): string | null {
   return isAbsolute(expanded) ? resolve(expanded) : null;
 }
 
+function strictAutonomyLevel(value: unknown, where: string, problems: string[]): AutonomyLevel | undefined {
+  if (value === undefined || value === "manual" || value === "babysit" || value === "autopilot") {
+    return value;
+  }
+  problems.push(`${where}: autonomy_level must be "manual", "babysit" or "autopilot"; using manual`);
+  return "manual";
+}
+
+function strictFlag(
+  value: unknown,
+  strict: boolean,
+  key: string,
+  where: string,
+  problems: string[]
+): boolean | undefined {
+  if (value === undefined || typeof value === "boolean") {
+    return value;
+  }
+  problems.push(`${where}: ${key} must be true or false; using ${strict}`);
+  return strict;
+}
+
+function configuredEngine(
+  value: unknown,
+  engines: ReadonlySet<string>,
+  where: string,
+  problems: string[]
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const name = rawText(value);
+  if (engines.has(name)) {
+    return name;
+  }
+  problems.push(`${where}: engine ${JSON.stringify(value)} is not defined in [executor.engines]; ignored`);
+  return undefined;
+}
+
 function normalizeRepo(
   projectId: string,
   key: string,
   raw: unknown,
   legacyLayout: boolean,
+  engines: ReadonlySet<string>,
   where: string,
   problems: string[]
 ): RepoConfig | null {
@@ -285,6 +325,9 @@ function normalizeRepo(
       problems.push(`${where}: github_sync must be true or false; using true`);
     }
   }
+  if (raw.auto_ship_after_gates !== undefined) {
+    problems.push(`${where}: auto_ship_after_gates is set per project, not per repository; ignored`);
+  }
   let deviceInstallCommand = rawText(raw.device_install_command);
   const commandProblem =
     raw.device_install_command !== undefined && typeof raw.device_install_command !== "string"
@@ -317,6 +360,8 @@ function normalizeRepo(
     legacy_task_ids: legacyLayout || raw.legacy_task_ids === true,
     device_install_command: deviceInstallCommand,
     preview_command: previewCommand,
+    autonomy_level: strictAutonomyLevel(raw.autonomy_level, where, problems),
+    engine: configuredEngine(raw.engine, engines, where, problems),
   };
 }
 
@@ -386,6 +431,9 @@ function normalizeProjects(root: RawTable): {
 } {
   const problems: string[] = [];
   const projects: ProjectConfig[] = [];
+  const engines = new Set(
+    isTable(root.executor) && isTable(root.executor.engines) ? Object.keys(root.executor.engines) : []
+  );
   let layout: ConfigLayout = "empty";
 
   if (root.projects !== undefined) {
@@ -415,6 +463,15 @@ function normalizeProjects(root: RawTable): {
         id,
         name: rawText(rawProject.name) || id,
         description: rawText(rawProject.description),
+        autonomy_level: strictAutonomyLevel(rawProject.autonomy_level, where, problems),
+        auto_ship_after_gates: strictFlag(
+          rawProject.auto_ship_after_gates,
+          false,
+          "auto_ship_after_gates",
+          where,
+          problems
+        ),
+        engine: configuredEngine(rawProject.engine, engines, where, problems),
         instructions_path: projectDocumentPath(id),
         repos: [],
       };
@@ -427,7 +484,7 @@ function normalizeProjects(root: RawTable): {
           problems.push(`${repoWhere}: repository keys use 1 to 32 lowercase letters, digits or "-"; repository ignored`);
           continue;
         }
-        const repo = normalizeRepo(id, key, rawRepo, false, repoWhere, problems);
+        const repo = normalizeRepo(id, key, rawRepo, false, engines, repoWhere, problems);
         if (repo) {
           project.repos.push(repo);
         }
@@ -448,6 +505,7 @@ function normalizeProjects(root: RawTable): {
         base_branch: root.base_branch,
       },
       true,
+      engines,
       "config.toml root keys",
       problems
     );

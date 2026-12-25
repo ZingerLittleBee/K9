@@ -9,6 +9,7 @@ import {
   getLiveRexBinding,
   type LiveRexWindowMatch,
 } from "./rex";
+import { tryScopeConfigForTask } from "./projects";
 import { agentSessionExists, resolveRunAgentSessionId, runAgentSession } from "./transcript";
 import type {
   AgentSessionKind,
@@ -316,12 +317,13 @@ function runSortMs(run: RunRecord): number {
 }
 
 export async function inspectTaskRexConversations(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord,
   rexSessions: RexSessionInfo[],
   options: { liveWindow?: LiveRexWindowMatch | null } = {}
 ): Promise<InspectedTaskRexConversations> {
+  const config = tryScopeConfigForTask(cfg, task) ?? cfg;
   const startedRuns = db
     .listRuns(task.id)
     .filter((run) => run.started_at !== null || run.status === "running")

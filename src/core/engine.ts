@@ -5590,10 +5590,11 @@ async function findTaskResumeSession(
 }
 
 export async function latestTaskAgentSession(
-  config: K9Config,
+  cfg: K9Config,
   db: K9Database,
   task: TaskRecord
 ): Promise<{ engine: string; id: string } | null> {
+  const config = tryScopeConfigForTask(cfg, task) ?? cfg;
   const engine = getEngineOrder(config, task.engine)[0];
   if (!engine || !task.worktree_path) {
     return null;

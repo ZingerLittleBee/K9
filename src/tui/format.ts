@@ -7,6 +7,11 @@ export function snapshotRepos(snapshot: ServerSnapshot): RepoSummary[] {
   return (snapshot.projects ?? []).flatMap((project) => project.repos);
 }
 
+export function taskRepoEngine(snapshot: ServerSnapshot | null, task: TaskRecord): string {
+  const repo = snapshot && snapshotRepos(snapshot).find((entry) => entry.key === task.repo_key);
+  return repo?.effective_engine ?? snapshot?.active_engine ?? "";
+}
+
 export function headerScopeLabel(snapshot: ServerSnapshot, compact: boolean): string {
   const projects = snapshot.projects ?? [];
   const repos = projects.flatMap((project) => project.repos);

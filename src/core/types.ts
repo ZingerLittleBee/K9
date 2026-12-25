@@ -273,12 +273,17 @@ export interface RepoConfig {
   legacy_task_ids: boolean;
   device_install_command: string;
   preview_command: string;
+  autonomy_level?: AutonomyLevel;
+  engine?: string;
 }
 
 export interface ProjectConfig {
   id: string;
   name: string;
   description: string;
+  autonomy_level?: AutonomyLevel;
+  auto_ship_after_gates?: boolean;
+  engine?: string;
   instructions_path: string;
   repos: RepoConfig[];
 }
@@ -335,7 +340,18 @@ export interface RepoScopedConfig extends K9Config {
   platform: RepoPlatform;
 }
 
-export interface RepoSummary {
+export type PolicySource = "global" | "project" | "repo";
+
+export interface RepoPolicy {
+  effective_autonomy_level: AutonomyLevel;
+  autonomy_level_source: PolicySource;
+  effective_auto_ship_after_gates: boolean;
+  auto_ship_after_gates_source: PolicySource;
+  effective_engine: string;
+  engine_source: PolicySource;
+}
+
+export interface RepoSummary extends RepoPolicy {
   key: string;
   project_id: string;
   repo: string;
@@ -349,6 +365,8 @@ export interface RepoSummary {
   legacy_task_ids: boolean;
   device_install_command: string;
   preview_command: string;
+  autonomy_level: AutonomyLevel | null;
+  engine: string | null;
   label_suffix: string;
 }
 
@@ -356,6 +374,9 @@ export interface ProjectSummary {
   id: string;
   name: string;
   description: string;
+  autonomy_level: AutonomyLevel | null;
+  auto_ship_after_gates: boolean | null;
+  engine: string | null;
   instructions_path: string;
   repos: RepoSummary[];
 }

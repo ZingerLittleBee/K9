@@ -976,6 +976,8 @@ function kindLabel(kind: "provider" | "engine"): string {
   return kind === "provider" ? "API provider" : "Rex engine";
 }
 
+const autonomyLevel = oneOf(["manual", "babysit", "autopilot"]);
+
 function memberName(kind: "provider" | "engine"): SettingParser {
   return (value, config) => {
     if (typeof value !== "string" || !Object.hasOwn(knownNames(config, kind), value)) {
@@ -1026,7 +1028,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "k9_agent.shell": rule(flag),
   "pr_policy.self_authors": rule(githubLogins),
   "pr_policy.self_pr_mode": rule(oneOf(["track_only", "ignore", "auto"])),
-  "autonomy.default_level": rule(oneOf(["manual", "babysit", "autopilot"])),
+  "autonomy.default_level": rule(autonomyLevel),
   ...Object.fromEntries(AUTONOMY_FLAGS.map((name) => [`autonomy.${name}`, rule(flag)])),
   "autonomy.verifier_harness": rule(memberName("engine")),
   "dispatcher.active_provider": rule(memberName("provider"), false),
@@ -1487,6 +1489,15 @@ export function ensureSubscriptionChannel(
   return { channel, active: loadConfig().dispatcher.active_provider === channel };
 }
 
+function engineOverrides(config: K9Config, engine: string): Array<{ section: string; label: string }> {
+  return config.projects.flatMap((project) => [
+    ...(project.engine === engine ? [{ section: `projects.${project.id}`, label: `project ${project.id}` }] : []),
+    ...project.repos
+      .filter((repo) => repo.engine === engine)
+      .map((repo) => ({ section: `projects.${project.id}.repos.${repo.key}`, label: `repository ${repo.key}` })),
+  ]);
+}
+
 function upsertEngine(payload: Payload, log: LogFn): SettingsEffects {
   const config = loadConfig();
   const { name, original } = entryNames(payload, config.executor.engines, "engine");
@@ -1528,6 +1539,7 @@ function upsertEngine(payload: Payload, log: LogFn): SettingsEffects {
       edits.push({ section: "autonomy", key: "verifier_harness", value: name });
       decisionBriefs = true;
     }
+    edits.push(...engineOverrides(config, original).map(({ section }) => ({ section, key: "engine", value: name })));
   }
   writeConfigEdits(edits, removedTables);
   logEdits(edits, removedTables, log);
@@ -1542,6 +1554,12 @@ function removeEngine(payload: Payload, log: LogFn): SettingsEffects {
   }
   if (config.executor.active_engine === name) {
     throw new Error("Switch to another Rex engine first");
+  }
+  const overrides = engineOverrides(config, name);
+  if (overrides.length > 0) {
+    throw new Error(
+      `Rex engine ${name} is set on ${overrides.map(({ label }) => label).join(", ")}. Change their engine first`
+    );
   }
   const edits: ConfigEdit[] = [];
   if (config.executor.fallback_engines.includes(name)) {
@@ -1612,6 +1630,31 @@ async function createSimulator(payload: Payload, log: LogFn): Promise<SettingsEf
   writeConfigEdits(edits);
   logEdits(edits, [], log);
   return { decisionBriefs: false, simulatorPool: true, tick: false };
+}
+
+const PROJECT_POLICY_FIELDS: Record<string, SettingParser> = {
+  autonomy_level: autonomyLevel,
+  auto_ship_after_gates: flag,
+  engine: memberName("engine"),
+};
+const REPO_POLICY_FIELDS: Record<string, SettingParser> = {
+  autonomy_level: autonomyLevel,
+  engine: memberName("engine"),
+};
+
+function policyEdits(
+  payload: Payload,
+  config: K9Config,
+  section: string,
+  fields: Record<string, SettingParser>
+): ConfigEdit[] {
+  return Object.entries(fields).flatMap(([key, parse]): ConfigEdit[] => {
+    const value = payload?.[key];
+    if (value === undefined) {
+      return [];
+    }
+    return [{ section, key, value: value === null || value === "" ? null : parse(value, config, key) }];
+  });
 }
 
 const NAME_LIMIT = 60;
@@ -1741,6 +1784,7 @@ function upsertProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
       value: lineField(payload, "description", DESCRIPTION_LIMIT, "Project description"),
     });
   }
+  own.push(...policyEdits(payload, config, section, PROJECT_POLICY_FIELDS));
 
   const removedTables: string[] = [];
   const prefix = legacyMaterializationEdits(config);
@@ -1950,6 +1994,7 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   if (previewCommand !== null && (previewCommand || !create)) {
     own.push({ section, key: "preview_command", value: previewCommand || null });
   }
+  own.push(...policyEdits(payload, config, section, REPO_POLICY_FIELDS));
 
   const removedTables: string[] = [];
   const prefix = legacyMaterializationEdits(config);

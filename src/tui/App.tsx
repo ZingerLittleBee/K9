@@ -32,6 +32,7 @@ import {
   statusGlyph,
   statusShortLabel,
   taskBaseId,
+  taskRepoEngine,
   truncate,
   unreadCommentMarker,
   visibleDecisionAfterRun,
@@ -751,7 +752,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         { task_id: selectedTask.id },
         isParkedForDecision(selectedTask)
           ? `Approved ${selectedTask.id} after its run`
-          : `Approved ${selectedTask.id} -> Rex (${snapshot?.active_engine})`
+          : `Approved ${selectedTask.id} -> Rex (${taskRepoEngine(snapshot, selectedTask)})`
       );
       return;
     }
@@ -760,7 +761,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       void fireAction(
         "rerun_task",
         { task_id: selectedTask.id },
-        `Re-running ${selectedTask.id} with ${snapshot?.active_engine}`
+        `Re-running ${selectedTask.id} with ${taskRepoEngine(snapshot, selectedTask)}`
       );
       return;
     }
@@ -873,7 +874,9 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             <EnqueueModal
               kind={modal.kind}
               value={modal.value}
-              activeEngine={snapshot.active_engine}
+              activeEngine={
+                repos[Math.min(modal.repoIndex, repos.length - 1)]?.effective_engine ?? snapshot.active_engine
+              }
               maxWidth={contentWidth - 4}
               repos={repos}
               repoIndex={Math.min(modal.repoIndex, repos.length - 1)}
