@@ -46,6 +46,18 @@ private struct WorkbenchSessionEnvelope: Decodable, Sendable {
     let session: WorkbenchSession?
 }
 
+private struct WorkbenchReadMark: Codable {
+    let messageId: String
+    let at: Date
+}
+
+public struct WorkbenchAwayMark: Hashable, Sendable {
+    static let minimumAbsence: TimeInterval = 30 * 60
+
+    public let messageId: String
+    public let seconds: TimeInterval
+}
+
 private struct TaskConversationEnvelope: Decodable, Sendable {
     let messages: [FollowupMessage]?
 }
@@ -154,7 +166,7 @@ public final class K9Store {
             if selectedTab == .workbench {
                 isSideChatFocused = false
                 isSideChatComposerFocused = false
-                if selectedWorkbenchTaskId == nil, let selectedWorkbenchSessionId {
+                if let selectedWorkbenchSessionId {
                     unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
                 }
             }
@@ -277,8 +289,7 @@ public final class K9Store {
             if oldValue != selectedWorkbenchSessionId {
                 selectedWorkbenchTaskId = nil
             }
-            if selectedWorkbenchTaskId == nil,
-               let selectedWorkbenchSessionId,
+            if let selectedWorkbenchSessionId,
                selectedTab == .workbench || isSideChatVisible
             {
                 unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
@@ -292,14 +303,29 @@ public final class K9Store {
     public var selectedWorkbenchTaskId: String? {
         didSet {
             guard oldValue != selectedWorkbenchTaskId else { return }
+            workbenchViewingItem = nil
+            isWorkbenchViewingShared = true
             if let selectedWorkbenchTaskId {
                 reloadArtifacts(for: selectedWorkbenchTaskId, force: false)
-            } else if selectedTab == .workbench, let selectedWorkbenchSessionId {
-                unreadWorkbenchSessionIds.remove(selectedWorkbenchSessionId)
             }
             noteNavigationChange()
         }
     }
+    public var workbenchTaskView: WorkbenchTaskView = .result {
+        didSet {
+            guard oldValue != workbenchTaskView else { return }
+            workbenchViewingItem = nil
+            isWorkbenchViewingShared = true
+        }
+    }
+    public var workbenchViewingItem: String? {
+        didSet {
+            if oldValue != workbenchViewingItem {
+                isWorkbenchViewingShared = true
+            }
+        }
+    }
+    public var isWorkbenchViewingShared = true
     public var isSideChatExpanded: Bool = false {
         didSet {
             guard oldValue != isSideChatExpanded else { return }
@@ -366,6 +392,10 @@ public final class K9Store {
         }
     }
     public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
+    public private(set) var workbenchPlansBySessionId: [String: [WorkbenchPlanStep]] = [:]
+    public private(set) var workbenchAwayMarks: [String: WorkbenchAwayMark] = [:]
+    private var workbenchReadMarks: [String: WorkbenchReadMark] = [:]
+    public var workbenchQuestionDrafts: [String: [Int: String]] = [:]
     public private(set) var workbenchStreamsBySessionId: [String: WorkbenchLiveStream] = [:]
     public private(set) var unreadWorkbenchSessionIds: Set<String> = []
     public var renamingWorkbenchSessionId: String?
@@ -537,6 +567,7 @@ public final class K9Store {
     private static let scopeDefaultsKey = "k9.projectScope.v1"
     private static let secondarySidebarCollapsedDefaultsKey = "k9.secondarySidebarCollapsed"
     private static let workbenchPanelCollapsedDefaultsKey = "k9.workbenchPanelCollapsed"
+    private static let workbenchReadMarksDefaultsKey = "k9.workbenchReadMarks"
     private static let sideChatDockSideDefaultsKey = "k9.sideChat.dockSide"
     private static let sideChatDockVerticalOffsetDefaultsKey = "k9.sideChat.dockVerticalOffset"
     private static let sideChatFloatingWidthDefaultsKey = "k9.sideChat.floatingWidth"
@@ -554,6 +585,9 @@ public final class K9Store {
         guard !K9DemoMode.isEnabled else { return }
         self.isSecondarySidebarCollapsed = UserDefaults.standard.bool(forKey: Self.secondarySidebarCollapsedDefaultsKey)
         self.isWorkbenchPanelCollapsed = UserDefaults.standard.bool(forKey: Self.workbenchPanelCollapsedDefaultsKey)
+        if let data = UserDefaults.standard.data(forKey: Self.workbenchReadMarksDefaultsKey) {
+            self.workbenchReadMarks = (try? JSONDecoder().decode([String: WorkbenchReadMark].self, from: data)) ?? [:]
+        }
         if let savedDockSide = UserDefaults.standard.string(forKey: Self.sideChatDockSideDefaultsKey).flatMap(K9SideChatDockSide.init(rawValue:)) {
             self.sideChatDockSide = savedDockSide
         }
@@ -1015,7 +1049,7 @@ public final class K9Store {
     }
 
     public var activeViewedWorkbenchSessionId: String? {
-        if selectedTab == .workbench && selectedWorkbenchTaskId == nil {
+        if selectedTab == .workbench {
             return selectedWorkbenchSessionId
         }
         if isSideChatVisible {
@@ -1821,7 +1855,7 @@ public final class K9Store {
             return terminalManager.isRailCollapsed
         }
         if selectedTab == .workbench {
-            return isWorkbenchPanelCollapsed
+            return isWorkbenchPanelCollapsed && selectedWorkbenchTaskId == nil
         }
         if selectedTab.showsTaskList {
             return isSecondarySidebarCollapsed && selectedTask != nil
@@ -1834,7 +1868,11 @@ public final class K9Store {
         if selectedTab == .liveRex {
             terminalManager.isRailCollapsed.toggle()
         } else if selectedTab == .workbench {
-            isWorkbenchPanelCollapsed.toggle()
+            if selectedWorkbenchTaskId == nil {
+                isWorkbenchPanelCollapsed.toggle()
+            } else {
+                hideWorkbenchSidePane()
+            }
         } else if selectedTab.showsTaskList {
             isSecondarySidebarCollapsed.toggle()
         }
@@ -1932,9 +1970,6 @@ public final class K9Store {
     }
 
     private func restoreNavigation(_ location: K9NavigationLocation) {
-        let keepsUnread = location.tab == .workbench
-            && location.workbenchTaskId != nil
-            && location.workbenchSessionId.map { unreadWorkbenchSessionIds.contains($0) } == true
         let changesScope = location.projectScopeId != projectScopeId
         adjustSelectionQuietly {
             applyScope(location.projectScopeId)
@@ -1969,9 +2004,6 @@ public final class K9Store {
             }
         } else if userOpenedTaskId != nil {
             userOpenedTaskId = nil
-        }
-        if keepsUnread, let sessionId = location.workbenchSessionId, selectedWorkbenchTaskId != nil {
-            unreadWorkbenchSessionIds.insert(sessionId)
         }
     }
 
@@ -3509,6 +3541,25 @@ public final class K9Store {
         if !outgoing.taskIds.isEmpty {
             payload["task_ids"] = .array(outgoing.taskIds.map { .string($0) })
         }
+        if let reply = outgoing.reply {
+            payload["answer"] = .object([
+                "question_id": .string(reply.questionId),
+                "option": .int(reply.option),
+                "changes": .array(reply.changes.map { change in
+                    .object(["item": .int(change.item), "note": .string(change.note)])
+                })
+            ])
+        }
+        if let viewing = outgoing.viewing {
+            var fields: [String: JSONValue] = [
+                "task_id": .string(viewing.taskId),
+                "view": .string(viewing.view.rawValue)
+            ]
+            if let item = viewing.item {
+                fields["item"] = .string(item)
+            }
+            payload["viewing"] = .object(fields)
+        }
         if let sessionId {
             payload["session_id"] = .string(sessionId)
         } else if let projectId = newWorkbenchProjectId(taskIds: outgoing.taskIds) {
@@ -3552,11 +3603,19 @@ public final class K9Store {
                         detail: nil,
                         durationMs: nil,
                         code: nil,
+                        engines: nil,
+                        rounds: nil,
                         action: nil,
+                        question: nil,
+                        answers: outgoing.reply?.questionId,
                         createdAt: ISO8601DateFormatter().string(from: Date())
                     )
                     workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
                     workbenchLoadedRevisions[targetId] = nil
+                    workbenchAwayMarks[targetId] = nil
+                    if let reply = outgoing.reply {
+                        workbenchQuestionDrafts[reply.questionId] = nil
+                    }
                     if isForeground {
                         isSideChatComposingNew = false
                         adjustSelectionQuietly {
@@ -3674,6 +3733,55 @@ public final class K9Store {
         }
     }
 
+    public func closeWorkbenchQuestion(_ questionId: String, in sessionId: String) async {
+        guard connectionState.isConnected else { return }
+        do {
+            let response = try await client.send(
+                action: .workbenchCloseQuestion,
+                payload: ["session_id": .string(sessionId), "question_id": .string(questionId)],
+                timeoutSeconds: 10.0
+            )
+            guard response.ok == true else {
+                errorMessage = response.error ?? String(localized: "Action \(IpcAction.workbenchCloseQuestion.rawValue) failed")
+                return
+            }
+            workbenchQuestionDrafts[questionId] = nil
+            if let updated = response.snapshot {
+                applySnapshot(updated)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func arriveAtWorkbenchSession(_ sessionId: String) {
+        guard let messages = workbenchMessagesBySessionId[sessionId], let last = messages.last else { return }
+        if let mark = workbenchReadMarks[sessionId],
+           mark.messageId != last.id,
+           let index = messages.firstIndex(where: { $0.id == mark.messageId }),
+           messages[(index + 1)...].contains(where: { $0.role == "event" }),
+           !messages[(index + 1)...].contains(where: { $0.role == "user" }) {
+            let away = Date().timeIntervalSince(mark.at)
+            if away >= WorkbenchAwayMark.minimumAbsence {
+                workbenchAwayMarks[sessionId] = WorkbenchAwayMark(messageId: mark.messageId, seconds: away)
+            }
+        }
+        noteWorkbenchSessionRead(sessionId)
+    }
+
+    public func clearWorkbenchAwayMark(_ sessionId: String) {
+        if workbenchAwayMarks[sessionId] != nil {
+            workbenchAwayMarks[sessionId] = nil
+        }
+    }
+
+    public func noteWorkbenchSessionRead(_ sessionId: String) {
+        guard let last = workbenchMessagesBySessionId[sessionId]?.last, !last.id.hasPrefix("pending-") else { return }
+        workbenchReadMarks[sessionId] = WorkbenchReadMark(messageId: last.id, at: Date())
+        guard !K9DemoMode.isEnabled, let data = try? JSONEncoder().encode(workbenchReadMarks) else { return }
+        UserDefaults.standard.set(data, forKey: Self.workbenchReadMarksDefaultsKey)
+    }
+
     public func startWorkbenchConversation() {
         performNavigationTransaction {
             selectedTab = .workbench
@@ -3704,14 +3812,35 @@ public final class K9Store {
         }
     }
 
-    public func openWorkbenchSubConversation(_ taskId: String) {
-        guard task(for: taskId) != nil else { return }
+    public func openWorkbenchTask(_ taskId: String, view: WorkbenchTaskView? = nil) {
+        guard let task = task(for: taskId) else { return }
         renamingWorkbenchSessionId = nil
+        if let view {
+            workbenchTaskView = view
+        } else if selectedWorkbenchTaskId != taskId {
+            workbenchTaskView = task.status.isRunningLike ? .chat : .result
+        }
         selectedWorkbenchTaskId = taskId
     }
 
-    public func closeWorkbenchSubConversation() {
+    public func closeWorkbenchTask() {
         selectedWorkbenchTaskId = nil
+    }
+
+    public func hideWorkbenchSidePane() {
+        isWorkbenchPanelCollapsed = true
+        selectedWorkbenchTaskId = nil
+    }
+
+    public func loadWorkbenchArtifacts(for taskIds: [String]) {
+        for taskId in taskIds {
+            reloadArtifacts(for: taskId, force: false, scheduleDiff: false)
+        }
+    }
+
+    public var workbenchViewing: WorkbenchViewing? {
+        guard isWorkbenchViewingShared, let selectedWorkbenchTaskId else { return nil }
+        return WorkbenchViewing(taskId: selectedWorkbenchTaskId, view: workbenchTaskView, item: workbenchViewingItem)
     }
 
     public func openInWorkbench(_ task: TaskRecord) {
@@ -3813,6 +3942,10 @@ public final class K9Store {
             if response.ok == true, let session = response.data?.session {
                 if workbenchMessagesBySessionId[sessionId] != session.messages {
                     workbenchMessagesBySessionId[sessionId] = session.messages
+                }
+                let plan = session.plan ?? []
+                if workbenchPlansBySessionId[sessionId] ?? [] != plan {
+                    workbenchPlansBySessionId[sessionId] = plan
                 }
                 if let live = workbenchStreamsBySessionId[sessionId] {
                     let isBusy = workbenchSessionsById[sessionId]?.busy == true

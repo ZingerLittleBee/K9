@@ -593,9 +593,16 @@ private struct SidebarConversationRow: View, Equatable {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    private var waitingText: String? {
+        if session.pendingActions > 0 {
+            return String(localized: "Waiting for your confirmation")
+        }
+        return session.openQuestions > 0 && !session.isArchived ? String(localized: "Waiting for your answer") : nil
+    }
+
     @ViewBuilder
     private func indicator(isEmphasized: Bool) -> some View {
-        if session.pendingActions > 0 {
+        if let waitingText {
             Circle()
                 .fill(K9Hue.amber.symbolColor)
                 .frame(width: 7, height: 7)
@@ -604,7 +611,7 @@ private struct SidebarConversationRow: View, Equatable {
                         .strokeBorder(Color.white.opacity(isEmphasized ? 1 : 0), lineWidth: 1.5)
                         .frame(width: 9, height: 9)
                 )
-                .help(String(localized: "Waiting for your confirmation"))
+                .help(waitingText)
         } else if session.busy {
             ProgressView()
                 .controlSize(.mini)
@@ -619,8 +626,8 @@ private struct SidebarConversationRow: View, Equatable {
 
     private func accessibilityLabel(stamp: String) -> String {
         var parts = [session.title]
-        if session.pendingActions > 0 {
-            parts.append(String(localized: "Waiting for your confirmation"))
+        if let waitingText {
+            parts.append(waitingText)
         } else if session.busy {
             parts.append(WorkbenchFormat.activityLabel(session.activity))
         } else if isUnread {

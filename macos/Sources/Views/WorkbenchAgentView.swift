@@ -190,6 +190,9 @@ enum WorkbenchFormat {
         case "get_task": return String(localized: "Task details")
         case "read_logs": return String(localized: "Server log")
         case "watch_task": return String(localized: "Monitor task")
+        case "ask_maintainer": return String(localized: "Ask you")
+        case "close_question": return String(localized: "Close a question")
+        case "update_plan": return String(localized: "Update progress")
         case "enqueue_pr": return String(localized: "Enqueue PR")
         case "enqueue_issue": return String(localized: "Enqueue issue")
         case "enqueue_local_branch": return String(localized: "Enqueue local branch")
@@ -285,6 +288,8 @@ enum WorkbenchFormat {
         case "get_task": return "doc.text.magnifyingglass"
         case "read_logs": return "text.alignleft"
         case "watch_task", "babysit_pr": return "eye"
+        case "ask_maintainer", "close_question": return "questionmark.bubble"
+        case "update_plan": return "checklist"
         case "enqueue_pr", "create_pr": return "arrow.triangle.pull"
         case "enqueue_issue": return "smallcircle.filled.circle"
         case "enqueue_local_branch": return "arrow.triangle.branch"
@@ -378,6 +383,48 @@ enum WorkbenchFormat {
             return "\(seconds)s"
         }
         return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
+    }
+
+    static func runDuration(_ milliseconds: Int) -> String {
+        let minutes = Duration.seconds(max(60, (milliseconds / 60_000) * 60))
+        return minutes.formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
+    }
+
+    static func absence(_ seconds: TimeInterval) -> String {
+        Duration.seconds(Int(seconds)).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .wide, maximumUnitCount: 1, fractionalPart: .hide(rounded: .down))
+        )
+    }
+
+    static func dayLabel(_ iso: String?, after previous: String?) -> String? {
+        guard let date = K9Formatter.parseISO(iso), let earlier = K9Formatter.parseISO(previous),
+              !Calendar.current.isDate(date, inSameDayAs: earlier)
+        else { return nil }
+        if Calendar.current.isDateInToday(date) {
+            return String(localized: "Today")
+        }
+        if Calendar.current.isDateInYesterday(date) {
+            return String(localized: "Yesterday")
+        }
+        return date.formatted(.dateTime.month(.wide).day())
+    }
+
+    static func time(_ iso: String?) -> String {
+        K9Formatter.parseISO(iso).map(clockFormatter.string(from:)) ?? ""
+    }
+
+    static func dispatchTitle(_ message: WorkbenchMessage) -> String {
+        switch message.toolName {
+        case "dispatch_adhoc": return String(localized: "Task started")
+        case "send_followup": return String(localized: "Follow-up sent to the agent")
+        case "enqueue_pr", "enqueue_issue", "enqueue_local_branch": return String(localized: "Added to K9")
+        case "fix_pr_ci": return String(localized: "CI fix started")
+        case "implement_issue": return String(localized: "Implementation started")
+        case "run_verify": return String(localized: "Independent verification started")
+        case "run_interrogate": return String(localized: "Adversarial review started")
+        case "create_issue": return String(localized: "Issue created")
+        default: return String(localized: "Run started")
+        }
     }
 
     static func elapsed(since iso: String?, now: Date) -> String {
@@ -667,6 +714,7 @@ fileprivate final class WorkbenchDerivedCache {
     private var linkedMarkdownCache: [LinkedMarkdownKey: String] = [:]
     private var turnsCache: [TurnsKey: [WorkbenchTurn]] = [:]
     private var involvedCache: [InvolvedKey: ExtractedInvolved] = [:]
+    private var reportCache: [String: WorkbenchReportText] = [:]
 
     func taskIndex(for tasks: [TaskRecord]) -> WorkbenchTaskIndex {
         let fp = WorkbenchTaskIndex.fingerprint(for: tasks)
@@ -690,8 +738,21 @@ fileprivate final class WorkbenchDerivedCache {
             hasher.combine(message.action?.id)
             hasher.combine(message.action?.state)
             hasher.combine(message.toolOk)
+            hasher.combine(message.question)
         }
         return hasher.finalize()
+    }
+
+    func reportText(for markdown: String) -> WorkbenchReportText {
+        if let cached = reportCache[markdown] {
+            return cached
+        }
+        let report = WorkbenchReportText(markdown)
+        if reportCache.count >= 256 {
+            reportCache.removeAll(keepingCapacity: true)
+        }
+        reportCache[markdown] = report
+        return report
     }
 
     func linkedMarkdown(for markdown: String, tasks: [TaskRecord]) -> String {
@@ -852,20 +913,42 @@ fileprivate struct WorkbenchTurn: Identifiable {
     let user: WorkbenchMessage?
     let event: WorkbenchMessage?
     let replies: [WorkbenchMessage]
+
+    var finalReply: WorkbenchMessage? {
+        replies.last(where: { $0.role == "assistant" })
+    }
+
+    var isReport: Bool {
+        event != nil && finalReply != nil
+    }
+
+    var startedAt: String? {
+        (user ?? event ?? replies.first)?.createdAt
+    }
+
+    var lastMessageId: String? {
+        (replies.last ?? user ?? event)?.id
+    }
+
+    var question: WorkbenchQuestion? {
+        replies.compactMap(\.question).last(where: \.isOpen)
+    }
 }
 
 private enum WorkbenchSegment: Identifiable {
-    case steps([WorkbenchMessage])
+    case dispatch(WorkbenchMessage)
     case text(WorkbenchMessage)
     case notice(WorkbenchMessage)
     case action(WorkbenchMessage)
+    case question(WorkbenchMessage)
 
     var id: String {
         switch self {
-        case .steps(let messages): return "steps-\(messages.first?.id ?? "")"
+        case .dispatch(let message): return message.id
         case .text(let message): return message.id
         case .notice(let message): return message.id
         case .action(let message): return message.id
+        case .question(let message): return message.id
         }
     }
 }
@@ -893,9 +976,8 @@ private struct WorkbenchNewConversationCaption: View {
 
 struct WorkbenchAgentView: View {
     @Bindable var store: K9Store
-    var onOpenLightbox: ((ScreenshotLightboxContext) -> Void)? = nil
     var canShowTaskPanel: Bool = false
-    var isTaskPanelVisible: Bool = false
+    var isSidePaneVisible: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -957,84 +1039,35 @@ struct WorkbenchAgentView: View {
         (session?.watchedTaskIds ?? []).compactMap { store.task(for: $0) }
     }
 
-    private var subConversationTask: TaskRecord? {
-        store.selectedWorkbenchTaskId.flatMap { store.task(for: $0) }
-    }
-
-    private var subConversationTasks: [TaskRecord] {
-        var seen: Set<String> = []
-        var result: [TaskRecord] = []
-        for message in messages.reversed() {
-            let toolName: String?
-            let linkedTaskId: String?
-            if message.role == "tool" && message.toolOk == true {
-                toolName = message.toolName
-                linkedTaskId = message.taskId
-            } else if message.role == "action", let action = message.action, action.state == "confirmed" {
-                toolName = action.tool
-                linkedTaskId = action.taskId ?? message.taskId
-            } else {
-                continue
-            }
-            guard let name = toolName, WorkbenchFormat.dispatchTools.contains(name),
-                  let taskId = linkedTaskId, !seen.contains(taskId) else { continue }
-            seen.insert(taskId)
-            if let task = store.task(for: taskId) {
-                result.append(task)
-            }
-        }
-        return result
+    private var viewing: WorkbenchViewing? {
+        session == nil ? nil : store.workbenchViewing
     }
 
     var body: some View {
-        let subTask = subConversationTask
-        ZStack {
-            parentView
-                .opacity(subTask == nil ? 1 : 0)
-                .allowsHitTesting(subTask == nil)
-                .disabled(subTask != nil)
-                .accessibilityHidden(subTask != nil)
-            if let subTask {
-                WorkbenchSubConversationView(
-                    store: store,
-                    taskId: subTask.id,
-                    sessionId: session?.id,
-                    sessionTitle: session?.title ?? String(localized: "New Conversation"),
-                    onOpenLightbox: onOpenLightbox,
-                    showsPanelToggle: canShowTaskPanel && !isTaskPanelVisible
-                )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .offset(x: 18))
-                )
+        conversationPage
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { width in
+                if abs(width - viewWidth) >= 1 {
+                    viewWidth = width
+                }
             }
-        }
-        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: subTask?.id)
-        .background(K9Surface.canvasBackground(colorScheme))
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            if abs(width - viewWidth) >= 1 {
-                viewWidth = width
+            .sheet(item: $imageLightbox) { item in
+                K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
+                    .focusEffectDisabled()
             }
-        }
-        .sheet(item: $imageLightbox) { item in
-            K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
-                .focusEffectDisabled()
-        }
-        .onChange(of: store.selectedWorkbenchTaskId) { _, newValue in
-            if newValue == nil && store.renamingWorkbenchSessionId == nil {
-                focusRequest += 1
+            .onChange(of: store.selectedWorkbenchTaskId) { _, newValue in
+                if newValue == nil && store.renamingWorkbenchSessionId == nil {
+                    focusRequest += 1
+                }
             }
-        }
     }
 
     private var showsIntro: Bool {
         session == nil && pendingMessage == nil
     }
 
-    private var parentView: some View {
+    private var conversationPage: some View {
         VStack(spacing: 0) {
             header
             Rectangle()
@@ -1047,7 +1080,7 @@ struct WorkbenchAgentView: View {
                 if isArchived {
                     archivedBar
                 } else {
-                    if !watchedTasks.isEmpty && !isTaskPanelVisible {
+                    if !watchedTasks.isEmpty && !isSidePaneVisible {
                         monitorStrip(watchedTasks)
                             .frame(maxWidth: Self.columnWidth)
                             .padding(.horizontal, contentHorizontalPadding)
@@ -1079,7 +1112,7 @@ struct WorkbenchAgentView: View {
         .animation(K9Motion.hoverEase, value: isCanvasDropTargeted)
         .environment(\.openURL, OpenURLAction { url in
             guard let taskId = WorkbenchFormat.taskId(fromLink: url) else { return .systemAction }
-            store.openWorkbenchSubConversation(taskId)
+            store.openWorkbenchTask(taskId)
             return .handled
         })
         .onChange(of: store.selectedWorkbenchSessionId) {
@@ -1106,7 +1139,8 @@ struct WorkbenchAgentView: View {
             history: userHistory,
             focusRequest: focusRequest,
             externalDrop: externalDrop,
-            onConsumeExternalDrop: { externalDrop = nil }
+            onConsumeExternalDrop: { externalDrop = nil },
+            viewing: viewing
         )
     }
 
@@ -1144,19 +1178,13 @@ struct WorkbenchAgentView: View {
     }
 
     private var header: some View {
-        let dispatched = isTaskPanelVisible ? [] : subConversationTasks
-        return HStack(alignment: .center, spacing: isCompactWidth ? 6 : 8) {
+        HStack(alignment: .center, spacing: isCompactWidth ? 6 : 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 titleView
                     .layoutPriority(1)
                 headerMeta
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            if !dispatched.isEmpty {
-                WorkbenchSubConversationsButton(tasks: dispatched) { task in
-                    openSubConversation(task)
-                }
-            }
             if isBusy {
                 Button {
                     Task { await store.stopWorkbench(sessionId: session?.id) }
@@ -1200,7 +1228,7 @@ struct WorkbenchAgentView: View {
                 .fixedSize()
                 .help(String(localized: "Conversation actions"))
             }
-            if canShowTaskPanel && !isTaskPanelVisible {
+            if canShowTaskPanel && !isSidePaneVisible {
                 WorkbenchPanelToggle(store: store, isPanelVisible: false)
             }
         }
@@ -1250,7 +1278,7 @@ struct WorkbenchAgentView: View {
     }
 
     private var headerMeta: some View {
-        let showsDetails = !isTaskPanelVisible
+        let showsDetails = !isSidePaneVisible
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let session {
                 if session.busy {
@@ -1324,16 +1352,20 @@ struct WorkbenchAgentView: View {
         WorkbenchTranscriptView(
             store: store,
             sessionId: session?.id,
-            compact: isCompactWidth,
             suppressInlineApprovals: false,
             columnWidth: Self.columnWidth,
             horizontalPadding: contentHorizontalPadding,
             topPadding: isCompactWidth ? 14 : 22,
             showsTopFade: true,
             onOpenTask: { task in
-                openSubConversation(task)
+                store.openWorkbenchTask(task.id)
             },
-            onOpenInWorkbench: nil,
+            onOpenTaskView: { taskId, view in
+                store.openWorkbenchTask(taskId, view: view)
+            },
+            onWriteOwn: {
+                focusRequest += 1
+            },
             onOpenImageLightbox: { item in
                 imageLightbox = item
             }
@@ -1431,7 +1463,7 @@ struct WorkbenchAgentView: View {
 
     private func monitorRow(_ task: TaskRecord) -> some View {
         WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
-            openSubConversation(task)
+            store.openWorkbenchTask(task.id)
         }
     }
 
@@ -1483,10 +1515,6 @@ struct WorkbenchAgentView: View {
         Task { _ = await store.sendWorkbenchMessage(outgoing, to: target) }
     }
 
-    private func openSubConversation(_ task: TaskRecord) {
-        store.openWorkbenchSubConversation(task.id)
-    }
-
     private func copy(_ text: String, id: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -1520,6 +1548,11 @@ struct WorkbenchAgentView: View {
                     let state = WorkbenchFormat.actionStateTitle(action.effectiveState(at: Date()))
                     lines.append("- \(WorkbenchFormat.toolTitle(action.tool)) (\(action.summary)) · \(state)")
                 }
+            case "question":
+                if let question = message.question {
+                    lines.append("> \(String(localized: "Waiting for you")): \(question.title)")
+                    lines += question.items.enumerated().map { "> \($0.offset + 1). \($0.element.text)" }
+                }
             case "event":
                 lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
             default:
@@ -1543,6 +1576,8 @@ struct WorkbenchTranscriptView: View {
     var topPadding: CGFloat = 22
     var showsTopFade: Bool = true
     var onOpenTask: (TaskRecord) -> Void
+    var onOpenTaskView: ((String, WorkbenchTaskView) -> Void)? = nil
+    var onWriteOwn: (() -> Void)? = nil
     var onOpenInWorkbench: (() -> Void)? = nil
     var onOpenImageLightbox: ((K9ImageLightboxItem) -> Void)? = nil
 
@@ -1553,9 +1588,17 @@ struct WorkbenchTranscriptView: View {
     @State private var copiedItemId: String?
     @State private var lastScrolledSessionId: String?
     @State private var landingTask: Task<Void, Never>?
+    @State private var readingPlace = WorkbenchReadingPlace()
+    @State private var shownTurnLimit = Self.turnPage
     @State private var isUserScrolling = false
     @State private var expandedUserMessages: Set<String> = []
+    @State private var openedReports: Set<String> = []
+    @State private var visibleQuestions: Set<String> = []
+    @State private var isFollowing = true
+    @State private var isFarFromEnd = false
+    @State private var isAppActive = NSApp.isActive
 
+    private static let turnPage = 60
     private static let bottomAnchor = "workbench-bottom"
 
     private var session: WorkbenchSessionSummary? {
@@ -1601,19 +1644,43 @@ struct WorkbenchTranscriptView: View {
         WorkbenchDerivedCache.shared.turns(for: session?.id, messages: messages)
     }
 
+    private var watchedSessionId: String? {
+        guard isAppActive, !messages.isEmpty, store.activeViewedWorkbenchSessionId == sessionId else { return nil }
+        return sessionId
+    }
+
+    private var awayMark: WorkbenchAwayMark? {
+        compact ? nil : sessionId.flatMap { store.workbenchAwayMarks[$0] }
+    }
+
     var body: some View {
+        let allTurns = turns
+        let superseded = supersededReportIds(allTurns)
+        let hiddenCount = max(0, allTurns.count - shownTurnLimit)
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: compact ? 14 : 18) {
+                VStack(alignment: .leading, spacing: compact ? 14 : 22) {
                     if isLoading {
                         ProgressView()
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 32)
                     }
-                    let allTurns = turns
-                    ForEach(Array(allTurns.enumerated()), id: \.element.id) { index, turn in
-                        turnView(turn, isLast: index == allTurns.count - 1)
+                    if hiddenCount > 0 {
+                        Button(String(localized: "Show earlier messages")) {
+                            showEarlier(than: allTurns[hiddenCount].id, proxy: proxy)
+                        }
+                        .buttonStyle(.link)
+                        .font(.k9(.caption, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                    }
+                    ForEach(Array(allTurns.enumerated().dropFirst(hiddenCount)), id: \.element.id) { index, turn in
+                        turnView(
+                            turn,
+                            previous: index > 0 ? allTurns[index - 1] : nil,
+                            isLast: index == allTurns.count - 1,
+                            isSuperseded: superseded.contains(turn.id)
+                        )
                     }
                     if let pendingMessage {
                         VStack(alignment: .leading, spacing: 10) {
@@ -1622,7 +1689,7 @@ struct WorkbenchTranscriptView: View {
                                 liveActivityRow(nil)
                             }
                         }
-                    } else if (isBusy || liveStream != nil) && turns.isEmpty {
+                    } else if (isBusy || liveStream != nil) && allTurns.isEmpty {
                         agentShell(isLive: isBusy) {
                             if let stream = liveStream, !stream.text.isEmpty {
                                 K9MarkdownBody(markdown: linkingTaskIds(stream.text))
@@ -1653,6 +1720,23 @@ struct WorkbenchTranscriptView: View {
                     isUserScrolling = scrolling
                 }
             }
+            .onScrollGeometryChange(for: WorkbenchScrollPosition.self) { geometry in
+                WorkbenchScrollPosition(geometry)
+            } action: { old, new in
+                noteScroll(from: old, to: new)
+            }
+            .onScrollGeometryChange(for: CGSize.self) { geometry in
+                CGSize(width: geometry.containerSize.width.rounded(), height: geometry.containerSize.height.rounded())
+            } action: { old, new in
+                let place = readingPlace.hold(whenWidthBecomes: new.width, viewportHeight: new.height)
+                if isFollowing {
+                    settleAtEnd(proxy)
+                } else if old.width != new.width, let place, new.height > 0 {
+                    settle {
+                        proxy.scrollTo(WorkbenchReadingPlace.markerId(place.id), anchor: UnitPoint(x: 0, y: place.top / new.height))
+                    }
+                }
+            }
             .overlay(alignment: .top) {
                 if showsTopFade {
                     LinearGradient(
@@ -1667,6 +1751,9 @@ struct WorkbenchTranscriptView: View {
                     .allowsHitTesting(false)
                 }
             }
+            .overlay(alignment: .bottom) {
+                floatingControls(allTurns, proxy: proxy)
+            }
             .environment(\.openURL, OpenURLAction { url in
                 guard let taskId = WorkbenchFormat.taskId(fromLink: url),
                       let task = store.task(for: taskId)
@@ -1676,46 +1763,213 @@ struct WorkbenchTranscriptView: View {
             })
             .onAppear {
                 lastScrolledSessionId = sessionId
-                landAtBottom(proxy)
+                land(proxy)
             }
-            .onChange(of: sessionId) { _, nextSessionId in
+            .onChange(of: sessionId) { previousSessionId, nextSessionId in
+                if let previousSessionId {
+                    store.clearWorkbenchAwayMark(previousSessionId)
+                }
                 lastScrolledSessionId = nextSessionId
-                landAtBottom(proxy)
+                openedReports = []
+                visibleQuestions = []
+                shownTurnLimit = Self.turnPage
+                land(proxy)
+            }
+            .onChange(of: watchedSessionId, initial: true) { previous, current in
+                if let previous, previous != current {
+                    store.noteWorkbenchSessionRead(previous)
+                }
+                guard let current else { return }
+                let hadMark = awayMark != nil
+                store.arriveAtWorkbenchSession(current)
+                if awayMark != nil, !hadMark {
+                    land(proxy)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                isAppActive = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                isAppActive = false
+            }
+            .onChange(of: messages.last?.id) {
+                if let watchedSessionId {
+                    store.noteWorkbenchSessionRead(watchedSessionId)
+                }
+            }
+            .onChange(of: allTurns.last(where: \.isReport)?.id) { previousId, _ in
+                if let previousId, !isFollowing {
+                    openedReports.insert(previousId)
+                }
             }
             .onChange(of: messages.count) { oldCount, _ in
                 if lastScrolledSessionId != sessionId || oldCount == 0 {
                     lastScrolledSessionId = sessionId
-                    landAtBottom(proxy)
+                    land(proxy)
                 } else {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                    }
+                    follow(proxy, animated: true)
                 }
             }
             .onChange(of: session?.activity) {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                }
+                follow(proxy, animated: true)
             }
             .onChange(of: liveStream?.text) {
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                follow(proxy, animated: false)
             }
             .onChange(of: pendingMessage) {
-                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+                if pendingMessage != nil {
+                    isFollowing = true
+                }
+                follow(proxy, animated: false)
             }
         }
     }
 
-    private func landAtBottom(_ proxy: ScrollViewProxy) {
+    private func supersededReportIds(_ turns: [WorkbenchTurn]) -> Set<String> {
+        var newer: Set<String> = []
+        var result: Set<String> = []
+        for turn in turns.reversed() where turn.isReport {
+            guard let taskId = turn.event?.taskId else { continue }
+            if !newer.insert(taskId).inserted {
+                result.insert(turn.id)
+            }
+        }
+        return result
+    }
+
+    private func noteScroll(from old: WorkbenchScrollPosition, to new: WorkbenchScrollPosition) {
+        if old.width != new.width || readingPlace.isHeld {
+            return
+        }
+        if new.distanceFromEnd <= 1 {
+            if !isFollowing {
+                isFollowing = true
+            }
+        } else if isFollowing, new.offset < old.offset, new.distanceFromEnd > old.distanceFromEnd {
+            isFollowing = false
+        }
+        let far = new.distanceFromEnd >= 10
+        if isFarFromEnd != far {
+            isFarFromEnd = far
+        }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard isFollowing else { return }
+        if animated {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            }
+        } else {
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        }
+    }
+
+    private func land(_ proxy: ScrollViewProxy) {
         landingTask?.cancel()
-        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-        landingTask = Task { @MainActor in
-            for _ in 0..<4 {
-                try? await Task.sleep(for: .milliseconds(50))
-                if Task.isCancelled || isUserScrolling { return }
+        let away = awayMark.flatMap { mark in
+            zip(turns, turns.dropFirst()).first(where: { $0.0.lastMessageId == mark.messageId })?.1.id
+        }
+        if let away {
+            reveal(away)
+        }
+        isFollowing = away == nil
+        func scroll() {
+            if let away {
+                proxy.scrollTo(away, anchor: .top)
+            } else {
                 proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
             }
         }
+        settle(scroll)
+    }
+
+    private func reveal(_ turnId: String) {
+        let all = turns
+        guard let index = all.firstIndex(where: { $0.id == turnId }) else { return }
+        shownTurnLimit = max(shownTurnLimit, all.count - index + 1)
+    }
+
+    private func showEarlier(than turnId: String, proxy: ScrollViewProxy) {
+        isFollowing = false
+        shownTurnLimit += Self.turnPage
+        settle {
+            proxy.scrollTo(turnId, anchor: UnitPoint(x: 0, y: 0.15))
+        }
+    }
+
+    private func settleAtEnd(_ proxy: ScrollViewProxy) {
+        settle {
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        }
+    }
+
+    private func settle(_ scroll: @escaping () -> Void) {
+        landingTask?.cancel()
+        landingTask = Task { @MainActor in
+            await Task.yield()
+            if Task.isCancelled { return }
+            scroll()
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if Task.isCancelled { return }
+                if isUserScrolling { break }
+                scroll()
+            }
+            landingTask = nil
+            readingPlace.release()
+        }
+    }
+
+    @ViewBuilder
+    private func floatingControls(_ turns: [WorkbenchTurn], proxy: ScrollViewProxy) -> some View {
+        let asking = turns.last(where: { $0.question != nil })
+        let hiddenQuestion = asking?.question.flatMap { visibleQuestions.contains($0.id) ? nil : $0 }
+        HStack(alignment: .center, spacing: 8) {
+            if let asking, let question = hiddenQuestion, !isLoading {
+                WorkbenchFloatingButton(
+                    text: waitingText(question),
+                    actionTitle: String(localized: "Go to the question"),
+                    symbolName: nil,
+                    dotColor: K9Hue.amber.symbolColor
+                ) {
+                    if asking.id == turns.last?.id {
+                        isFollowing = true
+                        settleAtEnd(proxy)
+                    } else {
+                        isFollowing = false
+                        reveal(asking.id)
+                        settle {
+                            proxy.scrollTo(question.id, anchor: .center)
+                        }
+                    }
+                }
+                .transition(.opacity)
+            }
+            if isFarFromEnd && !isFollowing {
+                WorkbenchFloatingButton(
+                    text: compact || hiddenQuestion != nil ? nil : String(localized: "Jump to latest"),
+                    actionTitle: nil,
+                    symbolName: "arrow.down",
+                    dotColor: nil
+                ) {
+                    isFollowing = true
+                    settleAtEnd(proxy)
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .animation(K9Motion.hoverEase, value: hiddenQuestion?.id)
+        .animation(K9Motion.hoverEase, value: isFarFromEnd && !isFollowing)
+    }
+
+    private func waitingText(_ question: WorkbenchQuestion) -> String {
+        if let task = question.taskId.flatMap({ store.task(for: $0) }) {
+            return String(localized: "\(task.workbenchReferenceLabel) is waiting for your answer")
+        }
+        return String(localized: "K9 is waiting for your answer")
     }
 
     private var metaSeparator: some View {
@@ -1723,10 +1977,35 @@ struct WorkbenchTranscriptView: View {
             .foregroundStyle(K9TextColor.tertiary.opacity(0.7))
     }
 
-    private func turnView(_ turn: WorkbenchTurn, isLast: Bool) -> some View {
+    private func turnView(_ turn: WorkbenchTurn, previous: WorkbenchTurn?, isLast: Bool, isSuperseded: Bool) -> some View {
         let isLive = isLast && isBusy
         let stream = isLast ? liveStream : nil
-        return VStack(alignment: .leading, spacing: compact ? 14 : 18) {
+        let away = awayMark.flatMap { mark in previous?.lastMessageId == mark.messageId ? mark : nil }
+        return VStack(alignment: .leading, spacing: compact ? 14 : 16) {
+            Color.clear
+                .frame(height: 0)
+                .id(WorkbenchReadingPlace.markerId(turn.id))
+                .onGeometryChange(for: CGPoint.self) { geometry in
+                    CGPoint(
+                        x: geometry.bounds(of: .scrollView)?.width.rounded() ?? 0,
+                        y: geometry.frame(in: .scrollView).minY.rounded()
+                    )
+                } action: { place in
+                    readingPlace.note(turn.id, top: place.y, width: place.x)
+                }
+                .onDisappear {
+                    readingPlace.forget(turn.id)
+                }
+                .padding(.bottom, compact ? -14 : -16)
+            if let away {
+                WorkbenchTranscriptDivider(
+                    text: String(localized: "While you were away · \(WorkbenchFormat.absence(away.seconds))"),
+                    showsLine: true
+                )
+                .padding(.vertical, 4)
+            } else if !compact, let day = WorkbenchFormat.dayLabel(turn.startedAt, after: previous?.startedAt) {
+                WorkbenchTranscriptDivider(text: day)
+            }
             if let user = turn.user {
                 userBubble(
                     text: user.text,
@@ -1735,12 +2014,154 @@ struct WorkbenchTranscriptView: View {
                     taskIds: user.taskIds ?? [],
                     images: user.images ?? []
                 )
-            } else if let event = turn.event {
-                eventRow(event)
             }
-            if !turn.replies.isEmpty || isLive || stream != nil {
+            if let event = turn.event {
+                if turn.isReport {
+                    reportBlock(turn, event: event, isLast: isLast, isLive: isLive, isSuperseded: isSuperseded, stream: stream)
+                } else {
+                    eventRow(event)
+                    if !turn.replies.isEmpty || isLive || stream != nil {
+                        agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream)
+                    }
+                }
+            } else if !turn.replies.isEmpty || isLive || stream != nil {
                 agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream)
             }
+        }
+    }
+
+    private func reportBlock(
+        _ turn: WorkbenchTurn,
+        event: WorkbenchMessage,
+        isLast: Bool,
+        isLive: Bool,
+        isSuperseded: Bool,
+        stream: WorkbenchLiveStream?
+    ) -> some View {
+        let report = WorkbenchDerivedCache.shared.reportText(for: turn.finalReply?.text ?? "")
+        let isFolded = isSuperseded && !openedReports.contains(turn.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            reportMeta(event)
+            if isSuperseded {
+                WorkbenchFoldedReport(
+                    title: WorkbenchReportText.inline(linkingTaskIds(report.summary)),
+                    isExpanded: !isFolded,
+                    compact: compact,
+                    hangsChevron: horizontalPadding >= 20
+                ) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        toggle(&openedReports, turn.id)
+                    }
+                }
+            } else if let headline = report.headline {
+                Text(WorkbenchReportText.inline(linkingTaskIds(headline)))
+                    .font(.k9(compact ? .headline : .title, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            if !isFolded {
+                if !isSuperseded {
+                    liveStatusLine(event)
+                }
+                agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream, report: report)
+            } else {
+                ForEach(turn.replies.filter { $0.question?.isOpen == true }) { message in
+                    if let question = message.question {
+                        questionCard(question)
+                    }
+                }
+            }
+        }
+    }
+
+    private func reportMeta(_ event: WorkbenchMessage) -> some View {
+        let isTrouble = event.code != "finished" && event.code != "action_done"
+        let facts = [
+            event.engines.flatMap { $0.isEmpty ? nil : ListFormatter.localizedString(byJoining: $0) },
+            event.durationMs.map(WorkbenchFormat.runDuration),
+            WorkbenchFormat.time(event.createdAt)
+        ].compactMap { $0 }
+        return HStack(alignment: .center, spacing: 8) {
+            taskReference(event)
+            if isTrouble {
+                HStack(alignment: .center, spacing: 4) {
+                    Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                        .font(.k9Icon(11, weight: .semibold))
+                        .foregroundStyle(WorkbenchFormat.eventHue(event.code)?.symbolColor ?? K9TextColor.tertiary)
+                    Text(WorkbenchFormat.eventTitle(event.code))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(WorkbenchFormat.eventHue(event.code)?.textColor ?? K9TextColor.secondary)
+                }
+                .fixedSize()
+            } else if let toolName = event.toolName {
+                Text(WorkbenchFormat.toolTitle(toolName))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize()
+            }
+            Text(facts.joined(separator: " · "))
+                .font(.k9(.caption))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func taskReference(_ message: WorkbenchMessage) -> some View {
+        if let task = message.taskId.flatMap({ store.task(for: $0) }) {
+            WorkbenchTaskPill(task: task, isOpen: !compact && store.selectedWorkbenchTaskId == task.id) {
+                onOpenTask(task)
+            }
+        } else if let taskId = message.taskId {
+            Text(taskId)
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder
+    private func liveStatusLine(_ event: WorkbenchMessage) -> some View {
+        if let task = event.taskId.flatMap({ store.task(for: $0) }),
+           let reported = event.taskStatus,
+           task.status.rawValue != reported {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.k9Icon(10, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(String(localized: "Now: \(task.workbenchStatusText)"))
+                    .font(.k9(.caption))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.secondary)
+            }
+        }
+    }
+
+    private func questionCard(_ question: WorkbenchQuestion) -> some View {
+        WorkbenchQuestionCard(
+            store: store,
+            question: question,
+            sessionId: sessionId ?? "",
+            canAnswer: store.connectionState.isConnected && !isBusy && !isArchived && !store.isSendingWorkbenchMessage,
+            compact: compact,
+            onOpenView: onOpenTaskView,
+            onWriteOwn: onWriteOwn
+        )
+        .id(question.id)
+        .onScrollVisibilityChange(threshold: 0.3) { isVisible in
+            if isVisible {
+                visibleQuestions.insert(question.id)
+            } else {
+                visibleQuestions.remove(question.id)
+            }
+        }
+        .onDisappear {
+            visibleQuestions.remove(question.id)
         }
     }
 
@@ -1768,12 +2189,13 @@ struct WorkbenchTranscriptView: View {
         )
 
         return HStack(alignment: .top, spacing: 0) {
-            Spacer(minLength: compact ? 24 : 96)
+            Spacer(minLength: compact ? 24 : 48)
             K9MaxWidthContainer(maxWidth: compact ? 310 : 560, alignment: .trailing) {
                 WorkbenchHoverFooterContainer(
                     alignment: .trailing,
                     spacing: 4,
                     hasFooter: hasFooterMeta,
+                    overlapsNext: true,
                     forceShowFooter: copiedItemId == id,
                     reduceMotion: reduceMotion
                 ) {
@@ -1837,6 +2259,8 @@ struct WorkbenchTranscriptView: View {
                         }
                         .padding(.top, 2)
                     }
+                } pinned: {
+                    EmptyView()
                 } footer: {
                     HStack(alignment: .center, spacing: 8) {
                         if let createdAt {
@@ -1863,63 +2287,44 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func eventRow(_ event: WorkbenchMessage) -> some View {
-        let task = event.taskId.flatMap { store.task(for: $0) }
         let hue = WorkbenchFormat.eventHue(event.code)
-        let status = event.taskStatus.flatMap { TaskStatus(rawValue: $0) }
-        return K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 4) {
-            K9FlowLayout(spacing: 6, lineSpacing: 3) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: WorkbenchFormat.eventSymbol(event.code))
-                        .font(.k9Icon(11.5, weight: .semibold))
-                        .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
-                        .frame(width: 16)
-                    Text(task?.workbenchReferenceLabel ?? event.taskId ?? "")
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                }
-                Text(WorkbenchFormat.eventTitle(event.code))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
-                if let toolName = event.toolName {
-                    Text(WorkbenchFormat.toolTitle(toolName))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                }
-                if let status, event.code != "closed" {
-                    HStack(spacing: 5) {
-                        metaSeparator
-                        Text(status.shortLabel)
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                    }
-                }
-                if let title = task?.title {
-                    Text(title)
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+        let title = [WorkbenchFormat.eventTitle(event.code), event.toolName.map(WorkbenchFormat.toolTitle)]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        return HStack(alignment: .center, spacing: 8) {
+            taskReference(event)
+            if let hue, hue != .green {
+                Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                    .font(.k9Icon(11, weight: .semibold))
+                    .foregroundStyle(hue.symbolColor)
             }
-        } trailing: {
-            HStack(alignment: .center, spacing: 8) {
-                Text(WorkbenchFormat.clock(event.createdAt))
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-                if let task {
-                    Button(String(localized: "Open")) {
-                        onOpenTask(task)
-                    }
-                    .buttonStyle(.link)
-                    .font(.k9(.meta, weight: .medium))
-                    .help(String(localized: "Show \(task.id)"))
-                }
-            }
+            Text(title)
+                .font(.k9(.caption))
+                .foregroundStyle(hue == .red ? K9Hue.red.textColor : K9TextColor.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(WorkbenchFormat.time(event.createdAt))
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize()
         }
-        .padding(.vertical, 2)
+    }
+
+    private func dispatchRow(_ message: WorkbenchMessage) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            taskReference(message)
+            Text(WorkbenchFormat.dispatchTitle(message))
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(WorkbenchFormat.time(message.createdAt))
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize()
+        }
     }
 
     private func attachedTaskChip(_ task: TaskRecord) -> some View {
@@ -1977,7 +2382,9 @@ struct WorkbenchTranscriptView: View {
 
     private func agentShell<Content: View>(isLive: Bool, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            agentWho(time: nil, duration: nil, isLive: isLive)
+            if compact {
+                agentWho(time: nil, duration: nil, isLive: isLive)
+            }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1987,9 +2394,12 @@ struct WorkbenchTranscriptView: View {
         _ turn: WorkbenchTurn,
         isLast: Bool,
         isLive: Bool,
-        liveStream: WorkbenchLiveStream? = nil
+        liveStream: WorkbenchLiveStream? = nil,
+        report: WorkbenchReportText? = nil
     ) -> some View {
-        let segments = segments(for: turn.replies)
+        let segments = segments(for: turn, report: report)
+        let steps = steps(for: turn)
+        let stepsKey = "steps-\(turn.id)"
         let replyText = turn.replies.filter { $0.role == "assistant" }.map(\.text).joined(separator: "\n\n")
         let duration = turn.replies.last(where: { $0.role == "assistant" && $0.durationMs != nil })?.durationMs
         let replyId = "reply-\(turn.id)"
@@ -2004,44 +2414,67 @@ struct WorkbenchTranscriptView: View {
             }
         )
 
-        return WorkbenchHoverFooterContainer(
-            alignment: .leading,
-            spacing: compact ? 8 : 10,
-            hasFooter: hasFooter,
-            forceShowFooter: copiedItemId == replyId,
-            reduceMotion: reduceMotion
-        ) {
-            agentWho(
-                time: turn.replies.first.map { WorkbenchFormat.clock($0.createdAt) },
-                duration: duration,
-                isLive: isLive
-            )
-            ForEach(segments) { segment in
-                segmentView(segment, turn: turn, isLast: isLast, isLive: isLive)
-            }
-            if let liveStream, !liveStream.text.isEmpty {
-                K9MarkdownBody(markdown: linkingTaskIds(liveStream.text))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if isLive {
-                liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
-            }
-        } footer: {
-            if hasFooter {
-                HStack(alignment: .center, spacing: 6) {
-                    K9MessageCopyButton(
-                        text: replyText,
-                        compact: compact,
-                        helpText: String(localized: "Copy response"),
-                        isCopied: copiedBinding,
-                        onCopy: { copy(replyText, id: replyId) }
+        return VStack(alignment: .leading, spacing: 4) {
+            WorkbenchHoverFooterContainer(
+                alignment: .leading,
+                spacing: compact ? 8 : 10,
+                hasFooter: hasFooter,
+                overlapsNext: steps.isEmpty && hasFooter,
+                forceShowFooter: copiedItemId == replyId,
+                reduceMotion: reduceMotion
+            ) {
+                if compact, report == nil {
+                    agentWho(
+                        time: turn.replies.first.map { WorkbenchFormat.clock($0.createdAt) },
+                        duration: duration,
+                        isLive: isLive
                     )
-                    Spacer(minLength: 0)
                 }
-                .frame(height: compact ? 20 : 24)
-                .padding(.leading, -4)
-                .padding(.top, -4)
+                ForEach(segments) { segment in
+                    segmentView(segment, turn: turn, isLast: isLast, report: report)
+                }
+                if let liveStream, !liveStream.text.isEmpty {
+                    K9MarkdownBody(markdown: linkingTaskIds(liveStream.text))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if isLive {
+                    liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
+                }
+            } pinned: {
+                if !steps.isEmpty {
+                    stepsButton(steps, key: stepsKey)
+                }
+            } footer: {
+                if hasFooter {
+                    HStack(alignment: .center, spacing: 6) {
+                        K9MessageCopyButton(
+                            text: replyText,
+                            compact: compact,
+                            helpText: String(localized: "Copy response"),
+                            isCopied: copiedBinding,
+                            onCopy: { copy(replyText, id: replyId) }
+                        )
+                        if !compact, report == nil {
+                            Text(
+                                [
+                                    WorkbenchFormat.time(turn.replies.last?.createdAt),
+                                    duration.map { String(localized: "Took \(WorkbenchFormat.duration($0))") }
+                                ]
+                                .compactMap { $0 }
+                                .joined(separator: " · ")
+                            )
+                            .font(.k9(.meta))
+                            .monospacedDigit()
+                            .foregroundStyle(K9TextColor.tertiary)
+                        }
+                    }
+                    .frame(height: compact ? 20 : 24)
+                    .padding(.leading, steps.isEmpty ? -4 : 0)
+                }
+            }
+            if expandedSteps.contains(stepsKey) {
+                stepsList(steps)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2051,91 +2484,115 @@ struct WorkbenchTranscriptView: View {
         WorkbenchDerivedCache.shared.linkedMarkdown(for: markdown, tasks: store.allTasks)
     }
 
-    private func segments(for replies: [WorkbenchMessage]) -> [WorkbenchSegment] {
+    private func segments(for turn: WorkbenchTurn, report: WorkbenchReportText?) -> [WorkbenchSegment] {
         var result: [WorkbenchSegment] = []
-        var tools: [WorkbenchMessage] = []
-        for message in replies {
-            if message.role == "tool" {
-                tools.append(message)
-                continue
-            }
-            if !tools.isEmpty {
-                result.append(.steps(tools))
-                tools = []
-            }
+        for message in turn.replies {
             switch message.role {
-            case "error": result.append(.notice(message))
-            case "action": result.append(.action(message))
-            default: result.append(.text(message))
+            case "tool":
+                if isDispatch(message) {
+                    result.append(.dispatch(message))
+                }
+            case "error":
+                result.append(.notice(message))
+            case "action":
+                result.append(.action(message))
+            case "question":
+                result.append(.question(message))
+            default:
+                if report == nil || message.id == turn.finalReply?.id {
+                    result.append(.text(message))
+                }
             }
-        }
-        if !tools.isEmpty {
-            result.append(.steps(tools))
         }
         let now = Date()
-        let isPending: (WorkbenchSegment) -> Bool = { segment in
-            if case .action(let message) = segment, message.action?.effectiveState(at: now) == "pending" {
-                return true
+        func rank(_ segment: WorkbenchSegment) -> Int {
+            switch segment {
+            case .question: return 3
+            case .action(let message) where message.action?.effectiveState(at: now) == "pending": return 2
+            case .action, .dispatch: return report == nil ? 0 : 1
+            default: return 0
             }
-            return false
         }
-        return result.filter { !isPending($0) } + result.filter(isPending)
+        return (0...3).flatMap { level in result.filter { rank($0) == level } }
+    }
+
+    private func steps(for turn: WorkbenchTurn) -> [WorkbenchMessage] {
+        turn.replies.filter { message in
+            if message.role == "tool" {
+                return !isDispatch(message)
+            }
+            return turn.isReport && message.role == "assistant" && message.id != turn.finalReply?.id
+        }
+    }
+
+    private func isDispatch(_ message: WorkbenchMessage) -> Bool {
+        guard message.toolOk == true, message.taskId != nil, let name = message.toolName else { return false }
+        return name != "watch_task" && WorkbenchFormat.dispatchTools.contains(name)
     }
 
     @ViewBuilder
-    private func segmentView(_ segment: WorkbenchSegment, turn: WorkbenchTurn, isLast: Bool, isLive: Bool) -> some View {
+    private func segmentView(_ segment: WorkbenchSegment, turn: WorkbenchTurn, isLast: Bool, report: WorkbenchReportText?) -> some View {
         switch segment {
-        case .steps(let tools):
-            stepsCard(tools, key: segment.id, isLive: isLive)
+        case .dispatch(let message):
+            dispatchRow(message)
         case .text(let message):
-            K9MarkdownBody(markdown: linkingTaskIds(message.text))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let text = report?.body ?? message.text
+            if !text.isEmpty {
+                K9MarkdownBody(markdown: linkingTaskIds(text))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case .notice(let message):
             noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
         case .action(let message):
             if let action = message.action {
                 actionCard(action, messageId: message.id)
             }
+        case .question(let message):
+            if let question = message.question {
+                questionCard(question)
+            }
         }
     }
 
-    private func stepsCard(_ tools: [WorkbenchMessage], key: String, isLive: Bool) -> some View {
-        let isExpanded = expandedSteps.contains(key)
-        let failures = tools.filter { $0.toolOk == false }.count
-        let totalMs = tools.compactMap(\.durationMs).reduce(0, +)
-        var seenTitles: Set<String> = []
-        let titles = tools.map { WorkbenchFormat.toolTitle($0.toolName ?? "") }.filter { seenTitles.insert($0).inserted }
-
-        return VStack(alignment: .leading, spacing: 4) {
-            WorkbenchStepsHeaderButton(
-                summaryTitle: titles.joined(separator: " · "),
-                stepCount: tools.count,
-                failures: failures,
-                totalMs: totalMs,
-                isExpanded: isExpanded
-            ) {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    toggle(&expandedSteps, key)
-                }
-            }
-
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(tools) { tool in
-                        stepRow(tool)
-                    }
-                }
-                .padding(.vertical, 2)
-                .overlay(alignment: .leading) {
-                    Rectangle()
-                        .fill(K9Surface.hairlineBorder(colorScheme))
-                        .frame(width: 1)
-                        .padding(.leading, 5)
-                }
-                .transition(.opacity)
+    private func stepsButton(_ steps: [WorkbenchMessage], key: String) -> some View {
+        let tools = steps.filter { $0.role == "tool" }
+        return WorkbenchStepsHeaderButton(
+            stepCount: steps.count,
+            failures: tools.filter { $0.toolOk == false }.count,
+            totalMs: tools.compactMap(\.durationMs).reduce(0, +),
+            isExpanded: expandedSteps.contains(key)
+        ) {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                toggle(&expandedSteps, key)
             }
         }
+    }
+
+    private func stepsList(_ steps: [WorkbenchMessage]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps) { step in
+                if step.role == "tool" {
+                    stepRow(step)
+                } else {
+                    Text(step.text)
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 16)
+                        .padding(.vertical, 5)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(K9Surface.hairlineBorder(colorScheme))
+                .frame(width: 1)
+                .padding(.leading, 5)
+        }
+        .transition(.opacity)
     }
 
     private func stepRow(_ tool: WorkbenchMessage) -> some View {
@@ -2243,11 +2700,65 @@ struct WorkbenchTranscriptView: View {
                     actionCardBody(action, state: resolvedState, messageId: messageId)
                 }
             }
+        } else if suppressInlineApprovals {
+            sideChatActionRow(action, state: action.state)
+        } else if action.state == "running" || action.state == "failed" {
+            actionCardBody(action, state: action.state, messageId: messageId)
         } else {
-            if suppressInlineApprovals {
-                sideChatActionRow(action, state: action.state)
-            } else {
-                actionCardBody(action, state: action.state, messageId: messageId)
+            settledActionRow(action, messageId: messageId)
+        }
+    }
+
+    private func readableSummary(_ action: WorkbenchAction) -> String {
+        guard let taskId = action.taskId, action.summary.hasPrefix(taskId) else { return action.summary }
+        return String(action.summary.dropFirst(taskId.count)).trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+    }
+
+    private func settledActionRow(_ action: WorkbenchAction, messageId: String) -> some View {
+        let showsDetail = expandedDetails.contains(messageId)
+        let summary = readableSummary(action)
+        let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                if let task = action.taskId.flatMap({ store.task(for: $0) }) {
+                    WorkbenchTaskPill(task: task, isOpen: !compact && store.selectedWorkbenchTaskId == task.id) {
+                        onOpenTask(task)
+                    }
+                }
+                Button {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        toggle(&expandedDetails, messageId)
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(verbatim: "\(WorkbenchFormat.toolTitle(action.tool)) · \(WorkbenchFormat.actionStateTitle(action.state))")
+                            .font(.k9(.caption))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.k9Icon(9, weight: .semibold))
+                            .rotationEffect(.degrees(showsDetail ? 90 : 0))
+                    }
+                    .foregroundStyle(K9TextColor.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showsDetail ? String(localized: "Hide details") : String(localized: "Show details"))
+            }
+            if showsDetail {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !summary.isEmpty {
+                        Text(summary)
+                            .font(.k9(.caption))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 24)
+                    }
+                    detailBox(action.detail, id: "detail-\(messageId)")
+                    if !result.isEmpty {
+                        detailBox(result, id: "result-\(messageId)")
+                    }
+                }
             }
         }
     }
@@ -2320,6 +2831,7 @@ struct WorkbenchTranscriptView: View {
             && !store.resolvingWorkbenchActionIds.contains(action.id)
         let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let subtitle = task?.title ?? action.label
+        let summary = action.preview?.isEmpty == false ? "" : readableSummary(action)
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
@@ -2370,12 +2882,12 @@ struct WorkbenchTranscriptView: View {
                     .padding(.top, 3)
             }
             VStack(alignment: .leading, spacing: 6) {
-                if !action.summary.isEmpty {
+                if !summary.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "arrow.right")
                             .font(.k9Icon(9.5, weight: .semibold))
                             .foregroundStyle(K9TextColor.tertiary)
-                        Text(action.summary)
+                        Text(summary)
                             .font(.k9(.meta, design: .monospaced))
                             .foregroundStyle(K9TextColor.secondary)
                             .textSelection(.enabled)
@@ -2661,13 +3173,175 @@ private struct WorkbenchSuggestionChipView: View {
     }
 }
 
-private struct WorkbenchHoverFooterContainer<Content: View, Footer: View>: View {
+private struct WorkbenchScrollPosition: Equatable {
+    let width: Int
+    let offset: Int
+    let distanceFromEnd: Int
+
+    init(_ geometry: ScrollGeometry) {
+        let end = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+        width = Int(geometry.containerSize.width.rounded())
+        offset = Int((geometry.contentOffset.y / 24).rounded())
+        distanceFromEnd = Int((max(0, end - geometry.contentOffset.y) / 24).rounded())
+    }
+}
+
+@MainActor
+private final class WorkbenchReadingPlace {
+    private var width: CGFloat = 0
+    private var tops: [String: CGFloat] = [:]
+    private var held: (id: String, top: CGFloat)?
+
+    var isHeld: Bool {
+        held != nil
+    }
+
+    nonisolated static func markerId(_ turnId: String) -> String {
+        "place-\(turnId)"
+    }
+
+    func note(_ id: String, top: CGFloat, width: CGFloat) {
+        if self.width == 0 {
+            self.width = width
+        }
+        guard width == self.width else { return }
+        tops[id] = top
+    }
+
+    func forget(_ id: String) {
+        tops[id] = nil
+    }
+
+    func hold(whenWidthBecomes newWidth: CGFloat, viewportHeight: CGFloat) -> (id: String, top: CGFloat)? {
+        guard newWidth != width else { return held }
+        if held == nil {
+            let onScreen = tops.filter { $0.value >= 0 && $0.value < viewportHeight * 0.85 }
+            held = (onScreen.min { $0.value < $1.value } ?? tops.filter { $0.value < 0 }.max { $0.value < $1.value })
+                .map { ($0.key, $0.value) }
+        }
+        if let place = held, place.top < 0, width > 0 {
+            held = (place.id, place.top * width / newWidth)
+        }
+        width = newWidth
+        tops = [:]
+        return held
+    }
+
+    func release() {
+        held = nil
+    }
+}
+
+private struct WorkbenchFoldedReport: View {
+    let title: AttributedString
+    let isExpanded: Bool
+    let compact: Bool
+    let hangsChevron: Bool
+    let onToggle: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(9.5, weight: .semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                    .padding(.leading, hangsChevron ? -18 : 0)
+                Text(title)
+                    .font(.k9(compact ? .caption : .body, weight: .medium))
+                    .lineLimit(isExpanded ? 2 : 1)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+            }
+            .foregroundStyle(isHovered || isExpanded ? Color.primary : K9TextColor.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(isExpanded ? String(localized: "Hide this earlier report") : String(localized: "Show this earlier report"))
+    }
+}
+
+private struct WorkbenchFloatingButton: View {
+    let text: String?
+    let actionTitle: String?
+    let symbolName: String?
+    let dotColor: Color?
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 7) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                }
+                if let symbolName {
+                    Image(systemName: symbolName)
+                        .font(.k9Icon(10.5, weight: .semibold))
+                        .foregroundStyle(K9TextColor.secondary)
+                }
+                if let text {
+                    Text(text)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                }
+                if let actionTitle {
+                    Text(actionTitle)
+                        .foregroundStyle(Color.accentColor)
+                        .fixedSize()
+                }
+            }
+            .font(.k9(.caption, weight: .medium))
+            .padding(.horizontal, text == nil ? 9 : 13)
+            .frame(minHeight: 30)
+            .background {
+                ZStack {
+                    Capsule()
+                        .fill(K9Surface.canvasBackground(colorScheme))
+                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.4 : 0.12), radius: 8, y: 2)
+                    Capsule()
+                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 0.97))
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(actionTitle ?? String(localized: "Jump to latest"))
+        .accessibilityLabel([text, actionTitle].compactMap { $0 }.joined(separator: ", ").isEmpty
+            ? String(localized: "Jump to latest")
+            : [text, actionTitle].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+private struct WorkbenchHoverFooterContainer<Content: View, Pinned: View, Footer: View>: View {
     let alignment: HorizontalAlignment
     let spacing: CGFloat
     let hasFooter: Bool
+    let overlapsNext: Bool
     let forceShowFooter: Bool
     let reduceMotion: Bool
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let pinned: () -> Pinned
     @ViewBuilder let footer: () -> Footer
 
     @State private var isHovered = false
@@ -2676,11 +3350,14 @@ private struct WorkbenchHoverFooterContainer<Content: View, Footer: View>: View 
         let showsFooter = (isHovered || forceShowFooter) && hasFooter
         VStack(alignment: alignment, spacing: spacing) {
             content()
-            footer()
-                .opacity(showsFooter ? 1 : 0)
-                .allowsHitTesting(showsFooter)
-                .accessibilityHidden(!showsFooter)
-                .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
+            HStack(alignment: .center, spacing: 8) {
+                pinned()
+                footer()
+                    .opacity(showsFooter ? 1 : 0)
+                    .allowsHitTesting(showsFooter)
+                    .accessibilityHidden(!showsFooter)
+                    .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
+            }
         }
         .contentShape(Rectangle())
         .background(
@@ -2690,6 +3367,7 @@ private struct WorkbenchHoverFooterContainer<Content: View, Footer: View>: View 
                 }
             }
         )
+        .padding(.bottom, overlapsNext ? -12 : 0)
     }
 }
 
@@ -2841,7 +3519,6 @@ private struct WorkbenchMonitorRowView: View {
 }
 
 private struct WorkbenchStepsHeaderButton: View {
-    let summaryTitle: String
     let stepCount: Int
     let failures: Int
     let totalMs: Int
@@ -2857,10 +3534,6 @@ private struct WorkbenchStepsHeaderButton: View {
                     .font(.k9Icon(9.5, weight: .semibold))
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .frame(width: 12)
-                Text(summaryTitle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(verbatim: "·")
                 Text(String(localized: "\(stepCount) steps"))
                     .fixedSize()
                 if failures > 0 {
@@ -2875,8 +3548,8 @@ private struct WorkbenchStepsHeaderButton: View {
                         .fixedSize()
                 }
             }
-            .font(.k9(.caption))
-            .foregroundStyle(isHovered ? K9TextColor.secondary : K9TextColor.tertiary)
+            .font(.k9(.meta))
+            .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

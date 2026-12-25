@@ -518,6 +518,7 @@ struct WorkbenchComposer: View {
     var contextPrefix: String? = nil
     var contextTaskId: String? = nil
     var onDidSend: (() -> Void)? = nil
+    var viewing: WorkbenchViewing? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -639,7 +640,7 @@ struct WorkbenchComposer: View {
                     .padding(.top, 10)
                     .transition(.opacity)
             }
-            if queued != nil || !attachedTasks.isEmpty || !draft.attachments.isEmpty {
+            if queued != nil || viewing != nil || !attachedTasks.isEmpty || !draft.attachments.isEmpty {
                 contextBar
                     .padding(.horizontal, 10)
                     .padding(.top, draft.images.isEmpty ? 10 : 6)
@@ -755,6 +756,18 @@ struct WorkbenchComposer: View {
                     cancelQueued(sessionId)
                 }
             }
+            if let viewing, let task = store.task(for: viewing.taskId) {
+                contextChip(
+                    symbolName: "eye",
+                    hue: nil,
+                    title: String(localized: "Looking at \(task.workbenchReferenceLabel)"),
+                    detail: viewing.item ?? Self.viewTitle(viewing.view),
+                    removeHelp: String(localized: "Don't tell K9 what I'm looking at")
+                ) {
+                    store.isWorkbenchViewingShared = false
+                }
+                .help(String(localized: "K9 knows which task and screen you mean by \"this\""))
+            }
             ForEach(attachedTasks) { task in
                 contextChip(
                     symbolName: task.status.symbolName,
@@ -800,6 +813,15 @@ struct WorkbenchComposer: View {
                 }
                 .help(String(localized: "Click to preview"))
             }
+        }
+    }
+
+    private static func viewTitle(_ view: WorkbenchTaskView) -> String {
+        switch view {
+        case .result: return String(localized: "Result")
+        case .screenshots: return String(localized: "Screenshots")
+        case .changes: return String(localized: "Changes")
+        case .chat: return String(localized: "Agent chat")
         }
     }
 
@@ -1315,7 +1337,7 @@ struct WorkbenchComposer: View {
             taskIds.append(contextTaskId)
         }
         send(
-            WorkbenchOutgoing(text: composed, taskIds: taskIds, images: draft.readyImages),
+            WorkbenchOutgoing(text: composed, taskIds: taskIds, images: draft.readyImages, viewing: viewing),
             clearing: true
         )
     }

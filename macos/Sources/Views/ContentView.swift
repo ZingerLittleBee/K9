@@ -1768,7 +1768,7 @@ private struct ContentTabPane<Content: View>: View {
         } action: { size in
             paneSize.live = size
         }
-        .k9SettlesWhenColumnToggles(isCollapsed: isSidebarCollapsed)
+        .k9SettlesWhenColumnToggles(isSidebarCollapsed)
         .transaction { transaction in
             if !isActive {
                 transaction.animation = nil
@@ -1813,33 +1813,71 @@ private struct K9InactivePaneLayout: Layout {
 }
 
 private extension View {
-    func k9SettlesWhenColumnToggles(isCollapsed: Bool) -> some View {
-        transaction(value: isCollapsed) { $0.animation = nil }
+    func k9SettlesWhenColumnToggles<Value: Equatable>(_ value: Value) -> some View {
+        transaction(value: value) { $0.animation = nil }
             .geometryGroup()
     }
 }
 
 private struct ContentWorkbenchPane: View {
+    private enum SidePane: Hashable {
+        case hidden
+        case overview
+        case task
+    }
+
     @Bindable var store: K9Store
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("k9.workbenchConversationWidth") private var storedConversationWidth = 0.0
+    @State private var dragStartWidth: CGFloat?
+
+    private var openTask: TaskRecord? {
+        store.selectedWorkbenchTaskId.flatMap { store.task(for: $0) }
+    }
 
     var body: some View {
         GeometryReader { geo in
-            let canShowPanel = geo.size.width >= ContentView.workbenchPanelMinimumPaneWidth
-            let showsPanel = canShowPanel && !store.isWorkbenchPanelCollapsed
+            let total = geo.size.width
+            let task = openTask
+            let canShowPanel = total >= ContentView.workbenchPanelMinimumPaneWidth
+            let sidePane: SidePane = task != nil ? .task : canShowPanel && !store.isWorkbenchPanelCollapsed ? .overview : .hidden
+            let coversConversation = task != nil && !canShowPanel
+            let conversationWidth = resolvedConversationWidth(total: total)
             HStack(spacing: 0) {
                 WorkbenchAgentView(
                     store: store,
-                    onOpenLightbox: onOpenLightbox,
                     canShowTaskPanel: canShowPanel,
-                    isTaskPanelVisible: showsPanel
+                    isSidePaneVisible: sidePane != .hidden
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: sidePane == .task && !coversConversation ? conversationWidth : nil)
+                .frame(maxWidth: sidePane == .task && !coversConversation ? nil : .infinity, maxHeight: .infinity)
+                .k9SettlesWhenColumnToggles(sidePane)
+                .disabled(coversConversation)
+                .accessibilityHidden(coversConversation)
 
-                if showsPanel {
+                switch sidePane {
+                case .task where !coversConversation:
+                    K9ColumnResizeDivider(
+                        seamColor: K9Surface.columnSeam(colorScheme),
+                        onDragBegan: {
+                            dragStartWidth = conversationWidth
+                        },
+                        onDragChanged: { delta in
+                            storedConversationWidth = Double((dragStartWidth ?? conversationWidth) + delta)
+                        },
+                        onDragEnded: {
+                            storedConversationWidth = Double(conversationWidth)
+                            dragStartWidth = nil
+                        },
+                        onReset: {
+                            storedConversationWidth = 0
+                        }
+                    )
+                    taskPane(task)
+                case .overview:
                     Rectangle()
                         .fill(K9Surface.columnSeam(colorScheme))
                         .frame(width: 0.5)
@@ -1847,16 +1885,47 @@ private struct ContentWorkbenchPane: View {
                     WorkbenchContextPanel(store: store)
                         .frame(width: ContentView.workbenchPanelWidth)
                         .frame(maxHeight: .infinity)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .trailing).combined(with: .opacity)
-                        )
+                        .transition(slide)
+                default:
+                    EmptyView()
+                }
+            }
+            .overlay {
+                if coversConversation {
+                    taskPane(task)
                 }
             }
             .clipped()
-            .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsPanel)
+            .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: sidePane)
         }
+    }
+
+    private var slide: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    }
+
+    @ViewBuilder
+    private func taskPane(_ task: TaskRecord?) -> some View {
+        if let task {
+            WorkbenchTaskPane(
+                store: store,
+                task: task,
+                siblings: siblings,
+                onOpenLightbox: onOpenLightbox
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(slide)
+        }
+    }
+
+    private var siblings: [TaskRecord] {
+        guard let session = store.selectedWorkbenchSession else { return [] }
+        return store.workbenchInvolvedTasks(messages: store.selectedWorkbenchMessages ?? [], session: session).map(\.task)
+    }
+
+    private func resolvedConversationWidth(total: CGFloat) -> CGFloat {
+        let preferred = storedConversationWidth > 0 ? CGFloat(storedConversationWidth) : min(470, total * 0.42)
+        return min(max(preferred, 380), max(380, total - 420))
     }
 }
 
@@ -1927,7 +1996,7 @@ private struct ContentTaskSplitPane: View {
                     }
 
                     detailPaneView(onBackToList: nil)
-                        .k9SettlesWhenColumnToggles(isCollapsed: store.isSecondarySidebarCollapsed)
+                        .k9SettlesWhenColumnToggles(store.isSecondarySidebarCollapsed)
                 }
                 .clipped()
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)

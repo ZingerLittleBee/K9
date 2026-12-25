@@ -3251,7 +3251,11 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let detail: String?
     public let durationMs: Int?
     public let code: String?
+    public let engines: [String]?
+    public let rounds: Int?
     public let action: WorkbenchAction?
+    public let question: WorkbenchQuestion?
+    public let answers: String?
     public let createdAt: String
 
     enum CodingKeys: String, CodingKey {
@@ -3267,9 +3271,105 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case detail
         case durationMs = "duration_ms"
         case code
+        case engines
+        case rounds
         case action
+        case question
+        case answers
         case createdAt = "created_at"
     }
+}
+
+public enum WorkbenchTaskView: String, Codable, CaseIterable, Hashable, Sendable {
+    case result
+    case screenshots
+    case changes
+    case chat
+}
+
+public struct WorkbenchQuestionItem: Codable, Hashable, Sendable {
+    public let text: String
+    public let view: WorkbenchTaskView?
+}
+
+public struct WorkbenchQuestionOption: Codable, Hashable, Sendable {
+    public let label: String
+    public let recommended: Bool?
+
+    public var isRecommended: Bool {
+        recommended ?? false
+    }
+}
+
+public struct WorkbenchQuestionChange: Codable, Hashable, Sendable {
+    public let item: Int
+    public let note: String
+
+    public init(item: Int, note: String) {
+        self.item = item
+        self.note = note
+    }
+}
+
+public struct WorkbenchQuestionAnswer: Codable, Hashable, Sendable {
+    public let option: Int
+    public let changes: [WorkbenchQuestionChange]
+}
+
+public struct WorkbenchQuestion: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let note: String?
+    public let items: [WorkbenchQuestionItem]
+    public let options: [WorkbenchQuestionOption]
+    public let reason: String?
+    public let taskId: String?
+    public let state: String
+    public let answer: WorkbenchQuestionAnswer?
+    public let createdAt: String
+    public let resolvedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case note
+        case items
+        case options
+        case reason
+        case taskId = "task_id"
+        case state
+        case answer
+        case createdAt = "created_at"
+        case resolvedAt = "resolved_at"
+    }
+
+    public var isOpen: Bool {
+        state == "open"
+    }
+}
+
+public struct WorkbenchPlanStep: Codable, Hashable, Sendable {
+    public let title: String
+    public let state: String
+    public let taskId: String?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case state
+        case taskId = "task_id"
+    }
+}
+
+public struct WorkbenchReply: Hashable, Sendable {
+    public let questionId: String
+    public let option: Int
+    public let changes: [WorkbenchQuestionChange]
+}
+
+public struct WorkbenchViewing: Hashable, Sendable {
+    public let taskId: String
+    public let view: WorkbenchTaskView
+    public let item: String?
 }
 
 public struct WorkbenchAction: Codable, Hashable, Sendable {
@@ -3446,11 +3546,21 @@ public struct WorkbenchOutgoing: Hashable, Sendable {
     public let text: String
     public let taskIds: [String]
     public let images: [WorkbenchMessageImage]
+    public let reply: WorkbenchReply?
+    public let viewing: WorkbenchViewing?
 
-    public init(text: String, taskIds: [String], images: [WorkbenchMessageImage] = []) {
+    public init(
+        text: String,
+        taskIds: [String],
+        images: [WorkbenchMessageImage] = [],
+        reply: WorkbenchReply? = nil,
+        viewing: WorkbenchViewing? = nil
+    ) {
         self.text = text
         self.taskIds = taskIds
         self.images = images
+        self.reply = reply
+        self.viewing = viewing
     }
 
     public var isEmpty: Bool {
@@ -3511,6 +3621,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
     public let activity: WorkbenchActivity?
     public let watching: [String]?
     public let pendingActions: Int
+    public let openQuestions: Int
     public let preview: String?
     public let messageCount: Int
     public let createdAt: String
@@ -3526,6 +3637,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         case activity
         case watching
         case pendingActions = "pending_actions"
+        case openQuestions = "open_questions"
         case preview
         case messageCount = "message_count"
         case createdAt = "created_at"
@@ -3543,6 +3655,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         activity = try container.decodeIfPresent(WorkbenchActivity.self, forKey: .activity)
         watching = try container.decodeIfPresent([String].self, forKey: .watching)
         pendingActions = try container.decodeIfPresent(Int.self, forKey: .pendingActions) ?? 0
+        openQuestions = try container.decodeIfPresent(Int.self, forKey: .openQuestions) ?? 0
         preview = try container.decodeIfPresent(String.self, forKey: .preview)
         messageCount = try container.decode(Int.self, forKey: .messageCount)
         createdAt = try container.decode(String.self, forKey: .createdAt)
@@ -3568,6 +3681,7 @@ public struct WorkbenchSession: Codable, Hashable, Sendable {
     public let title: String
     public let status: String
     public let messages: [WorkbenchMessage]
+    public let plan: [WorkbenchPlanStep]?
 }
 
 public struct WorkbenchState: Codable, Hashable, Sendable {
@@ -5362,6 +5476,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case workbenchRename = "workbench_rename"
     case workbenchConfirmAction = "workbench_confirm_action"
     case workbenchCancelAction = "workbench_cancel_action"
+    case workbenchCloseQuestion = "workbench_close_question"
     case settingsGet = "settings_get"
     case settingsSet = "settings_set"
     case settingsUpsertProvider = "settings_upsert_provider"
