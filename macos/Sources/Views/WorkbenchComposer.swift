@@ -73,6 +73,7 @@ final class WorkbenchTextView: NSTextView {
     var onFocusChange: ((Bool) -> Void)?
     var onMarkedTextChange: ((Bool) -> Void)?
     var onMarkedTextLayoutChange: (() -> Void)?
+    var onSubmitNow: (() -> Void)?
     var isUpdatingFromSwiftUI = false
     private var lastMeasuredWidth: CGFloat = 0
     private var lastReportedHasMarkedText = false
@@ -111,6 +112,17 @@ final class WorkbenchTextView: NSTextView {
     override func doCommand(by selector: Selector) {
         super.doCommand(by: selector)
         syncMarkedTextState()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.shift, .option, .control, .command])
+        guard modifiers == .command, event.keyCode == 36 || event.keyCode == 76,
+              window?.firstResponder === self, isEditable, !hasMarkedText(), let onSubmitNow
+        else {
+            return super.performKeyEquivalent(with: event)
+        }
+        onSubmitNow()
+        return true
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -217,6 +229,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
     let onTrigger: (WorkbenchComposerTrigger?) -> Void
     let onKey: (WorkbenchEditorKey) -> Bool
     let onSubmit: () -> Void
+    let onSubmitNow: () -> Void
     let onPasteText: (String) -> Bool
     let onPasteFiles: (NSPasteboard) -> Bool
     let onDropFiles: (NSPasteboard) -> Bool
@@ -288,6 +301,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.isUpdatingFromSwiftUI = true
         defer { textView.isUpdatingFromSwiftUI = false }
         let coordinator = context.coordinator
+        textView.onSubmitNow = { coordinator.parent.onSubmitNow() }
         textView.onPasteText = { coordinator.parent.onPasteText($0) }
         textView.onPasteFiles = { coordinator.parent.onPasteFiles($0) }
         textView.onDropFiles = { coordinator.parent.onDropFiles($0) }
@@ -568,10 +582,13 @@ struct WorkbenchComposer: View {
     }
 
     private var canSubmit: Bool {
+        canSend && !(isBusy && queued != nil)
+    }
+
+    private var canSend: Bool {
         draft.canSend
             && store.connectionState.isConnected
             && !store.isSendingWorkbenchMessage
-            && !(isBusy && queued != nil)
     }
 
     private var suggestions: [WorkbenchComposerSuggestion] {
@@ -634,13 +651,17 @@ struct WorkbenchComposer: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let queued, let sessionId {
+                queuedRow(queued, sessionId: sessionId)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
             if !draft.images.isEmpty {
                 K9ComposerImageStrip(attachments: draft.images, onRemove: removeImage)
                     .padding(.horizontal, 10)
                     .padding(.top, 10)
                     .transition(.opacity)
             }
-            if queued != nil || viewing != nil || !attachedTasks.isEmpty || !draft.attachments.isEmpty {
+            if viewing != nil || !attachedTasks.isEmpty || !draft.attachments.isEmpty {
                 contextBar
                     .padding(.horizontal, 10)
                     .padding(.top, draft.images.isEmpty ? 10 : 6)
@@ -676,6 +697,7 @@ struct WorkbenchComposer: View {
         }
         .animation(K9Motion.hoverEase, value: isDropTargeted)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draft.images.map(\.id))
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: queued != nil)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -716,7 +738,8 @@ struct WorkbenchComposer: View {
                     }
                 },
                 onKey: handleKey,
-                onSubmit: submit,
+                onSubmit: { submit() },
+                onSubmitNow: submitNow,
                 onPasteText: handlePaste,
                 onPasteFiles: { receivePasteboard($0, atCaret: true) },
                 onDropFiles: { receivePasteboard($0, atCaret: false) },
@@ -745,17 +768,6 @@ struct WorkbenchComposer: View {
 
     private var contextBar: some View {
         K9FlowLayout(spacing: 6, lineSpacing: 6) {
-            if let queued, let sessionId {
-                contextChip(
-                    symbolName: "clock.arrow.circlepath",
-                    hue: nil,
-                    title: String(localized: "Queued"),
-                    detail: queuedDetail(queued),
-                    removeHelp: String(localized: "Cancel the queued message")
-                ) {
-                    cancelQueued(sessionId)
-                }
-            }
             if let viewing, let task = store.task(for: viewing.taskId) {
                 contextChip(
                     symbolName: "eye",
@@ -814,6 +826,53 @@ struct WorkbenchComposer: View {
                 .help(String(localized: "Click to preview"))
             }
         }
+    }
+
+    private func queuedRow(_ queued: WorkbenchOutgoing, sessionId: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: "clock")
+                    .font(.k9Icon(11, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                Text(String(localized: "Queued"))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize()
+                Text(queuedDetail(queued))
+                    .font(.k9(.caption))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(queued.text)
+                Button(String(localized: "Send Now")) {
+                    store.sendQueuedWorkbenchMessage(for: sessionId, now: true)
+                }
+                .buttonStyle(.link)
+                .font(.k9(.caption, weight: .medium))
+                .fixedSize()
+                .disabled(!store.connectionState.isConnected || store.isSendingWorkbenchMessage)
+                .help(sendNowHelp)
+                WorkbenchComposerToolbarButton(
+                    symbolName: "xmark",
+                    help: String(localized: "Cancel the queued message"),
+                    isDisabled: false,
+                    colorScheme: colorScheme
+                ) {
+                    cancelQueued(sessionId)
+                }
+            }
+            .padding(.leading, compact ? 11 : 14)
+            .padding(.trailing, compact ? 6 : 8)
+            .padding(.vertical, 4)
+            Rectangle()
+                .fill(K9Surface.hairlineBorder(colorScheme))
+                .frame(height: 0.5)
+        }
+    }
+
+    private var sendNowHelp: String {
+        String(localized: "K9 stops writing and reads this message next. If a step is running, K9 finishes that step first. (⌘⏎)")
     }
 
     private static func viewTitle(_ view: WorkbenchTaskView) -> String {
@@ -976,8 +1035,11 @@ struct WorkbenchComposer: View {
     }
 
     private var submitButton: some View {
-        let queues = isBusy
-        return Button(action: submit) {
+        let sendsNow = isBusy && queued != nil
+        let queues = isBusy && !sendsNow
+        return Button {
+            submit(now: sendsNow)
+        } label: {
             Group {
                 if store.isSendingWorkbenchMessage {
                     ProgressView()
@@ -986,16 +1048,21 @@ struct WorkbenchComposer: View {
                 } else {
                     Image(systemName: queues ? "text.append" : "arrow.up")
                         .font(.k9Icon(queues ? 11 : 12, weight: .bold))
-                        .foregroundStyle(canSubmit ? Color.white : K9TextColor.tertiary)
+                        .foregroundStyle(canSend ? Color.white : K9TextColor.tertiary)
                 }
             }
             .frame(width: 28, height: 28)
-            .background(Circle().fill(canSubmit ? Color.accentColor : K9Surface.subtleFill(colorScheme)))
+            .background(Circle().fill(canSend ? Color.accentColor : K9Surface.subtleFill(colorScheme)))
         }
         .buttonStyle(K9PressableStyle(pressedScale: 0.92))
-        .disabled(!canSubmit)
-        .help(queues ? String(localized: "Queue this message (⏎)") : String(localized: "Send (⏎)"))
-        .accessibilityLabel(queues ? String(localized: "Queue") : String(localized: "Send"))
+        .disabled(!canSend)
+        .help(submitHelp)
+        .accessibilityLabel(sendsNow ? String(localized: "Send Now") : (queues ? String(localized: "Queue") : String(localized: "Send")))
+    }
+
+    private var submitHelp: String {
+        guard isBusy else { return String(localized: "Send (⏎)") }
+        return queued == nil ? String(localized: "Queue this message (⏎), or send it now (⌘⏎)") : sendNowHelp
     }
 
     private var hint: String? {
@@ -1004,8 +1071,8 @@ struct WorkbenchComposer: View {
         }
         if isBusy {
             return queued == nil
-                ? String(localized: "⏎ queues it for after this reply")
-                : String(localized: "One message is already queued")
+                ? String(localized: "⏎ to queue · ⌘⏎ to send now")
+                : String(localized: "⌘⏎ to send now")
         }
         return nil
     }
@@ -1317,8 +1384,19 @@ struct WorkbenchComposer: View {
         }
     }
 
-    private func submit() {
-        guard canSubmit else { return }
+    private func submitNow() {
+        if handleKey(.enter) {
+            return
+        }
+        if isBusy, draft.isEmpty, let sessionId, queued != nil {
+            store.sendQueuedWorkbenchMessage(for: sessionId, now: true)
+            return
+        }
+        submit(now: isBusy)
+    }
+
+    private func submit(now: Bool = false) {
+        guard now ? canSend : canSubmit else { return }
         let missing = Set(draft.images.filter { $0.isReady && !FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
         if !missing.isEmpty {
             updateDraft { draft in
@@ -1328,21 +1406,21 @@ struct WorkbenchComposer: View {
             }
             return
         }
-        var composed = draft.composedText
-        if let prefix = contextPrefix?.trimmingCharacters(in: .whitespacesAndNewlines), !prefix.isEmpty {
-            composed = composed.isEmpty ? prefix : "\(prefix)\n\n\(composed)"
-        }
-        var taskIds = draft.taskIds
-        if let contextTaskId, !taskIds.contains(contextTaskId) {
-            taskIds.append(contextTaskId)
-        }
         send(
-            WorkbenchOutgoing(text: composed, taskIds: taskIds, images: draft.readyImages, viewing: viewing),
-            clearing: true
+            WorkbenchOutgoing(
+                text: draft.composedText,
+                taskIds: draft.taskIds,
+                images: draft.readyImages,
+                viewing: viewing,
+                contextPrefix: contextPrefix,
+                contextTaskId: contextTaskId
+            ),
+            clearing: true,
+            now: now
         )
     }
 
-    private func send(_ outgoing: WorkbenchOutgoing, clearing: Bool) {
+    private func send(_ outgoing: WorkbenchOutgoing, clearing: Bool, now: Bool = false) {
         guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage else { return }
         let key = draftKey
         let previous = draft
@@ -1352,7 +1430,7 @@ struct WorkbenchComposer: View {
         }
         onUserInteraction?()
         onDidSend?()
-        if isBusy, let sessionId {
+        if isBusy, !now, let sessionId {
             guard store.queuedWorkbenchMessages[sessionId] == nil else {
                 store.workbenchDrafts[key] = previous
                 return
@@ -1362,7 +1440,7 @@ struct WorkbenchComposer: View {
         }
         let target = sessionId
         Task {
-            let ok = await store.sendWorkbenchMessage(outgoing, to: target)
+            let ok = await store.sendWorkbenchMessage(outgoing, to: target, now: now)
             if !ok, clearing, store.workbenchDrafts[key]?.isEmpty ?? true {
                 store.workbenchDrafts[key] = previous
             }

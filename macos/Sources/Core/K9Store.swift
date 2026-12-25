@@ -3527,19 +3527,23 @@ public final class K9Store {
         sessionId ?? "new:\(projectScopeId ?? "all")"
     }
 
-    public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?) async -> Bool {
+    public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?, now: Bool = false) async -> Bool {
         guard !outgoing.isEmpty, connectionState.isConnected else { return false }
-        let trimmed = outgoing.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = outgoing.messageText
+        let taskIds = outgoing.messageTaskIds
         var payload: [String: JSONValue] = [
-            "message": .string(trimmed)
+            "message": .string(message)
         ]
+        if now {
+            payload["now"] = .bool(true)
+        }
         if !outgoing.images.isEmpty {
             payload["images"] = .array(outgoing.images.map { image in
                 .object(["path": .string(image.path), "name": .string(image.name)])
             })
         }
-        if !outgoing.taskIds.isEmpty {
-            payload["task_ids"] = .array(outgoing.taskIds.map { .string($0) })
+        if !taskIds.isEmpty {
+            payload["task_ids"] = .array(taskIds.map { .string($0) })
         }
         if let reply = outgoing.reply {
             payload["answer"] = .object([
@@ -3562,7 +3566,7 @@ public final class K9Store {
         }
         if let sessionId {
             payload["session_id"] = .string(sessionId)
-        } else if let projectId = newWorkbenchProjectId(taskIds: outgoing.taskIds) {
+        } else if let projectId = newWorkbenchProjectId(taskIds: taskIds) {
             payload["project_id"] = .string(projectId)
         }
         let isForeground = sessionId == selectedWorkbenchSessionId
@@ -3570,7 +3574,7 @@ public final class K9Store {
         errorMessage = nil
         if isForeground {
             isSendingWorkbenchMessage = true
-            pendingWorkbenchMessage = trimmed
+            pendingWorkbenchMessage = message
             pendingWorkbenchImages = outgoing.images
             pendingWorkbenchTargetSessionId = sessionId
         }
@@ -3590,27 +3594,18 @@ public final class K9Store {
             )
             if response.ok == true {
                 if let targetId = response.data?["session_id"]?.decoded(as: String.self) {
-                    let optimistic = WorkbenchMessage(
-                        id: "pending-\(UUID().uuidString)",
-                        role: "user",
-                        text: trimmed,
-                        images: outgoing.images.isEmpty ? nil : outgoing.images,
-                        toolName: nil,
-                        toolOk: nil,
-                        taskId: nil,
-                        taskIds: outgoing.taskIds.isEmpty ? nil : outgoing.taskIds,
-                        taskStatus: nil,
-                        detail: nil,
-                        durationMs: nil,
-                        code: nil,
-                        engines: nil,
-                        rounds: nil,
-                        action: nil,
-                        question: nil,
-                        answers: outgoing.reply?.questionId,
-                        createdAt: ISO8601DateFormatter().string(from: Date())
+                    if now {
+                        keepInterruptedReply(in: targetId)
+                    }
+                    workbenchMessagesBySessionId[targetId, default: []].append(
+                        .pending(
+                            role: "user",
+                            text: message,
+                            images: outgoing.images,
+                            taskIds: taskIds,
+                            answers: outgoing.reply?.questionId
+                        )
                     )
-                    workbenchMessagesBySessionId[targetId, default: []].append(optimistic)
                     workbenchLoadedRevisions[targetId] = nil
                     workbenchAwayMarks[targetId] = nil
                     if let reply = outgoing.reply {
@@ -3641,6 +3636,15 @@ public final class K9Store {
         }
     }
 
+    private func keepInterruptedReply(in sessionId: String) {
+        guard let live = workbenchStreamsBySessionId.removeValue(forKey: sessionId), !live.text.isEmpty,
+              workbenchMessagesBySessionId[sessionId]?.contains(where: { $0.id == live.awaitingMessageId }) != true
+        else { return }
+        workbenchMessagesBySessionId[sessionId, default: []].append(
+            .pending(role: "assistant", text: live.text, code: "interrupted")
+        )
+    }
+
     public func queueWorkbenchMessage(_ outgoing: WorkbenchOutgoing, for sessionId: String) {
         let isBusy = workbench.sessions.first { $0.id == sessionId }?.busy ?? false
         guard isBusy else {
@@ -3655,10 +3659,19 @@ public final class K9Store {
         queuedWorkbenchMessages.removeValue(forKey: sessionId)
     }
 
+    public func sendQueuedWorkbenchMessage(for sessionId: String, now: Bool) {
+        guard connectionState.isConnected, let outgoing = queuedWorkbenchMessages.removeValue(forKey: sessionId) else { return }
+        Task {
+            let sent = await sendWorkbenchMessage(outgoing, to: sessionId, now: now)
+            if !sent, queuedWorkbenchMessages[sessionId] == nil {
+                queuedWorkbenchMessages[sessionId] = outgoing
+            }
+        }
+    }
+
     private func flushWorkbenchQueue(_ finished: Set<String>) {
         for sessionId in finished {
-            guard let outgoing = queuedWorkbenchMessages.removeValue(forKey: sessionId) else { continue }
-            Task { _ = await sendWorkbenchMessage(outgoing, to: sessionId) }
+            sendQueuedWorkbenchMessage(for: sessionId, now: false)
         }
     }
 

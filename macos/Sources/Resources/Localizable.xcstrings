@@ -6468,6 +6468,74 @@
         }
       }
     },
+    "K9 stops writing and reads this message next. If a step is running, K9 finishes that step first. (⌘⏎)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 stops writing and reads this message next. If a step is running, K9 finishes that step first. (⌘⏎)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会停下手头的回复，先处理这条。正在执行的步骤会先跑完。（⌘⏎）"
+          }
+        }
+      }
+    },
+    "Queue this message (⏎), or send it now (⌘⏎)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue this message (⏎), or send it now (⌘⏎)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队发送（⏎），或立即发送（⌘⏎）"
+          }
+        }
+      }
+    },
+    "Send Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即发送"
+          }
+        }
+      }
+    },
+    "Stopped here to read your next message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped here to read your next message"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写到这里停下，先处理你的新消息"
+          }
+        }
+      }
+    },
     "The local clone still points to %@": {
       "extractionState": "manual",
       "localizations": {
@@ -18246,23 +18314,6 @@
         }
       }
     },
-    "One message is already queued": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "One message is already queued"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已有一条消息在排队"
-          }
-        }
-      }
-    },
     "One per line, or separated by spaces.": {
       "extractionState": "manual",
       "localizations": {
@@ -19636,23 +19687,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "排一次独立验证"
-          }
-        }
-      }
-    },
-    "Queue this message (⏎)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Queue this message (⏎)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "排队发送（⏎）"
           }
         }
       }
@@ -30075,23 +30109,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "↑↓ 选择 · ⏎ 确认 · esc 关闭"
-          }
-        }
-      }
-    },
-    "⏎ queues it for after this reply": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⏎ queues it for after this reply"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⏎ 排队，等这轮回复结束后发送"
           }
         }
       }
@@ -43733,6 +43750,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复之前，K9 不再轮询、修复、合并这个项目，也不会从中学习。你手动启动的任务仍会运行。"
+          }
+        }
+      }
+    },
+    "⌘⏎ to send now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘⏎ to send now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘⏎ 立即发送"
+          }
+        }
+      }
+    },
+    "⏎ to queue · ⌘⏎ to send now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ to queue · ⌘⏎ to send now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⏎ 排队 · ⌘⏎ 立即发送"
           }
         }
       }

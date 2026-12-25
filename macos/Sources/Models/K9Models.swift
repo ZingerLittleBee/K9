@@ -3278,6 +3278,36 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case answers
         case createdAt = "created_at"
     }
+
+    static func pending(
+        role: String,
+        text: String,
+        images: [WorkbenchMessageImage] = [],
+        taskIds: [String] = [],
+        code: String? = nil,
+        answers: String? = nil
+    ) -> WorkbenchMessage {
+        WorkbenchMessage(
+            id: "pending-\(UUID().uuidString)",
+            role: role,
+            text: text,
+            images: images.isEmpty ? nil : images,
+            toolName: nil,
+            toolOk: nil,
+            taskId: nil,
+            taskIds: taskIds.isEmpty ? nil : taskIds,
+            taskStatus: nil,
+            detail: nil,
+            durationMs: nil,
+            code: code,
+            engines: nil,
+            rounds: nil,
+            action: nil,
+            question: nil,
+            answers: answers,
+            createdAt: ISO8601DateFormatter().string(from: Date())
+        )
+    }
 }
 
 public enum WorkbenchTaskView: String, Codable, CaseIterable, Hashable, Sendable {
@@ -3548,19 +3578,37 @@ public struct WorkbenchOutgoing: Hashable, Sendable {
     public let images: [WorkbenchMessageImage]
     public let reply: WorkbenchReply?
     public let viewing: WorkbenchViewing?
+    public let contextPrefix: String?
+    public let contextTaskId: String?
 
     public init(
         text: String,
         taskIds: [String],
         images: [WorkbenchMessageImage] = [],
         reply: WorkbenchReply? = nil,
-        viewing: WorkbenchViewing? = nil
+        viewing: WorkbenchViewing? = nil,
+        contextPrefix: String? = nil,
+        contextTaskId: String? = nil
     ) {
         self.text = text
         self.taskIds = taskIds
         self.images = images
         self.reply = reply
         self.viewing = viewing
+        self.contextPrefix = contextPrefix
+        self.contextTaskId = contextTaskId
+    }
+
+    public var messageText: String {
+        [contextPrefix, text]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+
+    public var messageTaskIds: [String] {
+        guard let contextTaskId, !taskIds.contains(contextTaskId) else { return taskIds }
+        return taskIds + [contextTaskId]
     }
 
     public var isEmpty: Bool {

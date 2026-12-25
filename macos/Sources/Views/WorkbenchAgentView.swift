@@ -2542,6 +2542,11 @@ struct WorkbenchTranscriptView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if message.code == "interrupted" {
+                Text(String(localized: "Stopped here to read your next message"))
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+            }
         case .notice(let message):
             noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
         case .action(let message):
