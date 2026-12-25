@@ -7,7 +7,6 @@ import {
   readFileSync,
   renameSync,
   statSync,
-  symlinkSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -263,6 +262,7 @@ import {
   hasCommitObject,
   headsBeforeCleanBaseMerges,
   inspectLocalBranch,
+  hydrateWorktreeDefaults,
   isAncestorCommit,
   isCleanMergeCommit,
   isCommitSha,
@@ -16639,15 +16639,7 @@ async function prepareAdhocWorktree(
     throw new Error(`Failed to create ad-hoc worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
 
-  const sourceCache = join(config.repo_path, ".ci", "source-packages");
-  const targetCiDir = join(worktreePath, ".ci");
-  const targetCache = join(targetCiDir, "source-packages");
-  if (existsSync(sourceCache) && !existsSync(targetCache)) {
-    try {
-      mkdirSync(targetCiDir, { recursive: true });
-      symlinkSync(sourceCache, targetCache);
-    } catch {}
-  }
+  hydrateWorktreeDefaults(config.repo_path, worktreePath);
 
   const shaRes = await runCommand(["git", "-C", worktreePath, "rev-parse", "HEAD"], { timeoutMs: 10000 });
   const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() || null : null;

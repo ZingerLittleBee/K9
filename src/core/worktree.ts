@@ -8,7 +8,7 @@ export interface WorktreeInfo {
   branchName: string;
 }
 
-function linkSourcePackagesCache(repoPath: string, worktreePath: string): void {
+export function hydrateWorktreeDefaults(repoPath: string, worktreePath: string): void {
   const sourceCache = join(repoPath, ".ci", "source-packages");
   if (!existsSync(sourceCache)) {
     return;
@@ -114,7 +114,7 @@ export async function preparePRWorktree(
     );
     if (resetRes.exitCode === 0) {
       await markWorktreeSynced(config.repo_path, branchName, sha);
-      linkSourcePackagesCache(config.repo_path, worktreePath);
+      hydrateWorktreeDefaults(config.repo_path, worktreePath);
       return { worktreePath, branchName };
     }
     await removeWorktree(config.repo_path, worktreePath, null);
@@ -131,7 +131,7 @@ export async function preparePRWorktree(
   }
 
   await markWorktreeSynced(config.repo_path, branchName, sha);
-  linkSourcePackagesCache(config.repo_path, worktreePath);
+  hydrateWorktreeDefaults(config.repo_path, worktreePath);
   return { worktreePath, branchName };
 }
 
@@ -171,7 +171,7 @@ export async function prepareIssueWorktree(
         });
       }
     }
-    linkSourcePackagesCache(config.repo_path, worktreePath);
+    hydrateWorktreeDefaults(config.repo_path, worktreePath);
     return { worktreePath, branchName };
   }
   if (existsSync(worktreePath)) {
@@ -186,7 +186,7 @@ export async function prepareIssueWorktree(
     throw new Error(`Failed to create worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
 
-  linkSourcePackagesCache(config.repo_path, worktreePath);
+  hydrateWorktreeDefaults(config.repo_path, worktreePath);
   return { worktreePath, branchName };
 }
 
@@ -205,7 +205,7 @@ export async function prepareScratchWorktree(
   if (addRes.exitCode !== 0) {
     throw new Error(`Failed to create scratch worktree ${worktreePath}: ${addRes.stderr.trim()}`);
   }
-  linkSourcePackagesCache(config.repo_path, worktreePath);
+  hydrateWorktreeDefaults(config.repo_path, worktreePath);
   return worktreePath;
 }
 
@@ -697,10 +697,8 @@ export async function inspectLocalBranch(
     if (addRes.exitCode !== 0) {
       throw new Error(`Failed to attach worktree for branch ${cleanBranch}: ${addRes.stderr.trim()}`);
     }
-    linkSourcePackagesCache(config.repo_path, worktreePath);
-  } else {
-    linkSourcePackagesCache(config.repo_path, worktreePath);
   }
+  hydrateWorktreeDefaults(config.repo_path, worktreePath);
 
   await fetchOriginBranch(config.repo_path, config.base_branch);
   const [aheadRes, subjectRes] = await Promise.all([
