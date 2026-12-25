@@ -452,6 +452,7 @@ public final class K9Store {
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var agentMemory: AgentMemoryReport?
     public var settings: SettingsPayload?
+    public var pendingOriginUpdate: OriginUpdate?
     public var isLoadingSettings: Bool = false
     public var settingsLoadError: String?
     var settingsScrollRequest: SettingsScrollTarget?
@@ -5093,9 +5094,7 @@ public final class K9Store {
                 if settings != updatedSettings {
                     settings = updatedSettings
                 }
-                if let notice = updatedSettings.notice, !notice.isEmpty {
-                    noticeMessage = notice
-                }
+                pendingOriginUpdate = updatedSettings.originUpdate
                 if settingsLoadError != nil {
                     settingsLoadError = nil
                 }

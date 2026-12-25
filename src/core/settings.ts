@@ -235,7 +235,7 @@ export interface SettingsPayload {
   projects: SettingsProject[];
   config_layout: ConfigLayout;
   config_problems: string[];
-  notice: string | null;
+  origin_update: OriginUpdate | null;
   document_inline_limit: number;
   api_usage: ApiUsageReport;
   environment: SetupEnvironment | null;
@@ -271,18 +271,25 @@ export interface BatchAddReposResult {
   errors: BatchErrorRepo[];
 }
 
+export interface OriginUpdate {
+  repo_path: string;
+  origin: string;
+  repo: string;
+  command: string;
+}
+
 export interface SettingsEffects {
   decisionBriefs: boolean;
   simulatorPool: boolean;
   tick: boolean;
-  notice?: string;
+  originUpdate?: OriginUpdate;
 }
 
 export interface BuildSettingsOptions {
   awaitSimulatorCatalog?: boolean;
   awaitProbes?: boolean;
   probeGitHub?: boolean;
-  notice?: string;
+  originUpdate?: OriginUpdate;
   onProbeUpdated?: () => void;
 }
 
@@ -849,7 +856,7 @@ export async function buildSettingsPayload(
       ...config.config_problems,
       ...idFormProblems(config, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => problem.message),
     ],
-    notice: options?.notice ?? null,
+    origin_update: options?.originUpdate ?? null,
     document_inline_limit: PROJECT_DOCUMENT_INLINE_LIMIT,
     api_usage: buildApiUsageReport(db, config),
     environment: lastSetupEnvironment,
@@ -1871,14 +1878,15 @@ async function renameProblem(from: string, to: string): Promise<string | null> {
   }
 }
 
-function originUpdateNotice(repoPath: string, originUrl: string, originSlug: string, slug: string): string {
-  const path = originSlug.split("/").slice(-2).join("/");
+function originUpdateFor(repoPath: string, originUrl: string, origin: string, repo: string): OriginUpdate {
+  const path = origin.split("/").slice(-2).join("/");
   const at = originUrl.toLowerCase().lastIndexOf(path.toLowerCase());
   const url =
     at < 0
       ? "<new URL>"
-      : `${originUrl.slice(0, at)}${slug.split("/").slice(-2).join("/")}${originUrl.slice(at + path.length)}`;
-  return `The origin of ${repoPath} is still ${originSlug}. GitHub redirects it; to update it, run: git -C ${shellQuote(expandHome(repoPath))} remote set-url origin ${shellQuote(url)}`;
+      : `${originUrl.slice(0, at)}${repo.split("/").slice(-2).join("/")}${originUrl.slice(at + path.length)}`;
+  const command = `git -C ${shellQuote(expandHome(repoPath))} remote set-url origin ${shellQuote(url)}`;
+  return { repo_path: repoPath, origin, repo, command };
 }
 
 async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise<SettingsEffects> {
@@ -2080,15 +2088,15 @@ async function upsertRepo(payload: Payload, log: LogFn, db: K9Database): Promise
   if (movedTasks > 0) {
     log(`Settings: moved ${movedTasks} task(s) of ${key} from ${existing?.repo} to ${slug}`);
   }
-  const notice =
+  const originUpdate =
     originLags && probePath && detectedOrigin?.origin_url
-      ? originUpdateNotice(probePath, detectedOrigin.origin_url, originSlug, slug)
+      ? originUpdateFor(probePath, detectedOrigin.origin_url, originSlug, slug)
       : undefined;
-  if (notice) {
-    log(`Settings: ${notice}`);
+  if (originUpdate) {
+    log(`Settings: the origin of ${probePath} is still ${originSlug}. To update it, run: ${originUpdate.command}`);
   }
   const shouldTick = syncs && (existing === null || renames || !existing.github_sync);
-  return { ...NO_EFFECTS, tick: shouldTick, notice };
+  return { ...NO_EFFECTS, tick: shouldTick, originUpdate };
 }
 
 export async function addReposBatch(

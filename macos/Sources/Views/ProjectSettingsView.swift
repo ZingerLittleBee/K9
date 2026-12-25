@@ -12,6 +12,8 @@ final class ProjectSettingsModalState {
     var showsProjectRemoval: Bool = false
     var projectResume: ProjectSummary?
     var showsProjectResume: Bool = false
+    var originUpdate: OriginUpdate?
+    var showsOriginUpdate: Bool = false
     var rowErrors: [String: String] = [:]
     var isBusy: Bool = false
 
@@ -55,6 +57,13 @@ final class ProjectSettingsModalState {
         let message = String(localized: "K9 continues what it held back and handles the PRs, issues and comments that came in during the pause. You can skip those; new commits on PRs K9 already tracks are screened either way.")
         guard let ago = pausedAgo(project) else { return message }
         return "\(String(localized: "Paused \(ago)."))\n\(message)"
+    }
+
+    func presentOriginUpdate(store: K9Store) {
+        guard let update = store.pendingOriginUpdate else { return }
+        store.pendingOriginUpdate = nil
+        originUpdate = update
+        showsOriginUpdate = true
     }
 
     func setPaused(_ paused: Bool, skipBacklog: Bool = false, for project: ProjectSummary, store: K9Store) {
@@ -117,9 +126,22 @@ struct ProjectSettingsModalHost: ViewModifier {
                 ProjectEditorSheet(store: store, project: context.project)
                     .focusEffectDisabled()
             }
-            .sheet(item: $state.repoEditor) { context in
+            .sheet(item: $state.repoEditor, onDismiss: { state.presentOriginUpdate(store: store) }) { context in
                 RepoEditorSheet(store: store, project: context.project, repo: context.repo)
                     .focusEffectDisabled()
+            }
+            .alert(
+                String(localized: "The local clone still points to \(state.originUpdate?.origin ?? "")"),
+                isPresented: $state.showsOriginUpdate,
+                presenting: state.originUpdate
+            ) { update in
+                Button(String(localized: "Copy Command")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(update.command, forType: .string)
+                }
+                Button(String(localized: "Close"), role: .cancel) {}
+            } message: { update in
+                Text(String(localized: "K9 now uses \(update.repo). GitHub redirects the old name, so the clone keeps working. To update its origin, run:\n\n\(update.command)"))
             }
             .confirmationDialog(
                 String(localized: "Remove \(state.repoRemoval?.key ?? "")?"),

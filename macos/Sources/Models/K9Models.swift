@@ -4630,6 +4630,20 @@ public enum ApiUsagePurpose {
     }
 }
 
+public struct OriginUpdate: Codable, Hashable, Sendable {
+    public let repoPath: String
+    public let origin: String
+    public let repo: String
+    public let command: String
+
+    enum CodingKeys: String, CodingKey {
+        case repoPath = "repo_path"
+        case origin
+        case repo
+        case command
+    }
+}
+
 public struct SettingsPayload: Codable, Hashable, Sendable {
     public var configPath: String
     public var k9Home: String
@@ -4646,7 +4660,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
     public var projects: [ProjectSummary]?
     public var configLayout: String?
     public var configProblems: [String]?
-    public var notice: String?
+    public var originUpdate: OriginUpdate?
     public var documentInlineLimit: Int?
     public var apiUsage: ApiUsageReport?
     public var agentModelBudgetBlocked: Bool?
@@ -4672,7 +4686,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         case projects
         case configLayout = "config_layout"
         case configProblems = "config_problems"
-        case notice
+        case originUpdate = "origin_update"
         case documentInlineLimit = "document_inline_limit"
         case apiUsage = "api_usage"
         case agentModelBudgetBlocked = "agent_model_budget_blocked"
@@ -4700,7 +4714,7 @@ public struct SettingsPayload: Codable, Hashable, Sendable {
         projects = (try? container.decodeIfPresent(K9LossyArray<ProjectSummary>.self, forKey: .projects))?.elements
         configLayout = try? container.decodeIfPresent(String.self, forKey: .configLayout)
         configProblems = try? container.decodeIfPresent([String].self, forKey: .configProblems)
-        notice = try? container.decodeIfPresent(String.self, forKey: .notice)
+        originUpdate = try? container.decodeIfPresent(OriginUpdate.self, forKey: .originUpdate)
         documentInlineLimit = try? container.decodeIfPresent(Int.self, forKey: .documentInlineLimit)
         apiUsage = try? container.decodeIfPresent(ApiUsageReport.self, forKey: .apiUsage)
         agentModelBudgetBlocked = try? container.decodeIfPresent(Bool.self, forKey: .agentModelBudgetBlocked)

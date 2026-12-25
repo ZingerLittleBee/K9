@@ -3765,7 +3765,7 @@ const TOOLS: ToolHandler[] = [
       return prune({
         project: projectId,
         repository: matched,
-        notice: isRecord(settings) ? settings.notice ?? undefined : undefined,
+        origin_update: isRecord(settings) ? settings.origin_update ?? undefined : undefined,
       });
     },
   },

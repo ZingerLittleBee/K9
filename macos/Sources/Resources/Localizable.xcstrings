@@ -6070,6 +6070,57 @@
         }
       }
     },
+    "Copy Command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Command"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制命令"
+          }
+        }
+      }
+    },
+    "The local clone still points to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local clone still points to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地克隆仍指向 %@"
+          }
+        }
+      }
+    },
+    "K9 now uses %@. GitHub redirects the old name, so the clone keeps working. To update its origin, run:\n\n%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 now uses %1$@. GitHub redirects the old name, so the clone keeps working. To update its origin, run:\n\n%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 已改用 %1$@。GitHub 会重定向旧名字，本地克隆可以照常使用。如需更新它的 origin，请运行：\n\n%2$@"
+          }
+        }
+      }
+    },
     "Copy message": {
       "extractionState": "manual",
       "localizations": {
