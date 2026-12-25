@@ -6,14 +6,20 @@ struct InspectorAutonomyMenu: View {
     let task: TaskRecord
 
     private var effectiveLevel: AutonomyLevel {
-        task.autonomyLevelEnum ?? store.autonomyConfig.defaultLevel
+        task.autonomyLevelEnum ?? store.inheritedAutonomy(for: task).level
     }
 
     private var buttonTitle: String {
         if let explicit = task.autonomyLevelEnum {
             return explicit.displayLabel
         }
-        return String(localized: "Global (\(store.autonomyConfig.defaultLevel.displayLabel))")
+        let inherited = store.inheritedAutonomy(for: task)
+        return inherited.source.label(inherited.level.displayLabel)
+    }
+
+    private var followTitle: String {
+        let inherited = store.inheritedAutonomy(for: task)
+        return inherited.source.followLabel(inherited.level.displayLabel)
     }
 
     var body: some View {
@@ -23,12 +29,9 @@ struct InspectorAutonomyMenu: View {
                     Task { await store.setTaskAutonomy(task, level: nil) }
                 } label: {
                     if task.autonomyLevelEnum == nil {
-                        Label(
-                            String(localized: "Follow Global (\(store.autonomyConfig.defaultLevel.displayLabel))"),
-                            systemImage: "checkmark"
-                        )
+                        Label(followTitle, systemImage: "checkmark")
                     } else {
-                        Text(String(localized: "Follow Global (\(store.autonomyConfig.defaultLevel.displayLabel))"))
+                        Text(followTitle)
                     }
                 }
 
@@ -834,7 +837,7 @@ struct QualityGatesCardView: View {
     @State private var hoveredGateId: String?
 
     private var effectiveLevel: AutonomyLevel {
-        task.autonomyLevelEnum ?? store.autonomyConfig.defaultLevel
+        task.autonomyLevelEnum ?? store.inheritedAutonomy(for: task).level
     }
 
     private var riskLevelNormalized: String {
@@ -2639,7 +2642,7 @@ struct FollowupConversationPane: View {
                     isDisabled: !store.connectionState.isConnected,
                     selectedEngine: engineBinding,
                     availableEngines: availableEngines,
-                    defaultEngine: store.activeEngine,
+                    defaultEngine: store.defaultEngine(for: task),
                     openInRex: openInRexBinding,
                     controller: composerController,
                     onSubmit: {

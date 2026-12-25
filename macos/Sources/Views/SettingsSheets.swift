@@ -1091,6 +1091,35 @@ struct NewSimulatorSheet: View {
     }
 }
 
+struct SettingsPolicyPicker: View {
+    let title: String
+    var hint: String? = nil
+    let inheritTitle: String
+    let options: [SettingsOption]
+    @Binding var selection: String
+
+    static var autonomyOptions: [SettingsOption] {
+        AutonomyLevel.allCases.map { SettingsOption(value: $0.rawValue, title: $0.displayLabel) }
+    }
+
+    static func engineOptions(_ engines: [String]) -> [SettingsOption] {
+        engines.map { SettingsOption(value: $0, title: K9HarnessMark.displayTitle(for: $0)) }
+    }
+
+    var body: some View {
+        SettingsSheetField(title: title, hint: hint) {
+            Picker("", selection: $selection) {
+                Text(inheritTitle).tag("")
+                ForEach(options) { option in
+                    Text(option.title).tag(option.value)
+                }
+            }
+            .labelsHidden()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct ProjectEditorSheet: View {
     @Bindable var store: K9Store
     let project: ProjectSummary?
@@ -1100,6 +1129,9 @@ struct ProjectEditorSheet: View {
     @State private var projectId: String
     @State private var autoId: String = ""
     @State private var summary: String
+    @State private var autonomyLevel: String
+    @State private var autoShip: String
+    @State private var engine: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1109,6 +1141,33 @@ struct ProjectEditorSheet: View {
         _name = State(initialValue: project?.name ?? "")
         _projectId = State(initialValue: project?.id ?? "")
         _summary = State(initialValue: project?.description ?? "")
+        _autonomyLevel = State(initialValue: project?.autonomyLevel?.rawValue ?? "")
+        _autoShip = State(initialValue: project?.autoShipAfterGates.map { String($0) } ?? "")
+        _engine = State(initialValue: project?.engine ?? "")
+    }
+
+    private var fields: [String: JSONValue] {
+        var changed: [String: JSONValue] = [:]
+        if project == nil || trimmedName != project?.name {
+            changed["name"] = .string(trimmedName)
+        }
+        if project == nil || trimmedSummary != project?.description {
+            changed["description"] = .string(trimmedSummary)
+        }
+        if autonomyLevel != project?.autonomyLevel?.rawValue ?? "" {
+            changed["autonomy_level"] = .string(autonomyLevel)
+        }
+        if autoShip != project?.autoShipAfterGates.map({ String($0) }) ?? "" {
+            changed["auto_ship_after_gates"] = autoShip.isEmpty ? .null : .bool(autoShip == "true")
+        }
+        if engine != project?.engine ?? "" {
+            changed["engine"] = .string(engine)
+        }
+        return changed
+    }
+
+    private func switchLabel(_ isOn: Bool) -> String {
+        isOn ? String(localized: "On") : String(localized: "Off")
     }
 
     private var trimmedName: String {
@@ -1173,6 +1232,29 @@ struct ProjectEditorSheet: View {
                     .textFieldStyle(.roundedBorder)
             }
 
+            HStack(alignment: .top, spacing: 12) {
+                SettingsPolicyPicker(
+                    title: String(localized: "Autonomy Level"),
+                    inheritTitle: PolicySource.global.label(store.autonomyConfig.defaultLevel.displayLabel),
+                    options: SettingsPolicyPicker.autonomyOptions,
+                    selection: $autonomyLevel
+                )
+                SettingsPolicyPicker(
+                    title: String(localized: "Rex Engine"),
+                    inheritTitle: PolicySource.global.label(K9HarnessMark.displayTitle(for: store.activeEngine)),
+                    options: SettingsPolicyPicker.engineOptions(store.availableEngines),
+                    selection: $engine
+                )
+            }
+
+            SettingsPolicyPicker(
+                title: String(localized: "Auto-Ship After Gates"),
+                hint: String(localized: "Applies to every repository of this project instead of the K9-wide settings."),
+                inheritTitle: PolicySource.global.label(switchLabel(store.autonomyConfig.autoShipAfterGates)),
+                options: [true, false].map { SettingsOption(value: String($0), title: switchLabel($0)) },
+                selection: $autoShip
+            )
+
             if let submitError {
                 SettingsSheetError(message: submitError)
             }
@@ -1200,7 +1282,8 @@ struct ProjectEditorSheet: View {
 
     private func save() {
         guard canSave, !isSubmitting else { return }
-        if let project, trimmedName == project.name, trimmedSummary == project.description {
+        let outgoing = fields
+        if project != nil, outgoing.isEmpty {
             dismiss()
             return
         }
@@ -1210,8 +1293,7 @@ struct ProjectEditorSheet: View {
             let ok = await store.upsertProject(
                 id: project?.id ?? trimmedId,
                 create: project == nil,
-                name: trimmedName,
-                description: trimmedSummary
+                fields: outgoing
             )
             isSubmitting = false
             if ok {
@@ -1312,6 +1394,8 @@ struct RepoEditorSheet: View {
     @State private var worktreeRoot: String
     @State private var deviceInstallCommand: String
     @State private var previewCommand: String
+    @State private var autonomyLevel: String
+    @State private var engine: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1330,6 +1414,22 @@ struct RepoEditorSheet: View {
         _worktreeRoot = State(initialValue: repo?.worktreeRoot ?? "")
         _deviceInstallCommand = State(initialValue: repo?.deviceInstallCommand ?? "")
         _previewCommand = State(initialValue: repo?.previewCommand ?? "")
+        _autonomyLevel = State(initialValue: repo?.autonomyLevel?.rawValue ?? "")
+        _engine = State(initialValue: repo?.engine ?? "")
+    }
+
+    private var inheritedAutonomyTitle: String {
+        guard let level = project.autonomyLevel else {
+            return PolicySource.global.label(store.autonomyConfig.defaultLevel.displayLabel)
+        }
+        return PolicySource.project.label(level.displayLabel)
+    }
+
+    private var inheritedEngineTitle: String {
+        guard let engine = project.engine else {
+            return PolicySource.global.label(K9HarnessMark.displayTitle(for: store.activeEngine))
+        }
+        return PolicySource.project.label(K9HarnessMark.displayTitle(for: engine))
     }
 
     private func trimmed(_ value: String) -> String {
@@ -1404,6 +1504,12 @@ struct RepoEditorSheet: View {
             if platform == "web" {
                 created["preview_command"] = .string(previewText)
             }
+            if !autonomyLevel.isEmpty {
+                created["autonomy_level"] = .string(autonomyLevel)
+            }
+            if !engine.isEmpty {
+                created["engine"] = .string(engine)
+            }
             return created
         }
         var changed: [String: JSONValue] = [:]
@@ -1436,6 +1542,12 @@ struct RepoEditorSheet: View {
         }
         if platform == "web", previewText != repo.previewCommand {
             changed["preview_command"] = .string(previewText)
+        }
+        if autonomyLevel != repo.autonomyLevel?.rawValue ?? "" {
+            changed["autonomy_level"] = .string(autonomyLevel)
+        }
+        if engine != repo.engine ?? "" {
+            changed["engine"] = .string(engine)
         }
         return changed
     }
@@ -1576,6 +1688,22 @@ struct RepoEditorSheet: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.k9(.body, design: .monospaced))
                 }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                SettingsPolicyPicker(
+                    title: String(localized: "Autonomy Level"),
+                    hint: String(localized: "Applies to this repository instead of the project's or the K9-wide setting."),
+                    inheritTitle: inheritedAutonomyTitle,
+                    options: SettingsPolicyPicker.autonomyOptions,
+                    selection: $autonomyLevel
+                )
+                SettingsPolicyPicker(
+                    title: String(localized: "Rex Engine"),
+                    inheritTitle: inheritedEngineTitle,
+                    options: SettingsPolicyPicker.engineOptions(store.availableEngines),
+                    selection: $engine
+                )
             }
 
             Text(

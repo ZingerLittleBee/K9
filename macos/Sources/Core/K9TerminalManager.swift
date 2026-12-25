@@ -2856,14 +2856,14 @@ public final class K9TerminalManager {
                 let taskStatus = store.agentStatuses[task.id]
                 if task.status == .awaitingInput || taskStatus?.state == .blocked {
                     let name = Self.resolvedAgentDisplayName(
-                        app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                        app: taskStatus?.app ?? task.engine ?? store.defaultEngine(for: task),
                         process: nil
                     )
                     return String(localized: "\(name) is waiting for a response in this tab.")
                 }
                 if task.isRunningInRex || taskStatus?.isActive == true {
                     let name = Self.resolvedAgentDisplayName(
-                        app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                        app: taskStatus?.app ?? task.engine ?? store.defaultEngine(for: task),
                         process: nil
                     )
                     return String(localized: "\(name) is still working in this tab.")
@@ -3385,7 +3385,7 @@ public final class K9TerminalManager {
             {
                 let taskStatus = store.agentStatuses[task.id]
                 let agentName = Self.resolvedAgentDisplayName(
-                    app: taskStatus?.app ?? task.engine ?? store.activeEngine,
+                    app: taskStatus?.app ?? task.engine ?? store.defaultEngine(for: task),
                     process: process
                 )
                 return K9RunningTerminalAgentInfo(

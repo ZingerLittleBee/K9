@@ -212,6 +212,14 @@ struct ProjectSettingsView: View {
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 descriptionRow(project)
+                let policy = policyChips(project)
+                if !policy.isEmpty {
+                    Divider()
+                        .padding(.leading, 14)
+                    SettingsRow(title: String(localized: "Project Policy"), chips: policy) {
+                        EmptyView()
+                    }
+                }
                 Divider()
                     .padding(.leading, 14)
                 ProjectDocumentRow(
@@ -245,6 +253,27 @@ struct ProjectSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func policyChips(_ project: ProjectSummary) -> [SettingsChip] {
+        var chips = overrideChips(autonomy: project.autonomyLevel, engine: project.engine)
+        if let autoShip = project.autoShipAfterGates {
+            let state = autoShip ? String(localized: "On") : String(localized: "Off")
+            chips.append(SettingsChip(text: String(localized: "Auto-ship: \(state)"), tone: .purple))
+        }
+        return chips
+    }
+
+    private func overrideChips(autonomy: AutonomyLevel?, engine: String?) -> [SettingsChip] {
+        var chips: [SettingsChip] = []
+        if let autonomy {
+            chips.append(SettingsChip(text: String(localized: "Autonomy: \(autonomy.displayLabel)"), tone: .purple))
+        }
+        if let engine {
+            let name = K9HarnessMark.displayTitle(for: engine)
+            chips.append(SettingsChip(text: String(localized: "Engine: \(name)"), tone: .purple))
+        }
+        return chips
+    }
+
     private func repoRow(_ repo: RepoSummary, in project: ProjectSummary) -> some View {
         var chips = [
             SettingsChip(
@@ -259,6 +288,7 @@ struct ProjectSettingsView: View {
         if !repo.role.isEmpty {
             chips.append(SettingsChip(text: repo.role, tone: .gray))
         }
+        chips += overrideChips(autonomy: repo.autonomyLevel, engine: repo.engine)
         let openTasks = repo.openTaskCount ?? 0
         if openTasks > 0 {
             chips.append(SettingsChip(

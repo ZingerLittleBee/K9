@@ -22121,23 +22121,6 @@
         }
       }
     },
-    "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "详情页选了「跟随全局」的任务都按这个级别运行，包括进行中的任务。关联了 PR 的 Issue 固定为手动。"
-          }
-        }
-      }
-    },
     "Terminal Appearance": {
       "extractionState": "manual",
       "localizations": {
@@ -41975,6 +41958,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "已经在搁置中"
+          }
+        }
+      }
+    },
+    "Project (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目 (%@)"
+          }
+        }
+      }
+    },
+    "Repo (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repo (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仓库 (%@)"
+          }
+        }
+      }
+    },
+    "Follow Project (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Project (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随项目 (%@)"
+          }
+        }
+      }
+    },
+    "Follow Repository (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Repository (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随仓库 (%@)"
+          }
+        }
+      }
+    },
+    "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual. A project or repository can set its own level under Projects.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual. A project or repository can set its own level under Projects."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详情页选了「跟随全局」的任务都按这个级别运行，包括进行中的任务。关联了 PR 的 Issue 固定为手动。项目和仓库可以在「项目」里单独设置级别。"
+          }
+        }
+      }
+    },
+    "Autonomy: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomy: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自治：%@"
+          }
+        }
+      }
+    },
+    "Auto-ship: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-ship: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动交付：%@"
+          }
+        }
+      }
+    },
+    "Engine: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Engine: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引擎：%@"
+          }
+        }
+      }
+    },
+    "Project Policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project Policy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目策略"
+          }
+        }
+      }
+    },
+    "Applies to every repository of this project instead of the K9-wide settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to every repository of this project instead of the K9-wide settings."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对这个项目的所有仓库生效，优先于全局设置。"
+          }
+        }
+      }
+    },
+    "Applies to this repository instead of the project's or the K9-wide setting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to this repository instead of the project's or the K9-wide setting."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只对这个仓库生效，优先于项目设置和全局设置。"
           }
         }
       }

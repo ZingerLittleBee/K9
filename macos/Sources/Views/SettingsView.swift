@@ -1676,7 +1676,7 @@ struct SettingsView: View {
                 }
             }
         } note: {
-            Text("Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual.")
+            Text("Tasks set to “Follow Global” in the detail view run at this level, including tasks in progress. Issues linked to a PR are always Manual. A project or repository can set its own level under Projects.")
         }
     }
 

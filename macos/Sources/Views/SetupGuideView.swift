@@ -323,7 +323,11 @@ struct SetupGuideView: View {
         model.isAddingRepository = true
         Task {
             if createsProject {
-                let created = await store.upsertProject(id: projectId, create: true, name: name, description: "")
+                let created = await store.upsertProject(
+                    id: projectId,
+                    create: true,
+                    fields: ["name": .string(name), "description": .string("")]
+                )
                 guard created else {
                     model.isAddingRepository = false
                     model.repositoryError = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))

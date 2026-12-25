@@ -794,6 +794,17 @@ public final class K9Store {
         task.repoKey.flatMap { key in allRepos.first { $0.key == key } }
     }
 
+    public func inheritedAutonomy(for task: TaskRecord) -> (level: AutonomyLevel, source: PolicySource) {
+        guard let repo = repo(for: task), let level = repo.effectiveAutonomyLevel else {
+            return (autonomyConfig.defaultLevel, .global)
+        }
+        return (level, repo.autonomyLevelSource)
+    }
+
+    public func defaultEngine(for task: TaskRecord) -> String? {
+        repo(for: task)?.effectiveEngine ?? activeEngine
+    }
+
     public func isInScope(_ task: TaskRecord) -> Bool {
         if let repoFilterKey {
             return task.repoKey == repoFilterKey
@@ -4856,12 +4867,9 @@ public final class K9Store {
     }
 
     @discardableResult
-    public func upsertProject(id: String, create: Bool, name: String, description: String) async -> Bool {
-        var payload: [String: JSONValue] = [
-            "id": .string(id),
-            "name": .string(name),
-            "description": .string(description)
-        ]
+    public func upsertProject(id: String, create: Bool, fields: [String: JSONValue]) async -> Bool {
+        var payload: [String: JSONValue] = fields
+        payload["id"] = .string(id)
         if create {
             payload["create"] = .bool(true)
         }

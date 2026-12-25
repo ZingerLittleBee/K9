@@ -342,7 +342,7 @@ struct EnqueueTaskSheet: View {
                     Text("Rex Engine")
                         .font(.k9(.caption, weight: .medium))
                     Picker("Rex Engine", selection: $selectedEngine) {
-                        Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: store.activeEngine)))")).tag("")
+                        Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: selectedRepo?.effectiveEngine ?? store.activeEngine)))")).tag("")
                         ForEach(store.availableEngines, id: \.self) { engine in
                             Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
                         }

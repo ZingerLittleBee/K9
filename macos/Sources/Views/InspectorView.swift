@@ -2069,7 +2069,7 @@ struct InspectorView: View {
 
     @ViewBuilder
     private func decisionGuidance(task: TaskRecord, openQuestions: [String]) -> some View {
-        let engineLabel = K9HarnessMark.displayTitle(for: store.activeEngine)
+        let engineLabel = K9HarnessMark.displayTitle(for: store.defaultEngine(for: task))
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
         if !openQuestions.isEmpty {
             HStack(alignment: .center, spacing: 5) {
