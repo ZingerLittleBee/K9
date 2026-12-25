@@ -2128,6 +2128,8 @@ struct InspectorView: View {
             switch group {
             case .decideAfterRun, .approveRun, .issueDirection:
                 return nonEmpty(task.decisionReason) ?? group.headline
+            case .queued:
+                return task.pausedProjectNotice ?? group.headline
             default:
                 return group.headline
             }

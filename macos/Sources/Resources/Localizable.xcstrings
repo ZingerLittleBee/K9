@@ -42148,6 +42148,142 @@
           }
         }
       }
+    },
+    "K9 continues what it held back and handles the PRs, issues and comments that came in during the pause. You can skip those; new commits on PRs K9 already tracks are screened either way.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 continues what it held back and handles the PRs, issues and comments that came in during the pause. You can skip those; new commits on PRs K9 already tracks are screened either way."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 会继续暂停时搁置的工作，并处理暂停期间新来的 PR、issue 和评论。你也可以跳过它们；K9 已在跟踪的 PR 如有新提交，仍会重新筛查。"
+          }
+        }
+      }
+    },
+    "Paused %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@暂停。"
+          }
+        }
+      }
+    },
+    "Resume %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复 %@？"
+          }
+        }
+      }
+    },
+    "Resume and Skip What Came In": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume and Skip What Came In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复并跳过暂停期间的新内容"
+          }
+        }
+      }
+    },
+    "Resume…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复…"
+          }
+        }
+      }
+    },
+    "K9 starts, fixes and merges nothing here by itself. Runs you start still run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 starts, fixes and merges nothing here by itself. Runs you start still run."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 不会在这里自动启动、修复或合并任何内容，你手动启动的任务仍会运行。"
+          }
+        }
+      }
+    },
+    "Pause Project": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause Project"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停项目"
+          }
+        }
+      }
+    },
+    "K9 stops polling, fixing, merging and learning in this project until you resume it. Runs you start still run.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K9 stops polling, fixing, merging and learning in this project until you resume it. Runs you start still run."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复之前，K9 不再轮询、修复、合并这个项目，也不会从中学习。你手动启动的任务仍会运行。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

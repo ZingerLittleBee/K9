@@ -1627,6 +1627,10 @@ private struct OverviewRowView: View, Equatable {
             if let step = Self.firstLine(task.progressStep) {
                 parts.append(step)
             }
+        case .queued:
+            if let notice = task.pausedProjectNotice {
+                parts.append(notice)
+            }
         case .autoMerge, .ciFix:
             if let ci = task.ciStatus, ci != .none {
                 parts.append(ci.shortLabel)

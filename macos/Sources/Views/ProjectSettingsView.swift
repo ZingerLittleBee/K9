@@ -10,8 +10,10 @@ final class ProjectSettingsModalState {
     var showsRepoRemoval: Bool = false
     var projectRemoval: ProjectSummary?
     var showsProjectRemoval: Bool = false
+    var projectResume: ProjectSummary?
+    var showsProjectResume: Bool = false
     var rowErrors: [String: String] = [:]
-    var isRemoving: Bool = false
+    var isBusy: Bool = false
 
     func repoRowID(_ key: String) -> String {
         "repo:\(key)"
@@ -44,14 +46,44 @@ final class ProjectSettingsModalState {
         return count > 0 ? "\(message)\n\(archiveLine(count))" : message
     }
 
+    func pausedAgo(_ project: ProjectSummary) -> String? {
+        guard let since = K9Formatter.parseISO(project.pausedSince) else { return nil }
+        return SettingsStaticMetadata.relativeDateFormatter.localizedString(fromTimeInterval: -max(1, Date().timeIntervalSince(since)))
+    }
+
+    func projectResumeMessage(_ project: ProjectSummary) -> String {
+        let message = String(localized: "K9 continues what it held back and handles the PRs, issues and comments that came in during the pause. You can skip those; new commits on PRs K9 already tracks are screened either way.")
+        guard let ago = pausedAgo(project) else { return message }
+        return "\(String(localized: "Paused \(ago)."))\n\(message)"
+    }
+
+    func setPaused(_ paused: Bool, skipBacklog: Bool = false, for project: ProjectSummary, store: K9Store) {
+        guard !isBusy else { return }
+        let rowID = projectRowID(project.id)
+        rowErrors[rowID] = nil
+        isBusy = true
+        var fields: [String: JSONValue] = ["paused": .bool(paused)]
+        if skipBacklog {
+            fields["skip_backlog"] = .bool(true)
+        }
+        Task {
+            let ok = await store.upsertProject(id: project.id, create: false, fields: fields)
+            isBusy = false
+            if !ok {
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))
+                await store.loadSettings()
+            }
+        }
+    }
+
     func removeRepo(_ repo: RepoSummary, archiveOpenTasks: Bool, store: K9Store) {
-        guard !isRemoving else { return }
+        guard !isBusy else { return }
         let rowID = repoRowID(repo.key)
         rowErrors[rowID] = nil
-        isRemoving = true
+        isBusy = true
         Task {
             let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
-            isRemoving = false
+            isBusy = false
             if !ok {
                 rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove repository"))
                 await store.loadSettings()
@@ -60,13 +92,13 @@ final class ProjectSettingsModalState {
     }
 
     func removeProject(_ project: ProjectSummary, archiveOpenTasks: Bool, store: K9Store) {
-        guard !isRemoving else { return }
+        guard !isBusy else { return }
         let rowID = projectRowID(project.id)
         rowErrors[rowID] = nil
-        isRemoving = true
+        isBusy = true
         Task {
             let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
-            isRemoving = false
+            isBusy = false
             if !ok {
                 rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove project"))
                 await store.loadSettings()
@@ -110,6 +142,20 @@ struct ProjectSettingsModalHost: ViewModifier {
                 Text(state.repoRemovalMessage(repo))
             }
             .confirmationDialog(
+                String(localized: "Resume \(state.projectResume?.name ?? "")?"),
+                isPresented: $state.showsProjectResume,
+                presenting: state.projectResume
+            ) { project in
+                Button(String(localized: "Resume")) {
+                    state.setPaused(false, for: project, store: store)
+                }
+                Button(String(localized: "Resume and Skip What Came In")) {
+                    state.setPaused(false, skipBacklog: true, for: project, store: store)
+                }
+            } message: { project in
+                Text(state.projectResumeMessage(project))
+            }
+            .confirmationDialog(
                 String(localized: "Remove \(state.projectRemoval?.name ?? "")?"),
                 isPresented: $state.showsProjectRemoval,
                 presenting: state.projectRemoval
@@ -138,7 +184,7 @@ struct ProjectSettingsView: View {
     }
 
     private var canWrite: Bool {
-        isConnected && !modalState.isRemoving
+        isConnected && !modalState.isBusy
     }
 
     var body: some View {
@@ -211,6 +257,20 @@ struct ProjectSettingsView: View {
             K9MetaTag(text: project.id, monospaced: true)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
+                if project.paused {
+                    SettingsRow(
+                        title: String(localized: "Paused"),
+                        detail: pausedDetail(project),
+                        chips: [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)]
+                    ) {
+                        SettingsActionButton(title: String(localized: "Resume…"), symbolName: "play.fill", isEnabled: canWrite) {
+                            modalState.projectResume = project
+                            modalState.showsProjectResume = true
+                        }
+                    }
+                    Divider()
+                        .padding(.leading, 14)
+                }
                 descriptionRow(project)
                 let policy = policyChips(project)
                 if !policy.isEmpty {
@@ -237,6 +297,12 @@ struct ProjectSettingsView: View {
                 footerRow(project)
             }
         }
+    }
+
+    private func pausedDetail(_ project: ProjectSummary) -> String {
+        let rule = String(localized: "K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
+        guard let ago = modalState.pausedAgo(project) else { return rule }
+        return "\(String(localized: "Paused \(ago).")) \(rule)"
     }
 
     private func descriptionRow(_ project: ProjectSummary) -> some View {
@@ -331,6 +397,12 @@ struct ProjectSettingsView: View {
                     modalState.repoEditor = RepoEditorContext(project: project, repo: nil)
                 }
                 Spacer(minLength: 8)
+                if !project.paused {
+                    SettingsActionButton(title: String(localized: "Pause Project"), isEnabled: canWrite) {
+                        modalState.setPaused(true, for: project, store: store)
+                    }
+                    .help(String(localized: "K9 stops polling, fixing, merging and learning in this project until you resume it. Runs you start still run."))
+                }
                 SettingsActionButton(title: String(localized: "Edit Project"), isEnabled: canWrite) {
                     modalState.projectEditor = ProjectEditorContext(project: project)
                 }

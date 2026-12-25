@@ -2064,6 +2064,11 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         verifierVerdict.flatMap(VerifierVerdict.init(rawValue:))
     }
 
+    public var pausedProjectNotice: String? {
+        guard status == .queued, let step = progressStep, step.hasPrefix("Waiting: project ") else { return nil }
+        return step
+    }
+
     public var pendingDecisionAfterRun: String? {
         guard isPR, let text = decisionAfterRun?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
@@ -3669,6 +3674,8 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let description: String
+    public let paused: Bool
+    public let pausedSince: String?
     public let autonomyLevel: AutonomyLevel?
     public let autoShipAfterGates: Bool?
     public let engine: String?
@@ -3682,6 +3689,8 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         case id
         case name
         case description
+        case paused
+        case pausedSince = "paused_since"
         case autonomyLevel = "autonomy_level"
         case autoShipAfterGates = "auto_ship_after_gates"
         case engine
@@ -3699,6 +3708,8 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         id = identifier
         name = nameText.isEmpty ? identifier : nameText
         description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
+        paused = (try? container.decodeIfPresent(Bool.self, forKey: .paused)) ?? false
+        pausedSince = try? container.decodeIfPresent(String.self, forKey: .pausedSince)
         autonomyLevel = try? container.decodeIfPresent(AutonomyLevel.self, forKey: .autonomyLevel)
         autoShipAfterGates = try? container.decodeIfPresent(Bool.self, forKey: .autoShipAfterGates)
         engine = try? container.decodeIfPresent(String.self, forKey: .engine)
