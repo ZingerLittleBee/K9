@@ -6,7 +6,7 @@ import type { K9Database } from "./db";
 import { DEMO_AGENT_HOME, DEMO_MODE } from "./demo";
 import { getFollowupHistory } from "./engine";
 import { RUNS_DIR } from "./paths";
-import { agentSessionKind, RESUME_INSTRUCTION_LEAD } from "./rex";
+import { agentSessionKind, INTERRUPTED_INSTRUCTION_LEAD, RESUME_INSTRUCTION_LEAD } from "./rex";
 import type { AgentSessionKind, AgentSessionRecord, K9Config, RunRecord, TaskRecord } from "./types";
 
 export type TranscriptEngine = "agy" | "claude";
@@ -70,7 +70,7 @@ const AGY_TASK_RESULT = /Task id "[^"]*\/task-(\d+)" (?:finished|was canceled) w
 const AGY_EXIT_CODE = /^Command exited with code (-?\d+)\.?$/m;
 const AGY_OUTPUT_MARKER = "Command output:\n";
 const ANY_INSTRUCTION = "/PROMPT.md carefully";
-const LAUNCH = new RegExp(`^\\s*(?:<USER_REQUEST>\\s*)?(?:${RESUME_INSTRUCTION_LEAD})?Read .*${ANY_INSTRUCTION}`);
+const LAUNCH = new RegExp(`^\\s*(?:<USER_REQUEST>\\s*)?(?:${RESUME_INSTRUCTION_LEAD}|${INTERRUPTED_INSTRUCTION_LEAD})?Read .*${ANY_INSTRUCTION}`);
 
 const FINGERPRINT_BYTES = 64;
 const NEWLINE = 0x0a;

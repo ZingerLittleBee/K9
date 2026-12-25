@@ -4486,7 +4486,8 @@ async function dispatchQueuedTasksOnce(
       mergeConflictSummary ||= `No merge conflicts with ${baseRef}.`;
 
       if (resumingInterruptedRun) {
-        const retryNote = `Automatic recovery attempt ${task.retry_count}/${task.max_retries || 3} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "generic" ? "artifacts" : "screenshots"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
+        const attempt = task.retry_count > 0 ? ` attempt ${task.retry_count}/${task.max_retries || 3}` : "";
+        const retryNote = `Automatic recovery${attempt} after an interrupted previous run (${task.last_error || "session interrupted"}). Inspect existing edits in the worktree (git status / git diff) and existing ${config.platform === "generic" ? "artifacts" : "screenshots"} in ${getRunDir(task.id)} so you continue from prior progress rather than starting over.`;
         maintainerGuidance =
           maintainerGuidance === "(none)" ? retryNote : `${retryNote}\n\n${maintainerGuidance}`;
       }
@@ -4632,6 +4633,10 @@ async function dispatchQueuedTasksOnce(
               excludeRunId: run.id,
             })
           : { session: null, reason: "no engine configured" };
+      const interruptedSession =
+        resumingInterruptedRun && request.engine_model
+          ? resumableInterruptedSession(run, preferredRunEngine, agentWorktreePath)
+          : null;
       if (launchSuperseded(db, task.id, run.id)) {
         if (needsSim) {
           db.releaseSimulator(task.id);
@@ -4648,7 +4653,10 @@ async function dispatchQueuedTasksOnce(
         resultPath,
         preferredEngine: resolvedPreferredEngine,
         existingWindowId: forceFreshRexTab ? null : task.rex_window_id,
-        resume: resumeChoice?.session ? { engine: resumeChoice.session.engine, id: resumeChoice.session.id } : null,
+        resume:
+          interruptedSession ??
+          (resumeChoice?.session ? { engine: resumeChoice.session.engine, id: resumeChoice.session.id } : null),
+        model: request.engine_model || null,
       });
       if (launchSuperseded(db, task.id, run.id)) {
         const closed = await closeLaunchedTab(rex);
@@ -5290,6 +5298,31 @@ const TRANSIENT_ERROR_PATTERNS: RegExp[] = [
 
 const TRANSIENT_RETRY_COOLDOWN_MS = 25_000;
 
+const USAGE_LIMIT_PATTERNS: RegExp[] = [
+  /^You['’]ve hit your (?!fast )(?:[\w'’-]+ ){0,4}limit\b/i,
+  /^You['’]re out of usage credits\b/i,
+  /^(?:Claude )?(?:\d+-hour )?(?:third-party )?usage limit reached\b/i,
+  /\breached your quota limit\b/i,
+  /\bexhausted your quota on this model\b/i,
+];
+const USAGE_LIMIT_NOTICE = /\b(?:limits?|quota|credits|resets?|upgrade|another model)\b|^\([\w/]+\)$/i;
+const USAGE_LIMIT_MODEL = /^You['’]ve hit your (fable|opus|sonnet|haiku)\b/i;
+const USAGE_LIMIT_CONFIRM_MS = 20_000;
+const USAGE_LIMIT_FALLBACK_MODEL = "opus";
+const usageLimitSeenAt = new Map<string, number>();
+const notifiedUsageLimits = new Set<string>();
+
+interface UsageLimit {
+  message: string;
+  model: string | null;
+}
+
+interface UsageLimitSwitch {
+  engine: string;
+  model: string | null;
+  limitedEngines: string[];
+}
+
 const CLI_CHROME_PATTERNS: RegExp[] = [
   /^[─━═┌┐└┘│╭╮╰╯├┤┬┴┼\s]+$/,
   /^[>❯›$%#]\s*$/,
@@ -5350,7 +5383,7 @@ function isLiveActivityChromeLine(line: string): boolean {
   return false;
 }
 
-export function detectTransientAgentError(cleanTail: string): string | null {
+function recentAgentLines(cleanTail: string): string[] {
   const rawLines = cleanTail.split("\n").map((l) => l.trim());
   let bodyEnd = rawLines.length;
   for (let i = rawLines.length - 1; i >= Math.max(0, rawLines.length - 12); i--) {
@@ -5359,11 +5392,47 @@ export function detectTransientAgentError(cleanTail: string): string | null {
       break;
     }
   }
-  const lines = rawLines.slice(0, bodyEnd).filter((l) => !isTerminalChromeLine(l));
-  if (lines.length === 0) {
+  return rawLines
+    .slice(0, bodyEnd)
+    .filter((l) => !isTerminalChromeLine(l))
+    .slice(-6);
+}
+
+function detectUsageLimit(cleanTail: string): UsageLimit | null {
+  const recent = recentAgentLines(cleanTail).map((line) => line.replace(/^[^\p{L}\p{N}(]+/u, ""));
+  const start = recent.findIndex((line) => USAGE_LIMIT_PATTERNS.some((re) => re.test(line)));
+  if (start < 0 || !recent.slice(start + 1).every((line) => USAGE_LIMIT_NOTICE.test(line))) {
     return null;
   }
-  const recent = lines.slice(-6);
+  const message = recent[start].slice(0, 200);
+  return { message, model: USAGE_LIMIT_MODEL.exec(message)?.[1].toLowerCase() ?? null };
+}
+
+function planUsageLimitSwitch(
+  config: K9Config,
+  task: TaskRecord,
+  run: RunRecord,
+  limit: UsageLimit
+): UsageLimitSwitch | null {
+  const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+  const engine = run.engine || task.engine || config.executor.active_engine;
+  const limitedEngines = request.limited_engines ?? [];
+  if (
+    limit.model &&
+    limit.model !== USAGE_LIMIT_FALLBACK_MODEL &&
+    !request.engine_model &&
+    agentSessionKind(config.executor.engines[engine]?.command) === "claude"
+  ) {
+    return { engine, model: USAGE_LIMIT_FALLBACK_MODEL, limitedEngines };
+  }
+  const tried = [...new Set([...limitedEngines, engine])];
+  const author = isReviewRunKind(run.kind) ? task.engine : null;
+  const next = getEngineOrder(config, engine).find((name) => !tried.includes(name) && name !== author);
+  return next ? { engine: next, model: null, limitedEngines: tried } : null;
+}
+
+export function detectTransientAgentError(cleanTail: string): string | null {
+  const recent = recentAgentLines(cleanTail);
   for (let i = recent.length - 1; i >= 0; i--) {
     const line = recent[i];
     if (TRANSIENT_ERROR_PATTERNS.some((re) => re.test(line))) {
@@ -5393,9 +5462,76 @@ async function requeueTaskForAutoRetry(
   nextEngine: string,
   log: LogFn
 ): Promise<void> {
+  const interrupted = db.getRunningRun(task.id);
+  const retryEngine =
+    interrupted && isReviewRunKind(interrupted.kind) ? interrupted.engine || nextEngine : nextEngine;
+  const step = `Auto-retrying (${nextRetry}/${maxRetries}) with ${retryEngine}`;
+  await requeueInterruptedRun(
+    db,
+    task,
+    runId,
+    {
+      engine: retryEngine,
+      request: {},
+      patch: { retry_count: nextRetry, max_retries: maxRetries },
+      decision: `auto-retry:${nextRetry}/${maxRetries}`,
+      step,
+      reason,
+    },
+    log
+  );
+}
+
+async function switchFromUsageLimit(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  limit: UsageLimit,
+  next: UsageLimitSwitch,
+  log: LogFn
+): Promise<void> {
+  const from = run.engine || task.engine || config.executor.active_engine;
+  const target = next.model ? `${next.engine} ${next.model}` : next.engine;
+  const step = `Switched to ${target} after a usage limit`;
+  const requeued = await requeueInterruptedRun(
+    db,
+    task,
+    run.id,
+    {
+      engine: next.engine,
+      request: { engine_model: next.model ?? undefined, limited_engines: next.limitedEngines },
+      patch: {},
+      decision: `usage-limit:${from}->${target}`,
+      step,
+      reason: limit.message,
+    },
+    log
+  );
+  const noticeKey = `${from}|${limit.message}`;
+  if (requeued && config.notifications.macos_popup && !notifiedUsageLimits.has(noticeKey)) {
+    notifiedUsageLimits.add(noticeKey);
+    notifyMacOS(`K9 · ${task.id} continues with ${target}`, limit.message, task.title);
+  }
+}
+
+async function requeueInterruptedRun(
+  db: K9Database,
+  task: TaskRecord,
+  runId: number | null,
+  input: {
+    engine: string;
+    request: Partial<RunRequestPayload>;
+    patch: Partial<TaskRecord>;
+    decision: string;
+    step: string;
+    reason: string;
+  },
+  log: LogFn
+): Promise<boolean> {
   await stopOwnedRexSession(task);
   if (reapSuperseded(db, task.id, runId, log)) {
-    return;
+    return false;
   }
   db.releaseSimulator(task.id);
   notifiedInputForTask.delete(task.id);
@@ -5403,48 +5539,46 @@ async function requeueTaskForAutoRetry(
   transientErrorSeenAt.delete(task.id);
   const nowIso = new Date().toISOString();
   const interrupted = db.getRunningRun(task.id);
-  const keepsOwnEngine = Boolean(interrupted && isReviewRunKind(interrupted.kind));
-  const retryEngine = keepsOwnEngine ? interrupted?.engine || nextEngine : nextEngine;
   const interruptedReq = parseJsonSafe<RunRequestPayload>(interrupted?.request_json, {});
   if (interrupted) {
     db.updateRun(interrupted.id, {
       status: "pending",
       started_at: null,
-      engine: retryEngine,
-      request_json: JSON.stringify({ ...interruptedReq, resume_interrupted: true }),
+      engine: input.engine,
+      request_json: JSON.stringify({ ...interruptedReq, ...input.request, resume_interrupted: true }),
     });
   }
   const updatedFollowupEngineJson =
     interrupted?.kind === "followup"
-      ? updateRunningFollowupEngine(task.id, retryEngine, interruptedReq.assistant_message_id)
+      ? updateRunningFollowupEngine(task.id, input.engine, interruptedReq.assistant_message_id)
       : undefined;
   db.updateTask(task.id, {
+    ...input.patch,
     status: "queued",
-    engine: keepsOwnEngine ? task.engine : retryEngine,
+    engine: interrupted && isReviewRunKind(interrupted.kind) ? task.engine : input.engine,
     rex_session_id: null,
     rex_window_id: null,
     rex_session_label: null,
     simulator_udid: null,
     live_activity: null,
-    retry_count: nextRetry,
-    max_retries: maxRetries,
     last_retry_at: nowIso,
-    last_error: reason.slice(0, 240),
+    last_error: input.reason.slice(0, 240),
     last_activity_at: nowIso,
     ...(updatedFollowupEngineJson !== undefined
       ? { followup_messages_json: updatedFollowupEngineJson }
       : {}),
-    progress_step: `Auto-retrying (${nextRetry}/${maxRetries}) with ${retryEngine}`,
-    summary: `Auto-retrying (${nextRetry}/${maxRetries}) with ${retryEngine}: ${reason.slice(0, 120)}`,
+    progress_step: input.step,
+    summary: `${input.step}: ${input.reason.slice(0, 120)}`,
   });
   recordTaskDecision(task.id, {
     phase: "retry",
-    decision: `auto-retry:${nextRetry}/${maxRetries}`,
-    why: reason,
-    evidence: `engine=${retryEngine}`,
+    decision: input.decision,
+    why: input.reason,
+    evidence: `engine=${input.engine}`,
     result: "queued",
   });
-  log(`Auto-retrying ${task.id} (${nextRetry}/${maxRetries}) with ${retryEngine}: ${reason}`);
+  log(`${task.id}: ${input.step}: ${input.reason}`);
+  return true;
 }
 
 async function stopOwnedRexSession(
@@ -5504,6 +5638,8 @@ interface RunRequestPayload {
   memory_ids?: number[];
   launch_failures?: number;
   resume_interrupted?: boolean;
+  engine_model?: string;
+  limited_engines?: string[];
   stale_base?: string;
   stale_base_rerun?: boolean;
 }
@@ -5575,6 +5711,21 @@ interface ResumableAgentSession {
   kind: AgentSessionKind;
   id: string;
   runId: number;
+}
+
+function resumableInterruptedSession(
+  run: RunRecord,
+  engine: string | null,
+  cwd: string
+): { engine: string; id: string; interrupted: true } | null {
+  const session = runAgentSession(run);
+  return session?.kind &&
+    session.id &&
+    session.engine === engine &&
+    sameRealPath(session.cwd, cwd) &&
+    agentSessionExists(session.kind, session.id, cwd)
+    ? { engine: session.engine, id: session.id, interrupted: true }
+    : null;
 }
 
 async function findTaskResumeSession(
@@ -8212,13 +8363,31 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
     }
 
     const percentSoFar = patch.progress_percent ?? task.progress_percent;
+    const usageLimit = cleanTail ? detectUsageLimit(cleanTail) : null;
+    const limitSeenAt = usageLimitSeenAt.get(task.id) ?? nowMs;
+    if (usageLimit) {
+      usageLimitSeenAt.set(task.id, limitSeenAt);
+    } else {
+      usageLimitSeenAt.delete(task.id);
+    }
+    const blockedByLimit =
+      activeRun &&
+      usageLimit &&
+      (task.status === "awaiting_input" || nowMs - limitSeenAt >= USAGE_LIMIT_CONFIRM_MS)
+        ? usageLimit
+        : null;
+    const limitSwitch =
+      activeRun && blockedByLimit ? planUsageLimitSwitch(config, task, activeRun, blockedByLimit) : null;
+
     const activeSignal = hasActiveExecutionSignal(cleanTail, hasProgressFile, percentSoFar);
     const waiting = cleanTail ? detectWaitingInput(cleanTail, activeSignal) : null;
     const waitingLabel =
-      waiting &&
-      !isAnsweredPermissionPrompt(task.id, effectiveWindowId, waiting.prompt, progressUpdatedAt, Date.now())
-        ? waiting.label
-        : null;
+      blockedByLimit && !limitSwitch
+        ? `Waiting for the ${activeRun?.engine || task.engine} usage limit: ${blockedByLimit.message}`
+        : waiting &&
+            !isAnsweredPermissionPrompt(task.id, effectiveWindowId, waiting.prompt, progressUpdatedAt, Date.now())
+          ? waiting.label
+          : null;
 
     if (waitingLabel) {
       if (task.status !== "awaiting_input") {
@@ -8302,8 +8471,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
       }
     }
 
+    if (activeRun && blockedByLimit && limitSwitch) {
+      await switchFromUsageLimit(config, db, task, activeRun, blockedByLimit, limitSwitch, log);
+      changed = true;
+      continue;
+    }
+
     if (effectiveStatus === "running" && cleanTail) {
-      const transientErr = detectTransientAgentError(cleanTail);
+      const transientErr = usageLimit ? null : detectTransientAgentError(cleanTail);
       if (!transientErr) {
         transientErrorSeenAt.delete(task.id);
       } else {

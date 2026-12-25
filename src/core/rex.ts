@@ -21,6 +21,8 @@ const LEGACY_TASK_SESSION_PATTERN = /^(pr|issue)-\d+$/;
 const SESSION_RELEASE_TIMEOUT_MS = 5000;
 const SESSION_RELEASE_POLL_MS = 250;
 export const RESUME_INSTRUCTION_LEAD = "This continues your earlier work on this task; the maintainer sent a follow-up. ";
+export const INTERRUPTED_INSTRUCTION_LEAD =
+  "Your earlier work on this task was interrupted. The prompt was written again and may name another Simulator, so read it first, then continue where you left off without repeating finished steps. ";
 export const RETRY_INSTRUCTION =
   "The previous turn was interrupted by a transient server error. Continue where you left off without repeating finished steps, and write result.json when done.";
 const SESSION_FLAGS: Record<AgentSessionKind, string[]> = {
@@ -219,6 +221,10 @@ function hasSessionFlag(kind: AgentSessionKind, args: string[]): boolean {
   return args.some((arg) => SESSION_FLAGS[kind].some((flag) => arg === flag || arg.startsWith(`${flag}=`)));
 }
 
+function modelFlags(engine: EngineConfig, model: string | null): string[] {
+  return model && agentSessionKind(engine.command) === "claude" ? ["--model", model] : [];
+}
+
 function sessionFlags(engine: EngineConfig, session: AgentSessionLaunch | null): string[] {
   const kind = agentSessionKind(engine.command);
   if (!session || !kind || hasSessionFlag(kind, engine.args)) {
@@ -234,9 +240,10 @@ function buildEngineCommand(
   engine: EngineConfig,
   effort: K9Config["executor"]["effort"],
   instruction: string,
-  session: AgentSessionLaunch | null
+  session: AgentSessionLaunch | null,
+  model: string | null
 ): string[] {
-  const args = [...engine.args];
+  const args = [...engine.args, ...modelFlags(engine, model)];
   if (effort && !args.includes("--effort")) {
     args.push("--effort", effort);
   }
@@ -478,7 +485,8 @@ export async function launchRexAgent(input: {
   resultPath: string;
   preferredEngine?: string | null;
   existingWindowId?: string | null;
-  resume?: { engine: string; id: string } | null;
+  resume?: { engine: string; id: string; interrupted?: boolean } | null;
+  model?: string | null;
 }): Promise<RexLaunchResult> {
   const order = getEngineOrder(input.config, input.preferredEngine);
   if (order.length === 0) {
@@ -486,6 +494,7 @@ export async function launchRexAgent(input: {
   }
 
   const instruction = `Read ${input.promptPath} carefully and complete every step. Leave the Rex session as it is: do not rename it or create new sessions, because other K9 tasks share it. When finished, atomically write your structured JSON result to ${input.resultPath}.tmp and rename it to ${input.resultPath}.`;
+  const resumeLead = input.resume?.interrupted ? INTERRUPTED_INSTRUCTION_LEAD : RESUME_INSTRUCTION_LEAD;
   const errors: string[] = [];
 
   for (const engineName of order) {
@@ -513,8 +522,9 @@ export async function launchRexAgent(input: {
       buildEngineCommand(
         engine,
         input.config.executor.effort,
-        plan.launch?.mode === "resume" ? `${RESUME_INSTRUCTION_LEAD}${instruction}` : instruction,
-        plan.launch
+        plan.launch?.mode === "resume" ? `${resumeLead}${instruction}` : instruction,
+        plan.launch,
+        engineName === input.preferredEngine ? input.model || null : null
       ),
       input.cwd
     );
