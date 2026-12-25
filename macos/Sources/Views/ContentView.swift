@@ -487,6 +487,7 @@ struct ContentView: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .k9SettlesBesideLeadingColumn(isColumnShown: showsInlineSidebar)
 
                 if hasOverlayLivePanel {
                     livePanelOverlay
@@ -1676,79 +1677,55 @@ private struct ContentTabHostView: View {
 
         ZStack {
             if hasTaskListPane {
-                ContentTaskSplitPane(
-                    store: store,
-                    layoutMode: layoutMode,
-                    rightPaneWidth: rightPaneWidth,
-                    taskListWidth: $taskListWidth,
-                    onOpenLightbox: onOpenLightbox,
-                    onRequestPublishDraft: onRequestPublishDraft,
-                    onRequestMergePR: onRequestMergePR,
-                    onRequestCreatePR: onRequestCreatePR,
-                    onRequestMergeLocal: onRequestMergeLocal,
-                    onRequestCloseTask: onRequestCloseTask,
-                    onRequestRejectEvaluation: onRequestRejectEvaluation,
-                    onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(isTaskListActive ? 1 : 0)
-                .allowsHitTesting(isTaskListActive)
-                .disabled(!isTaskListActive)
-                .accessibilityHidden(!isTaskListActive)
-                .zIndex(isTaskListActive ? 1 : 0)
+                ContentTabPane(isActive: isTaskListActive) {
+                    ContentTaskSplitPane(
+                        store: store,
+                        layoutMode: layoutMode,
+                        rightPaneWidth: rightPaneWidth,
+                        taskListWidth: $taskListWidth,
+                        onOpenLightbox: onOpenLightbox,
+                        onRequestPublishDraft: onRequestPublishDraft,
+                        onRequestMergePR: onRequestMergePR,
+                        onRequestCreatePR: onRequestCreatePR,
+                        onRequestMergeLocal: onRequestMergeLocal,
+                        onRequestCloseTask: onRequestCloseTask,
+                        onRequestRejectEvaluation: onRequestRejectEvaluation,
+                        onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
+                    )
+                }
             }
 
             if hasCommentsPane {
-                CommentsPane(store: store, isActive: activeTab == .comments)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(activeTab == .comments ? 1 : 0)
-                    .allowsHitTesting(activeTab == .comments)
-                    .disabled(activeTab != .comments)
-                    .accessibilityHidden(activeTab != .comments)
-                    .zIndex(activeTab == .comments ? 1 : 0)
+                ContentTabPane(isActive: activeTab == .comments) {
+                    CommentsPane(store: store, isActive: activeTab == .comments)
+                }
             }
 
             if hasWorkbenchPane {
-                ContentWorkbenchPane(
-                    store: store,
-                    onOpenLightbox: onOpenLightbox
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(activeTab == .workbench ? 1 : 0)
-                .allowsHitTesting(activeTab == .workbench)
-                .disabled(activeTab != .workbench)
-                .accessibilityHidden(activeTab != .workbench)
-                .zIndex(activeTab == .workbench ? 1 : 0)
+                ContentTabPane(isActive: activeTab == .workbench) {
+                    ContentWorkbenchPane(
+                        store: store,
+                        onOpenLightbox: onOpenLightbox
+                    )
+                }
             }
 
             if hasLiveRexPane {
-                LiveRexView(store: store)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(activeTab == .liveRex ? 1 : 0)
-                    .allowsHitTesting(activeTab == .liveRex)
-                    .disabled(activeTab != .liveRex)
-                    .accessibilityHidden(activeTab != .liveRex)
-                    .zIndex(activeTab == .liveRex ? 1 : 0)
+                ContentTabPane(isActive: activeTab == .liveRex) {
+                    LiveRexView(store: store)
+                }
             }
 
             if hasRuntimePane {
-                RuntimeView(store: store)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(activeTab == .runtime ? 1 : 0)
-                    .allowsHitTesting(activeTab == .runtime)
-                    .disabled(activeTab != .runtime)
-                    .accessibilityHidden(activeTab != .runtime)
-                    .zIndex(activeTab == .runtime ? 1 : 0)
+                ContentTabPane(isActive: activeTab == .runtime) {
+                    RuntimeView(store: store)
+                }
             }
 
             if hasSettingsPane {
-                SettingsView(store: store, initialWidth: rightPaneWidth)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(activeTab == .settings ? 1 : 0)
-                    .allowsHitTesting(activeTab == .settings)
-                    .disabled(activeTab != .settings)
-                    .accessibilityHidden(activeTab != .settings)
-                    .zIndex(activeTab == .settings ? 1 : 0)
+                ContentTabPane(isActive: activeTab == .settings) {
+                    SettingsView(store: store, initialWidth: rightPaneWidth)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1770,6 +1747,59 @@ private struct ContentTabHostView: View {
                 onTabSelected()
             }
         }
+    }
+}
+
+private struct ContentTabPane<Content: View>: View {
+    let isActive: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        K9InactivePaneLayout(isActive: isActive) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transaction(value: isActive) { $0.animation = nil }
+        }
+        .opacity(isActive ? 1 : 0)
+        .allowsHitTesting(isActive)
+        .disabled(!isActive)
+        .accessibilityHidden(!isActive)
+        .zIndex(isActive ? 1 : 0)
+    }
+}
+
+private struct K9InactivePaneLayout: Layout {
+    var isActive: Bool
+
+    struct Cache {
+        var size: CGSize?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {}
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        if isActive || cache.size == nil {
+            cache.size = bounds.size
+        }
+        let size = cache.size ?? bounds.size
+        for subview in subviews {
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(size))
+        }
+    }
+}
+
+private extension View {
+    func k9SettlesBesideLeadingColumn(isColumnShown: Bool) -> some View {
+        transaction(value: isColumnShown) { $0.animation = nil }
+            .geometryGroup()
     }
 }
 
@@ -1881,6 +1911,7 @@ private struct ContentTaskSplitPane: View {
                     }
 
                     detailPaneView(onBackToList: nil)
+                        .k9SettlesBesideLeadingColumn(isColumnShown: !isSecondaryCollapsed)
                 }
                 .clipped()
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)

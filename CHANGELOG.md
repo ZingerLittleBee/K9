@@ -32,6 +32,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - ⌘W no longer quits K9.app without asking. Outside a Live Rex terminal, ⌘W and ⌥⌘W now ask whether to quit, since closing the window quits the app; in Live Rex they still close the pane or the tab. Holding ⌘W after the last pane closed no longer closes the window either.
 - Archive asks before it deletes anything. When archiving would remove the task's worktree or close its Rex tab, K9.app first says what goes away: the Rex tab, the worktree, the local `k9/` branch and any changes that are not committed or not pushed. A task with neither is archived at once, as before. This applies to Archive in the inspector and in the task's right-click menu.
 - The buttons at the bottom of the inspector keep their places from task to task. GitHub, Rex and Hold are dimmed when they do not apply instead of disappearing, and Hold and Archive form a group of their own.
+- Showing or hiding the sidebar (⌘/) or the task list (⌘B) lays the page out once and then slides it, instead of laying it out again on every frame, so the animation no longer stutters on long task pages. Pages that are not showing are laid out when you open them.
 
 ### Removed
 
