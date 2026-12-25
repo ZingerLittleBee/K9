@@ -152,6 +152,7 @@ struct K9MarkdownProseView: NSViewRepresentable {
 final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
     var quoteBarColor: NSColor = K9Surface.strongBorderNSColor(.dark)
     private var outsideClickMonitor: Any?
+    private var isMeasuring = false
 
     deinit {
         removeOutsideClickMonitor()
@@ -209,6 +210,9 @@ final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
         if let proposalWidth, proposalWidth == 0 {
             return .zero
         }
+
+        isMeasuring = true
+        defer { isMeasuring = false }
 
         let isConstrained = proposalWidth.map { $0.isFinite && $0 > 0 } ?? false
         let targetWidth = isConstrained ? proposalWidth! : CGFloat.greatestFiniteMagnitude
@@ -348,7 +352,7 @@ final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
     }
 
     private func syncTextContainerWidth(_ width: CGFloat) {
-        guard width.isFinite, width > 0, let textContainer else { return }
+        guard !isMeasuring, width.isFinite, width > 0, let textContainer else { return }
         let targetWidth = max(1, width - textContainerInset.width * 2)
         if abs(textContainer.containerSize.width - targetWidth) > 0.25
             || textContainer.containerSize.height != .greatestFiniteMagnitude
