@@ -382,11 +382,16 @@ export function rexLabelSuffix(target: RepoTarget): string {
   return repo.legacy_task_ids ? "" : ` ${TASK_ID_SEPARATOR}${repo.key}`;
 }
 
-export function summarizeProjects(config: K9Config): ProjectSummary[] {
+export function summarizeProjects(
+  config: K9Config,
+  pausedSince: (projectId: string) => string | null = () => null
+): ProjectSummary[] {
   return config.projects.map((project) => ({
     id: project.id,
     name: project.name,
     description: project.description,
+    paused: project.paused,
+    paused_since: project.paused ? pausedSince(project.id) : null,
     autonomy_level: project.autonomy_level ?? null,
     auto_ship_after_gates: project.auto_ship_after_gates ?? null,
     engine: project.engine ?? null,

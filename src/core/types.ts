@@ -281,6 +281,7 @@ export interface ProjectConfig {
   id: string;
   name: string;
   description: string;
+  paused: boolean;
   autonomy_level?: AutonomyLevel;
   auto_ship_after_gates?: boolean;
   engine?: string;
@@ -374,6 +375,8 @@ export interface ProjectSummary {
   id: string;
   name: string;
   description: string;
+  paused: boolean;
+  paused_since: string | null;
   autonomy_level: AutonomyLevel | null;
   auto_ship_after_gates: boolean | null;
   engine: string | null;

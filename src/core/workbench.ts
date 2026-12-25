@@ -101,6 +101,7 @@ import {
   type ProjectOverrides,
   type RepoOverrides,
 } from "./projects";
+import { isRepoPaused } from "./project-pause";
 import { getRexFinalLogPath, getRunDir, parseRelatedPRs } from "./prompts";
 import { discoverGitRepos } from "./repo-discovery";
 import { captureRexTaskTail } from "./rex";
@@ -1025,14 +1026,19 @@ function withOverrides<T extends object>(target: T | null, input: Record<string,
   return { ...target, ...Object.fromEntries(overrides) } as T;
 }
 
+function resumesProject(config: K9Config, input: Record<string, unknown>): boolean {
+  return input.paused === false && findProject(config, optionalString(input, "id") ?? "")?.paused === true;
+}
+
 function policyEffect(config: K9Config, tool: string, input: Record<string, unknown>): string | undefined {
   const forProject = tool === "upsert_project";
   const fields = forProject ? PROJECT_POLICY_FIELDS : tool === "upsert_repository" ? REPO_POLICY_FIELDS : [];
   const touched = fields.filter((field) => input[field] !== undefined);
-  if (touched.length === 0) {
+  const project = findProject(config, optionalString(input, forProject ? "id" : "project_id") ?? "");
+  const resumes = forProject && resumesProject(config, input);
+  if (touched.length === 0 && !resumes) {
     return undefined;
   }
-  const project = findProject(config, optionalString(input, forProject ? "id" : "project_id") ?? "");
   const repo = forProject ? null : findRepo(config, optionalString(input, "key") ?? "");
   const targets: Array<{ name: string; repo: RepoConfig | null }> = forProject
     ? project?.repos.length
@@ -1047,7 +1053,8 @@ function policyEffect(config: K9Config, tool: string, input: Record<string, unkn
     );
     return touched.map((field) => `${target.name} · ${field}: ${before[field]} → ${after[field]}`);
   });
-  return ["In effect, now → after:", ...lines].join("\n");
+  const pause = resumes ? [`project ${project?.id} · paused: true → false`] : [];
+  return ["In effect, now → after:", ...pause, ...lines].join("\n");
 }
 
 async function overview(ctx: ToolContext): Promise<unknown> {
@@ -1071,6 +1078,7 @@ async function overview(ctx: ToolContext): Promise<unknown> {
         role: repo.role,
         platform: repo.platform,
         github_sync: repo.github_sync,
+        project_paused: isRepoPaused(config, host.db, repo.key) || undefined,
         policy: policyLines(repoPolicy(config, findProject(config, repo.project_id), repo)),
         open_tasks: tasks.filter((task) => task.repo_key === repo.key).length,
       })
@@ -3597,7 +3605,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_project",
     description:
-      "Create a project (create: true) or change an existing project's name, description or policy (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. autonomy_level, auto_ship_after_gates and engine apply to every repository of the project instead of the K9-wide settings; null removes one, so the K9-wide value applies again. Passing any of these three, also on create or as null, or changing the name or description of an existing project, waits for the maintainer's confirmation in the app.",
+      "Create a project (create: true) or change an existing project's name, description, policy or pause (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. autonomy_level, auto_ship_after_gates and engine apply to every repository of the project instead of the K9-wide settings; null removes one, so the K9-wide value applies again. paused: true pauses the project: K9 stops polling it, learning from it, merging its armed PRs and starting anything there by itself, and runs you queue there wait too; only what the maintainer starts in the app or the k9 CLI runs. paused: false resumes it and continues what was held back. Passing any of the three policy values, also on create or as null, resuming a paused project, or changing the name or description of an existing project, waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
@@ -3613,6 +3621,12 @@ const TOOLS: ToolHandler[] = [
           description: "Whether K9 pushes fixes and opens PRs by itself once the quality gates pass; null inherits",
         },
         engine: { type: ["string", "null"], description: "Coding engine name from get_settings; null inherits" },
+        paused: { type: "boolean", description: "true pauses the project, false resumes it" },
+        skip_backlog: {
+          type: "boolean",
+          description:
+            "Only with paused: false. true leaves the PRs, issues and comments that came in during the pause alone instead of handling them; new commits on PRs K9 already tracks are screened either way. Pass it only when the maintainer asks for it",
+        },
         create: { type: "boolean", description: "true to create the project; omit to edit an existing one" },
       },
       required: ["id"],
@@ -3620,14 +3634,15 @@ const TOOLS: ToolHandler[] = [
     },
     effect: "change",
     reconfigures: true,
-    confirm: (input) =>
+    confirm: (input, { config }) =>
       changesPolicy(input, PROJECT_POLICY_FIELDS) ||
+      resumesProject(config, input) ||
       (input.create !== true && (input.name !== undefined || input.description !== undefined)),
     run: async (input, { host }) => {
       const id = optionalString(input, "id") ?? "";
       const settings = await host.request(
         "settings_upsert_project",
-        pickFields(input, ["id", "name", "description", "create", ...PROJECT_POLICY_FIELDS])
+        pickFields(input, ["id", "name", "description", "create", "paused", "skip_backlog", ...PROJECT_POLICY_FIELDS])
       );
       return { project: settingsEntry(settings, "projects", "id", id) };
     },

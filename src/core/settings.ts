@@ -29,6 +29,7 @@ import {
   findRepo,
   hasAnyGitHubSyncRepo,
   idFormProblems,
+  isGitHubSyncEnabled,
   isLocalClone,
   isPathInside,
   legacyRepo,
@@ -39,6 +40,7 @@ import {
   summarizeProjects,
   taskUrlSlug,
 } from "./projects";
+import { forgetPause, notePauseStart, projectPausedSince } from "./project-pause";
 import {
   detectGitBaseBranch,
   detectGitOrigin,
@@ -767,7 +769,7 @@ function subscriptionSettings(config: K9Config): SettingsSubscription[] {
 
 function projectSettings(config: K9Config, db: K9Database): SettingsProject[] {
   const open = db.openTaskCountsByRepo();
-  return summarizeProjects(config).map((summary) => {
+  return summarizeProjects(config, (projectId) => projectPausedSince(db, projectId)).map((summary) => {
     const project = findProject(config, summary.id)!;
     let exists = false;
     let chars = 0;
@@ -1785,12 +1787,33 @@ function upsertProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
     });
   }
   own.push(...policyEdits(payload, config, section, PROJECT_POLICY_FIELDS));
+  const wasPaused = findProject(config, id)?.paused === true;
+  const paused = has("paused") ? (flag(payload?.paused, config, "paused") as boolean) : wasPaused;
+  const skipBacklog = has("skip_backlog") && (flag(payload?.skip_backlog, config, "skip_backlog") as boolean);
+  if (has("paused")) {
+    own.push({ section, key: "paused", value: paused ? true : null });
+  }
+  const resumes = wasPaused && !paused;
+  if (skipBacklog && !resumes) {
+    throw new Error(`skip_backlog applies when a paused project is resumed; project ${id} ${paused ? "stays" : "is not"} paused`);
+  }
 
   const removedTables: string[] = [];
   const prefix = legacyMaterializationEdits(config);
   const edits = projectEdits(prefix, own, removedTables);
   backupLegacyConfig(config);
-  writeConfigEdits(edits, removedTables);
+  db.transaction(() => {
+    if (paused) {
+      notePauseStart(db, id);
+    }
+    if (skipBacklog) {
+      const at = new Date().toISOString();
+      for (const repo of findProject(config, id)?.repos.filter(isGitHubSyncEnabled) ?? []) {
+        db.skipRepoBacklog(repo.key, at);
+      }
+    }
+    writeConfigEdits(edits, removedTables);
+  });
   logEdits(edits, removedTables, log);
   if (create) {
     try {
@@ -1799,7 +1822,7 @@ function upsertProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
       log(`Settings: could not create the project document: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return NO_EFFECTS;
+  return resumes ? { ...NO_EFFECTS, tick: true } : NO_EFFECTS;
 }
 
 function removeProject(payload: Payload, log: LogFn, db: K9Database): SettingsEffects {
@@ -1826,6 +1849,7 @@ function removeProject(payload: Payload, log: LogFn, db: K9Database): SettingsEf
   const edits = projectEdits(prefix, [], removedTables);
   backupLegacyConfig(config);
   writeConfigEdits(edits, removedTables);
+  forgetPause(db, project.id);
   logEdits(edits, removedTables, log);
   return NO_EFFECTS;
 }

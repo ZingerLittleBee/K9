@@ -618,8 +618,21 @@ export class K9Database {
     this.db.query("DELETE FROM repo_baselines WHERE repo_key = ?").run(repoKey);
   }
 
+  skipRepoBacklog(repoKey: string, at: string): void {
+    this.db.query("UPDATE repo_baselines SET baseline_at = ? WHERE repo_key = ?").run(at, repoKey);
+    this.db
+      .query(
+        "UPDATE tasks SET comments_seen_at = ? WHERE repo_key = ? AND status != 'archived' AND (comments_seen_at IS NULL OR comments_seen_at < ?)"
+      )
+      .run(at, repoKey, at);
+  }
+
   close(): void {
     this.db.close();
+  }
+
+  transaction<T>(work: () => T): T {
+    return this.db.transaction(work).immediate();
   }
 
   setMeta(key: string, value: string): void {
@@ -1533,10 +1546,12 @@ export class K9Database {
     return this.getRun(id);
   }
 
-  nextPendingRun(taskId: string): RunRecord | null {
+  nextPendingRun(taskId: string, requestedBy: RunRequester | null = null): RunRecord | null {
     return this.db
-      .query("SELECT * FROM runs WHERE task_id = ? AND status = 'pending' ORDER BY id ASC LIMIT 1")
-      .get(taskId) as RunRecord | null;
+      .query(
+        "SELECT * FROM runs WHERE task_id = ?1 AND status = 'pending' AND (?2 IS NULL OR requested_by = ?2) ORDER BY id ASC LIMIT 1"
+      )
+      .get(taskId, requestedBy) as RunRecord | null;
   }
 
   findPendingRun(taskId: string, kind: RunKind): RunRecord | null {

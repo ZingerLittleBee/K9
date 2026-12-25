@@ -3,6 +3,7 @@ import type { MemoryHost } from "./memory-agent";
 import { auditDue, auditMemory } from "./memory-audit";
 import { dueWindow, learnMemory } from "./memory-curator";
 import { memoryHold } from "./memory-hold";
+import { isProjectPaused } from "./project-pause";
 import { describeMemoryBatch, summarizeMemoryBatch } from "./memory-report";
 import type { K9Config, MemoryBatch, MemoryUndo, ProjectConfig } from "./types";
 import { dayStart } from "./usage";
@@ -34,6 +35,9 @@ export async function runDueMemoryBatch(config: K9Config, db: K9Database, host: 
   for (const { project, run } of jobsOfTheDay(config.projects)) {
     if (host.signal.aborted || !host.enabled() || memoryHold(config, db, false) !== null) {
       return false;
+    }
+    if (isProjectPaused(config, db, project.id)) {
+      continue;
     }
     const batch = await run(config, db, project, host);
     if (batch) {

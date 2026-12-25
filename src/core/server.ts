@@ -121,6 +121,7 @@ import {
   tryScopeConfigForTask,
   writeProjectInstructions,
 } from "./projects";
+import { projectPausedSince } from "./project-pause";
 import { previewSnapshots, readPreviewLogTail, reconcilePreviews, startPreview, stopPreview } from "./preview";
 import { getRexFinalLogPath, snapshotPromptTemplates } from "./prompts";
 import {
@@ -579,7 +580,7 @@ export async function runServerDaemon(): Promise<void> {
       engine_effort: cfg.executor.effort,
       available_engines: Object.keys(cfg.executor.engines),
       repo: (legacyRepo(cfg) ?? listRepos(cfg)[0])?.repo ?? "",
-      projects: summarizeProjects(cfg),
+      projects: summarizeProjects(cfg, (projectId) => projectPausedSince(db, projectId)),
       project_drafts: projectDraftsSnapshot(cfg),
       project_draft_provider: agentProviderLabel(cfg),
       subscription_logins: subscriptionLoginsSnapshot(),
@@ -1211,7 +1212,7 @@ export async function runServerDaemon(): Promise<void> {
               const num = requireItemNumber(req.payload?.number, "issue");
               const preferredEngine =
                 typeof req.payload?.engine === "string" ? req.payload.engine : null;
-              const task = await enqueueIssue(cfg, db, num, { preferredEngine, log });
+              const task = await enqueueIssue(cfg, db, num, { preferredEngine, requestedBy: "operator", log });
               await refreshRexSessions();
               const snapshot = broadcastSnapshot();
               sendResp(true, { task }, undefined, snapshot);
@@ -2212,7 +2213,7 @@ export async function runServerDaemon(): Promise<void> {
               const result = await createIssueAction(
                 cfg,
                 db,
-                { title, body, labels, enqueue, implement, agentCli, note },
+                { title, body, labels, enqueue, implement, agentCli, note, requestedBy: "operator" },
                 log
               );
               await refreshRexSessions();

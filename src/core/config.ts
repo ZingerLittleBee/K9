@@ -325,8 +325,10 @@ function normalizeRepo(
       problems.push(`${where}: github_sync must be true or false; using true`);
     }
   }
-  if (raw.auto_ship_after_gates !== undefined) {
-    problems.push(`${where}: auto_ship_after_gates is set per project, not per repository; ignored`);
+  for (const key of ["paused", "auto_ship_after_gates"]) {
+    if (raw[key] !== undefined) {
+      problems.push(`${where}: ${key} is set per project, not per repository; ignored`);
+    }
   }
   let deviceInstallCommand = rawText(raw.device_install_command);
   const commandProblem =
@@ -463,6 +465,7 @@ function normalizeProjects(root: RawTable): {
         id,
         name: rawText(rawProject.name) || id,
         description: rawText(rawProject.description),
+        paused: strictFlag(rawProject.paused, true, "paused", where, problems) ?? false,
         autonomy_level: strictAutonomyLevel(rawProject.autonomy_level, where, problems),
         auto_ship_after_gates: strictFlag(
           rawProject.auto_ship_after_gates,
@@ -514,6 +517,7 @@ function normalizeProjects(root: RawTable): {
         id: key,
         name: name || key,
         description: "",
+        paused: false,
         instructions_path: projectDocumentPath(key),
         repos: [repo],
       });

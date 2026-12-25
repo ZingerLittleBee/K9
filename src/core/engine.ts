@@ -143,6 +143,16 @@ import {
   unscopeConfig,
 } from "./projects";
 import {
+  isProjectPaused,
+  isRepoPaused,
+  noteCatchUpDone,
+  notePauseEnd,
+  notePauseStart,
+  pausedProjectOf,
+  projectCatchUpSince,
+  projectPausedSince,
+} from "./project-pause";
+import {
   formatRelatedPRs,
   getAdhocSpecPath,
   getFollowupHistoryPath,
@@ -219,6 +229,7 @@ import type {
   K9Config,
   MergeableStatus,
   PRScreenRecord,
+  ProjectConfig,
   RelatedPRRecord,
   RepoScopedConfig,
   RunKind,
@@ -2516,7 +2527,7 @@ export async function refreshRelatedPRs(
       continue;
     }
     const config = scopeTaskOrSkip(cfg, task, log);
-    if (!config || !isGitHubSyncEnabled(config)) {
+    if (!config || !isGitHubSyncEnabled(config) || isRepoPaused(config, db, config.repo_key)) {
       continue;
     }
     const group = byRepo.get(config.repo_key) || { config, tasks: [] };
@@ -3023,6 +3034,16 @@ async function continueAfterDecision(
   }
   refreshTaskDecisionBrief(config, db, task.id);
   log(`Approved ${task.id} after its run; continuing as ${restored}`);
+  await continueAfterLastRun(config, db, task, log);
+  return db.getTask(task.id) || task;
+}
+
+async function continueAfterLastRun(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<void> {
   const lastRun = db.listRuns(task.id, { status: "done" })[0];
   if (lastRun?.kind === "interrogate") {
     const recorded = parseJsonSafe<{ interrogate_findings?: InterrogateFinding[]; findings_reproduced?: boolean }>(
@@ -3042,12 +3063,11 @@ async function continueAfterDecision(
       config,
       db,
       task.id,
-      lastRun?.kind === "verify" ? "verify" : "default",
+      lastRun?.kind ?? "default",
       latestRecordedResult(task.id)?.result ?? null,
       log
     );
   }
-  return db.getTask(task.id) || task;
 }
 
 const MAX_SNAPSHOT_FOLLOWUP_MESSAGES = 40;
@@ -3823,13 +3843,26 @@ export function dispatchQueuedTasks(
   return serializeDispatch(() => dispatchQueuedTasksOnce(instanceConfig, db, log));
 }
 
-function claimNextRun(db: K9Database, taskId: string): RunRecord {
+function pausedProjectStep(project: ProjectConfig): string {
+  return `Waiting: project ${project.name} is paused`;
+}
+
+function holdForPausedProject(db: K9Database, task: TaskRecord, project: ProjectConfig, log: LogFn): void {
+  notePauseStart(db, project.id);
+  const step = pausedProjectStep(project);
+  if (task.progress_step !== step) {
+    db.updateTask(task.id, { progress_step: step });
+    log(`Holding queued ${task.id}: project ${project.id} is paused`);
+  }
+}
+
+function claimNextRun(db: K9Database, taskId: string, requestedBy: RunRequester | null): RunRecord {
   const stale = db.getRunningRun(taskId);
   if (stale) {
     db.updateRun(stale.id, { status: "cancelled", finished_at: new Date().toISOString() });
   }
   return (
-    db.nextPendingRun(taskId) ||
+    db.nextPendingRun(taskId, requestedBy) ||
     db.createRun({ task_id: taskId, kind: "default", requested_by: "system" })
   );
 }
@@ -3954,11 +3987,16 @@ async function dispatchQueuedTasksOnce(
     if (!config) {
       continue;
     }
+    const pausedProject = pausedProjectOf(config, db, config.repo_key);
+    if (pausedProject && !db.nextPendingRun(task.id, "operator")) {
+      holdForPausedProject(db, task, pausedProject, log);
+      continue;
+    }
     if (db.countRunningTasks() >= config.max_concurrency) {
       break;
     }
 
-    const run = claimNextRun(db, task.id);
+    const run = claimNextRun(db, task.id, pausedProject ? "operator" : null);
     const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
     const resumingInterruptedRun = request.resume_interrupted === true;
     const isFollowupMode = run.kind === "followup";
@@ -7101,6 +7139,31 @@ async function shipAfterGates(
   }
 }
 
+const PAUSED_POST_RUN_DECISION = "paused-project:deferred-post-run";
+
+function deferWhilePaused(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  runKind: RunKind,
+  log: LogFn
+): boolean {
+  const project = pausedProjectOf(config, db, task.repo_key);
+  if (!project) {
+    return false;
+  }
+  notePauseStart(db, project.id);
+  log(`Deferred what follows the ${runKind} run of ${task.id}: project ${project.id} is paused`);
+  recordTaskDecision(task.id, {
+    phase: "autonomy",
+    decision: PAUSED_POST_RUN_DECISION,
+    why: `Project ${project.name} is paused; K9 continues with the quality gates once it is resumed`,
+    evidence: `run=${runKind}`,
+    result: "deferred",
+  });
+  return true;
+}
+
 async function continueAfterInterrogation(
   config: K9Config,
   db: K9Database,
@@ -7109,7 +7172,7 @@ async function continueAfterInterrogation(
   log: LogFn
 ): Promise<void> {
   const task = db.getTask(taskId);
-  if (!task) {
+  if (!task || deferWhilePaused(config, db, task, "interrogate", log)) {
     return;
   }
   const change = await resolveTaskChange(task);
@@ -7150,6 +7213,9 @@ async function runPostRunAutonomy(
   const level = effectiveAutonomyLevel(config, task);
   const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1;
   if (runKind === "interrogate" || runKind === "eval_test") {
+    return;
+  }
+  if ((level !== "manual" || approvedEvalAutoPR) && deferWhilePaused(config, db, task, runKind, log)) {
     return;
   }
   if (level === "manual") {
@@ -9322,22 +9388,22 @@ export async function pollGitHubNewItems(
   if (!cfg.auto_poll_github) {
     return;
   }
-  const paused = new Map(
+  const blocked = new Map(
     idFormProblems(cfg, db.idFormsByRepo(), db.unassignedOpenTaskUrls()).map((problem) => [
       problem.repo_key,
       problem.message,
     ])
   );
   for (const key of [...idFormPausedLogged]) {
-    if (!paused.has(key)) {
+    if (!blocked.has(key)) {
       idFormPausedLogged.delete(key);
     }
   }
   for (const config of repoScopes(cfg)) {
-    if (!isGitHubSyncEnabled(config)) {
+    if (!isGitHubSyncEnabled(config) || isRepoPaused(config, db, config.repo_key)) {
       continue;
     }
-    const reason = paused.get(config.repo_key);
+    const reason = blocked.get(config.repo_key);
     if (reason) {
       if (!idFormPausedLogged.has(config.repo_key)) {
         idFormPausedLogged.add(config.repo_key);
@@ -9373,6 +9439,9 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
       await fetchOriginBranch(config.repo_path, config.base_branch);
     }
     for (const pr of prs) {
+      if (isRepoPaused(config, db, config.repo_key)) {
+        break;
+      }
       const taskId = prTaskId(config, pr.number);
       const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
       if (skip) {
@@ -9570,6 +9639,9 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
     const tally = { listed: issues.length, left: 0 };
     issueCount = tally;
     for (const issue of issues) {
+      if (isRepoPaused(config, db, config.repo_key)) {
+        break;
+      }
       const taskId = issueTaskId(config, issue.number);
       const { task: existing, skip } = pollRepoTask(config, db, taskId, log);
       if (skip) {
@@ -9674,7 +9746,7 @@ export async function refreshIssueBriefs(
   const worker = async () => {
     for (let task = queue.shift(); task; task = queue.shift()) {
       const config = scopeTaskOrSkip(cfg, task, log);
-      if (!config) {
+      if (!config || isRepoPaused(config, db, config.repo_key)) {
         continue;
       }
       try {
@@ -9714,11 +9786,67 @@ export async function refreshIssueBriefs(
   return written;
 }
 
+const BUSY_STATUSES: TaskStatus[] = ["queued", "triaging", "running", "awaiting_input"];
+
+function reconcileProjectPauses(config: K9Config, db: K9Database, log: LogFn): void {
+  for (const project of config.projects) {
+    if (project.paused) {
+      if (notePauseStart(db, project.id)) {
+        log(`Project ${project.id} is paused`);
+      }
+    } else if (projectPausedSince(db, project.id) !== null) {
+      notePauseEnd(db, project.id);
+      log(`Project ${project.id} is resumed`);
+    }
+  }
+}
+
+function deferredSince(taskId: string, since: string): boolean {
+  return readDecisionLog(getRunDir(taskId)).some(
+    (entry) => entry.decision === PAUSED_POST_RUN_DECISION && entry.ts >= since
+  );
+}
+
+async function catchUpResumedProjects(config: K9Config, db: K9Database, log: LogFn): Promise<void> {
+  for (const project of config.projects) {
+    const since = projectCatchUpSince(db, project.id);
+    if (since === null || isProjectPaused(config, db, project.id)) {
+      continue;
+    }
+    const repoKeys = new Set<string | null>(project.repos.map((repo) => repo.key));
+    for (const { id } of db.listTasks(false).filter((task) => repoKeys.has(task.repo_key))) {
+      const task = db.getTask(id);
+      if (!task) {
+        continue;
+      }
+      const pending = db.nextPendingRun(id);
+      if (task.status === "queued" && task.progress_step === pausedProjectStep(project)) {
+        db.updateTask(id, { progress_step: RUN_QUEUE_STEP[pending?.kind ?? "default"] });
+      }
+      if (pending || BUSY_STATUSES.includes(task.status) || !deferredSince(id, since)) {
+        continue;
+      }
+      const scoped = scopeTaskOrSkip(config, task, log);
+      if (!scoped) {
+        continue;
+      }
+      log(`Continuing ${id} after the pause of project ${project.id}`);
+      try {
+        await continueAfterLastRun(scoped, db, task, log);
+      } catch (err) {
+        log(`Could not continue ${id} after the pause: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    noteCatchUpDone(db, project.id);
+  }
+}
+
 export async function runTick(
   config: K9Config,
   db: K9Database,
   log: LogFn = () => {}
 ): Promise<void> {
+  reconcileProjectPauses(config, db, log);
   await syncSimulatorPool(config, db);
   await reapCompletedAndStalledRuns(config, db, log);
   await sweepScratchWorktrees(config, db, log);
@@ -9726,6 +9854,7 @@ export async function runTick(
   await checkArmedAutoMerges(config, db, log);
   await runGC(config, db, log);
   await pollGitHubNewItems(config, db, log);
+  await catchUpResumedProjects(config, db, log);
   await refreshRelatedPRs(config, db, log);
   refreshDecisionBriefs(config, db);
   await dispatchQueuedTasks(config, db, log);
@@ -12135,7 +12264,7 @@ export async function checkActiveCIFixLoops(
   let changed = false;
   for (const task of activeLoops) {
     const config = scopeTaskOrSkip(cfg, task, log);
-    if (!config) {
+    if (!config || isRepoPaused(config, db, config.repo_key)) {
       continue;
     }
     if (task.kind !== "pr") {
@@ -13662,7 +13791,7 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
   let changed = false;
   for (const task of armedTasks) {
     const config = scopeTaskOrSkip(cfg, task, log);
-    if (!config) {
+    if (!config || isRepoPaused(config, db, config.repo_key)) {
       continue;
     }
     if (task.kind !== "pr" || !task.auto_merge_method) {
