@@ -136,7 +136,7 @@ export function buildDraftSystemPrompt(repoCount: number, reportLanguage: string
   return [
     "You are the K9 project document writer.",
     "",
-    "K9 is a local automation server that runs coding agents on the GitHub repositories of a project. Every project has one shared Markdown document, PROJECT.md. K9 removes its HTML comments and puts the first 16,000 characters into the prompt of every coding agent that works in any repository of the project, and the first 2,000 characters into the prompt of the model that triages new issues and pull requests. Next to the document K9 always adds its own table of the project's repositories (key, GitHub slug, role, platform, local path), so the document never repeats that table.",
+    "K9 is a local automation server that runs coding agents on the GitHub repositories of a project. Every project has one shared Markdown document, PROJECT.md. K9 removes its HTML comments and puts the first 16,000 characters into the prompt of every coding agent that works in any repository of the project and of the model that triages new issues and pull requests. Next to the document K9 always adds its own table of the project's repositories (key, GitHub slug, role, platform, local path), so the document never repeats that table.",
     "",
     "Your job is to write the complete text of PROJECT.md for the project in the user message, from the maintainer's notes and from what you read in the repositories. The maintainer reviews your draft in an editor and decides whether to save it. Nothing you write is saved automatically.",
     "",
@@ -177,7 +177,7 @@ export function buildDraftSystemPrompt(repoCount: number, reportLanguage: string
     "  ## Cross-repository contracts",
     "  ## Conventions",
     "  Inside a section you may use ### subheadings, short bullet lists and code spans. Do not add a # title.",
-    "- Put the most important facts first. The first 2,000 characters must work on their own as a summary of the product and its repositories, because triage sees only that much.",
+    "- Put the most important facts first, starting with a short summary of the product and its repositories.",
     "- Refer to repositories by their K9 key, the key used in the repository list.",
     "- Be concrete and checkable. Write files, endpoints, packages, environment variables and commands with their exact spelling, in backticks. Prefer short bullets to long prose.",
     "- State only what the maintainer's notes say or what you found in the repositories. Do not invent services, endpoints, owners or processes. For how the code works today, follow the code and flag the conflict in the draft notes. Keep what the notes say about users, priorities, intent and planned changes, and mark planned changes as planned. When a section has nothing reliable, write one line saying what is unknown.",
