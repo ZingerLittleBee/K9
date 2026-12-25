@@ -41859,6 +41859,125 @@
           }
         }
       }
+    },
+    "Archive %@?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive %@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档 %@？"
+          }
+        }
+      }
+    },
+    "The Rex tab of this task will be closed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Rex tab of this task will be closed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个任务的 Rex 标签页会被关闭。"
+          }
+        }
+      }
+    },
+    "The worktree and the local branch %@ will be deleted, together with any changes that are not committed or not pushed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The worktree and the local branch %@ will be deleted, together with any changes that are not committed or not pushed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree 和本地分支 %@ 会被删除，未提交和未推送的改动也会一起丢失。"
+          }
+        }
+      }
+    },
+    "The worktree will be deleted, together with any changes that are not committed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The worktree will be deleted, together with any changes that are not committed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worktree 会被删除，未提交的改动也会一起丢失。"
+          }
+        }
+      }
+    },
+    "Restore brings back the task, not the code.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore brings back the task, not the code."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消归档只恢复任务记录，不恢复代码。"
+          }
+        }
+      }
+    },
+    "This task has no GitHub item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This task has no GitHub item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任务没有对应的 GitHub 条目"
+          }
+        }
+      }
+    },
+    "Already on hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already on hold"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已经在搁置中"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

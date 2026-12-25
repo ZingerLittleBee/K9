@@ -352,6 +352,7 @@ public final class K9Store {
         }
     }
     public var sideChatFocusRequestId: Int = 0
+    public var pendingArchiveConfirmation: TaskRecord? = nil
     public var sideChatDismissedContextId: String? = nil
     public private(set) var pendingWorkbenchTargetSessionId: String? = nil
     public var showsArchivedWorkbenchSessions = false {
@@ -2741,6 +2742,44 @@ public final class K9Store {
             payload: ["task_id": .string(task.id)],
             successNotice: String(localized: "Resumed \(task.displayNumber)")
         )
+    }
+
+    public func archiveDiscardsLocalWork(_ task: TaskRecord) -> Bool {
+        guard task.repoConfigured, let worktreePath = task.worktreePath, !worktreePath.isEmpty else {
+            return false
+        }
+        guard let repo = repo(for: task) else { return true }
+        let worktree = Self.standardizedPath(worktreePath)
+        return worktree != Self.standardizedPath(repo.repoPath)
+            && worktree.hasPrefix(Self.standardizedPath(repo.worktreeRoot) + "/")
+    }
+
+    private static func standardizedPath(_ path: String) -> String {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.path
+    }
+
+    public func requestArchive(_ task: TaskRecord) {
+        if archiveDiscardsLocalWork(task) || task.rexSessionId != nil {
+            pendingArchiveConfirmation = task
+        } else {
+            Task { await archiveTask(task) }
+        }
+    }
+
+    public func archiveConfirmationMessage(for task: TaskRecord) -> String {
+        var parts: [String] = []
+        if task.rexSessionId != nil {
+            parts.append(String(localized: "The Rex tab of this task will be closed."))
+        }
+        if archiveDiscardsLocalWork(task) {
+            if let branch = task.branchName, branch.hasPrefix("k9/") {
+                parts.append(String(localized: "The worktree and the local branch \(branch) will be deleted, together with any changes that are not committed or not pushed."))
+            } else {
+                parts.append(String(localized: "The worktree will be deleted, together with any changes that are not committed."))
+            }
+            parts.append(String(localized: "Restore brings back the task, not the code."))
+        }
+        return parts.joined(separator: "\n")
     }
 
     @discardableResult

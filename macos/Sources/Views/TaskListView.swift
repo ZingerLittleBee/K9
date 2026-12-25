@@ -1381,7 +1381,7 @@ private struct TaskRowContextMenuContent: View {
             }
 
             Button {
-                Task { await store.archiveTask(task) }
+                store.requestArchive(task)
             } label: {
                 Label("Archive", systemImage: "archivebox")
             }

@@ -3186,7 +3186,7 @@ struct InspectorView: View {
         } trailing: {
             if task.status != .archived {
                 Button {
-                    Task { await store.archiveTask(task) }
+                    store.requestArchive(task)
                 } label: {
                     K9ActionButtonLabel(
                         title: String(localized: "Archive"),
@@ -3502,42 +3502,48 @@ struct InspectorView: View {
         let showsFullUtilityBar = includesPrimary ? inspectorWidth >= 680 : inspectorWidth >= 460
         let stacksBottomBar = includesPrimary && inspectorWidth < 460
 
+        let menuBar = HStack(alignment: .center, spacing: 6) {
+            bottomUtilityMenu(
+                task: task,
+                hasReport: hasReport,
+                hasWorktree: hasWorktree,
+                canOpenRex: canOpenRex
+            )
+            Spacer(minLength: 6)
+            if includesPrimary {
+                bottomPrimaryActions(
+                    task: task,
+                    artifacts: artifacts,
+                    conflictState: conflictState
+                )
+            }
+        }
+
         return Group {
             if showsFullUtilityBar {
-                HStack(alignment: .center, spacing: 6) {
-                    bottomUtilityButtons(
-                        task: task,
-                        hasReport: hasReport,
-                        hasWorktree: hasWorktree,
-                        canOpenRex: canOpenRex,
-                        hasLiveRexTab: hasLiveRexTab
-                    )
-                    Spacer(minLength: 6)
-                    if includesPrimary {
-                        bottomPrimaryActions(
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 6) {
+                        bottomUtilityButtons(
                             task: task,
-                            artifacts: artifacts,
-                            conflictState: conflictState
+                            hasReport: hasReport,
+                            hasWorktree: hasWorktree,
+                            canOpenRex: canOpenRex,
+                            hasLiveRexTab: hasLiveRexTab,
+                            primaryActionsCarryHold: includesPrimary && task.status == .needsDecision
                         )
+                        Spacer(minLength: 6)
+                        if includesPrimary {
+                            bottomPrimaryActions(
+                                task: task,
+                                artifacts: artifacts,
+                                conflictState: conflictState
+                            )
+                        }
                     }
+                    menuBar
                 }
             } else if !stacksBottomBar {
-                HStack(alignment: .center, spacing: 6) {
-                    bottomUtilityMenu(
-                        task: task,
-                        hasReport: hasReport,
-                        hasWorktree: hasWorktree,
-                        canOpenRex: canOpenRex
-                    )
-                    Spacer(minLength: 6)
-                    if includesPrimary {
-                        bottomPrimaryActions(
-                            task: task,
-                            artifacts: artifacts,
-                            conflictState: conflictState
-                        )
-                    }
-                }
+                menuBar
             } else {
                 K9FlowLayout(spacing: 6, lineSpacing: 6) {
                     bottomUtilityMenu(
@@ -3571,7 +3577,8 @@ struct InspectorView: View {
         hasReport: Bool,
         hasWorktree: Bool,
         canOpenRex: Bool,
-        hasLiveRexTab: Bool
+        hasLiveRexTab: Bool,
+        primaryActionsCarryHold: Bool
     ) -> some View {
             Button {
                 store.openHTMLReport(for: task)
@@ -3584,7 +3591,7 @@ struct InspectorView: View {
             .disabled(!hasReport)
             .help(String(localized: "Open HTML Report"))
 
-            if task.hasGitHubItem {
+            if task.hasGitHubItem || store.repo(for: task)?.githubSync == true {
                 Button {
                     store.openGitHubURL(for: task)
                 } label: {
@@ -3593,7 +3600,12 @@ struct InspectorView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .fixedSize(horizontal: true, vertical: false)
-                .help(String(localized: "Open on GitHub"))
+                .disabled(!task.hasGitHubItem)
+                .help(
+                    task.hasGitHubItem
+                        ? String(localized: "Open on GitHub")
+                        : String(localized: "This task has no GitHub item")
+                )
             }
 
             Button {
@@ -3607,24 +3619,22 @@ struct InspectorView: View {
             .disabled(!hasWorktree)
             .help(String(localized: "Reveal Worktree in Finder"))
 
-            if canOpenRex || task.isFeatureEval {
-                Button {
-                    store.openInRex(for: task)
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Rex"), symbolName: "terminal")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(!canOpenRex)
-                .help(
-                    canOpenRex
-                        ? (hasLiveRexTab
-                            ? String(localized: "Focus \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
-                            : String(localized: "Open \(task.rexDisplayTabLabel) tab in Rex (k9 session)"))
-                        : String(localized: "No active Rex session or worktree yet")
-                )
+            Button {
+                store.openInRex(for: task)
+            } label: {
+                K9ActionButtonLabel(title: String(localized: "Rex"), symbolName: "terminal")
             }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(!canOpenRex)
+            .help(
+                canOpenRex
+                    ? (hasLiveRexTab
+                        ? String(localized: "Focus \(task.rexDisplayTabLabel) tab in Rex (k9 session)")
+                        : String(localized: "Open \(task.rexDisplayTabLabel) tab in Rex (k9 session)"))
+                    : String(localized: "No active Rex session or worktree yet")
+            )
 
             if task.isPR || task.isIssue || task.isFeatureEval || task.isLocal {
                 Button {
@@ -3638,22 +3648,32 @@ struct InspectorView: View {
                 .help(String(localized: "Open a new K9 Agent conversation with this task attached"))
             }
 
-            if task.status != .archived && task.status != .onHold && task.status != .needsDecision && !task.isFeatureEval {
-                Button {
-                    Task { await store.holdTask(task) }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                .help(String(localized: "Put on hold (auto-wakes on new reply or commit)"))
-            }
-
             if task.status != .archived && !task.isFeatureEval {
+                let canHold = task.status != .onHold
+
+                Divider()
+                    .frame(height: 16)
+                    .padding(.horizontal, 3)
+
+                if !primaryActionsCarryHold {
+                    Button {
+                        Task { await store.holdTask(task) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Hold"), symbolName: "pause.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(!canHold || store.isPerformingAction || !store.connectionState.isConnected)
+                    .help(
+                        canHold
+                            ? String(localized: "Put on hold (auto-wakes on new reply or commit)")
+                            : String(localized: "Already on hold")
+                    )
+                }
+
                 Button {
-                    Task { await store.archiveTask(task) }
+                    store.requestArchive(task)
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Archive"), symbolName: "archivebox")
                 }
@@ -3728,7 +3748,7 @@ struct InspectorView: View {
 
             if task.status != .archived && !task.isFeatureEval {
                 Button {
-                    Task { await store.archiveTask(task) }
+                    store.requestArchive(task)
                 } label: {
                     Label(String(localized: "Archive"), systemImage: "archivebox")
                 }

@@ -341,6 +341,25 @@ struct ContentView: View {
         } message: {
             Text(String(localized: "Closing the window quits K9."))
         }
+        .confirmationDialog(
+            String(localized: "Archive \(store.pendingArchiveConfirmation?.displayNumber ?? "")?"),
+            isPresented: Binding(
+                get: { store.pendingArchiveConfirmation != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        store.pendingArchiveConfirmation = nil
+                    }
+                }
+            ),
+            presenting: store.pendingArchiveConfirmation
+        ) { task in
+            Button(String(localized: "Archive"), role: .destructive) {
+                Task { await store.archiveTask(task) }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: { task in
+            Text(store.archiveConfirmationMessage(for: task))
+        }
         .onAppear {
             installShortcutMonitor()
         }
@@ -838,6 +857,7 @@ struct ContentView: View {
             || rejectEvalContext != nil
             || forceApproveEvalContext != nil
             || isQuitConfirmationPresented
+            || store.pendingArchiveConfirmation != nil
     }
 
     private var hasMarkedTextInFirstResponder: Bool {
