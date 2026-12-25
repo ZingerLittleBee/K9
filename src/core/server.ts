@@ -151,6 +151,7 @@ import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import { K9_VERSION } from "./version";
 import {
   checkWorkbenchWatches,
+  closeWorkbenchQuestion,
   expireWorkbenchActions,
   getWorkbenchSession,
   hasWorkbenchWatches,
@@ -164,6 +165,7 @@ import {
   workbenchSnapshot,
   type WorkbenchHost,
 } from "./workbench";
+import { parseAnswer, parseViewing } from "./workbench-thread";
 import {
   buildAgentResumeCommand,
   buildStrictAgentResumeCommand,
@@ -2360,6 +2362,8 @@ export async function runServerDaemon(): Promise<void> {
                 taskIds,
                 projectId,
                 images,
+                answer: parseAnswer(req.payload?.answer),
+                viewing: parseViewing(req.payload?.viewing),
               });
               sendResp(true, { session_id: sessionId }, undefined, buildSnapshot());
               break;
@@ -2386,6 +2390,15 @@ export async function runServerDaemon(): Promise<void> {
               renameWorkbenchSession(db, String(req.payload?.session_id || ""), String(req.payload?.title || ""));
               const snapshot = broadcastSnapshot();
               sendResp(true, undefined, undefined, snapshot);
+              break;
+            }
+            case "workbench_close_question": {
+              closeWorkbenchQuestion(
+                workbenchHost,
+                String(req.payload?.session_id || ""),
+                String(req.payload?.question_id || "")
+              );
+              sendResp(true, undefined, undefined, buildSnapshot());
               break;
             }
             case "workbench_confirm_action":

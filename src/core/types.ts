@@ -986,7 +986,7 @@ export interface OpenRunSummary {
   status: "pending" | "running";
 }
 
-export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event" | "action";
+export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event" | "action" | "question";
 
 export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
 
@@ -1019,6 +1019,47 @@ export interface WorkbenchAction {
   resolved_at?: string;
 }
 
+export type WorkbenchTaskView = "result" | "screenshots" | "changes" | "chat";
+
+export type WorkbenchQuestionState = "open" | "answered" | "superseded" | "closed";
+
+export interface WorkbenchQuestionItem {
+  text: string;
+  view?: WorkbenchTaskView;
+}
+
+export interface WorkbenchQuestionOption {
+  label: string;
+  recommended?: boolean;
+}
+
+export interface WorkbenchQuestionAnswer {
+  option: number;
+  changes: Array<{ item: number; note: string }>;
+}
+
+export interface WorkbenchQuestion {
+  id: string;
+  title: string;
+  note?: string;
+  items: WorkbenchQuestionItem[];
+  options: WorkbenchQuestionOption[];
+  reason?: string;
+  task_id?: string;
+  state: WorkbenchQuestionState;
+  answer?: WorkbenchQuestionAnswer;
+  created_at: string;
+  resolved_at?: string;
+}
+
+export type WorkbenchPlanState = "done" | "current" | "next" | "dropped";
+
+export interface WorkbenchPlanStep {
+  title: string;
+  state: WorkbenchPlanState;
+  task_id?: string;
+}
+
 export interface WorkbenchImage {
   path: string;
   name: string;
@@ -1040,6 +1081,10 @@ export interface WorkbenchMessage {
   duration_ms?: number;
   code?: WorkbenchNoticeCode | WorkbenchEventCode;
   action?: WorkbenchAction;
+  question?: WorkbenchQuestion;
+  answers?: string;
+  engines?: string[];
+  rounds?: number;
   created_at: string;
 }
 
@@ -1136,13 +1181,15 @@ export interface WorkbenchSessionRecord {
   preview: string | null;
   message_count: number;
   pending_action_count?: number;
+  open_question_count?: number;
   messages_json: string;
   history_json: string;
+  plan_json: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export type WorkbenchSessionRow = Omit<WorkbenchSessionRecord, "messages_json" | "history_json">;
+export type WorkbenchSessionRow = Omit<WorkbenchSessionRecord, "messages_json" | "history_json" | "plan_json">;
 
 export interface WorkbenchActivity {
   phase: "thinking" | "tool" | "writing";
@@ -1158,6 +1205,7 @@ export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   activity: WorkbenchActivity | null;
   watching: string[];
   pending_actions: number;
+  open_questions: number;
   usage: ApiUsageTotals | null;
 }
 
@@ -1282,6 +1330,7 @@ export const IPC_ACTIONS = [
   "workbench_rename",
   "workbench_confirm_action",
   "workbench_cancel_action",
+  "workbench_close_question",
   "settings_get",
   "settings_set",
   "settings_upsert_provider",

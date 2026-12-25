@@ -212,8 +212,10 @@ export class K9Database {
         preview TEXT,
         message_count INTEGER NOT NULL DEFAULT 0,
         pending_action_count INTEGER NOT NULL DEFAULT 0,
+        open_question_count INTEGER NOT NULL DEFAULT 0,
         messages_json TEXT NOT NULL DEFAULT '[]',
         history_json TEXT NOT NULL DEFAULT '[]',
+        plan_json TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -400,6 +402,8 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN decision_after_run_status TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN pending_action_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE workbench_sessions ADD COLUMN open_question_count INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE workbench_sessions ADD COLUMN plan_json TEXT",
       "CREATE INDEX IF NOT EXISTS tasks_repo_key_number ON tasks (repo_key, number)",
       "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
       "CREATE INDEX IF NOT EXISTS runs_status ON runs (status)",
@@ -450,6 +454,8 @@ export class K9Database {
     }
     this.assertColumn("workbench_sessions", "project_id");
     this.assertColumn("workbench_sessions", "pending_action_count");
+    this.assertColumn("workbench_sessions", "open_question_count");
+    this.assertColumn("workbench_sessions", "plan_json");
     if (backfillPendingActionCount) {
       const pendingRows = this.db
         .query("SELECT id, messages_json FROM workbench_sessions WHERE instr(messages_json, ?) > 0")
@@ -662,7 +668,7 @@ export class K9Database {
   listWorkbenchSessions(limit = 300): WorkbenchSessionRow[] {
     return this.db
       .query(
-        "SELECT id, project_id, title, status, preview, message_count, pending_action_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
+        "SELECT id, project_id, title, status, preview, message_count, pending_action_count, open_question_count, created_at, updated_at FROM workbench_sessions ORDER BY updated_at DESC LIMIT ?"
       )
       .all(limit) as WorkbenchSessionRow[];
   }
@@ -701,6 +707,8 @@ export class K9Database {
       preview: string | null;
       message_count: number;
       pending_action_count?: number;
+      open_question_count?: number;
+      plan_json?: string | null;
     }
   ): void {
     const pendingCount =
@@ -709,7 +717,7 @@ export class K9Database {
         : countPendingActionsInMessagesJson(patch.messages_json);
     this.db
       .query(
-        "UPDATE workbench_sessions SET messages_json = ?, history_json = ?, preview = ?, message_count = ?, pending_action_count = ?, updated_at = ? WHERE id = ?"
+        "UPDATE workbench_sessions SET messages_json = ?, history_json = ?, preview = ?, message_count = ?, pending_action_count = ?, open_question_count = ?, plan_json = ?, updated_at = ? WHERE id = ?"
       )
       .run(
         patch.messages_json,
@@ -717,6 +725,8 @@ export class K9Database {
         patch.preview,
         patch.message_count,
         pendingCount,
+        patch.open_question_count ?? 0,
+        patch.plan_json ?? null,
         new Date().toISOString(),
         id
       );

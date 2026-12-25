@@ -9,6 +9,7 @@ import { scrubOutput } from "./repo-reader";
 import { RETRY_INSTRUCTION } from "./rex";
 import { readRunTranscript, type TranscriptRow } from "./transcript";
 import type { K9Config, ProjectConfig, RepoScopedConfig, TaskRecord, WorkbenchMessage } from "./types";
+import { typedAnswer } from "./workbench-thread";
 
 export interface MemoryEpisode {
   id: string;
@@ -362,7 +363,8 @@ function workbenchLines(config: K9Config, db: K9Database, project: ProjectConfig
   const scrub = scrubber(project.repos.map((repo) => repo.repo_path));
   for (const session of db.listWorkbenchSessionsUpdatedSince(since)) {
     let said = "";
-    for (const message of JSON.parse(session.messages_json) as WorkbenchMessage[]) {
+    const messages = JSON.parse(session.messages_json) as WorkbenchMessage[];
+    for (const message of messages) {
       if (message.role === "assistant") said = message.text || said;
       if (message.role !== "user" || message.created_at <= since || message.created_at > until) continue;
       const attached = (message.task_ids ?? []).flatMap((id) => {
@@ -373,7 +375,8 @@ function workbenchLines(config: K9Config, db: K9Database, project: ProjectConfig
       const only = attached.length === 1 ? attached[0] : null;
       const shared = new Set(attached.map(({ scope }) => scope.project.id)).size === 1 ? attached[0].scope.project.id : null;
       const projectId = shared ?? session.project_id ?? (config.projects.length === 1 ? config.projects[0].id : null);
-      const text = projectId === project.id ? typedText(message.text) : null;
+      const typed = message.answers ? typedAnswer(messages, message) : message.text;
+      const text = projectId === project.id ? typedText(typed) : null;
       if (text === null) continue;
       lines.push({
         task_id: only?.task.id ?? null,
