@@ -1079,7 +1079,7 @@ export interface WorkbenchMessage {
   task_status?: TaskStatus;
   detail?: string;
   duration_ms?: number;
-  code?: WorkbenchNoticeCode | WorkbenchEventCode;
+  code?: WorkbenchNoticeCode | WorkbenchEventCode | "interrupted";
   action?: WorkbenchAction;
   question?: WorkbenchQuestion;
   answers?: string;

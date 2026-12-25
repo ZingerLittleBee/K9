@@ -248,6 +248,7 @@ export interface WorkbenchTurnInput {
   images: WorkbenchImageInput[];
   answer?: WorkbenchAnswerInput | null;
   viewing?: WorkbenchViewing | null;
+  now?: boolean;
 }
 
 export interface WorkbenchSessionView {
@@ -344,11 +345,17 @@ interface LiveRun {
   streamActive: boolean;
   streamPhase: "thinking" | "writing" | null;
   notes: WorkbenchEventMessage[];
+  generating: boolean;
+  aborting: boolean;
+  cut: { partial: WorkbenchMessage | null; next: WorkbenchMessage } | null;
+  steered: Map<AgentMessage, number | null>;
 }
 
 const MESSAGE_LIMIT = 300;
 const TITLE_LIMIT = 60;
 const PREVIEW_LIMIT = 120;
+const CUT_REPLY_LIMIT = 1500;
+const STILL_WORKING = "The agent is still working on the previous message in this conversation";
 const HISTORY_LIMIT = 80;
 const MAX_STEPS = 20;
 const MAX_OUTPUT_TOKENS = 32000;
@@ -5196,9 +5203,61 @@ function beginInput(run: LiveRun): void {
     : run.conversation.history.length;
 }
 
-function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | undefined {
+function steer(run: LiveRun, agent: Agent, input: AgentMessage, entry: WorkbenchMessage, pause: number | null): void {
   const { conversation, host } = run;
+  let partial: WorkbenchMessage | null = null;
+  if (run.generating && !run.cut) {
+    const streaming = agent.state.streamingMessage;
+    const text = streaming?.role === "assistant" ? assistantStreamingText(streaming).trim() : "";
+    partial = text ? makeMessage("assistant", text, { code: "interrupted" }) : null;
+    if (partial) {
+      conversation.messages.push(partial);
+    }
+    run.cut = { partial, next: entry };
+  }
+  conversation.messages.push(entry);
+  run.steered.set(input, pause);
+  agent.steer(input);
+  if (run.generating) {
+    run.aborting = true;
+    agent.abort();
+  }
+  persist(run);
+  host.changed(false);
+  if (partial) {
+    clearStream(run, partial.id);
+  }
+}
+
+function takeSteered(run: LiveRun, input: AgentMessage): void {
+  const pause = run.steered.get(input) ?? null;
+  run.steered.delete(input);
+  run.maintainerInput = true;
+  run.askedUnderPause = pause;
+  const last = run.agent?.state.messages.filter((message) => message.role !== "system").at(-1);
+  const written = last?.role === "assistant" && last.stopReason === "aborted" ? assistantStreamingText(last).trim() : "";
+  const isUnfinished = last?.role === "toolResult" || (last?.role === "assistant" && last.stopReason === "aborted");
+  if (isUnfinished && (input.role === "user" || input.role === "k9_user") && typeof input.content === "string") {
+    input.content = [
+      input.content,
+      written
+        ? `[Interrupted] The maintainer sent this while you were writing, and K9 cut your reply off. They can still read what you had written, which ends with: ${JSON.stringify(written.slice(-CUT_REPLY_LIMIT))}`
+        : "[Interrupted] The maintainer sent this while you were still working on their previous message.",
+      "Answer this message now. Then finish the previous request too, without repeating what they can already read, unless this message replaces it.",
+    ].join("\n\n");
+  }
+  beginInput(run);
+  setActivity(run, "thinking");
+}
+
+function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | undefined {
+  const { conversation, host, cut } = run;
+  run.generating = false;
+  run.cut = null;
   if (message.stopReason === "aborted") {
+    if (run.aborting && !run.stopped) {
+      return undefined;
+    }
     conversation.messages.push(notice("stopped"));
     host.log("Workbench agent stopped");
     return undefined;
@@ -5224,7 +5283,8 @@ function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | u
   if (text) {
     const closes = calls.length === 0 || (run.asking && isQuiet);
     const entry = makeMessage("assistant", text, closes ? { duration_ms: Date.now() - run.inputStartedMs } : {});
-    conversation.messages.push(entry);
+    const index = cut ? conversation.messages.indexOf(cut.partial ?? cut.next) : -1;
+    conversation.messages.splice(index < 0 ? conversation.messages.length : index, cut?.partial && index >= 0 ? 1 : 0, entry);
     persistedId = entry.id;
   }
   if (message.stopReason === "length") {
@@ -5301,6 +5361,7 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
   switch (event.type) {
     case "turn_start":
       run.steps += 1;
+      run.generating = true;
       setActivity(run, "thinking");
       break;
     case "message_start":
@@ -5310,10 +5371,15 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         run.askedUnderPause = null;
         beginInput(run);
         setActivity(run, "thinking");
+      } else if (run.steered.has(event.message)) {
+        takeSteered(run, event.message);
       }
       break;
     case "message_update":
       if (event.message.role === "assistant") {
+        if (run.cut) {
+          break;
+        }
         const sub = event.assistantMessageEvent;
         if (
           sub.type === "text_delta" ||
@@ -5407,6 +5473,7 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
     streamFn: (model, context, options) => stream(model, context, { ...options, maxTokens: MAX_OUTPUT_TOKENS }),
     getApiKey: () => choice.apiKey,
     sessionId: run.conversation.id,
+    steeringMode: "all",
     followUpMode: "all",
     identity: { attribution: null },
     prepareNextTurnWithContext: (turn) => {
@@ -5472,15 +5539,30 @@ async function execute(run: LiveRun): Promise<void> {
   const agent = createAgent(run, config, choice, systemPrompt);
   run.agent = agent;
   await agent.continue();
-  while (agent.hasQueuedMessages() && !run.stopped) {
+  while (!run.stopped) {
+    if (!agent.hasQueuedMessages()) {
+      const last = agent.state.messages.at(-1);
+      if (!run.aborting || last?.role !== "assistant" || last.stopReason !== "aborted") {
+        break;
+      }
+      agent.state.messages = agent.state.messages.slice(0, -1);
+    }
+    run.aborting = false;
     await agent.continue();
   }
 }
 
+function takeQueued(agent: Agent): AgentMessage[] {
+  const first = agent.peekQueuedMessages();
+  agent.clearSteeringQueue();
+  const rest = agent.peekQueuedMessages();
+  agent.clearAllQueues();
+  return [...new Set([...first, ...rest])];
+}
+
 function settle(run: LiveRun): void {
   const { conversation, host } = run;
-  const leftovers = run.agent ? run.agent.peekQueuedMessages() : [];
-  run.agent?.clearAllQueues();
+  const leftovers = run.agent ? takeQueued(run.agent) : [];
   if (run.agent) {
     conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
@@ -5511,7 +5593,9 @@ function settle(run: LiveRun): void {
       conversation.history.push(message);
     }
   }
-  conversation.history.push(...run.notes);
+  const unanswered = leftovers.filter((message) => run.steered.has(message));
+  const next = run.stopped ? undefined : unanswered.pop();
+  conversation.history.push(...unanswered, ...run.notes);
   run.agent = null;
   clearStream(run);
   run.toolContext = null;
@@ -5519,6 +5603,9 @@ function settle(run: LiveRun): void {
   activities.delete(conversation.id);
   saveConversation(host.db, conversation);
   host.changed(false);
+  if (next) {
+    launch(host, conversation, next, run.steered.get(next) ?? null);
+  }
 }
 
 function launch(
@@ -5552,6 +5639,10 @@ function launch(
     streamActive: false,
     streamPhase: null,
     notes: [],
+    generating: false,
+    aborting: false,
+    cut: null,
+    steered: new Map(),
   };
   if (input.role === "k9_event") {
     announceEvent(run, input);
@@ -5601,8 +5692,9 @@ export async function sendWorkbenchMessage(
     throw new Error("Message cannot be empty");
   }
   if (sessionId) {
-    if (liveRuns.has(sessionId) || sendingSessions.has(sessionId)) {
-      throw new Error("The agent is still working on the previous message in this conversation");
+    const live = liveRuns.get(sessionId);
+    if ((live && (!input.now || live.stopped)) || sendingSessions.has(sessionId)) {
+      throw new Error(STILL_WORKING);
     }
     assertNotArchived(host, sessionId);
   }
@@ -5637,27 +5729,29 @@ async function deliverMessage(
     throw new Error(`Unknown project: ${projectId}`);
   }
   const images = await storeWorkbenchImages(id, input.images);
+  const live = liveRuns.get(id);
   let session: WorkbenchSessionRecord;
   try {
     session = isNew
       ? host.db.createWorkbenchSession(id, firstLine(text, TITLE_LIMIT) || "Conversation", input.projectId)
       : assertNotArchived(host, id);
+    if (live && (live.stopped || !live.agent)) {
+      throw new Error(STILL_WORKING);
+    }
   } catch (err) {
     const existing = host.db.getWorkbenchSession(id);
     pruneWorkbenchImages(id, existing ? referencedImages(loadConversation(existing)) : new Set<string>());
     throw err;
   }
-  const conversation = loadConversation(session);
+  const conversation = live?.conversation ?? loadConversation(session);
   const displayImages = images.map((image) => image.display);
   const answer = input.answer ? answerQuestion(conversation.messages, input.answer) : "";
   const thread = describeThread(conversation.messages, conversation.plan, carriedTasks(conversation.messages));
-  conversation.messages.push(
-    makeMessage("user", text, {
-      ...(input.answer ? { answers: input.answer.question_id } : {}),
-      ...(attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {}),
-      ...(displayImages.length > 0 ? { images: displayImages } : {}),
-    })
-  );
+  const entry = makeMessage("user", text, {
+    ...(input.answer ? { answers: input.answer.question_id } : {}),
+    ...(attached.length > 0 ? { task_ids: attached.map((task) => task.id) } : {}),
+    ...(displayImages.length > 0 ? { images: displayImages } : {}),
+  });
   const context = config ? attached.map((task) => redactSecrets(JSON.stringify(compactTask(config, task))).text) : [];
   const content = [
     text,
@@ -5670,14 +5764,16 @@ async function deliverMessage(
   ]
     .filter(Boolean)
     .join("\n\n");
-  launch(
-    host,
-    conversation,
+  const message: AgentMessage =
     images.length > 0
       ? { role: "k9_user", content, images: images.map((image) => image.model), timestamp: Date.now() }
-      : { role: "user", content, timestamp: Date.now() },
-    pause
-  );
+      : { role: "user", content, timestamp: Date.now() };
+  if (live?.agent) {
+    steer(live, live.agent, message, entry, pause);
+  } else {
+    conversation.messages.push(entry);
+    launch(host, conversation, message, pause);
+  }
   return conversation.id;
 }
 

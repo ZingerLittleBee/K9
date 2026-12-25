@@ -2364,6 +2364,7 @@ export async function runServerDaemon(): Promise<void> {
                 images,
                 answer: parseAnswer(req.payload?.answer),
                 viewing: parseViewing(req.payload?.viewing),
+                now: req.payload?.now === true,
               });
               sendResp(true, { session_id: sessionId }, undefined, buildSnapshot());
               break;
