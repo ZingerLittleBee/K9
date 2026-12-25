@@ -276,6 +276,8 @@ struct K9MessageCopyButton: View {
 }
 
 struct K9FramelessWindowConfigurator: NSViewRepresentable {
+    static weak var window: NSWindow?
+
     var colorScheme: ColorScheme
 
     func makeNSView(context: Context) -> NSView {
@@ -318,6 +320,7 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
         func applyStyle() {
             guard let window else { return }
             appliedWindow = window
+            K9FramelessWindowConfigurator.window = window
             appliedColorScheme = colorScheme
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)

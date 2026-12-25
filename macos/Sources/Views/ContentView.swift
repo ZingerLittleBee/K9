@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var forceApproveEvalContext: ForceApproveEvaluationContext?
     @State private var shortcutMonitor: Any?
     @State private var isHandlingCloseTerminal = false
+    @State private var isQuitConfirmationPresented = false
     @AppStorage("k9.taskListWidth") private var taskListWidth: Double = 340
     @AppStorage("k9.comments.listWidth") private var commentsListWidth: Double = 400
     @State private var windowWidth: CGFloat = 1320
@@ -329,6 +330,17 @@ struct ContentView: View {
             SetupGuideView(store: store)
                 .focusEffectDisabled()
         }
+        .confirmationDialog(
+            String(localized: "Quit K9?"),
+            isPresented: $isQuitConfirmationPresented
+        ) {
+            Button(String(localized: "Quit")) {
+                NSApp.terminate(nil)
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "Closing the window quits K9."))
+        }
         .onAppear {
             installShortcutMonitor()
         }
@@ -624,41 +636,11 @@ struct ContentView: View {
                     }
                 }
             }
-            if !event.isARepeat,
-               keyChar == "w",
-               shortcutModifiers == [.command]
+            let isCloseKey = keyChar == "w" || event.characters?.lowercased() == "w"
+            if isCloseKey,
+               shortcutModifiers == [.command] || shortcutModifiers == [.option, .command]
             {
-                let hasModalOrSheet = NSApp.modalWindow != nil
-                    || NSApp.keyWindow?.attachedSheet != nil
-                    || NSApp.keyWindow?.sheetParent != nil
-                    || NSApp.mainWindow?.attachedSheet != nil
-                let isEditingTextField: Bool = {
-                    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-                    return responder is NSText || responder is NSTextField
-                }()
-                if !hasModalOrSheet, !isEditingTextField {
-                    let handled = MainActor.assumeIsolated { () -> Bool in
-                        guard store.selectedTab == .liveRex,
-                              store.terminalManager.activeTabId != nil,
-                              !hasSwiftUIPresentedSheet,
-                              !store.isSideChatFocused
-                        else {
-                            return false
-                        }
-                        if !isHandlingCloseTerminal {
-                            requestCloseActiveTerminal()
-                        }
-                        return true
-                    }
-                    if handled {
-                        return nil
-                    }
-                }
-            }
-            if !event.isARepeat,
-               keyChar == "w",
-               shortcutModifiers == [.option, .command]
-            {
+                let closesWholeTab = shortcutModifiers.contains(.option)
                 let hasModalOrSheet = NSApp.modalWindow != nil
                     || NSApp.keyWindow?.attachedSheet != nil
                     || NSApp.keyWindow?.sheetParent != nil
@@ -673,17 +655,32 @@ struct ContentView: View {
                     }
                     return textClient.hasMarkedText()
                 }()
-                if !hasModalOrSheet, !isEditingTextField, !hasMarkedText {
+                if !hasModalOrSheet {
                     let handled = MainActor.assumeIsolated { () -> Bool in
-                        guard store.selectedTab == .liveRex,
-                              !hasSwiftUIPresentedSheet,
-                              let activeDescriptor = store.terminalManager.activeDescriptor(in: store)
+                        guard let window = event.window,
+                              window === K9FramelessWindowConfigurator.window
                         else {
                             return false
                         }
-                        if !isHandlingCloseTerminal {
-                            requestCloseTab(activeDescriptor)
+                        if event.isARepeat || hasSwiftUIPresentedSheet {
+                            return true
                         }
+                        if store.selectedTab == .liveRex, !isEditingTextField {
+                            if closesWholeTab {
+                                if !hasMarkedText, let activeDescriptor = store.terminalManager.activeDescriptor(in: store) {
+                                    if !isHandlingCloseTerminal {
+                                        requestCloseTab(activeDescriptor)
+                                    }
+                                    return true
+                                }
+                            } else if store.terminalManager.activeTabId != nil, !store.isSideChatFocused {
+                                if !isHandlingCloseTerminal {
+                                    requestCloseActiveTerminal()
+                                }
+                                return true
+                            }
+                        }
+                        isQuitConfirmationPresented = true
                         return true
                     }
                     if handled {
@@ -840,6 +837,7 @@ struct ContentView: View {
             || closeTaskContext != nil
             || rejectEvalContext != nil
             || forceApproveEvalContext != nil
+            || isQuitConfirmationPresented
     }
 
     private var hasMarkedTextInFirstResponder: Bool {

@@ -41825,6 +41825,40 @@
           }
         }
       }
+    },
+    "Quit K9?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit K9?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出 K9？"
+          }
+        }
+      }
+    },
+    "Closing the window quits K9.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closing the window quits K9."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭窗口会退出 K9。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
