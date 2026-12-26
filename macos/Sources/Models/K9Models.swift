@@ -5910,6 +5910,44 @@ public enum K9TurnOwner: Int, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum K9TurnSection: Int, CaseIterable, Hashable, Sendable {
+    case stuck
+    case ready
+    case results
+    case proposals
+    case k9
+    case others
+
+    public var owner: K9TurnOwner {
+        switch self {
+        case .stuck, .ready, .results, .proposals: return .you
+        case .k9: return .k9
+        case .others: return .others
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .stuck: return String(localized: "Stuck")
+        case .ready: return String(localized: "Ready to Merge")
+        case .results: return String(localized: "Check the Results")
+        case .proposals: return String(localized: "Decide Whether to Start")
+        case .k9, .others: return owner.title
+        }
+    }
+
+    public var octiconName: String {
+        switch self {
+        case .stuck: return "Octicon/alert"
+        case .ready: return "Octicon/git-merge"
+        case .results: return "Octicon/checklist"
+        case .proposals: return "Octicon/milestone"
+        case .k9: return "Octicon/play"
+        case .others: return "Octicon/clock"
+        }
+    }
+}
+
 public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     case answer
     case device
@@ -5928,15 +5966,25 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     case waitingForInfo
     case tracking
 
-    public var owner: K9TurnOwner {
+    public var section: K9TurnSection {
         switch self {
-        case .answer, .device, .decideAfterRun, .approveRun, .issueDirection, .merge, .openPR, .review, .evaluation, .failed:
-            return .you
+        case .answer, .failed:
+            return .stuck
+        case .merge, .openPR:
+            return .ready
+        case .device, .decideAfterRun, .review:
+            return .results
+        case .approveRun, .issueDirection, .evaluation:
+            return .proposals
         case .working, .queued, .autoMerge, .ciFix:
             return .k9
         case .waitingForInfo, .tracking:
             return .others
         }
+    }
+
+    public var owner: K9TurnOwner {
+        section.owner
     }
 
     public var title: String {
@@ -5978,27 +6026,6 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .ciFix: return String(localized: "K9 is fixing CI and waiting for the new checks.")
         case .waitingForInfo: return String(localized: "Waiting for the author to reply.")
         case .tracking: return String(localized: "Tracking only. K9 does not run it.")
-        }
-    }
-
-    public var octiconName: String {
-        switch self {
-        case .answer: return "Octicon/comment-discussion"
-        case .device: return "Octicon/device-mobile"
-        case .decideAfterRun: return "Octicon/checklist"
-        case .approveRun: return "Octicon/shield-check"
-        case .issueDirection: return "Octicon/milestone"
-        case .merge: return "Octicon/git-merge"
-        case .openPR: return "Octicon/repo-push"
-        case .review: return "Octicon/code-review"
-        case .evaluation: return "Octicon/beaker"
-        case .failed: return "Octicon/alert"
-        case .working: return "Octicon/play"
-        case .queued: return "Octicon/clock"
-        case .autoMerge: return "Octicon/git-merge-queue"
-        case .ciFix: return "Octicon/tools"
-        case .waitingForInfo: return "Octicon/question"
-        case .tracking: return "Octicon/eye"
         }
     }
 
@@ -6130,6 +6157,10 @@ public struct K9OverviewItem: Identifiable, Hashable, Sendable {
 
     public var id: String {
         task.id
+    }
+
+    public var section: K9TurnSection {
+        group.section
     }
 }
 

@@ -33,6 +33,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Changed
 
+- Your Turn in the Overview has three groups instead of up to ten, ordered by how close a task is to done, so you can start at the top: Ready to Merge (merge it or open its PR), Check the Results (K9 finished a run and you judge it) and Decide Whether to Start (issues, feature evaluations and PRs K9 has not run yet). A fourth group, Stuck, appears above them only while an agent waits for your answer or a run failed. K9 Is on It and Waiting on Others are plain lists without group headers, and each row says what happens to it, such as Queued or Needs Info. Groups you had collapsed are expanded once after the update.
 - K9 Agent conversations in the Workbench are easier to read. A report starts with its outcome as a headline, below the task, the engine, the duration and the time, and an earlier report on the same task folds to that one line once a newer one is there. The tools a reply used fold to one line under it, confirmed, cancelled and expired actions take one line, dates separate the days, and While you were away marks what is new when you come back. Long conversations load the latest 60 exchanges first, with Show earlier messages above them.
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
 - The task detail header shows the author's avatar in place of the generic person icon.

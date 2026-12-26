@@ -248,14 +248,14 @@ struct TaskListView: View {
             }
         } else {
             let sections = overviewSections(items)
-            let collapsed = store.collapsedOverviewGroups
+            let collapsed = store.collapsedOverviewSections
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections, id: \.group) { section in
+                        ForEach(sections, id: \.section) { section, items in
                             Section {
-                                if !collapsed.contains(section.group) {
-                                    ForEach(section.items, id: \.listId) { item in
+                                if !collapsed.contains(section) {
+                                    ForEach(items, id: \.listId) { item in
                                         overviewRow(
                                             item,
                                             handledOutcome: item.id == handledId ? handledRow?.outcome.label : nil,
@@ -266,24 +266,28 @@ struct TaskListView: View {
                                     }
                                 }
                             } header: {
-                                OverviewSectionHeader(
-                                    group: section.group,
-                                    count: section.items.filter { $0.id != handledId }.count,
-                                    isCollapsed: collapsed.contains(section.group),
-                                    colorScheme: scheme,
-                                    onToggle: { togglesAll in
-                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                            if togglesAll {
-                                                store.setOverviewGroups(
-                                                    sections.map(\.group),
-                                                    collapsed: !collapsed.contains(section.group)
-                                                )
-                                            } else {
-                                                store.toggleOverviewGroup(section.group)
+                                if owner == .you {
+                                    OverviewSectionHeader(
+                                        section: section,
+                                        count: items.filter { $0.id != handledId }.count,
+                                        isCollapsed: collapsed.contains(section),
+                                        colorScheme: scheme,
+                                        onToggle: { togglesAll in
+                                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                                if togglesAll {
+                                                    store.setOverviewSections(
+                                                        sections.map(\.section),
+                                                        collapsed: !collapsed.contains(section)
+                                                    )
+                                                } else {
+                                                    store.toggleOverviewSection(section)
+                                                }
                                             }
                                         }
-                                    }
-                                )
+                                    )
+                                } else {
+                                    Color.clear.frame(height: 4)
+                                }
                             } footer: {
                                 Color.clear.frame(height: 6)
                             }
@@ -320,11 +324,11 @@ struct TaskListView: View {
         let handled = handoff.handled
         var result = items
         if let precedingId = handoff.precedingItemId,
-           let index = result.firstIndex(where: { $0.id == precedingId && $0.group == handled.group }) {
+           let index = result.firstIndex(where: { $0.id == precedingId && $0.section == handled.section }) {
             result.insert(handled, at: index + 1)
-        } else if let index = result.firstIndex(where: { $0.group == handled.group }) {
+        } else if let index = result.firstIndex(where: { $0.section == handled.section }) {
             result.insert(handled, at: index)
-        } else if let index = result.firstIndex(where: { $0.group.rawValue > handled.group.rawValue }) {
+        } else if let index = result.firstIndex(where: { $0.section.rawValue > handled.section.rawValue }) {
             result.insert(handled, at: index)
         } else {
             result.append(handled)
@@ -332,15 +336,15 @@ struct TaskListView: View {
         return result
     }
 
-    private func overviewSections(_ items: [K9OverviewItem]) -> [(group: K9TurnGroup, items: [K9OverviewItem])] {
-        var result: [(group: K9TurnGroup, items: [K9OverviewItem])] = []
-        var indexByGroup: [K9TurnGroup: Int] = [:]
+    private func overviewSections(_ items: [K9OverviewItem]) -> [(section: K9TurnSection, items: [K9OverviewItem])] {
+        var result: [(section: K9TurnSection, items: [K9OverviewItem])] = []
+        var indexBySection: [K9TurnSection: Int] = [:]
         for item in items {
-            if let index = indexByGroup[item.group] {
+            if let index = indexBySection[item.section] {
                 result[index].items.append(item)
             } else {
-                indexByGroup[item.group] = result.count
-                result.append((item.group, [item]))
+                indexBySection[item.section] = result.count
+                result.append((item.section, [item]))
             }
         }
         return result
@@ -571,7 +575,7 @@ struct FilterPillView: View {
 }
 
 private struct OverviewSectionHeader: View {
-    let group: K9TurnGroup
+    let section: K9TurnSection
     let count: Int
     let isCollapsed: Bool
     let colorScheme: ColorScheme
@@ -589,13 +593,13 @@ private struct OverviewSectionHeader: View {
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                     .frame(width: 12, height: 12, alignment: .center)
                     .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                Image(group.octiconName)
+                Image(section.octiconName)
                     .renderingMode(.template)
                     .resizable()
                     .frame(width: iconSide, height: iconSide)
                     .foregroundStyle(Color.primary)
                     .accessibilityHidden(true)
-                Text(group.title)
+                Text(section.title)
                     .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -629,7 +633,7 @@ private struct OverviewSectionHeader: View {
             }
         }
         .help(String(localized: "Option-click to collapse or expand every group."))
-        .accessibilityLabel("\(group.title), \(String(count))")
+        .accessibilityLabel("\(section.title), \(String(count))")
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
     }
@@ -1418,7 +1422,7 @@ private struct TaskRowContextMenuContent: View {
 
 private extension K9OverviewItem {
     var listId: String {
-        "\(group.rawValue)/\(id)"
+        "\(section.rawValue)/\(id)"
     }
 }
 
@@ -1624,20 +1628,20 @@ private struct OverviewRowView: View, Equatable {
             if task.progressPercent > 0 {
                 parts.append("\(String(task.progressPercent))%")
             }
-            if let step = Self.firstLine(task.progressStep) {
-                parts.append(step)
-            }
+            parts.append(Self.firstLine(task.progressStep) ?? item.group.title)
         case .queued:
-            if let notice = task.pausedProjectNotice {
-                parts.append(notice)
-            }
+            parts.append(task.pausedProjectNotice ?? item.group.title)
         case .autoMerge, .ciFix:
+            parts.append(item.group.title)
             if let ci = task.ciStatus, ci != .none {
                 parts.append(ci.shortLabel)
             }
         case .failed:
-            if let error = Self.firstLine(task.lastError) {
-                parts.append(error)
+            parts.append(Self.firstLine(task.lastError) ?? item.group.title)
+        case .answer, .device, .waitingForInfo, .tracking:
+            parts.append(item.group.title)
+            if !task.isLocal, !task.author.isEmpty {
+                parts.append(task.author)
             }
         default:
             if let scope {

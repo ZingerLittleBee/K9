@@ -206,10 +206,10 @@ public final class K9Store {
         }
     }
     public private(set) var overviewOwner: K9TurnOwner = .you
-    public private(set) var collapsedOverviewGroups: Set<K9TurnGroup> = [] {
+    public private(set) var collapsedOverviewSections: Set<K9TurnSection> = [] {
         didSet {
-            guard oldValue != collapsedOverviewGroups, !K9DemoMode.isEnabled else { return }
-            UserDefaults.standard.set(collapsedOverviewGroups.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewGroupsDefaultsKey)
+            guard oldValue != collapsedOverviewSections, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(collapsedOverviewSections.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewSectionsDefaultsKey)
         }
     }
     @ObservationIgnored private var turnAdvanceTaskId: String?
@@ -572,7 +572,7 @@ public final class K9Store {
     private static let sideChatDockVerticalOffsetDefaultsKey = "k9.sideChat.dockVerticalOffset"
     private static let sideChatFloatingWidthDefaultsKey = "k9.sideChat.floatingWidth"
     private static let sideChatFloatingHeightDefaultsKey = "k9.sideChat.floatingHeight"
-    private static let collapsedOverviewGroupsDefaultsKey = "k9.collapsedOverviewGroups"
+    private static let collapsedOverviewSectionsDefaultsKey = "k9.collapsedOverviewSections"
     private static let commentFilterDefaultsKey = "k9.comments.filter"
     static let liveRexMutedTabIdsDefaultsKey = "k9.liveRex.mutedTabIds"
     static let liveRexManualUnreadTabIdsDefaultsKey = "k9.liveRex.manualUnreadTabIds"
@@ -605,8 +605,8 @@ public final class K9Store {
         if let savedFilter = UserDefaults.standard.string(forKey: Self.commentFilterDefaultsKey).flatMap(K9CommentFilter.init(rawValue:)) {
             self.commentFilter = savedFilter
         }
-        if let savedGroups = UserDefaults.standard.array(forKey: Self.collapsedOverviewGroupsDefaultsKey) as? [Int] {
-            self.collapsedOverviewGroups = Set(savedGroups.compactMap(K9TurnGroup.init(rawValue:)))
+        if let savedSections = UserDefaults.standard.array(forKey: Self.collapsedOverviewSectionsDefaultsKey) as? [Int] {
+            self.collapsedOverviewSections = Set(savedSections.compactMap(K9TurnSection.init(rawValue:)))
         }
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
@@ -1292,12 +1292,12 @@ public final class K9Store {
     }
 
     public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        items.filter { $0.group.owner == overviewOwner && !collapsedOverviewGroups.contains($0.group) }
+        items.filter { $0.section.owner == overviewOwner && !collapsedOverviewSections.contains($0.section) }
     }
 
     private func waitingItemsInOrder(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
         let waiting = items.filter { $0.group.owner == .you }
-        let open = waiting.filter { !collapsedOverviewGroups.contains($0.group) }
+        let open = waiting.filter { !collapsedOverviewSections.contains($0.section) }
         return open.isEmpty ? waiting : open
     }
 
@@ -1324,7 +1324,10 @@ public final class K9Store {
             items.append(K9OverviewItem(task: task, group: group, draftCount: pendingDraftCount(for: task.id)))
         }
         items.sort { lhs, rhs in
-            if lhs.group != rhs.group {
+            if lhs.section != rhs.section {
+                return lhs.section.rawValue < rhs.section.rawValue
+            }
+            if lhs.section.owner != .you, lhs.group != rhs.group {
                 return lhs.group.rawValue < rhs.group.rawValue
             }
             if lhs.task.number != rhs.task.number {
@@ -1352,7 +1355,7 @@ public final class K9Store {
         if let index = items.firstIndex(where: { $0.task.id == task.id }) {
             let item = items[index]
             turnAdvanceItem = item
-            turnAdvancePrecedingId = index > 0 && items[index - 1].group == item.group ? items[index - 1].id : nil
+            turnAdvancePrecedingId = index > 0 && items[index - 1].section == item.section ? items[index - 1].id : nil
         } else {
             turnAdvanceItem = nil
             turnAdvancePrecedingId = nil
@@ -1742,19 +1745,19 @@ public final class K9Store {
         }
     }
 
-    public func toggleOverviewGroup(_ group: K9TurnGroup) {
-        if collapsedOverviewGroups.contains(group) {
-            collapsedOverviewGroups.remove(group)
+    public func toggleOverviewSection(_ section: K9TurnSection) {
+        if collapsedOverviewSections.contains(section) {
+            collapsedOverviewSections.remove(section)
         } else {
-            collapsedOverviewGroups.insert(group)
+            collapsedOverviewSections.insert(section)
         }
     }
 
-    public func setOverviewGroups(_ groups: [K9TurnGroup], collapsed: Bool) {
+    public func setOverviewSections(_ sections: [K9TurnSection], collapsed: Bool) {
         if collapsed {
-            collapsedOverviewGroups.formUnion(groups)
+            collapsedOverviewSections.formUnion(sections)
         } else {
-            collapsedOverviewGroups.subtract(groups)
+            collapsedOverviewSections.subtract(sections)
         }
     }
 
@@ -1763,16 +1766,16 @@ public final class K9Store {
               let task = selectedTask,
               let group = turnGroup(for: task)
         else { return }
-        reveal(group)
+        reveal(group.section)
     }
 
-    private func reveal(_ group: K9TurnGroup) {
-        collapsedOverviewGroups.remove(group)
-        overviewOwner = group.owner
+    private func reveal(_ section: K9TurnSection) {
+        collapsedOverviewSections.remove(section)
+        overviewOwner = section.owner
     }
 
     private func applyOverviewSelection(_ item: K9OverviewItem) {
-        reveal(item.group)
+        reveal(item.section)
         selectedTaskId = item.task.id
     }
 
