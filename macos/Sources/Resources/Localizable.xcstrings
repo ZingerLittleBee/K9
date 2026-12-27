@@ -37695,6 +37695,23 @@
         }
       }
     },
+    "Merge conflicts block this PR. Resolve them before merging.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge conflicts block this PR. Resolve them before merging."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有合并冲突，解决后才能合并。"
+          }
+        }
+      }
+    },
     "Paused for merge conflicts with %@. K9 will resolve conflicts first before waiting for CI to auto-merge.": {
       "extractionState": "manual",
       "localizations": {

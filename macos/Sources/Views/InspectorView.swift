@@ -68,7 +68,7 @@ struct InspectorView: View {
         let showsAgentTab = allowsAgentChat(task)
         let showsLiveRexTab = task.canOpenInRex || task.status != .archived
         let showsTabBar = showsAgentTab || showsLiveRexTab || store.isSecondarySidebarCollapsed || onBackToList != nil
-        let turn = store.turnGroup(for: task)
+        let turn = K9TurnGroup.of(task, diffSummary: artifacts.diffSummary)
         let tab: InspectorTab = {
             switch store.inspectorTab {
             case .overview:

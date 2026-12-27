@@ -5954,6 +5954,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     case decideAfterRun
     case approveRun
     case issueDirection
+    case resolveConflicts
     case merge
     case openPR
     case review
@@ -5968,7 +5969,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
 
     public var section: K9TurnSection {
         switch self {
-        case .answer, .failed:
+        case .answer, .resolveConflicts, .failed:
             return .stuck
         case .merge, .openPR:
             return .ready
@@ -5994,6 +5995,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .decideAfterRun: return String(localized: "Decide After the Run")
         case .approveRun: return String(localized: "Approve Before the Run")
         case .issueDirection: return String(localized: "Issue Direction")
+        case .resolveConflicts: return String(localized: "Resolve Conflicts")
         case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
         case .openPR: return String(localized: "Open a PR")
         case .review: return String(localized: "Review Results")
@@ -6015,6 +6017,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .decideAfterRun: return String(localized: "K9 finished the run. Decide whether to accept it.")
         case .approveRun: return String(localized: "Approve before K9 runs it.")
         case .issueDirection: return String(localized: "Choose a direction for this issue.")
+        case .resolveConflicts: return String(localized: "Merge conflicts block this PR. Resolve them before merging.")
         case .merge: return String(localized: "Ready to merge.")
         case .openPR: return String(localized: "The change is ready. Open a PR or merge it locally.")
         case .review: return String(localized: "Review the result.")
@@ -6029,7 +6032,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public static func of(_ task: TaskRecord) -> K9TurnGroup? {
+    public static func of(_ task: TaskRecord, diffSummary: WorktreeDiffSummary? = nil) -> K9TurnGroup? {
         guard task.status != .archived, task.status != .onHold else { return nil }
         if task.isWaitingForAutoMerge {
             return .autoMerge
@@ -6037,6 +6040,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         if task.isWaitingOnCIFixLoopChecks {
             return .ciFix
         }
+        let mergeGroup: K9TurnGroup = task.mergeConflictState(diffSummary: diffSummary) == .conflicting ? .resolveConflicts : .merge
         switch task.status {
         case .awaitingInput:
             return .answer
@@ -6050,11 +6054,11 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .closeRecommended:
             return .decideAfterRun
         case .readyToMerge, .tookOverAndFixed:
-            return task.isPR ? .merge : .openPR
+            return task.isPR ? mergeGroup : .openPR
         case .fixReadyForPr:
             return .openPR
         case .reproduced:
-            return task.isPR ? .merge : .review
+            return task.isPR ? mergeGroup : .review
         case .needsReview:
             return task.isFeatureEval ? .evaluation : .review
         case .failed, .stalled, .securityBlocked:
