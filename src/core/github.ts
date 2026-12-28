@@ -548,9 +548,13 @@ const CHECK_RUN_CACHE_TTL_MS = 60 * 60_000;
 const CHECK_RUN_EMPTY_CACHE_TTL_MS = 60_000;
 const REPORTED_EVENT_CACHE_TTL_MS = 24 * 60 * 60_000;
 
+const REQUIRED_CHECKS_CACHE_TTL_MS = 10 * 60_000;
+const REQUIRED_CHECKS_RETRY_MS = 60_000;
+
 const checkRunAnnotationsCache = new Map<string, CachedValue<CheckRunAnnotation[]>>();
 const runnerlessRerunRequests = new Map<string, CachedValue<RerunRequestRecord>>();
 const reportedRunnerlessEvents = new Map<string, CachedValue<true>>();
+const requiredCheckNamesCache = new Map<string, CachedValue<string[] | null>>();
 
 function readCachedValue<T>(cache: Map<string, CachedValue<T>>, key: string, now = Date.now()): T | undefined {
   const entry = cache.get(key);
@@ -941,11 +945,96 @@ async function retryRunnerlessChecks(
   };
 }
 
+async function readRequiredCheckNames(repo: string, branch: string): Promise<string[] | null> {
+  const ref = encodeURIComponent(branch);
+  const [rulesRes, branchRes] = await Promise.all([
+    runCommand(["gh", "api", `repos/${repo}/rules/branches/${ref}?per_page=100`], { timeoutMs: 20000 }),
+    runCommand(["gh", "api", `repos/${repo}/branches/${ref}`], { timeoutMs: 20000 }),
+  ]);
+  if (rulesRes.exitCode !== 0 || branchRes.exitCode !== 0) {
+    return null;
+  }
+  try {
+    const rules = JSON.parse(rulesRes.stdout) as Array<{
+      type?: string;
+      parameters?: { required_status_checks?: Array<{ context?: string }> };
+    }>;
+    const protection = (
+      JSON.parse(branchRes.stdout) as {
+        protection?: { required_status_checks?: { enforcement_level?: string; contexts?: string[] } };
+      }
+    ).protection?.required_status_checks;
+    const names = [
+      ...rules
+        .filter((rule) => rule.type === "required_status_checks")
+        .flatMap((rule) => rule.parameters?.required_status_checks ?? [])
+        .map((check) => check.context ?? ""),
+      ...(protection?.enforcement_level !== "off" ? (protection?.contexts ?? []) : []),
+    ];
+    return [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+  } catch {
+    return null;
+  }
+}
+
+async function getRequiredCheckNames(repo: string, branch: string): Promise<string[] | null> {
+  const key = `${repo}#${branch}`;
+  const cached = readCachedValue(requiredCheckNamesCache, key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const names = await readRequiredCheckNames(repo, branch);
+  writeCachedValue(
+    requiredCheckNamesCache,
+    key,
+    names,
+    names ? REQUIRED_CHECKS_CACHE_TTL_MS : REQUIRED_CHECKS_RETRY_MS
+  );
+  return names;
+}
+
+function summarizeRequiredChecks(checks: CICheckItem[], requiredNames: string[]): CIStatus {
+  const states = requiredNames.flatMap((name) => {
+    const reported = checks.filter((check) => check.name === name);
+    return reported.length > 0 ? reported.map(checkItemState) : ["pending" as const];
+  });
+  return (["failing", "action_required", "pending"] as const).find((state) => states.includes(state)) ?? "passing";
+}
+
+export interface ResolvedPRCIStatus {
+  ciStatus: CIStatus;
+  requiredCiStatus: CIStatus | null;
+  checks: CICheckItem[];
+  runnerEvents: RunnerlessRetryEvent[];
+}
+
 export async function resolvePRCIStatus(
   repo: string,
-  pr: Pick<GitHubPR, "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus">,
+  pr: Pick<
+    GitHubPR,
+    "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus" | "baseRefName"
+  >,
   options: { retryRunnerless?: boolean } = {}
-): Promise<{ ciStatus: CIStatus; checks: CICheckItem[]; runnerEvents: RunnerlessRetryEvent[] }> {
+): Promise<ResolvedPRCIStatus> {
+  const [ci, requiredNames] = await Promise.all([
+    resolveAllChecks(repo, pr, options),
+    getRequiredCheckNames(repo, pr.baseRefName),
+  ]);
+  if (!requiredNames || requiredNames.length === 0) {
+    return { ...ci, requiredCiStatus: null };
+  }
+  return {
+    ...ci,
+    requiredCiStatus: summarizeRequiredChecks(ci.checks, requiredNames),
+    checks: ci.checks.map((check) => ({ ...check, required: requiredNames.includes(check.name) })),
+  };
+}
+
+async function resolveAllChecks(
+  repo: string,
+  pr: Pick<GitHubPR, "statusCheckRollup" | "headRefOid" | "isCrossRepository" | "mergeStateStatus">,
+  options: { retryRunnerless?: boolean }
+): Promise<Omit<ResolvedPRCIStatus, "requiredCiStatus">> {
   const retried = options.retryRunnerless
     ? await retryRunnerlessChecks(repo, pr.statusCheckRollup)
     : { rollup: pr.statusCheckRollup, events: [] };

@@ -55,6 +55,7 @@ import {
   killTaskSession,
   mergeLocalTaskAction,
   mergePRAction,
+  parseMergeCIWait,
   refreshDecisionSummaryAction,
   regenerateDraftAction,
   rejectEvaluationAction,
@@ -140,6 +141,7 @@ import type {
   DraftRecord,
   IpcRequest,
   K9Config,
+  MergeCIWait,
   ProjectConfig,
   RepoConfig,
   RepoPolicy,
@@ -501,6 +503,11 @@ const WAITING_STATUSES = new Set<TaskStatus>([
   "close_recommended",
 ]);
 const READY_STATUSES = new Set<TaskStatus>(["ready_to_merge", "took_over_and_fixed"]);
+const MERGE_CI_WAIT_TEXT: Record<MergeCIWait, string> = {
+  required: "required checks",
+  all: "all checks",
+  none: "no checks",
+};
 const BROKEN_STATUSES = new Set<TaskStatus>(["failed", "stalled", "security_blocked"]);
 const EMPTY_USAGE: Usage = {
   input: 0,
@@ -1268,7 +1275,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
     preview: previewDetail(host.db, task.id),
     ci_checks: checks?.slice(0, 15).map((check) => `${check.name}: ${check.conclusion || check.status}`),
     auto_merge: task.auto_merge_method
-      ? `armed (${task.auto_merge_method}${task.auto_merge_skip_ci === 1 ? ", no CI wait" : ""})`
+      ? `armed (${task.auto_merge_method}, waits for ${MERGE_CI_WAIT_TEXT[task.auto_merge_ci_wait ?? "all"]})`
       : undefined,
     ci_fix_loop: task.ci_fix_loop_active ? `round ${task.ci_fix_attempt}/${task.ci_fix_max_attempts}` : undefined,
     decision_brief: parseJson<Record<string, unknown>>(task.decision_brief_json) ?? undefined,
@@ -3370,11 +3377,15 @@ const TOOLS: ToolHandler[] = [
   {
     name: "merge_pr",
     description:
-      "Merge a tracked PR on GitHub (Merge PR in the app). push_fixes first pushes the commits K9's agents made in the task's worktree to the PR branch. With wait_for_ci (default true) K9 arms auto-merge while CI is still running and merges once it passes.",
+      "Merge a tracked PR on GitHub (Merge PR in the app). push_fixes first pushes the commits K9's agents made in the task's worktree to the PR branch. wait_for_ci says what must pass first: required (default) waits only for the checks GitHub requires on the base branch, or for all checks when it requires none; all waits for every check; none merges as soon as GitHub allows it. K9 arms auto-merge while it waits.",
     parameters: taskSchema({
       method: { type: "string", enum: ["merge", "squash", "rebase"], description: "Merge method (default merge)" },
       push_fixes: { type: "boolean", description: "Push K9's local fix commits before merging (default false)" },
-      wait_for_ci: { type: "boolean", description: "Arm auto-merge instead of failing while CI runs (default true)" },
+      wait_for_ci: {
+        type: "string",
+        enum: ["required", "all", "none"],
+        description: "Which CI checks must pass before the merge (default required)",
+      },
     }),
     effect: "start",
     confirm: true,
@@ -3406,7 +3417,7 @@ const TOOLS: ToolHandler[] = [
       const result = await mergePRAction(config, host.db, requireTask(host.db, input).id, {
         method: method === "squash" || method === "rebase" ? method : "merge",
         pushFixes: input.push_fixes === true,
-        waitForCI: input.wait_for_ci !== false,
+        ciWait: parseMergeCIWait(input.wait_for_ci),
         expectedHeadSha: optionalString(input, "expected_head_sha"),
         log: host.log,
       });
@@ -4394,7 +4405,7 @@ export function describeInput(name: string, input: Record<string, unknown>): str
   if (input.archive_open_tasks === true) parts.push("archive open tasks");
   if (input.push_fixes === true) parts.push("push fixes");
   if (typeof input.expected_head_sha === "string") parts.push(`head ${input.expected_head_sha.slice(0, 7)}`);
-  if (input.wait_for_ci === false) parts.push("no CI wait");
+  if (name === "merge_pr") parts.push(`wait for ${MERGE_CI_WAIT_TEXT[parseMergeCIWait(input.wait_for_ci)]}`);
   if (input.resolve === true) parts.push("resolve");
   if (input.draft === true) parts.push("draft");
   if (input.clean_worktrees === false) parts.push("skip worktrees");

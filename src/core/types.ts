@@ -466,7 +466,10 @@ export interface CICheckItem {
   conclusion: string | null;
   url: string | null;
   workflow?: string | null;
+  required?: boolean;
 }
+
+export type MergeCIWait = "required" | "all" | "none";
 
 export interface FollowupMessage {
   id: string;
@@ -572,7 +575,7 @@ export interface TaskRecord {
   conflict_files_json: string | null;
   auto_merge_method: "squash" | "merge" | "rebase" | null;
   auto_merge_sha: string | null;
-  auto_merge_skip_ci: number;
+  auto_merge_ci_wait: MergeCIWait | null;
   ci_fix_loop_active: number;
   ci_fix_attempt: number;
   ci_fix_max_attempts: number;

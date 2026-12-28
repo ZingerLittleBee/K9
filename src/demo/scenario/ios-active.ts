@@ -106,6 +106,7 @@ function iosChecks(label: string, states: Partial<Record<string, CheckState>> = 
       conclusion: state === "pass" ? "SUCCESS" : state === "fail" ? "FAILURE" : null,
       url: `${base}/job/${job}`,
       workflow: "iOS CI",
+      required: name === "Build" || name === "SwiftLint",
     };
   });
 }
@@ -2079,6 +2080,7 @@ function seedPr477(ctx: SeedContext): void {
       review_decision: "APPROVED",
       blocker_tier: "ready",
       auto_merge_method: "squash",
+      auto_merge_ci_wait: "required",
       auto_merge_sha: head,
       comment_slop_json: cleanSlop(ctx, 1, "8h40m"),
       verifier_verdict: "PASS",

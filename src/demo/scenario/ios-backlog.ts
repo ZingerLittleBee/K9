@@ -148,6 +148,7 @@ function iosChecks(label: string, states: Partial<Record<string, CheckState>> = 
       conclusion: state === "pass" ? "SUCCESS" : state === "fail" ? "FAILURE" : null,
       url: `${base}/job/${job}`,
       workflow: "iOS CI",
+      required: name === "Build" || name === "SwiftLint",
     };
   });
 }

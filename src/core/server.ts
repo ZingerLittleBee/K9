@@ -56,6 +56,7 @@ import {
   mergeLocalTaskAction,
   mergePRAction,
   onLaunchRetryDue,
+  parseMergeCIWait,
   postGitHubCommentAction,
   reapCompletedAndStalledRunsDetailed,
   reconcileTaskScreenshotCounts,
@@ -1997,11 +1998,10 @@ export async function runServerDaemon(): Promise<void> {
               const method =
                 rawMethod === "squash" || rawMethod === "rebase" ? rawMethod : "merge";
               const pushFixes = Boolean(req.payload?.push_fixes);
-              const waitForCI = req.payload?.wait_for_ci !== false;
               const result = await mergePRAction(cfg, db, taskId, {
                 method,
                 pushFixes,
-                waitForCI,
+                ciWait: parseMergeCIWait(req.payload?.wait_for_ci),
                 log,
               });
               await refreshRexSessions();

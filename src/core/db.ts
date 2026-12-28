@@ -21,6 +21,7 @@ import type {
   MemoryEvidence,
   MemoryUndo,
   MergeableStatus,
+  MergeCIWait,
   OpenRunSummary,
   RelatedPRRecord,
   RepoBaselineRecord,
@@ -315,6 +316,8 @@ export class K9Database {
 
     const adoptCommentReadCursor = !this.hasColumn("tasks", "comments_read_at");
     const backfillPendingActionCount = !this.hasColumn("workbench_sessions", "pending_action_count");
+    const backfillAutoMergeCIWait =
+      this.hasColumn("tasks", "auto_merge_skip_ci") && !this.hasColumn("tasks", "auto_merge_ci_wait");
     const additions = [
       "ALTER TABLE tasks ADD COLUMN progress_percent INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE tasks ADD COLUMN progress_step TEXT",
@@ -329,7 +332,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN conflict_files_json TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_method TEXT",
       "ALTER TABLE tasks ADD COLUMN auto_merge_sha TEXT",
-      "ALTER TABLE tasks ADD COLUMN auto_merge_skip_ci INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE tasks ADD COLUMN auto_merge_ci_wait TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_by TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_reason TEXT",
       "ALTER TABLE tasks ADD COLUMN hold_previous_status TEXT",
@@ -418,6 +421,14 @@ export class K9Database {
     }
     if (this.hasColumn("tasks", "risk_floor")) {
       this.db.exec("ALTER TABLE tasks DROP COLUMN risk_floor");
+    }
+    this.assertColumn("tasks", "auto_merge_ci_wait");
+    if (backfillAutoMergeCIWait) {
+      this.db.exec(`
+        UPDATE tasks
+        SET auto_merge_ci_wait = CASE WHEN auto_merge_skip_ci = 1 THEN 'none' ELSE 'all' END
+        WHERE auto_merge_method IS NOT NULL
+      `);
     }
     this.assertColumn("tasks", "repo_key");
     this.assertColumn("tasks", "related_prs_json");
@@ -1486,15 +1497,14 @@ export class K9Database {
     id: string,
     method: "squash" | "merge" | "rebase" | null,
     sha: string | null,
-    skipCI?: boolean
+    ciWait?: MergeCIWait
   ): TaskRecord | null {
     const now = new Date().toISOString();
-    const skip = method === null ? 0 : skipCI === undefined ? null : skipCI ? 1 : 0;
     this.db
       .query(
-        "UPDATE tasks SET auto_merge_method = ?, auto_merge_sha = ?, auto_merge_skip_ci = COALESCE(?, auto_merge_skip_ci), updated_at = ? WHERE id = ?"
+        "UPDATE tasks SET auto_merge_method = ?1, auto_merge_sha = ?2, auto_merge_ci_wait = CASE WHEN ?1 IS NULL THEN NULL ELSE COALESCE(?3, auto_merge_ci_wait) END, updated_at = ?4 WHERE id = ?5"
       )
-      .run(method, sha, skip, now, id);
+      .run(method, sha, ciWait ?? null, now, id);
     return this.getTask(id);
   }
 
