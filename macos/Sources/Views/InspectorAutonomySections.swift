@@ -493,6 +493,7 @@ struct DecisionBriefingCardView: View {
 struct StackedPRCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
+    let onRequestMergeStack: (MergeStackContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @K9StoredExpansion("k9.inspector.stackedPRExpanded") private var isExpanded = true
@@ -575,27 +576,19 @@ struct StackedPRCardView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .disabled(isRestacking || isShipping || store.isPerformingAction || !store.connectionState.isConnected)
 
-                        Menu {
-                            ForEach(PRMergeMethod.allCases) { method in
-                                Button {
-                                    Task { await store.shipStack(for: task, method: method) }
-                                } label: {
-                                    Text(String(localized: "Ship Bottom-Up (\(method.title))"))
-                                }
-                            }
+                        Button {
+                            onRequestMergeStack(MergeStackContext(task: task))
                         } label: {
                             K9ActionButtonLabel(
-                                title: String(localized: "Ship Stack"),
-                                symbolName: "shippingbox.fill",
-                                iconSize: 11,
-                                weight: .semibold,
+                                title: String(localized: "Merge Stack…"),
+                                symbolName: "arrow.triangle.merge",
                                 isLoading: isShipping
                             )
                         }
-                        .menuStyle(.borderedButton)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                         .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isRestacking || isShipping || store.isPerformingAction || !store.connectionState.isConnected)
+                        .k9Disabled(store.offlineReason, when: isRestacking || isShipping || store.isPerformingAction)
                     }
                 }
             }
@@ -748,7 +741,7 @@ struct ReviewThreadsCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 6) {
-                TextField(String(localized: "Reply to thread..."), text: replyBinding)
+                TextField(String(localized: "Reply to thread…"), text: replyBinding)
                     .textFieldStyle(.plain)
                     .font(.k9(.caption))
                     .padding(.horizontal, 8)
@@ -1492,7 +1485,7 @@ struct DecisionTrailCardView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.small)
-                        Text(String(localized: "Loading decisions.tsv..."))
+                        Text(String(localized: "Loading decisions.tsv…"))
                             .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                     }
@@ -1825,15 +1818,16 @@ private struct FollowupEngineGlyph: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let side = K9TextScale.shared.scaled(size)
         K9HarnessIcon(name: engine, size: size * 0.56, fallbackSymbol: "sparkles")
             .symbolEffect(.pulse, options: .repeating, isActive: isActive && !reduceMotion)
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
             .background(
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
                     .fill(K9Surface.subtleFill(colorScheme))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
                     .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
             .accessibilityHidden(true)
@@ -1899,45 +1893,13 @@ struct FollowupRunKindLabel: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
-    static func title(for kind: String) -> String {
-        switch kind {
-        case "adhoc": return String(localized: "Ad-hoc Task")
-        case "default": return String(localized: "Task Run")
-        case "implement": return String(localized: "Implementation")
-        case "fix_ci": return String(localized: "CI Fix")
-        case "resolve_conflicts": return String(localized: "Conflict Resolution")
-        case "verify": return String(localized: "Independent Verification")
-        case "interrogate": return String(localized: "Adversarial review")
-        case "threads": return String(localized: "Review Threads")
-        case "eval_test": return String(localized: "Evaluation Test")
-        case "followup": return String(localized: "Follow-up")
-        default: return kind
-        }
-    }
-
-    static func symbolName(for kind: String) -> String {
-        switch kind {
-        case "adhoc": return "bolt.fill"
-        case "default": return "play.fill"
-        case "implement": return "hammer.fill"
-        case "fix_ci": return "wrench.and.screwdriver.fill"
-        case "resolve_conflicts": return "arrow.triangle.branch"
-        case "verify": return "checkmark.seal.fill"
-        case "interrogate": return "person.fill.questionmark"
-        case "threads": return "text.bubble.fill"
-        case "eval_test": return "flask.fill"
-        case "followup": return "ellipsis.bubble.fill"
-        default: return "circle.fill"
-        }
-    }
-
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            Image(systemName: Self.symbolName(for: kind))
+            Image(systemName: RunKind(kind).symbolName)
                 .font(.k9Icon(8.5, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
                 .accessibilityHidden(true)
-            Text(Self.title(for: kind))
+            Text(RunKind(kind).displayLabel)
                 .font(.k9(.micro, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
@@ -2160,7 +2122,7 @@ struct FollowupMessageBubbleView: View {
         let isFailed = message.status == .failed
         let runningFallback = (liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? liveActivity : nil)
             ?? (progressStep?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? progressStep : nil)
-            ?? String(localized: "Agent is inspecting and working in Rex...")
+            ?? String(localized: "Agent is inspecting and working in Rex…")
         let glyphSize: CGFloat = compact ? 20 : 26
         let engineTitle = message.engine.flatMap { $0.isEmpty ? nil : K9HarnessMark.displayTitle(for: $0) }
             ?? String(localized: "Agent")
@@ -2205,7 +2167,7 @@ struct FollowupMessageBubbleView: View {
                     }
                     Spacer(minLength: 4)
                 }
-                .frame(height: glyphSize)
+                .frame(height: K9TextScale.shared.scaled(glyphSize))
                 .padding(.bottom, compact ? -4 : -6)
 
                 if isQueued {
@@ -2588,6 +2550,8 @@ struct FollowupConversationPane: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError = store.conversationLoadErrors[task.id] {
+                loadFailure(loadError)
             } else if store.taskConversationByTaskId[task.id] == nil && store.connectionState.isConnected {
                 ProgressView()
                     .controlSize(.small)
@@ -2654,6 +2618,22 @@ struct FollowupConversationPane: View {
             composerController.focus()
             store.followupComposerFocusRequestTaskId = nil
         }
+    }
+
+    private func loadFailure(_ message: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message, actions: {
+            Button {
+                Task { await store.fetchTaskConversation(for: task.id) }
+            } label: {
+                K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .k9Disabled(store.offlineReason)
+        })
+        .frame(maxWidth: maxContentWidth ?? .infinity)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var emptyState: some View {
@@ -2802,7 +2782,7 @@ struct FollowupConversationPane: View {
                 Text(
                     trimmedLiveActivity
                         ?? trimmedProgressStep
-                        ?? (task.status == .queued ? String(localized: "Queued...") : String(localized: "Running in Rex..."))
+                        ?? (task.status == .queued ? String(localized: "Queued…") : String(localized: "Running in Rex…"))
                 )
                 .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)

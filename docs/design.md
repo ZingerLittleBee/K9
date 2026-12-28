@@ -19,37 +19,46 @@ In `macos/Sources/Views/`, mostly in `K9Components.swift` and `K9Theme.swift`.
 
 | You need | Use |
 | --- | --- |
-| Titled group on a page | `K9CollapsibleSectionCard` with `@K9StoredExpansion` on the task page, `K9SectionCard` elsewhere |
+| Titled group on a page | `K9CollapsibleSectionCard` with `@K9StoredExpansion` on the task page and for a list that can grow long, `K9SectionCard` elsewhere |
 | Setting | `SettingsRow` in a `SettingsCard` |
 | Group without a title | `K9Card`; `K9Card(padding: 0)` when it holds rows |
-| Block inside a card or sheet | `.k9WellSurface()` |
+| Block inside a card or sheet | `.k9WellSurface()`, content padded by `K9Layout.wellInset` |
+| Part of a card that folds | `K9DisclosureButton` |
 | Line between rows of a card | `K9RowDivider()`; `followsIcon: true` when rows start with an icon |
 | Message about one object, card, sheet or page | `K9Callout` |
 | Condition of the whole window | `K9StatusStrip` |
 | Result of an action the page does not show, or one with Undo | `K9Toast`, through `store.noticeMessage` (done; not shown on Live Rex) and `store.errorMessage` (failed) |
 | Submit that failed in a sheet or form | `K9InlineError`, above the divider of the footer |
-| Nothing to show | `K9EmptyState` in a list, page or pane; `K9EmptyRow` in a card |
+| Nothing to show | `K9EmptyState` in a list, page or pane; `K9EmptyRow` in a card, sidebar section or popover |
 | Waiting | `K9Spinner()` beside text, `K9Spinner(size: .area)` alone, `K9LoadingRow` with a sentence, padded by `K9Layout.cardInset` in a card |
 | State that can change | `K9StatusBadge`; `style: .subtleDot` when another badge in the row matters more |
 | Fact that stays put (branch, platform) | `K9MetaTag`; `K9HarnessMetaTag` for an engine |
 | Either of the two in a list column | `K9MiniTag` |
-| Count | `K9CountBadge` |
+| Tag that can be clicked | `K9TagButtonStyle` on a `Button` whose label is a `K9MetaTag` or `K9StatusBadge` |
+| Count | `K9CountBadge`, `hue: .amber` only for Your Turn |
+| Progress in percent | `K9ProgressBar` |
 | Size of a change | `K9DiffStat` |
 | Agent at work in a row | `K9AgentIndicatorView` |
 | Text from an agent or from GitHub | `K9MarkdownBody` |
 | Button with icon and text | `K9ActionButtonLabel(title:symbolName:)` in a `.bordered` or `.borderedProminent` button |
 | Button with only an icon | `K9IconButton` in a header or toolbar, `K9RowHoverButton` in a row, strip or toast, `K9IconMenu` for a menu |
+| Text button (Show All, Retry in a line, Undo) | `K9TextButton`, `isQuiet: true` when it matters less than the text around it |
+| Pill over a scrolling conversation | `K9FloatingButton`, with `detail` and `tone` when something waits there |
+| Send and stop in a composer | `K9ComposerActionButton` |
+| Attachment or context in a composer | `K9ContextChip` |
 | Close a sheet | `K9SheetCloseButton` |
 | Copy | `K9MessageCopyButton` |
 | Search | `K9SearchField` |
 | Text entry | Native `.roundedBorder` field for one line in a form; `.k9InputSurface(isEditor: true)` around a multi-line editor |
 | Label, hint and error of a field | `SettingsSheetField` |
-| Checkbox | `K9Checkbox` |
+| Checkbox | `K9CheckboxRow` with its label, `K9Checkbox` in a table |
+| Button, switch or radio in the scroll view of Settings | `SettingsActionButton`, `SettingsSwitchToggleStyle`, `SettingsRadio`, drawn by hand because native ones slow that page down |
+| Control that needs the server | `.k9Disabled(store.offlineReason)` |
 | Filter above a list | `FilterPillView`, one active at a time |
 | Switch the view of a pane | `K9SegmentedControl` |
 | Pick one value | Native `Picker`: segmented for up to five words K9 chose, menu for more and for names a person made up |
 | Menu | Native `Menu`; `K9PopoverMenu` with `K9PopoverMenuRow` when rows need a second line |
-| Sheet | `K9SheetHeader`, content, `Divider`, `K9SheetFooter`, in `.k9SheetFrame(...)` |
+| Sheet | `K9SheetHeader`, content, `Divider`, `K9SheetFooter`, in `.k9SheetFrame(...)`. Image viewers and the setup guide keep their own size, toolbar and footer, made of shared parts |
 | Background of a selectable or clickable row | `K9RowBackground` |
 | List beside a detail pane | `K9ColumnResizeDivider`; `K9CompactBackButton` when only one fits |
 | Disclosure arrow | `K9DisclosureChevron` |
@@ -74,13 +83,13 @@ Files to imitate: `CommentsView.swift` (list beside detail), `SettingsSheets.swi
 | 14 | Card edge and content, one card and the next, blocks in a sheet |
 | 20 | Pane edge and content, sheet edge and content |
 
-- **Page.** Gutter `K9Layout.pageGutter(for: width)` with the width of the pane, 12 above and 20 below the content. A pane reacts to its own width, never to the window's.
+- **Page.** Gutter `K9Layout.pageGutter(for: width)` with the width of the pane, 12 above the content and `K9Layout.pageBottomInset` below it, so that toasts and the side chat pill never cover the last row. A pane reacts to its own width, never to the window's.
 - **Card.** Everything inside starts at `K9Layout.cardInset`, the same line as the header. A leading icon sits in `.k9IconSlot(18)`, `K9Layout.rowIconGap` before the text. Rows are divided by `K9RowDivider`; a clickable one has a `K9RowBackground(kind: .place)` 4 inside the card and ends with the symbol of where it leads. An action on the whole card, Add included, is a `.bordered` button at the end of its header.
 - **Nesting.** A card holds rows, wells and, above them, a callout about that card. A well holds content. That is the deepest it goes.
-- **Task page.** Order: next step, banners about the present state, what the task is about, comments, decision and evidence, CI and quality gates, drafts, screenshots, K9's own checks and fixes, report, usage, history. A card with nothing to show is absent, unless it is where the person adds the first item.
-- **Width.** Reading text is capped at `K9Layout.readingWidth`, forms at `K9Layout.formWidth`. Card pages fill the pane.
+- **Task page.** Order: next step, banners about the present state, what the task is about with its stack and linked tasks, comments and review threads, decision and evidence, CI and quality gates, drafts, screenshots, K9's own checks and fixes, report, usage, history. A card with nothing to show is absent, unless it is where the person adds the first item. A card opens by itself while it holds something that failed or waits for the person.
+- **Width.** Reading text, conversations and their composer are capped at `K9Layout.readingWidth`, forms at `K9Layout.formWidth`. Card pages fill the pane.
 - **Headers** that stand side by side share one height: `K9Surface.topChromeHeight` in the window chrome, else `K9TextScale.shared.scaled(n)` with 36 for terminal panes, 42 for detail columns, 54 for Workbench columns.
-- **List column.** `K9SearchField`, then filter pills, then rows that start with their kind or state and end with metadata. One action on the whole list is a text button at the end of the pills; several go in a `K9IconMenu` beside the search field. Titles truncate at the tail; paths, branches, SHAs and model names in the middle; times and counts never truncate.
+- **List column.** `K9SearchField`, then filter pills, then rows that start with their kind or state and end with metadata. One action on the whole list is a text button at the end of the pills; several go in a `K9IconMenu` beside the search field. The list of Live Rex has a fixed width, because terminals re-wrap with every change. Titles truncate at the tail; paths, branches, SHAs and model names in the middle; times and counts never truncate.
 
 **Shape** comes from tokens, always `.continuous`:
 
@@ -109,16 +118,19 @@ Glyph tiles and device frames scale their radius with their size.
 | Title of a page, card, callout or empty state | `body` semibold |
 | Title of a sheet, a Settings section, or an object in a detail pane | `title` semibold |
 | Title of the open task | `largeTitle` semibold, `title` in a pane under 520 pt |
+| Headline of the next-step card, figure in a tile | `title` semibold, a figure with `.monospacedDigit()` |
+| Second-level heading in Markdown | `headline` semibold |
 | Title of a row | `body` medium; `caption` medium when the row has three lines, or sits in a card or popover |
-| Header of a group in a list | `body` semibold when it folds, `meta` semibold when it only labels |
+| Title of a setting | `body` medium |
+| Header of a group in a list | `body` semibold when it folds, `meta` semibold when it only labels or folds inside another group |
 | Prose, messages, reports | `body` |
-| Explanation under a title, callout text | `caption` |
+| Explanation under a title or setting, subtitle of a sheet, callout text | `caption` |
 | Button, field label | `caption` medium; `caption` semibold in a filled button |
 | Metadata, hint, field error | `meta` |
 | Label over a group inside a card | `meta` semibold |
 | Count, key hint, text on a thumbnail, sidebar section header | `micro` |
 
-- Primary for what is read first, `K9TextColor.secondary` for the rest, `K9TextColor.tertiary` for hints and placeholders, all without extra opacity.
+- Primary for what is read first, `K9TextColor.secondary` for the rest, `K9TextColor.tertiary` for hints, placeholders, stamps and durations, all without extra opacity.
 - SF Mono is for text that could be pasted into a terminal or an editor: code, commands, paths, branches, SHAs, config values, logs. PR and issue numbers are plain text. Numbers that change or line up use `.monospacedDigit()`.
 - A fixed `.frame` around text or an icon clips at 150 %. Give text padding or `minHeight`, an icon `.k9IconSlot(width)`, and use `K9TextScale.shared.scaled(n)` where sizes must match.
 
@@ -127,7 +139,7 @@ Glyph tiles and device frames scale their radius with their size.
 | Color | Means |
 | --- | --- |
 | Amber | Waits for the person at this Mac |
-| Blue | K9 or an agent is working; new or unread |
+| Blue | K9 or an agent is working, connecting and starting included; new or unread |
 | Green | Passed, ready, done; a service is up |
 | Red | Failed, or destroys something |
 | Purple | Merged |
@@ -135,10 +147,11 @@ Glyph tiles and device frames scale their radius with their size.
 
 - **The model decides.** Views read the tone, symbol and label from the type in `Models/K9Models.swift` (`.tone`, `.symbolName`, `.displayLabel`). A new state gets all three there. When a tone there contradicts the table, fix it there and say which screens change.
 - A summary takes the worst state it contains, in the order red, amber, blue, grey, green. An entry about the past keeps the color of its outcome, and is amber only while it still waits.
-- Categories, authors, platforms, engines, counts and AI-made content are grey. The count of tasks in Your Turn is the one amber count.
+- Categories, projects, authors, platforms, engines, counts, money, blind spots, caveats and AI-made content are grey. The count of tasks in Your Turn is the one amber count.
+- Yellow marks a search match in text. The series of a chart take the order in `ApiUsageViews.swift`.
 - These keep their usual colors: PR states and review verdicts as GitHub shows them, diff counts, brand marks, risk levels, "passed with notes", and the before and after tags of screenshots.
 - `K9Hue` has a role for each use: `textColor` for text, `symbolColor` for icons and dots, `solidFillColor` under white text, `softFillColor` behind a tag, `borderColor` for a tinted edge. From a model, go through `tone.hue`, which is `nil` for grey.
-- `Color.accentColor` belongs to controls: checkmark, drop target, a toggled icon button, a text action such as Undo. State and links use `K9Hue.blue`.
+- `Color.accentColor` belongs to controls: checkmark, drop target, a toggled icon button. State, links and text buttons use `K9Hue.blue`.
 - A dot is 6 pt inside text or a tag and 7 pt at the start of a row, always shows live state, and has a `.help` and an accessibility label that name it. Every color has a word beside it or behind it.
 - New color pairs reach 4.5:1 for text and 3:1 for icons in both appearances.
 
@@ -155,13 +168,20 @@ Octicons say what a GitHub object is, through `TaskKind.octiconName`, and head t
 | Live Rex inside K9 | `terminal` |
 | Go to another place in K9 | `chevron.right` at the end of a row, `arrow.right.circle` elsewhere |
 | Add / edit / delete / copy / search | `plus` / `pencil` / `trash` / `doc.on.doc` / `magnifyingglass` |
+| New conversation | `square.and.pencil` |
+| Attach / send / queue a message / add to the conversation | `paperclip` / `arrow.up` / `text.append` / `plus.bubble` |
 | Run / stop | `play.fill` / `stop.fill` |
 | Rerun, retry, refresh | `arrow.clockwise` |
+| Sync and polling as a topic | `arrow.triangle.2.circlepath` |
 | Pause, resume polling or a project | `pause.fill` / `play.fill` |
 | Hold / resume a task | `pause.circle` / `play.circle` |
 | K9 repairs CI | `wrench.and.screwdriver.fill` |
+| Implement or fix an issue | `hammer.fill` |
+| Hands-on test | `hand.tap` |
+| CI on GitHub | `gearshape.2` |
 | Branch, and resolving its conflicts | `arrow.triangle.branch` |
-| Create PR / merge / auto-merge | `arrow.up.doc.fill` / `arrow.triangle.merge` / `clock.badge.checkmark` |
+| Stacked PRs | `square.stack` |
+| Create PR / merge / auto-merge / cancel auto-merge | `arrow.up.doc.fill` / `arrow.triangle.merge` / `clock.badge.checkmark` / `clock.badge.xmark` |
 | Approve / reject | `checkmark.circle.fill` / `xmark.circle` |
 | Close on GitHub | `xmark.octagon` |
 | Archive / restore | `archivebox` / `arrow.uturn.backward.circle` |
@@ -169,26 +189,34 @@ Octicons say what a GitHub object is, through `TaskKind.octiconName`, and head t
 | A run or check failed / passed | `xmark.circle.fill` / `checkmark.circle.fill` |
 | Error message, or something needs attention | `exclamationmark.triangle.fill` |
 | Explanation | `info.circle` |
-| Quality gate | `checkmark.shield` |
+| Quality gate / independent verification / adversarial review | `checkmark.shield` / `checkmark.seal` / `person.fill.questionmark` |
+| Check of code comments / earlier commit | `text.magnifyingglass` / `clock.arrow.circlepath` |
+| Report / evaluation / tracking only | `doc.text.magnifyingglass` / `lightbulb.max` / `eye` |
 | Comments / follow-up to a task's agent | `bubble.left.and.bubble.right` / `ellipsis.bubble` |
-| Made by AI, or a click asks AI | `sparkles` |
+| Made by AI, or a click asks AI / translate | `sparkles` / `translate` |
 | Simulator / web preview | `iphone` / `globe` |
 | Project / repository | `square.stack.3d.up` / `shippingbox` |
-| Memory / skill / API provider | `brain` / `puzzlepiece.extension` / `cpu` |
+| Memory / skill / API provider / engine | `brain` / `puzzlepiece.extension` / `cpu` / `engine.combustion` |
+| Shell and command line | `apple.terminal` |
+| Steps of an agent: web, MCP, reasoning, other | `network`, `powerplug`, `text.quote`, `ellipsis.curlybraces` |
+| Server / disk / build cache / folder, worktree, Reveal in Finder | `server.rack` / `internaldrive` / `externaldrive` / `folder` |
+| New Rex tab / new Rex session / split | `rectangle.badge.plus` / `plus.rectangle.on.rectangle` / `rectangle.split.2x1`, `rectangle.split.1x2` |
+| Show or hide a list / details / Live Rex sound | `list.bullet` / `sidebar.right` / `speaker.slash` |
+| Simulator home / lock / screenshot / power / rotate | `house` / `lock` / `camera` / `power` / `rotate.right` |
 | Settings / more / close, remove from a list | `gearshape` / `ellipsis` / `xmark` |
 
 An idea that is missing here gets a symbol no other row uses, and a row in this table.
 
 ## Controls
 
-- **At most one filled button per surface**, `.borderedProminent` without a tint, for the action K9 expects next. A surface is the task page with its bottom bar, a pane, a strip, a sheet, or a composer. On the task page the next-step card owns it; callouts there offer only what the card lacks, as `.bordered`.
+- **At most one filled button per surface**, `.borderedProminent` without a tint, for the action K9 expects next. A surface is the task page with its bottom bar, a pane, a strip, a sheet, or a composer. On the task page the next-step card owns it; callouts there offer only what the card lacks, as `.bordered`. When nothing is expected from the person, nothing is filled. In a sheet the footer owns it, in a conversation the last open question.
 - **Filled changes something.** Opening a page, a tab, GitHub or Rex is `.bordered` or a text button. Only a pane that has nothing to change may fill the button that leads on, as Open Task does on a comment. A page about something else leads to the task page instead of repeating Merge, Approve or Rerun.
 - State is told by the badge or icon beside a button, so Merge, Approve and Resolve Conflicts are the same blue or the same grey as any other action.
 - **Destructive** is `Button(role: .destructive)`, `.bordered` on a page. Remove, which only takes something off a list, has no role.
 - **Order** from left to right: text button, bordered, filled.
 - **Size** is regular in action bars, the next-step card, page callouts and sheet footers, `.small` everywhere else.
 - The pressed button shows the progress through `isLoading` and keeps its title.
-- A disabled control says why in `.help` (`primaryHelp` in a sheet footer, `disabledReason` on a `K9IconButton`); an action that needs the server is disabled while it is stopped. An action that can never apply to the object is absent.
+- A disabled control says why in `.help` (`primaryHelp` in a sheet footer, `disabledReason` on a `K9IconButton`), except while another action runs for a moment and at the end of a stepper; an action that needs the server is disabled while it is stopped. An action that can never apply to the object is absent.
 - A setting that applies at once is a switch. A choice sent with a form is a checkbox.
 - **Confirm by consequence.** Public on GitHub, or needs input: a sheet, also when something is lost. Only local loss K9 cannot restore: a `.confirmationDialog` that says what is lost. Restorable: act at once, with Undo in the toast when no visible action leads back (a button in `K9Toast`, as in `SettingsRemovalToastOverlay`). An action on several objects asks at least as much as the same action on one.
 - **Sheets** come from the page, never from another sheet: `.compact` for a question or up to three fields, `.wide` for an editor, `.standard` otherwise. When confirming would lose something, pass `isDestructive: true` to header and footer, which turns them red and takes Return off the button, and say everything that is lost or stopped in one `K9Callout(hue: nil, symbolName: "info.circle")`. No dialog follows a sheet.
@@ -200,7 +228,7 @@ An idea that is missing here gets a symbol no other row uses, and a row in this 
 - Rows change on hover. In a popover a trailing checkmark marks the current value.
 - Clicking a row keeps the scroll position. Arrow keys and automatic selection scroll the row into view.
 - Unread is a blue dot before the row. Selecting the row marks it read, so nothing is selected until the person does it, and the row stays under an Unread filter until the filter changes.
-- A row that stands for an object has a context menu, which also holds everything the row offers on hover or double-click. Hover buttons take reserved space, so nothing moves.
+- A row that stands for an object has a context menu, which also holds everything the row offers on hover or double-click. Rows in Settings need none, their controls are visible. Hover buttons take reserved space, so nothing moves.
 - A list row is an `Equatable` view that receives plain values, `colorScheme`, `isSelected` and `isWindowKey` included, and is used with `.equatable()`. Its id combines group and item, so a row that changes groups gets fresh state.
 
 ## Data states
@@ -225,7 +253,7 @@ Work that takes minutes shows who works, the current step and Stop, in the place
 - Animate with a `K9Motion` token by event: `sidebarSpring` for columns and panels, `selectionSpring` for a changed selection, `revealSpring` for content that opens or appears, `hoverEase` for hover. Under Reduce Motion, movement becomes `.opacity`.
 - A loop means an agent or a transfer is working right now. Live counts, times and logs update without animation.
 - Growing content (chat, log, transcript) follows new lines while the reader is at the end, and otherwise stays put.
-- Everything clickable is a `Button` and reacts to hover. The target is at least 20 by 20 pt.
+- Everything clickable is a `Button` and reacts to hover. An object that is also dragged keeps its gesture and gets the button trait and an accessibility action. The target is at least 20 by 20 pt.
 - An icon-only control has one label that is both tooltip and accessibility label. The tooltip adds the shortcut, "Sync Now (⌘R)", or gives the reason while the control is disabled. A toggle changes that label (Show, Hide).
 - What can be selected sets `.isSelected`, what opens reports Expanded or Collapsed, titles set `.isHeader`.
 - A new page or command gets a menu bar item. ⌘1 to ⌘9 are taken, so it has no shortcut unless the owner gives it one.

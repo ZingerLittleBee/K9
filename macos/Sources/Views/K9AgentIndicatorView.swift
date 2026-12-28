@@ -1,52 +1,97 @@
 import SwiftUI
 
 struct K9AgentIndicatorView: View {
-    let indicator: K9AgentIndicator
+    enum Mark: Equatable {
+        case working
+        case blocked
+        case replied
+        case progress(Int)
+        case finished
+        case failed
+    }
+
+    let mark: Mark
+    let label: String
+    let tooltip: String
     let inverted: Bool
 
-    var body: some View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(mark: Mark, label: String, message: String? = nil, inverted: Bool = false) {
+        self.mark = mark
+        self.label = label
+        self.inverted = inverted
+        if let message, !message.isEmpty {
+            tooltip = "\(label)\n\(message)"
+        } else {
+            tooltip = label
+        }
+    }
+
+    init(indicator: K9AgentIndicator, inverted: Bool) {
         let label = Self.label(indicator)
+        switch indicator {
+        case .working(let status):
+            self.init(mark: .working, label: label, message: status.message, inverted: inverted)
+        case .blocked(let status):
+            self.init(mark: .blocked, label: label, message: status.message, inverted: inverted)
+        case .replied(let status):
+            self.init(
+                mark: status?.state == .error ? .failed : .replied,
+                label: label,
+                message: status?.message,
+                inverted: inverted
+            )
+        }
+    }
+
+    var body: some View {
         let side = K9TextScale.shared.scaled(12)
-        mark(side: side)
+        markView
             .frame(width: side, height: side)
             .contentShape(Rectangle())
-            .help(Self.help(indicator, label: label))
+            .help(tooltip)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
     }
 
     @ViewBuilder
-    private func mark(side: CGFloat) -> some View {
-        let dot = side * 0.68
-        switch indicator {
-        case .working:
-            ProgressView()
-                .controlSize(.small)
-                .scaleEffect(side / 16)
+    private var markView: some View {
+        switch mark {
+        case .working, .progress:
+            K9Spinner()
                 .tint(inverted ? Color.white : nil)
+                .environment(\.colorScheme, inverted ? .dark : colorScheme)
         case .blocked:
-            Circle()
-                .fill(K9Hue.amber.symbolColor)
-                .frame(width: dot, height: dot)
-                .overlay(
-                    Circle()
-                        .strokeBorder(Color.white.opacity(inverted ? 1 : 0), lineWidth: 1.5)
-                        .frame(width: dot + 2, height: dot + 2)
-                )
+            dot(K9Hue.amber.symbolColor, isRinged: inverted)
         case .replied:
-            Circle()
-                .fill(inverted ? Color.white : K9Hue.blue.symbolColor)
-                .frame(width: dot, height: dot)
+            dot(inverted ? Color.white : K9Hue.blue.symbolColor)
+        case .finished:
+            dot(inverted ? Color.white : K9Hue.green.symbolColor)
+        case .failed:
+            dot(K9Hue.red.symbolColor, isRinged: inverted)
         }
+    }
+
+    private func dot(_ color: Color, isRinged: Bool = false) -> some View {
+        let side = K9TextScale.shared.scaled(7)
+        return Circle()
+            .fill(color)
+            .frame(width: side, height: side)
+            .overlay(
+                Circle()
+                    .strokeBorder(isRinged ? Color.white : Color.clear, lineWidth: 1.5)
+                    .frame(width: side + 2, height: side + 2)
+            )
     }
 
     static func label(_ indicator: K9AgentIndicator) -> String {
         switch indicator {
         case .working(let status):
-            let name = agentName(status)
+            let name = agentName(status.app)
             return String(localized: "\(name) is working")
         case .blocked(let status):
-            let name = agentName(status)
+            let name = agentName(status.app)
             switch status.kind {
             case "permission":
                 return String(localized: "\(name) needs your permission")
@@ -58,7 +103,7 @@ struct K9AgentIndicatorView: View {
                 return String(localized: "\(name) is waiting for you")
             }
         case .replied(let status):
-            let name = agentName(status)
+            let name = agentName(status?.app)
             if status?.state == .error {
                 return String(localized: "\(name) stopped with an error")
             }
@@ -66,22 +111,12 @@ struct K9AgentIndicatorView: View {
         }
     }
 
-    private static func help(_ indicator: K9AgentIndicator, label: String) -> String {
-        let status: K9AgentStatus? = {
-            switch indicator {
-            case .working(let status), .blocked(let status):
-                return status
-            case .replied(let status):
-                return status
-            }
-        }()
-        guard let message = status?.message, !message.isEmpty else { return label }
-        return "\(label)\n\(message)"
-    }
-
-    private static func agentName(_ status: K9AgentStatus?) -> String {
-        guard let app = status?.app?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty else {
+    static func agentName(_ rawApp: String?) -> String {
+        guard let app = rawApp?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty else {
             return String(localized: "Agent")
+        }
+        if let artwork = K9HarnessMark.artwork(for: app) {
+            return artwork.displayName
         }
         return app
             .split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == " " })

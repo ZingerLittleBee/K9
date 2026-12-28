@@ -5,6 +5,7 @@ struct InspectorView: View {
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
     var onRequestMergePR: (MergePRContext) -> Void
+    var onRequestMergeStack: (MergeStackContext) -> Void
     var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestMergeLocal: (MergeLocalContext) -> Void = { _ in }
     var onRequestCloseTask: (CloseTaskContext) -> Void
@@ -192,7 +193,7 @@ struct InspectorView: View {
                                         ProgressView()
                                             .controlSize(.mini)
                                             .scaleEffect(0.75)
-                                            .accessibilityLabel(String(localized: "Replying..."))
+                                            .accessibilityLabel(String(localized: "Replying…"))
                                     } else {
                                         Text(String(followupCount))
                                             .font(.k9(.micro, weight: .semibold))
@@ -433,7 +434,7 @@ struct InspectorView: View {
                     }
 
                     if task.isPR && task.isStacked && task.status != .archived {
-                        StackedPRCardView(store: store, task: task)
+                        StackedPRCardView(store: store, task: task, onRequestMergeStack: onRequestMergeStack)
                     }
 
                     if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {
@@ -2444,7 +2445,7 @@ struct InspectorView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                        Text(String(localized: "Feature Evaluation"))
+                        Text(String(localized: "Evaluation"))
                             .font(.k9(.body, weight: .bold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: true, vertical: false)
@@ -2488,8 +2489,8 @@ struct InspectorView: View {
                     : String(localized: "Approve & Implement")
                 TextField(
                     task.repoGitHubSync
-                        ? String(localized: "Optional implementation guidance for Approve & Create PR...")
-                        : String(localized: "Optional implementation guidance for Approve & Implement..."),
+                        ? String(localized: "Optional implementation guidance for Approve & Create PR…")
+                        : String(localized: "Optional implementation guidance for Approve & Implement…"),
                     text: guidanceBinding
                 )
                 .textFieldStyle(.plain)
@@ -2523,14 +2524,14 @@ struct InspectorView: View {
                             )
                             .hidden()
                             K9ActionButtonLabel(
-                                title: String(localized: "Implementing..."),
+                                title: String(localized: "Implementing…"),
                                 symbolName: "hammer.fill",
                                 iconSize: 11,
                                 weight: .semibold
                             )
                             .hidden()
                             K9ActionButtonLabel(
-                                title: isImplementing ? String(localized: "Implementing...") : approveLabel,
+                                title: isImplementing ? String(localized: "Implementing…") : approveLabel,
                                 symbolName: isImplementing ? "hammer.fill" : "checkmark.circle.fill",
                                 iconSize: 11,
                                 weight: .semibold,
@@ -2613,7 +2614,7 @@ struct InspectorView: View {
         }()
         let stepText = nonEmpty(task.progressStep)
             ?? nonEmpty(task.liveActivity)
-            ?? (task.status == .queued ? String(localized: "Waiting for an available worker slot...") : String(localized: "Working..."))
+            ?? (task.status == .queued ? String(localized: "Waiting for an available worker slot…") : String(localized: "Working…"))
 
         return HStack(alignment: .center, spacing: 10) {
             ProgressView()
@@ -2830,7 +2831,7 @@ struct InspectorView: View {
 
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                 TextField(
-                    "Optional guidance (e.g. keep backward compatibility, preferred approach)...",
+                    "Optional guidance (e.g. keep backward compatibility, preferred approach)…",
                     text: guidanceBinding
                 )
                 .textFieldStyle(.plain)
@@ -3089,7 +3090,7 @@ struct InspectorView: View {
                 ? String(localized: "Resolves Issue #\(number)")
                 : issue.isLocal
                 ? issue.displayBadgeTag
-                : String(localized: "Implemented from Feature Evaluation"))
+                : String(localized: "Implemented from an Evaluation"))
         return taskLinkBanner(
             hue: issue.hasCompetingPR ? .amber : .blue,
             symbolName: symbolName,
@@ -4767,7 +4768,7 @@ private struct DraftReviewCard: View {
                 if draft.status == .pending {
                     K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
                         TextField(
-                            "Optional guidance (e.g. shorter, friendlier)...",
+                            "Optional guidance (e.g. shorter, friendlier)…",
                             text: $guidanceText
                         )
                         .textFieldStyle(.plain)
@@ -4832,7 +4833,7 @@ private struct DraftReviewCard: View {
                                 onRequestPublishDraft(draft)
                             } label: {
                                 K9ActionButtonLabel(
-                                    title: String(localized: "Approve & Publish..."),
+                                    title: String(localized: "Approve & Publish…"),
                                     symbolName: "paperplane.fill",
                                     iconSize: 10.5,
                                     weight: .semibold

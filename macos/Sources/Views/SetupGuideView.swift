@@ -330,7 +330,7 @@ struct SetupGuideView: View {
                 )
                 guard created else {
                     model.isAddingRepository = false
-                    model.repositoryError = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))
+                    model.repositoryError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the project."))
                     return
                 }
             }
@@ -355,7 +355,7 @@ struct SetupGuideView: View {
             if added {
                 model.resetRepositoryForm()
             } else {
-                model.repositoryError = settingsConsumeError(store, fallback: String(localized: "Failed to save repository"))
+                model.repositoryError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the repository."))
             }
         }
     }

@@ -127,7 +127,7 @@ extension K9Store {
             return step(.waiting, String(localized: "Waiting for you"), task.workbenchStatusText)
         }
         if pending.contains(task.id) {
-            return step(.waiting, String(localized: "Needs confirmation"), task.workbenchStatusText)
+            return step(.waiting, WorkbenchActionState.pending.displayLabel, task.workbenchStatusText)
         }
         if task.status.isRunningLike {
             let live = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""

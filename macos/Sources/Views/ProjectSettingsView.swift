@@ -79,7 +79,7 @@ final class ProjectSettingsModalState {
             let ok = await store.upsertProject(id: project.id, create: false, fields: fields)
             isBusy = false
             if !ok {
-                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't save the project."))
                 await store.loadSettings()
             }
         }
@@ -94,7 +94,7 @@ final class ProjectSettingsModalState {
             let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
             isBusy = false
             if !ok {
-                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove repository"))
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't remove the repository."))
                 await store.loadSettings()
             }
         }
@@ -109,7 +109,7 @@ final class ProjectSettingsModalState {
             let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
             isBusy = false
             if !ok {
-                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Failed to remove project"))
+                rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't remove the project."))
                 await store.loadSettings()
             }
         }
@@ -283,7 +283,7 @@ struct ProjectSettingsView: View {
                     SettingsRow(
                         title: String(localized: "Status"),
                         detail: pausedDetail(project),
-                        chips: [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)]
+                        chips: [SettingsChip(text: String(localized: "Paused"), style: .badge)]
                     ) {
                         SettingsActionButton(title: String(localized: "Resume…"), symbolName: "play.fill", isEnabled: canWrite) {
                             modalState.projectResume = project
@@ -346,7 +346,7 @@ struct ProjectSettingsView: View {
         var chips = overrideChips(autonomy: project.autonomyLevel, engine: project.engine)
         if let autoShip = project.autoShipAfterGates {
             let state = autoShip ? String(localized: "On") : String(localized: "Off")
-            chips.append(SettingsChip(text: String(localized: "Auto-ship: \(state)"), tone: .purple))
+            chips.append(SettingsChip(text: String(localized: "Auto-Ship: \(state)")))
         }
         return chips
     }
@@ -354,38 +354,29 @@ struct ProjectSettingsView: View {
     private func overrideChips(autonomy: AutonomyLevel?, engine: String?) -> [SettingsChip] {
         var chips: [SettingsChip] = []
         if let autonomy {
-            chips.append(SettingsChip(text: String(localized: "Autonomy: \(autonomy.displayLabel)"), tone: .purple))
+            chips.append(SettingsChip(text: String(localized: "Autonomy: \(autonomy.displayLabel)")))
         }
         if let engine {
             let name = K9HarnessMark.displayTitle(for: engine)
-            chips.append(SettingsChip(text: String(localized: "Engine: \(name)"), tone: .purple))
+            chips.append(SettingsChip(text: String(localized: "Engine: \(name)")))
         }
         return chips
     }
 
     private func repoRow(_ repo: RepoSummary, in project: ProjectSummary) -> some View {
         var chips = [
-            SettingsChip(
-                text: repo.isIOS ? "iOS" : (repo.isWeb ? String(localized: "Web") : String(localized: "Generic")),
-                tone: repo.isIOS || repo.isWeb ? .blue : .gray,
-                style: .badge
-            )
+            SettingsChip(text: repo.isIOS ? "iOS" : (repo.isWeb ? String(localized: "Web") : String(localized: "Generic")))
         ]
         if !repo.githubSync {
-            chips.append(SettingsChip(text: String(localized: "Local workflow"), tone: .gray))
+            chips.append(SettingsChip(text: String(localized: "Local Workflow")))
         }
         if !repo.role.isEmpty {
-            chips.append(SettingsChip(text: repo.role, tone: .gray))
+            chips.append(SettingsChip(text: repo.role))
         }
         chips += overrideChips(autonomy: repo.autonomyLevel, engine: repo.engine)
         let openTasks = repo.openTaskCount ?? 0
         if openTasks > 0 {
-            chips.append(SettingsChip(
-                text: openTasks == 1
-                    ? String(localized: "1 open task")
-                    : String(localized: "\(String(openTasks)) open tasks"),
-                tone: .gray
-            ))
+            chips.append(SettingsChip(text: String(localized: "\(openTasks) open tasks")))
         }
         let detail = [repo.repo, repo.baseBranch, repo.repoPath]
             .filter { !$0.isEmpty }
@@ -489,13 +480,13 @@ private struct ProjectDocumentRow: View {
     private func documentChips(_ draft: ProjectDocumentDraft?) -> [SettingsChip] {
         guard let draft else { return [] }
         if draft.isRunning {
-            return [SettingsChip(text: String(localized: "Drafting document…"), tone: .purple)]
+            return [SettingsChip(text: String(localized: "Drafting Document…"), tone: .blue)]
         }
         if draft.isReady {
-            return [SettingsChip(text: String(localized: "Document draft ready"), tone: .purple)]
+            return [SettingsChip(text: String(localized: "Document Draft Ready"), tone: .amber)]
         }
         if draft.isFailed {
-            return [SettingsChip(text: String(localized: "Document draft failed"), tone: .amber)]
+            return [SettingsChip(text: String(localized: "Document Draft Failed"), tone: .red)]
         }
         return []
     }

@@ -251,18 +251,6 @@ struct WorkbenchTaskPane: View {
     }
 }
 
-extension TaskRecord {
-    var workbenchStatusText: String {
-        if status == .archived, archiveReason?.contains("merged") == true {
-            return String(localized: "Merged")
-        }
-        if status == .running, clampedProgress > 0 {
-            return "\(status.displayLabel) \(clampedProgress)%"
-        }
-        return status.displayLabel
-    }
-}
-
 struct WorkbenchPaneIconButton: View {
     let symbolName: String
     let help: String

@@ -13,8 +13,8 @@ enum K9DemoMode {
 
     private static let directoryURL = homeURL.appendingPathComponent("demo", isDirectory: true)
 
-    static func unavailableMessage(_ what: String) -> String {
-        "K9 demo mode: \(what) is unavailable"
+    static var unavailableMessage: String {
+        String(localized: "The demo can't do this.")
     }
 
     static func rexReplay(windowId: String) -> Data? {

@@ -104,8 +104,8 @@ struct RuntimeView: View {
                 title: String(localized: "K9 Server"),
                 symbol: "server.rack",
                 value: store.connectionState.label,
-                tone: serverTone,
-                actionTitle: store.connectionState.isConnected ? String(localized: "Stop Server") : String(localized: "Start Server"),
+                tone: store.connectionState.tone,
+                actionTitle: store.connectionState.isConnected ? String(localized: "Stop K9 Server") : String(localized: "Start K9 Server"),
                 requiresConnection: store.connectionState.isConnected
             ) {
                 Text(serverDetail)
@@ -162,7 +162,7 @@ struct RuntimeView: View {
                 symbol: "bolt.horizontal.circle",
                 activeValue: store.activeEngine,
                 options: store.availableEngines,
-                menuTitle: String(localized: "Choose Rex Engine"),
+                menuTitle: String(localized: "Choose Engine"),
                 chainLabel: store.engineChainLabel,
                 effort: store.engineEffort,
                 tone: .purple
@@ -271,7 +271,7 @@ struct RuntimeView: View {
                     onSelect: onSelect
                 )
             } label: {
-                Text(String(localized: "Switch..."))
+                Text(String(localized: "Switch…"))
             }
             .controlSize(.small)
             .fixedSize()
@@ -512,7 +512,7 @@ struct RuntimeView: View {
                         .font(.k9Icon(10.5))
                         .foregroundStyle(Color.white.opacity(0.5))
                         .frame(width: 12, height: 12, alignment: .center)
-                    TextField("Filter logs...", text: $logFilter)
+                    TextField("Filter logs…", text: $logFilter)
                         .textFieldStyle(.plain)
                         .font(.k9(.caption))
                         .foregroundStyle(.white)
@@ -569,14 +569,6 @@ struct RuntimeView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
         )
-    }
-
-    private var serverTone: K9StatusTone {
-        switch store.connectionState {
-        case .connected: return .green
-        case .connecting, .disconnected: return .amber
-        case .serverStopped: return .gray
-        }
     }
 
     private var serverDetail: String {

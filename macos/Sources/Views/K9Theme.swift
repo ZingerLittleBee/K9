@@ -248,7 +248,7 @@ struct K9MessageCopyButton: View {
     }
 
     private var iconSize: CGFloat {
-        compact ? 11 : 12
+        compact ? K9IconSize.compact : K9IconSize.standard
     }
 
     var body: some View {
@@ -275,10 +275,10 @@ struct K9MessageCopyButton: View {
                 )
                 .frame(width: buttonSize, height: buttonSize)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                         .fill(isButtonHovered && !isCopied ? K9Surface.hoverFill(colorScheme) : Color.clear)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isCopied)
@@ -615,11 +615,7 @@ struct K9SheetCloseButton: View {
                 .frame(width: 24, height: 24, alignment: .center)
                 .background(
                     Circle()
-                        .fill(
-                            isHovered
-                                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
-                                : (colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
-                        )
+                        .fill(isHovered ? K9Surface.activeFill(colorScheme) : K9Surface.subtleFill(colorScheme))
                 )
                 .contentShape(Circle())
         }
@@ -639,6 +635,7 @@ struct K9RowHoverButton: View {
     let help: String
     var iconSize: CGFloat = K9IconSize.mini
     var isOnAccent: Bool = false
+    var isOnImage: Bool = false
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -652,8 +649,9 @@ struct K9RowHoverButton: View {
                 .foregroundStyle(iconColor)
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(fillColor))
+                .overlay(Circle().strokeBorder(isOnImage ? Color.white.opacity(0.28) : Color.clear, lineWidth: 0.5))
                 .contentShape(Circle())
-                .opacity(isEnabled ? 1 : 0.45)
+                .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -670,20 +668,20 @@ struct K9RowHoverButton: View {
     }
 
     private var iconColor: Color {
-        if isOnAccent {
+        if isOnAccent || isOnImage {
             return .white
         }
         return isHighlighted ? .primary : K9TextColor.secondary
     }
 
     private var fillColor: Color {
+        if isOnImage {
+            return Color(white: isHighlighted ? 0.34 : 0.16)
+        }
         if isOnAccent {
             return Color.white.opacity(isHighlighted ? 0.3 : 0.18)
         }
-        if colorScheme == .dark {
-            return Color.white.opacity(isHighlighted ? 0.14 : 0.07)
-        }
-        return Color.black.opacity(isHighlighted ? 0.10 : 0.05)
+        return isHighlighted ? K9Surface.activeFill(colorScheme) : K9Surface.subtleFill(colorScheme)
     }
 }
 
@@ -739,23 +737,11 @@ struct K9FocusExpandButton: View {
     let restoreAccessibilityLabel: String
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var symbolName: String {
         isCollapsed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-    }
-
-    private var fillColor: Color {
-        if isHovered {
-            return K9Surface.hoverFill(colorScheme)
-        }
-        return isCollapsed ? K9Surface.subtleFill(colorScheme) : Color.clear
-    }
-
-    private var borderColor: Color {
-        isCollapsed ? K9Surface.hairlineBorder(colorScheme) : Color.clear
     }
 
     var body: some View {
@@ -764,19 +750,7 @@ struct K9FocusExpandButton: View {
                 action()
             }
         } label: {
-            Image(systemName: symbolName)
-                .font(.k9Icon(11.5, weight: .medium))
-                .foregroundStyle(isHovered || isCollapsed ? Color.primary : K9TextColor.secondary)
-                .frame(width: 26, height: 24, alignment: .center)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(fillColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 0.5)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+            K9IconButtonLabel(symbolName: symbolName, isHighlighted: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -792,7 +766,7 @@ struct K9FocusExpandButton: View {
 struct K9LineAlignedIcon: View {
     let symbolName: String
     let color: Color
-    var iconSize: CGFloat = 13
+    var iconSize: CGFloat = K9IconSize.standard
     var boxWidth: CGFloat = 16
     var lineHeight: CGFloat = 16
     var weight: Font.Weight = .semibold
@@ -837,6 +811,8 @@ struct K9SheetHeader<Subtitle: View>: View {
                         dimensions[VerticalAlignment.center]
                     }
                 subtitle()
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
             }
             Spacer(minLength: 8)
             K9SheetCloseButton(action: onClose)
@@ -869,20 +845,21 @@ struct K9SheetHeaderIcon: View {
     var size: CGFloat = 28
 
     var body: some View {
+        let side = K9TextScale.shared.scaled(size)
         ZStack {
-            RoundedRectangle(cornerRadius: (size * 0.28).rounded(), style: .continuous)
+            RoundedRectangle(cornerRadius: (side * 0.28).rounded(), style: .continuous)
                 .fill(color.opacity(0.14))
             Image(systemName: symbolName)
                 .font(.k9Icon(size * 0.48, weight: .semibold))
                 .foregroundStyle(color)
         }
-        .frame(width: K9TextScale.shared.scaled(size), height: K9TextScale.shared.scaled(size))
+        .frame(width: side, height: side)
     }
 }
 
 struct K9ActionButtonLabel: View {
     let title: String
-    let symbolName: String
+    var symbolName: String? = nil
     var iconSize: CGFloat = K9IconSize.compact
     var textStyle: K9TextStyle = .caption
     var weight: Font.Weight = .medium
@@ -890,15 +867,17 @@ struct K9ActionButtonLabel: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
-            ZStack {
-                if isLoading {
-                    K9Spinner()
-                } else {
-                    Image(systemName: symbolName)
-                        .font(.k9Icon(iconSize, weight: .semibold))
+            if symbolName != nil || isLoading {
+                ZStack {
+                    if isLoading {
+                        K9Spinner()
+                    } else if let symbolName {
+                        Image(systemName: symbolName)
+                            .font(.k9Icon(iconSize, weight: .semibold))
+                    }
                 }
+                .k9IconSlot(14, height: 14)
             }
-            .k9IconSlot(14, height: 14)
 
             Text(title)
                 .font(.k9(textStyle, weight: weight))
@@ -949,6 +928,7 @@ enum K9Hue {
     var baseColor: Color { roles.base }
     var symbolColor: Color { roles.symbol }
     var textColor: Color { roles.text }
+    var textNSColor: NSColor { roles.textNSColor }
     var solidFillColor: Color { roles.solidFill }
     var softFillColor: Color { roles.base.opacity(0.14) }
     var calloutFillColor: Color { roles.base.opacity(0.11) }
@@ -972,12 +952,15 @@ private struct K9HueRoles {
     let base: Color
     let symbol: Color
     let text: Color
+    let textNSColor: NSColor
     let solidFill: Color
 
     init(base: NSColor, symbol: (dark: UInt32, light: UInt32), text: (dark: UInt32, light: UInt32), solidFill: (dark: UInt32, light: UInt32)) {
         self.base = Color(nsColor: base)
         self.symbol = Color(nsColor: .k9Dynamic(dark: .k9RGB(symbol.dark), light: .k9RGB(symbol.light)))
-        self.text = Color(nsColor: .k9Dynamic(dark: .k9RGB(text.dark), light: .k9RGB(text.light)))
+        let textNSColor = NSColor.k9Dynamic(dark: .k9RGB(text.dark), light: .k9RGB(text.light))
+        self.textNSColor = textNSColor
+        self.text = Color(nsColor: textNSColor)
         self.solidFill = Color(nsColor: .k9Dynamic(dark: .k9RGB(solidFill.dark), light: .k9RGB(solidFill.light)))
     }
 
@@ -1096,7 +1079,7 @@ struct K9MetaTag: View {
             } else if let symbolName {
                 Image(systemName: symbolName)
                     .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .frame(height: 14, alignment: .center)
+                    .frame(height: K9TextScale.shared.scaled(14), alignment: .center)
             }
             Text(text)
                 .font(.k9(.meta, weight: .medium, design: monospaced ? .monospaced : .default))
@@ -1388,14 +1371,14 @@ struct K9CompactBackButton: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "chevron.left")
-                    .font(.k9Icon(10.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                 Text(title)
-                    .font(.k9(.meta, weight: .semibold))
+                    .font(.k9(.caption, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
             .padding(.horizontal, 8)
-            .frame(height: 26)
+            .frame(minHeight: 26)
             .background(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                     .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
@@ -1518,8 +1501,8 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                         horizontalSpacing: 8,
                         verticalSpacing: 2,
                         prefersUnwrappedLeading: true,
-                        stackedTrailingLeadingInset: 32,
-                        trailingTrailingInset: 14,
+                        stackedTrailingLeadingInset: K9Layout.cardInset + K9TextScale.shared.scaled(12) + 6,
+                        trailingTrailingInset: K9Layout.cardInset,
                         stackedTrailingBottomInset: 10
                     ) {
                         headerToggleButton(fixedTitle: false)
@@ -1569,8 +1552,8 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                     .fixedSize(horizontal: fixedTitle, vertical: false)
                 Spacer(minLength: 8)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, hasTrailing ? 0 : 14)
+            .padding(.leading, K9Layout.cardInset)
+            .padding(.trailing, hasTrailing ? 0 : K9Layout.cardInset)
             .padding(.vertical, verticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -1735,8 +1718,10 @@ struct K9AsyncThumbnailImage: View {
     var contentMode: ContentMode = .fill
     var maxPixelSize: CGFloat = 1600
     var cacheVersion: String? = nil
+    @Environment(\.colorScheme) private var colorScheme
     @State private var loadedImage: NSImage?
     @State private var loadedCacheKey: String?
+    @State private var failedCacheKey: String?
 
     init(url: URL, contentMode: ContentMode = .fill, maxPixelSize: CGFloat = 1600, cacheVersion: String? = nil) {
         self.url = url
@@ -1765,9 +1750,16 @@ struct K9AsyncThumbnailImage: View {
                     .aspectRatio(contentMode: contentMode)
             } else {
                 ZStack {
-                    Color.primary.opacity(0.06)
-                    ProgressView()
-                        .controlSize(.small)
+                    K9Surface.subtleFill(colorScheme)
+                    if failedCacheKey == currentKey {
+                        Image(systemName: "photo")
+                            .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                            .foregroundStyle(K9TextColor.tertiary)
+                            .help(String(localized: "Couldn't load the image."))
+                            .accessibilityLabel(String(localized: "Couldn't load the image."))
+                    } else {
+                        K9Spinner(size: .area)
+                    }
                 }
             }
         }
@@ -1792,11 +1784,13 @@ struct K9AsyncThumbnailImage: View {
             }
             loadedImage = decoded?.image
             loadedCacheKey = decoded == nil ? nil : targetKey
+            failedCacheKey = decoded == nil ? targetKey : nil
         }
     }
 }
 
 struct K9ColumnResizeDivider: View {
+    var axis: Axis = .horizontal
     let seamColor: Color
     let onDragBegan: () -> Void
     let onDragChanged: (CGFloat) -> Void
@@ -1810,7 +1804,7 @@ struct K9ColumnResizeDivider: View {
     private func syncCursor() {
         let shouldShow = isHovered || isDragging
         if shouldShow && !cursorPushed {
-            NSCursor.resizeLeftRight.push()
+            (axis == .horizontal ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
             cursorPushed = true
         } else if !shouldShow && cursorPushed {
             NSCursor.pop()
@@ -1819,15 +1813,17 @@ struct K9ColumnResizeDivider: View {
     }
 
     var body: some View {
+        let isHorizontal = axis == .horizontal
+        let thickness: CGFloat = isDragging || isHovered ? 1.5 : 0.5
         ZStack {
             Rectangle()
                 .fill(isDragging ? Color.accentColor.opacity(0.75) : (isHovered ? Color.primary.opacity(0.24) : seamColor))
-                .frame(width: isDragging || isHovered ? 1.5 : 0.5)
+                .frame(width: isHorizontal ? thickness : nil, height: isHorizontal ? nil : thickness)
         }
-        .frame(width: 7)
-        .frame(maxHeight: .infinity)
+        .frame(width: isHorizontal ? 7 : nil, height: isHorizontal ? nil : 7)
+        .frame(maxWidth: isHorizontal ? nil : .infinity, maxHeight: isHorizontal ? .infinity : nil)
         .contentShape(Rectangle())
-        .padding(.horizontal, -3)
+        .padding(isHorizontal ? .horizontal : .vertical, -3)
         .zIndex(10)
         .onHover { hovering in
             isHovered = hovering
@@ -1841,7 +1837,7 @@ struct K9ColumnResizeDivider: View {
                         syncCursor()
                         onDragBegan()
                     }
-                    onDragChanged(value.translation.width)
+                    onDragChanged(isHorizontal ? value.translation.width : value.translation.height)
                 }
                 .onEnded { _ in
                     if isDragging {
@@ -1964,9 +1960,45 @@ extension View {
     }
 }
 
+struct K9CheckboxMark: View {
+    static let defaultWidth: CGFloat = 16
+
+    let isOn: Bool
+    var isDisabled: Bool = false
+    var isHighlighted: Bool = false
+    var boxWidth: CGFloat = K9CheckboxMark.defaultWidth
+    var lineHeight: CGFloat = 17
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
+        ZStack {
+            shape
+                .fill(isOn ? Color.accentColor : K9Surface.inputFill(colorScheme))
+            shape
+                .strokeBorder(border, lineWidth: isOn ? 0.5 : 1)
+            if isOn {
+                Image(systemName: "checkmark")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .k9IconSlot(15, height: 15)
+        .opacity(isDisabled ? K9Layout.disabledOpacity : 1)
+        .k9IconSlot(boxWidth, height: lineHeight)
+    }
+
+    private var border: Color {
+        if isOn {
+            return Color.white.opacity(0.18)
+        }
+        return isHighlighted ? K9TextColor.secondary : K9Surface.strongBorder(colorScheme)
+    }
+}
+
 struct K9Checkbox: View {
     @Binding var isOn: Bool
-    var boxWidth: CGFloat = 16
+    var boxWidth: CGFloat = K9CheckboxMark.defaultWidth
     var lineHeight: CGFloat = 17
     var isDisabled: Bool = false
     var accessibilityTitle: String = ""
@@ -1976,32 +2008,13 @@ struct K9Checkbox: View {
             guard !isDisabled else { return }
             isOn.toggle()
         } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isOn ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-                    .k9IconSlot(15, height: 15)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(
-                        isOn
-                            ? Color.white.opacity(0.18)
-                            : Color(nsColor: .separatorColor).opacity(0.95),
-                        lineWidth: isOn ? 0.5 : 1
-                    )
-                    .k9IconSlot(15, height: 15)
-                if isOn {
-                    Image(systemName: "checkmark")
-                        .font(.k9Icon(9.5, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-            }
-            .opacity(isDisabled ? 0.45 : 1.0)
-            .k9IconSlot(boxWidth, height: lineHeight)
-            .contentShape(Rectangle().inset(by: -3))
+            K9CheckboxMark(isOn: isOn, isDisabled: isDisabled, boxWidth: boxWidth, lineHeight: lineHeight)
+                .contentShape(Rectangle().inset(by: -3))
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .accessibilityLabel(Text(accessibilityTitle))
-        .accessibilityValue(Text(isOn ? "On" : "Off"))
+        .accessibilityValue(isOn ? String(localized: "On") : String(localized: "Off"))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -2015,7 +2028,6 @@ struct K9BrandGlyph: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
-            .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
     }
 }
 

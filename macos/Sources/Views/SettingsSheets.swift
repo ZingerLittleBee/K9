@@ -677,7 +677,7 @@ struct EngineEditorSheet: View {
             K9SheetHeader(
                 symbolName: "terminal",
                 title: engine.map { String(localized: "Edit \(K9HarnessMark.displayTitle(for: $0.name))") }
-                    ?? String(localized: "Add Rex Engine"),
+                    ?? String(localized: "Add Engine"),
                 onClose: { dismiss() }
             ) {
                 Text("The command K9 runs in a Rex tab to write code.")
@@ -1167,7 +1167,7 @@ struct ProjectEditorSheet: View {
                     selection: $autonomyLevel
                 )
                 SettingsPolicyPicker(
-                    title: String(localized: "Rex Engine"),
+                    title: String(localized: "Engine"),
                     inheritTitle: PolicySource.global.label(K9HarnessMark.displayTitle(for: store.activeEngine)),
                     options: SettingsPolicyPicker.engineOptions(store.availableEngines),
                     selection: $engine
@@ -1225,7 +1225,7 @@ struct ProjectEditorSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = settingsConsumeError(store, fallback: String(localized: "Failed to save project"))
+                submitError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the project."))
             }
         }
     }
@@ -1502,7 +1502,7 @@ struct RepoEditorSheet: View {
             SettingsSheetField(title: String(localized: "Local Clone"), error: pathError, labelsContent: false) {
                 HStack(alignment: .center, spacing: 8) {
                     SettingsSheetStaticValue(text: repoPath)
-                    Button(String(localized: "Choose...")) {
+                    Button(String(localized: "Choose…")) {
                         chooseClone()
                     }
                     .disabled(isSubmitting)
@@ -1624,7 +1624,7 @@ struct RepoEditorSheet: View {
                     selection: $autonomyLevel
                 )
                 SettingsPolicyPicker(
-                    title: String(localized: "Rex Engine"),
+                    title: String(localized: "Engine"),
                     inheritTitle: inheritedEngineTitle,
                     options: SettingsPolicyPicker.engineOptions(store.availableEngines),
                     selection: $engine
@@ -1634,7 +1634,7 @@ struct RepoEditorSheet: View {
             Text(
                 repo == nil
                     ? (githubSync
-                        ? String(localized: "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on; enqueue older ones yourself.")
+                        ? String(localized: "K9 checks the clone and its origin when you save, then polls the repository right away. It handles pull requests and issues opened from then on. Add older ones yourself.")
                         : String(localized: "K9 checks the clone and its origin when you save without polling GitHub. Dispatch tasks locally with ⌘N or Workbench."))
                     : String(localized: "K9 checks the clone and its origin when you save.")
             )
@@ -1703,7 +1703,7 @@ struct RepoEditorSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = settingsConsumeError(store, fallback: String(localized: "Failed to save repository"))
+                submitError = settingsConsumeError(store, fallback: String(localized: "Couldn't save the repository."))
             }
         }
     }

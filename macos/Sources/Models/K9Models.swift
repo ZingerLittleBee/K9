@@ -35,12 +35,12 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var shortLabel: String {
         switch self {
-        case .pr: return "PR"
-        case .issueBug: return "BUG"
-        case .issueFeature: return "FEAT"
-        case .issueQuestion: return "Q&A"
-        case .featureEval: return "EVAL"
-        case .local: return "LOCAL"
+        case .pr: return String(localized: "PR")
+        case .issueBug: return String(localized: "Bug")
+        case .issueFeature: return String(localized: "Feature")
+        case .issueQuestion: return String(localized: "Question")
+        case .featureEval: return String(localized: "Evaluation")
+        case .local: return String(localized: "Local Branch")
         }
     }
 
@@ -50,7 +50,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
         case .issueBug: return String(localized: "Bug Issue")
         case .issueFeature: return String(localized: "Feature Issue")
         case .issueQuestion: return String(localized: "Question Issue")
-        case .featureEval: return String(localized: "Feature Evaluation")
+        case .featureEval: return String(localized: "Evaluation")
         case .local: return String(localized: "Local Branch")
         }
     }
@@ -104,7 +104,7 @@ public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable 
         switch self {
         case .evaluating: return "sparkle.magnifyingglass"
         case .reviewed: return "lightbulb.max.fill"
-        case .testing: return "wrench.and.screwdriver.fill"
+        case .testing: return "hand.tap"
         case .implementing: return "hammer.fill"
         }
     }
@@ -140,16 +140,16 @@ public enum FeatureEvalRecommendation: String, Codable, CaseIterable, Hashable, 
 
     public var symbolName: String {
         switch self {
-        case .accept: return "checkmark.seal.fill"
+        case .accept: return "checkmark.circle.fill"
         case .defer: return "clock.fill"
-        case .reject: return "xmark.octagon.fill"
+        case .reject: return "xmark.circle"
         }
     }
 
     public var tone: K9StatusTone {
         switch self {
         case .accept: return .green
-        case .defer: return .amber
+        case .defer: return .gray
         case .reject: return .red
         }
     }
@@ -203,7 +203,7 @@ public enum PolicySource: String, Codable, Hashable, Sendable {
         switch self {
         case .global: return String(localized: "Global (\(value))")
         case .project: return String(localized: "Project (\(value))")
-        case .repo: return String(localized: "Repo (\(value))")
+        case .repo: return String(localized: "Repository (\(value))")
         }
     }
 
@@ -346,9 +346,9 @@ public enum BlockerTier: String, Codable, Hashable, Sendable {
         switch self {
         case .mergeConflicts: return "exclamationmark.triangle.fill"
         case .reviewThreads: return "text.bubble.fill"
-        case .failingChecks: return "xmark.octagon.fill"
+        case .failingChecks: return "xmark.circle.fill"
         case .mergeGate: return "lock.circle"
-        case .ready: return "checkmark.seal.fill"
+        case .ready: return "checkmark.circle.fill"
         }
     }
 
@@ -378,9 +378,9 @@ public enum VerifierVerdict: String, Codable, Hashable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .pass: return String(localized: "PASS")
-        case .passNotes: return String(localized: "PASS+NOTES")
-        case .fail: return String(localized: "FAIL")
+        case .pass: return String(localized: "Verified")
+        case .passNotes: return String(localized: "Verified with Notes")
+        case .fail: return String(localized: "Verification Failed")
         }
     }
 
@@ -397,6 +397,36 @@ public enum VerifierVerdict: String, Codable, Hashable, Sendable {
         case .pass: return "checkmark.shield.fill"
         case .passNotes: return "exclamationmark.shield.fill"
         case .fail: return "xmark.shield.fill"
+        }
+    }
+}
+
+public enum ReviewDecision: String, CaseIterable, Hashable, Sendable {
+    case approved = "APPROVED"
+    case changesRequested = "CHANGES_REQUESTED"
+    case reviewRequired = "REVIEW_REQUIRED"
+
+    public var displayLabel: String {
+        switch self {
+        case .approved: return String(localized: "Approved")
+        case .changesRequested: return String(localized: "Changes Requested")
+        case .reviewRequired: return String(localized: "Review Required")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .approved: return .green
+        case .changesRequested: return .red
+        case .reviewRequired: return .gray
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .approved: return "checkmark.circle.fill"
+        case .changesRequested: return "xmark.circle"
+        case .reviewRequired: return "clock"
         }
     }
 }
@@ -482,7 +512,19 @@ public struct InterrogateFinding: Codable, Identifiable, Hashable, Sendable {
         switch (severity ?? "").lowercased() {
         case "high", "critical", "error": return .red
         case "medium", "warn", "warning": return .amber
-        default: return .blue
+        default: return .gray
+        }
+    }
+
+    public var severityLabel: String? {
+        let raw = (severity ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !raw.isEmpty else { return nil }
+        switch raw {
+        case "critical": return String(localized: "Critical")
+        case "high", "error": return String(localized: "High")
+        case "medium", "warn", "warning": return String(localized: "Medium")
+        case "low", "minor": return String(localized: "Low")
+        default: return String(localized: "Note")
         }
     }
 }
@@ -547,6 +589,23 @@ public struct DecisionBriefSignal: Codable, Hashable, Sendable {
         case fail
         case pending
         case info
+
+        public var statusTone: K9StatusTone {
+            switch self {
+            case .pass: return .green
+            case .fail: return .red
+            case .pending, .info: return .gray
+            }
+        }
+
+        public var symbolName: String {
+            switch self {
+            case .pass: return "checkmark.circle.fill"
+            case .fail: return "xmark.circle.fill"
+            case .pending: return "clock"
+            case .info: return "info.circle"
+            }
+        }
     }
 
     public let label: String
@@ -627,13 +686,12 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         }
     }
 
+    public var risk: DecisionRiskLevel? {
+        DecisionRiskLevel(rawValue: (riskLevel ?? "").lowercased())
+    }
+
     public var riskTone: K9StatusTone {
-        switch (riskLevel ?? "").lowercased() {
-        case "high": return .red
-        case "medium": return .amber
-        case "low": return .green
-        default: return .blue
-        }
+        risk?.tone ?? .gray
     }
 }
 
@@ -651,6 +709,19 @@ public struct CommentSlopFinding: Codable, Identifiable, Hashable, Sendable {
 
     public var isMustKill: Bool {
         severity == "must_kill"
+    }
+
+    public var ruleLabel: String {
+        let markerPrefix = "marker:"
+        if rule.hasPrefix(markerPrefix) {
+            let marker = String(rule.dropFirst(markerPrefix.count))
+            return String(localized: "\(marker) Marker")
+        }
+        switch rule {
+        case "line-comment", "hash-comment": return String(localized: "Line Comment")
+        case "block-comment-start", "block-comment-line", "block-comment-end": return String(localized: "Block Comment")
+        default: return kind == "suppression" ? String(localized: "Suppressed Check") : String(localized: "slop.comment", defaultValue: "Comment")
+        }
     }
 }
 
@@ -683,6 +754,13 @@ public struct CommentSlopReport: Codable, Hashable, Sendable {
         findings = (try? container.decodeIfPresent([CommentSlopFinding].self, forKey: .findings)) ?? []
         scannedAt = try? container.decodeIfPresent(String.self, forKey: .scannedAt)
     }
+
+    public var tone: K9StatusTone {
+        if passed {
+            return .green
+        }
+        return mustKillCount > 0 ? .red : .amber
+    }
 }
 
 public struct DecisionLogEntry: Codable, Identifiable, Hashable, Sendable {
@@ -695,6 +773,30 @@ public struct DecisionLogEntry: Codable, Identifiable, Hashable, Sendable {
 
     public var id: String {
         "\(ts)-\(phase)-\(decision)-\(result)"
+    }
+
+    public var phaseLabel: String {
+        switch phase {
+        case "autonomy": return String(localized: "Autonomy")
+        case "babysit": return String(localized: "Monitoring")
+        case "ci": return "CI"
+        case "complete": return String(localized: "Run Finished")
+        case "dispatch": return String(localized: "New Task")
+        case "github-comment": return String(localized: "GitHub Comment")
+        case "interrogate": return String(localized: "Adversarial Review")
+        case "merge": return String(localized: "turn.merge", defaultValue: "Merge")
+        case "push": return String(localized: "Push")
+        case "quality-gate": return String(localized: "Quality Gate")
+        case "rebase": return String(localized: "Rebase")
+        case "restack": return String(localized: "Restack")
+        case "retry": return String(localized: "Rerun")
+        case "review": return String(localized: "Review")
+        case "review-triage": return String(localized: "Review Threads")
+        case "start": return String(localized: "Run Started")
+        case "triage": return String(localized: "Triage")
+        case "verify": return String(localized: "Verification")
+        default: return String(localized: "Other")
+        }
     }
 }
 
@@ -709,6 +811,35 @@ public enum FollowupMessageStatus: String, Codable, Hashable, Sendable {
     case done = "done"
     case failed = "failed"
     case cancelled = "cancelled"
+
+    public var displayLabel: String {
+        switch self {
+        case .queued: return String(localized: "Queued")
+        case .running: return String(localized: "Running")
+        case .done: return String(localized: "Done")
+        case .failed: return String(localized: "Failed")
+        case .cancelled: return String(localized: "Cancelled")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .queued, .cancelled: return .gray
+        case .running: return .blue
+        case .done: return .green
+        case .failed: return .red
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .queued: return "clock"
+        case .running: return "play.fill"
+        case .done: return "checkmark.circle.fill"
+        case .failed: return "xmark.circle.fill"
+        case .cancelled: return "xmark.circle"
+        }
+    }
 }
 
 public struct FollowupMessage: Codable, Identifiable, Hashable, Sendable {
@@ -873,7 +1004,7 @@ public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Senda
     public var displayLabel: String {
         switch self {
         case .activeTask: return String(localized: "Active Tasks")
-        case .holdWip: return String(localized: "Hold WIP")
+        case .holdWip: return String(localized: "Uncommitted Changes")
         case .holdOpenPr: return String(localized: "Open PRs")
         case .safe: return String(localized: "Safe to Clean")
         case .review: return String(localized: "Needs Review")
@@ -1990,12 +2121,16 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         status == .archived && archiveReason == "merged_local"
     }
 
+    public var isMerged: Bool {
+        status == .archived && archiveReason.map(Self.mergedArchiveReasons.contains) == true
+    }
+
     public var resolvedArchiveReasonText: String? {
         if let note = archiveNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             return note
         }
         if isMergedLocally {
-            return String(localized: "Merged locally")
+            return String(localized: "Merged Locally")
         }
         if let reason = archiveReason?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reason.isEmpty,
@@ -2009,16 +2144,25 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return nil
     }
 
-    private static let internalArchiveReasons: Set<String> = [
+    private static let mergedArchiveReasons: Set<String> = [
+        "merged_local",
+        "merged_k9",
+        "auto_merged_k9",
+        "external_merged",
+        "pr_merged",
+        "linked_pr_merged"
+    ]
+
+    private static let internalArchiveReasons: Set<String> = mergedArchiveReasons.union([
         "manual",
+        "skipped",
         "rejected",
         "handed_to_pr",
-        "pr_merged",
+        "closed_k9",
+        "external_closed",
         "pr_closed",
-        "issue_closed",
-        "linked_pr_merged",
-        "merged_local"
-    ]
+        "issue_closed"
+    ])
 
     public var baseTaskId: String {
         id.split(separator: "@", maxSplits: 1).first.map(String.init) ?? id
@@ -2058,6 +2202,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public var verifierVerdictEnum: VerifierVerdict? {
         verifierVerdict.flatMap(VerifierVerdict.init(rawValue:))
+    }
+
+    public var reviewDecisionEnum: ReviewDecision? {
+        reviewDecision.flatMap(ReviewDecision.init(rawValue:))
     }
 
     public var pausedProjectNotice: String? {
@@ -2107,6 +2255,37 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .reviewFindings
         }
         return nil
+    }
+
+    public func effectiveVerdict(for card: DecisionCard, conflictState: MergeConflictState) -> EffectiveVerdict {
+        if isParkedForDecisionAfterRun {
+            return EffectiveVerdict(DecisionVerdict.needsReview)
+        }
+        if card.verdict == .close || status == .closeRecommended || status == .securityBlocked {
+            return EffectiveVerdict(card.verdict)
+        }
+        if isPR && conflictState == .conflicting {
+            return EffectiveVerdict(
+                displayLabel: String(localized: "Resolve Conflicts First"),
+                tone: .red,
+                symbolName: "exclamationmark.triangle.fill"
+            )
+        }
+        if isPR && ciStatus == .failing && card.verdict.recommendsMerge {
+            return EffectiveVerdict(
+                displayLabel: String(localized: "CI Failing · Check Before Merge"),
+                tone: .red,
+                symbolName: "xmark.circle.fill"
+            )
+        }
+        if card.verdict.recommendsMerge, let concern = qualityGateConcern {
+            return EffectiveVerdict(
+                displayLabel: concern.verdictLabel,
+                tone: concern.tone,
+                symbolName: concern.symbolName
+            )
+        }
+        return EffectiveVerdict(card.verdict)
     }
 
     public var isIOSRepo: Bool { repoPlatform == "ios" }
@@ -2194,6 +2373,22 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return (isPR ? "PR #\(String(number))" : "Issue #\(String(number))") + repoLabelSuffix
     }
 
+    public var displayTag: String {
+        if isLocal {
+            if let branch = branchName, !branch.isEmpty {
+                return "\(kind.shortLabel) · \(branch)"
+            }
+            return "\(kind.shortLabel) · \(id)"
+        }
+        if isFeatureEval {
+            if number > 0 {
+                return "\(kind.shortLabel) #\(String(number))" + repoLabelSuffix
+            }
+            return "\(kind.shortLabel) · \(baseTaskId)" + repoLabelSuffix
+        }
+        return displayBadgeTag
+    }
+
     public var shortSha: String? {
         guard let headSha, !headSha.isEmpty else { return nil }
         return String(headSha.prefix(7))
@@ -2268,8 +2463,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         if isRejected {
             return String(localized: "Rejected")
         }
-        if isMergedLocally {
-            return String(localized: "Merged locally")
+        if isMerged {
+            return isMergedLocally ? String(localized: "Merged Locally") : String(localized: "Merged")
         }
         if isFeatureEval, let stage = evalStageEnum {
             if status == .running {
@@ -2305,7 +2500,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
 
     public func effectiveStatusSymbolName(hasAheadCommits: Bool) -> String {
         if isRejected {
-            return "xmark.circle.fill"
+            return "xmark.circle"
+        }
+        if isMerged {
+            return "arrow.triangle.merge"
         }
         if isFeatureEval, let stage = evalStageEnum {
             if status == .running {
@@ -2322,7 +2520,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return "clock.badge.checkmark"
         }
         if isWaitingOnCIFixLoopChecks {
-            return "arrow.triangle.2.circlepath.circle.fill"
+            return "wrench.and.screwdriver.fill"
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -2341,6 +2539,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         if isRejected {
             return .red
         }
+        if isMerged {
+            return .purple
+        }
         if isFeatureEval, let stage = evalStageEnum {
             if status == .running {
                 return stage.tone
@@ -2356,7 +2557,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return .blue
         }
         if isWaitingOnCIFixLoopChecks {
-            return (ciStatus == .failing || ciFailedCount > 0 || mergeConflictState() == .conflicting) ? .amber : .blue
+            return .blue
         }
         if isPR && status == .tookOverAndFixed {
             if hasAheadCommits || mergeConflictState() == .resolvedLocally {
@@ -2459,6 +2660,24 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         min(100, max(0, progressPercent))
     }
 
+    public var workbenchStatusText: String {
+        if isMerged {
+            return String(localized: "Merged")
+        }
+        if status == .running, clampedProgress > 0 {
+            return "\(status.displayLabel) \(clampedProgress)%"
+        }
+        return status.displayLabel
+    }
+
+    public var workbenchStatusTone: K9StatusTone {
+        isMerged ? .purple : status.tone
+    }
+
+    public var workbenchStatusSymbolName: String {
+        isMerged ? "arrow.triangle.merge" : status.symbolName
+    }
+
     public var relativeUpdatedAge: String {
         K9Formatter.formatAge(updatedAtDate)
     }
@@ -2468,12 +2687,44 @@ public enum DraftKind: String, Codable, CaseIterable, Hashable, Sendable {
     case comment = "comment"
     case close = "close"
     case merge = "merge"
+
+    public var displayLabel: String {
+        switch self {
+        case .comment: return String(localized: "Comment")
+        case .close: return String(localized: "Close")
+        case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
+        }
+    }
 }
 
 public enum DraftStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case pending = "pending"
     case approved = "approved"
     case dismissed = "dismissed"
+
+    public var displayLabel: String {
+        switch self {
+        case .pending: return String(localized: "Pending Approval")
+        case .approved: return String(localized: "Published")
+        case .dismissed: return String(localized: "Dismissed")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .pending: return .amber
+        case .approved: return .green
+        case .dismissed: return .gray
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pending: return "clock"
+        case .approved: return "checkmark.circle.fill"
+        case .dismissed: return "xmark.circle"
+        }
+    }
 }
 
 public enum DraftTargetType: String, Codable, CaseIterable, Hashable, Sendable {
@@ -2523,6 +2774,22 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
     public var id: String { udid }
     public var isBusy: Bool { taskId != nil }
 
+    public var displayLabel: String {
+        if isBusy {
+            return String(localized: "simulator.inUse", defaultValue: "In Use")
+        }
+        return booted == false
+            ? String(localized: "simulator.off", defaultValue: "Off")
+            : String(localized: "Booted")
+    }
+
+    public var tone: K9StatusTone {
+        if isBusy {
+            return .blue
+        }
+        return booted == false ? .gray : .green
+    }
+
     enum CodingKeys: String, CodingKey {
         case udid
         case name
@@ -2549,6 +2816,36 @@ public struct WebPreview: Codable, Identifiable, Hashable, Sendable {
     public var isStarting: Bool { status == "starting" }
     public var isActive: Bool { isRunning || isStarting }
     public var isFailed: Bool { status == "failed" }
+
+    public var displayLabel: String {
+        if isRunning {
+            return String(localized: "Running")
+        }
+        if isStarting {
+            return String(localized: "Starting")
+        }
+        return isFailed ? String(localized: "Errored") : String(localized: "Stopped")
+    }
+
+    public var tone: K9StatusTone {
+        if isRunning {
+            return .green
+        }
+        if isStarting {
+            return .blue
+        }
+        return isFailed ? .red : .gray
+    }
+
+    public var symbolName: String {
+        if isRunning {
+            return "globe"
+        }
+        if isStarting {
+            return "clock"
+        }
+        return isFailed ? "xmark.circle.fill" : "stop.fill"
+    }
 
     enum CodingKeys: String, CodingKey {
         case taskId = "task_id"
@@ -2620,6 +2917,66 @@ public struct RexSessionInfo: Codable, Identifiable, Hashable, Sendable {
             activeWindowId: activeWindowId ?? self.activeWindowId,
             windows: merged
         )
+    }
+}
+
+public enum RunKind: Hashable, Sendable {
+    case adhoc
+    case taskRun
+    case implement
+    case fixCI
+    case resolveConflicts
+    case verify
+    case interrogate
+    case threads
+    case evalTest
+    case followup
+    case other
+
+    public init(_ raw: String) {
+        switch raw {
+        case "adhoc": self = .adhoc
+        case "default": self = .taskRun
+        case "implement": self = .implement
+        case "fix_ci": self = .fixCI
+        case "resolve_conflicts": self = .resolveConflicts
+        case "verify": self = .verify
+        case "interrogate": self = .interrogate
+        case "threads": self = .threads
+        case "eval_test": self = .evalTest
+        case "followup": self = .followup
+        default: self = .other
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .adhoc: return String(localized: "Ad-hoc Task")
+        case .taskRun: return String(localized: "Task Run")
+        case .implement: return String(localized: "Implementation")
+        case .fixCI: return String(localized: "CI Fix")
+        case .resolveConflicts: return String(localized: "Conflict Resolution")
+        case .verify: return String(localized: "Independent Verification")
+        case .interrogate: return String(localized: "Adversarial Review")
+        case .threads: return String(localized: "Review Threads")
+        case .evalTest: return String(localized: "Evaluation Test")
+        case .followup: return String(localized: "Follow-up")
+        case .other: return String(localized: "Other Run")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .adhoc, .taskRun, .other: return "play.fill"
+        case .implement: return "hammer.fill"
+        case .fixCI: return "wrench.and.screwdriver.fill"
+        case .resolveConflicts: return "arrow.triangle.branch"
+        case .verify: return "checkmark.seal"
+        case .interrogate: return "person.fill.questionmark"
+        case .threads: return "bubble.left.and.bubble.right"
+        case .evalTest: return "hand.tap"
+        case .followup: return "ellipsis.bubble"
+        }
     }
 }
 
@@ -2731,6 +3088,34 @@ public struct RunCheckItem: Codable, Identifiable, Hashable, Sendable {
         phase = (try? container.decodeIfPresent(String.self, forKey: .phase))
             .flatMap { ScreenshotPhase(rawValue: $0) }
     }
+
+    public var displayLabel: String {
+        passed ? String(localized: "Check Passed") : String(localized: "Check Failed")
+    }
+
+    public var tone: K9StatusTone {
+        passed ? .green : .red
+    }
+
+    public var symbolName: String {
+        passed ? "checkmark.circle.fill" : "xmark.circle.fill"
+    }
+}
+
+public struct EffectiveVerdict: Hashable, Sendable {
+    public let displayLabel: String
+    public let tone: K9StatusTone
+    public let symbolName: String
+
+    public init(displayLabel: String, tone: K9StatusTone, symbolName: String) {
+        self.displayLabel = displayLabel
+        self.tone = tone
+        self.symbolName = symbolName
+    }
+
+    public init(_ verdict: DecisionVerdict) {
+        self.init(displayLabel: verdict.displayLabel, tone: verdict.tone, symbolName: verdict.symbolName)
+    }
 }
 
 public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
@@ -2778,7 +3163,7 @@ public enum QualityGateConcern: Hashable, Sendable {
 
     public var verdictLabel: String {
         switch self {
-        case .verifierFailed: return String(localized: "Verifier Failed · Fix Before Merge")
+        case .verifierFailed: return String(localized: "Verification Failed · Fix Before Merge")
         case .commentCleanup: return String(localized: "Clean Up Comments Before Merge")
         case .reviewFindings: return String(localized: "Address Review Findings Before Merge")
         }
@@ -2794,7 +3179,7 @@ public enum QualityGateConcern: Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .verifierFailed, .commentCleanup: return "exclamationmark.triangle.fill"
-        case .reviewFindings: return "exclamationmark.circle.fill"
+        case .reviewFindings: return "exclamationmark.triangle.fill"
         }
     }
 }
@@ -2931,13 +3316,8 @@ public struct WorktreeDiffSummary: Hashable, Sendable {
     public let aheadCommits: [String]
 
     public var statLabel: String {
-        let count = String(fileCount)
-        let ins = String(insertions)
-        let del = String(deletions)
-        if fileCount == 1 {
-            return String(localized: "\(count) file · +\(ins) / -\(del)")
-        }
-        return String(localized: "\(count) files · +\(ins) / -\(del)")
+        let files = String(localized: "\(fileCount) files")
+        return "\(files) · +\(insertions) / -\(deletions)"
     }
 
     public var hasAheadCommits: Bool {
@@ -3234,6 +3614,91 @@ public struct WorkbenchMessageImage: Codable, Hashable, Sendable {
     }
 }
 
+public enum WorkbenchEventCode: String, CaseIterable, Hashable, Sendable {
+    case finished = "finished"
+    case failed = "failed"
+    case stalled = "stalled"
+    case needsInput = "needs_input"
+    case actionDone = "action_done"
+    case actionFailed = "action_failed"
+    case closed = "closed"
+
+    public init(_ raw: String?) {
+        self = raw.flatMap(WorkbenchEventCode.init(rawValue:)) ?? .closed
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .finished: return String(localized: "Finished")
+        case .failed: return String(localized: "Failed")
+        case .stalled: return TaskStatus.stalled.displayLabel
+        case .needsInput: return TaskStatus.awaitingInput.displayLabel
+        case .actionDone: return String(localized: "Action Done")
+        case .actionFailed: return String(localized: "Action Failed")
+        case .closed: return String(localized: "No Longer Tracked")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .finished, .actionDone: return .green
+        case .failed, .actionFailed: return .red
+        case .stalled: return TaskStatus.stalled.tone
+        case .needsInput: return TaskStatus.awaitingInput.tone
+        case .closed: return .gray
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .finished, .actionDone: return "checkmark.circle.fill"
+        case .failed, .actionFailed: return "xmark.circle.fill"
+        case .stalled: return TaskStatus.stalled.symbolName
+        case .needsInput: return TaskStatus.awaitingInput.symbolName
+        case .closed: return "minus.circle"
+        }
+    }
+}
+
+public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
+    case stopped = "stopped"
+    case failed = "failed"
+    case stepLimit = "step_limit"
+    case truncated = "truncated"
+    case empty = "empty"
+    case refused = "refused"
+
+    public var displayLabel: String {
+        switch self {
+        case .stopped: return String(localized: "Stopped.")
+        case .failed: return String(localized: "Couldn't get a reply")
+        case .stepLimit: return String(localized: "K9 Agent paused after many steps. Send a message to let it continue.")
+        case .truncated: return String(localized: "The reply was cut off at the output limit.")
+        case .empty: return String(localized: "K9 Agent returned no reply.")
+        case .refused: return String(localized: "The model declined this request. Rephrase it, or start a new conversation.")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .failed: return .red
+        case .stepLimit, .empty, .refused: return .amber
+        case .stopped, .truncated: return .gray
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .stopped: return "stop.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        case .stepLimit: return "pause.circle"
+        case .truncated: return "info.circle"
+        case .empty: return "questionmark.bubble"
+        case .refused: return "hand.raised"
+        }
+    }
+}
+
 public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let role: String
@@ -3273,6 +3738,14 @@ public struct WorkbenchMessage: Codable, Identifiable, Hashable, Sendable {
         case question
         case answers
         case createdAt = "created_at"
+    }
+
+    public var eventCode: WorkbenchEventCode {
+        WorkbenchEventCode(code)
+    }
+
+    public var noticeCode: WorkbenchNoticeCode? {
+        WorkbenchNoticeCode(rawValue: code ?? WorkbenchNoticeCode.failed.rawValue)
     }
 
     static func pending(
@@ -3398,6 +3871,51 @@ public struct WorkbenchViewing: Hashable, Sendable {
     public let item: String?
 }
 
+public enum WorkbenchActionState: String, CaseIterable, Hashable, Sendable {
+    case pending = "pending"
+    case running = "running"
+    case confirmed = "confirmed"
+    case cancelled = "cancelled"
+    case expired = "expired"
+    case failed = "failed"
+
+    public init(_ raw: String) {
+        self = WorkbenchActionState(rawValue: raw) ?? .failed
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .pending: return String(localized: "Needs Confirmation")
+        case .running: return String(localized: "Running")
+        case .confirmed: return String(localized: "Done")
+        case .cancelled: return String(localized: "Cancelled")
+        case .expired: return String(localized: "Expired")
+        case .failed: return String(localized: "Failed")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .pending: return .amber
+        case .running: return .blue
+        case .confirmed: return .green
+        case .cancelled, .expired: return .gray
+        case .failed: return .red
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .pending: return "hand.raised.fill"
+        case .running: return "play.fill"
+        case .confirmed: return "checkmark.circle.fill"
+        case .cancelled: return "xmark.circle"
+        case .expired: return "clock"
+        case .failed: return "xmark.circle.fill"
+        }
+    }
+}
+
 public struct WorkbenchAction: Codable, Hashable, Sendable {
     public let id: String
     public let tool: String
@@ -3434,6 +3952,10 @@ public struct WorkbenchAction: Codable, Hashable, Sendable {
     public func effectiveState(at now: Date) -> String {
         guard state == "pending", let expiryDate, expiryDate <= now else { return state }
         return "expired"
+    }
+
+    public func resolvedState(at now: Date) -> WorkbenchActionState {
+        WorkbenchActionState(effectiveState(at: now))
     }
 }
 
@@ -4530,6 +5052,28 @@ public enum TaskCommentK9State: String, Hashable, Sendable {
     case reading = "reading"
     case queued = "queued"
     case skipped = "skipped"
+
+    public var displayLabel: String {
+        switch self {
+        case .read: return String(localized: "K9 Read")
+        case .reading: return String(localized: "K9 Reading")
+        case .queued: return String(localized: "Waiting for K9")
+        case .skipped: return String(localized: "Not Read by K9")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        self == .reading ? .blue : .gray
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .read: return "checkmark"
+        case .reading: return "ellipsis"
+        case .queued: return "clock"
+        case .skipped: return "minus.circle"
+        }
+    }
 }
 
 public struct TaskCommentEntry: Decodable, Identifiable, Hashable, Sendable {
@@ -4806,7 +5350,7 @@ public enum ApiUsagePurpose {
         case "comment_compose": return String(localized: "Comment Writing")
         case "memory": return String(localized: "Agent Memory")
         case "connection_test": return String(localized: "Connection Test")
-        default: return purpose
+        default: return String(localized: "Other")
         }
     }
 }
@@ -5012,6 +5556,19 @@ public struct SettingsValues: Codable, Hashable, Sendable {
     }
 }
 
+public enum K9Effort {
+    public static func label(for raw: String) -> String {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "low": return String(localized: "Low")
+        case "medium": return String(localized: "Medium")
+        case "high": return String(localized: "High")
+        case "xhigh": return String(localized: "Extra High")
+        case "max": return String(localized: "Max")
+        default: return raw
+        }
+    }
+}
+
 public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var type: String
@@ -5028,6 +5585,15 @@ public struct SettingsProvider: Codable, Hashable, Sendable, Identifiable {
     public var subscription: String?
 
     public var id: String { name }
+
+    public static func typeLabel(_ type: String) -> String {
+        switch type {
+        case "anthropic": return "Anthropic"
+        case "gemini": return "Gemini"
+        case "openai": return "OpenAI"
+        default: return type
+        }
+    }
 
     public var isSubscription: Bool { auth == ProviderAuth.subscription }
 
@@ -5126,6 +5692,30 @@ public struct SetupCheck: Codable, Hashable, Sendable, Identifiable {
     public var detail: String?
     public var fix: String?
     public var link: String?
+
+    public var displayLabel: String {
+        switch status {
+        case "ok": return String(localized: "Found")
+        case "missing": return String(localized: "Missing")
+        default: return String(localized: "Needs Attention")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch status {
+        case "ok": return .green
+        case "missing": return .red
+        default: return .amber
+        }
+    }
+
+    public var symbolName: String {
+        switch status {
+        case "ok": return "checkmark.circle.fill"
+        case "missing": return "xmark.circle.fill"
+        default: return "exclamationmark.triangle.fill"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -5763,7 +6353,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .workbench: return String(localized: "Workbench")
         case .prs: return String(localized: "Pull Requests")
         case .issues: return String(localized: "Issues")
-        case .evaluations: return String(localized: "Feature Evaluation")
+        case .evaluations: return String(localized: "tab.evaluations", defaultValue: "Evaluations")
         case .local: return String(localized: "Local Branches")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime & Logs")
@@ -5778,7 +6368,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .workbench: return String(localized: "Workbench")
         case .prs: return String(localized: "PRs")
         case .issues: return String(localized: "Issues")
-        case .evaluations: return String(localized: "Evaluation")
+        case .evaluations: return String(localized: "tab.evaluations", defaultValue: "Evaluations")
         case .local: return String(localized: "Local")
         case .liveRex: return String(localized: "Live Rex")
         case .runtime: return String(localized: "Runtime")
@@ -5887,8 +6477,66 @@ public enum K9ConnectionState: String, Equatable, Sendable {
         }
     }
 
+    public var statusLine: String {
+        switch self {
+        case .connecting: return String(localized: "Connecting…")
+        case .connected: return String(localized: "Running")
+        case .disconnected: return String(localized: "Reconnecting…")
+        case .serverStopped: return String(localized: "Stopped")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .connected: return .green
+        case .connecting, .disconnected: return .blue
+        case .serverStopped: return .gray
+        }
+    }
+
     public var isConnected: Bool {
         self == .connected
+    }
+}
+
+public enum K9TerminalPaneState: Hashable, Sendable {
+    case failed
+    case awaitingInput
+    case exited
+    case controlledElsewhere
+    case connected
+    case connecting
+
+    public var displayLabel: String {
+        switch self {
+        case .failed: return String(localized: "Connection Failed")
+        case .awaitingInput: return TaskStatus.awaitingInput.displayLabel
+        case .exited: return String(localized: "Process Exited")
+        case .controlledElsewhere: return String(localized: "Size Controlled Elsewhere")
+        case .connected: return String(localized: "Connected")
+        case .connecting: return String(localized: "Connecting…")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .failed: return .red
+        case .awaitingInput: return .amber
+        case .exited, .controlledElsewhere: return .gray
+        case .connected: return .green
+        case .connecting: return .blue
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .failed: return "exclamationmark.triangle.fill"
+        case .awaitingInput: return TaskStatus.awaitingInput.symbolName
+        case .exited: return "stop.fill"
+        case .controlledElsewhere: return "info.circle"
+        case .connected: return "terminal"
+        case .connecting: return "arrow.triangle.2.circlepath"
+        }
     }
 }
 
@@ -5984,6 +6632,13 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         section.owner
     }
 
+    public var tone: K9StatusTone {
+        switch self {
+        case .working, .autoMerge, .ciFix: return .blue
+        default: return owner == .you ? .amber : .gray
+        }
+    }
+
     public var title: String {
         switch self {
         case .answer: return String(localized: "Answer the Agent")
@@ -5995,7 +6650,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
         case .openPR: return String(localized: "Open a PR")
         case .review: return String(localized: "Review Results")
-        case .evaluation: return String(localized: "Feature Evaluation")
+        case .evaluation: return String(localized: "Evaluation")
         case .failed: return String(localized: "Handle Failures")
         case .working: return String(localized: "Running")
         case .queued: return String(localized: "Queued")
@@ -6318,6 +6973,69 @@ public enum K9Formatter {
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
+    public static func formatTime(_ iso: String?) -> String {
+        formatTime(parseISO(iso))
+    }
+
+    public static func formatTime(_ date: Date?) -> String {
+        guard let date else { return "" }
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    public static func formatListStamp(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "" }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return formatTime(date)
+        }
+        if calendar.isDateInYesterday(date) {
+            return String(localized: "Yesterday")
+        }
+        let style = Date.FormatStyle().month(.defaultDigits).day()
+        return date.formatted(isInCurrentYear(date) ? style : style.year())
+    }
+
+    public static func formatDay(_ iso: String?) -> String {
+        guard let date = parseISO(iso) else { return "" }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return String(localized: "Today")
+        }
+        if calendar.isDateInYesterday(date) {
+            return String(localized: "Yesterday")
+        }
+        let style = Date.FormatStyle().month(.wide).day()
+        return date.formatted(isInCurrentYear(date) ? style : style.year())
+    }
+
+    private static func isInCurrentYear(_ date: Date) -> Bool {
+        Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+    }
+
+    public static func formatDuration(milliseconds: Int) -> String {
+        let duration = Duration.milliseconds(max(0, milliseconds))
+        if milliseconds < 1000 {
+            return duration.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 1)))
+        }
+        return duration.formatted(
+            .units(
+                allowed: [.hours, .minutes, .seconds],
+                width: .narrow,
+                maximumUnitCount: 2,
+                fractionalPart: .hide(rounded: .down)
+            )
+        )
+    }
+
+    public static func simulatorRuntime(_ identifier: String) -> String {
+        guard let prefix = identifier.range(of: "SimRuntime.") else { return identifier }
+        let parts = identifier[prefix.upperBound...].split(separator: "-")
+        guard let platform = parts.first else { return identifier }
+        let name = platform == "xrOS" ? "visionOS" : String(platform)
+        let version = parts.dropFirst().joined(separator: ".")
+        return version.isEmpty ? name : "\(name) \(version)"
+    }
+
     public static func usd(_ value: Double) -> String {
         guard value != 0, value.isFinite else { return "$0.00" }
         return String(format: abs(value) >= 1 ? "$%.2f" : "$%.4f", value)
@@ -6331,6 +7049,14 @@ public enum K9Formatter {
         let formatter = ByteCountFormatter()
         formatter.allowedUnits = [.useMB, .useGB]
         formatter.countStyle = .file
+        return formatter.string(fromByteCount: max(0, bytes))
+    }
+
+    public static func formatFileSize(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        formatter.allowsNonnumericFormatting = false
         return formatter.string(fromByteCount: max(0, bytes))
     }
 
@@ -6381,6 +7107,7 @@ public struct K9SideChatContext: Identifiable, Equatable, Hashable, Sendable {
 }
 
 public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
+    case offline(K9ConnectionState)
     case idle
     case thinking
     case tool(String)
@@ -6392,8 +7119,30 @@ public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
         switch self {
         case .thinking, .tool, .writing:
             return true
-        case .idle, .watching, .error:
+        case .offline, .idle, .watching, .error:
             return false
+        }
+    }
+
+    public var displayLabel: String {
+        switch self {
+        case .offline(let state): return state.statusLine
+        case .idle: return String(localized: "Ready")
+        case .thinking: return String(localized: "Thinking…")
+        case .tool(let name): return name
+        case .writing: return String(localized: "Replying…")
+        case .watching(let count): return String(localized: "Watching \(count)")
+        case .error: return String(localized: "Error")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .offline(let state): return state.tone
+        case .idle: return .green
+        case .thinking, .tool, .writing: return .blue
+        case .watching: return .gray
+        case .error: return .red
         }
     }
 }

@@ -414,7 +414,7 @@ struct ProjectDocumentEditor: View {
         isLoading = true
         let loaded = await store.loadProjectDocument(projectId: project.id)
         let failure = loaded == nil
-            ? settingsConsumeError(store, fallback: String(localized: "Failed to load the shared document"))
+            ? settingsConsumeError(store, fallback: String(localized: "Couldn't load the shared document."))
             : nil
         guard generation == loadGeneration else { return }
         isLoading = false
@@ -476,8 +476,8 @@ struct ProjectDocumentEditor: View {
                     store.dismissProjectDraft(projectId: project.id, jobId: jobId)
                 }
             } else {
-                let message = settingsConsumeError(store, fallback: String(localized: "Failed to save the shared document"))
-                if message.hasPrefix("The project document changed on disk") {
+                let message = settingsConsumeError(store, fallback: String(localized: "Couldn't save the shared document."))
+                if message.contains("The project document changed on disk") {
                     showsConflict = true
                 } else {
                     errorText = message
@@ -501,7 +501,7 @@ struct ProjectDocumentEditor: View {
                     attempts += 1
                 }
             } else {
-                draftError = settingsConsumeError(store, fallback: String(localized: "Failed to start the draft"))
+                draftError = settingsConsumeError(store, fallback: String(localized: "Couldn't start the draft."))
             }
             isStartingDraft = false
             if let started, activeDraft?.jobId == started.jobId {
@@ -547,7 +547,7 @@ struct ProjectDocumentEditor: View {
             if landedJobId == draft.jobId {
                 landedJobId = previousJobId
             }
-            draftError = settingsConsumeError(store, fallback: String(localized: "Failed to load the draft"))
+            draftError = settingsConsumeError(store, fallback: String(localized: "Couldn't load the draft."))
             showsDraftPanel = true
             return
         }

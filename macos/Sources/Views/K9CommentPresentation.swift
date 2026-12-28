@@ -71,43 +71,6 @@ extension TaskCommentEntry {
 }
 
 extension TaskCommentK9State {
-    var label: String {
-        switch self {
-        case .read:
-            return String(localized: "K9 Read")
-        case .reading:
-            return String(localized: "K9 Reading")
-        case .queued:
-            return String(localized: "Waiting for K9")
-        case .skipped:
-            return String(localized: "Not Read by K9")
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .read:
-            return "checkmark"
-        case .reading:
-            return "ellipsis"
-        case .queued:
-            return "clock"
-        case .skipped:
-            return "minus.circle"
-        }
-    }
-
-    var hue: K9Hue? {
-        switch self {
-        case .read, .skipped:
-            return nil
-        case .reading:
-            return .indigo
-        case .queued:
-            return .amber
-        }
-    }
-
     func help(reason: String?) -> String {
         switch self {
         case .read:

@@ -188,10 +188,10 @@ struct InspectorLiveRexPane: View {
             K9PopoverMenu(width: 332) {
                 HStack(alignment: .center, spacing: 5) {
                     if let current = activeConversation {
-                        Image(systemName: FollowupRunKindLabel.symbolName(for: current.primaryRunKind))
+                        Image(systemName: RunKind(current.primaryRunKind).symbolName)
                             .font(.k9Icon(10, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
-                        Text(FollowupRunKindLabel.title(for: current.primaryRunKind))
+                        Text(RunKind(current.primaryRunKind).displayLabel)
                             .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
@@ -265,10 +265,10 @@ struct InspectorLiveRexPane: View {
             }
         } else if let single = conversations.first {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: FollowupRunKindLabel.symbolName(for: single.primaryRunKind))
+                Image(systemName: RunKind(single.primaryRunKind).symbolName)
                     .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
-                Text(FollowupRunKindLabel.title(for: single.primaryRunKind))
+                Text(RunKind(single.primaryRunKind).displayLabel)
                     .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -617,30 +617,16 @@ private struct InspectorLiveRexStatusDot: View {
     let isAwaitingInput: Bool
     let isRunning: Bool
 
-    private var color: Color {
-        if session.lastError != nil {
-            return K9Hue.red.symbolColor
-        }
-        if isAwaitingInput {
-            return K9Hue.amber.symbolColor
-        }
-        if session.hasExited {
-            return K9TextColor.tertiary
-        }
-        if session.isSizeControlledElsewhere {
-            return K9Hue.indigo.symbolColor
-        }
-        if session.isConnected || isRunning {
-            return K9Hue.green.symbolColor
-        }
-        return K9TextColor.secondary
+    private var state: K9TerminalPaneState {
+        session.paneState(isAwaitingInput: isAwaitingInput, isRunning: isRunning)
     }
 
     var body: some View {
         Circle()
-            .fill(color)
+            .fill(state.tone.symbolColor)
             .frame(width: 7, height: 7)
-            .help(session.isSizeControlledElsewhere ? String(localized: "Size controlled by another Rex client") : "")
+            .help(state.displayLabel)
+            .accessibilityLabel(state.displayLabel)
     }
 }
 
@@ -699,14 +685,14 @@ private struct InspectorConversationMenuRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
-                Image(systemName: FollowupRunKindLabel.symbolName(for: conversation.primaryRunKind))
+                Image(systemName: RunKind(conversation.primaryRunKind).symbolName)
                     .font(.k9Icon(11, weight: .medium))
                     .foregroundStyle(isDisabled ? K9TextColor.tertiary : K9TextColor.secondary)
                     .k9IconSlot(16, height: 16)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .center, spacing: 5) {
-                        Text(FollowupRunKindLabel.title(for: conversation.primaryRunKind))
+                        Text(RunKind(conversation.primaryRunKind).displayLabel)
                             .font(.k9(.caption, weight: .medium))
                             .foregroundStyle(isDisabled ? K9TextColor.tertiary : .primary)
                             .lineLimit(1)

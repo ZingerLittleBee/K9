@@ -15,15 +15,20 @@ struct K9PopoverMenu<Label: View, Content: View>: View {
         } label: {
             label()
                 .padding(.horizontal, 5)
-                .frame(height: 20)
+                .frame(minHeight: 20)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                         .fill(isPresented || isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityValue(isPresented ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 1) {
                 content { isPresented = false }
@@ -37,27 +42,41 @@ struct K9PopoverMenu<Label: View, Content: View>: View {
     }
 }
 
-struct K9PopoverMenuRow: View {
+struct K9PopoverMenuRow<Leading: View>: View {
     let title: String
+    var titleText: Text? = nil
     var subtitle: String? = nil
     var symbolName: String? = nil
+    var tone: K9StatusTone? = nil
+    var toneLabel: String? = nil
+    var count: Int? = nil
+    var trailingText: String? = nil
     var isSelected: Bool = false
+    var isHighlighted: Bool = false
+    @ViewBuilder let leading: () -> Leading
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
         Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
+                if let tone {
+                    toneDot(tone)
+                }
+                leading()
                 if let symbolName {
                     Image(systemName: symbolName)
-                        .font(.k9Icon(11, weight: .medium))
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
                         .k9IconSlot(16, height: 16)
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
+                    (titleText ?? Text(title))
                         .font(.k9(.caption, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -70,24 +89,80 @@ struct K9PopoverMenuRow: View {
                     }
                 }
                 Spacer(minLength: 10)
+                if let trailingText {
+                    Text(trailingText)
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize()
+                }
+                if let count {
+                    K9CountBadge(count: count)
+                        .fixedSize()
+                }
                 Image(systemName: "checkmark")
-                    .font(.k9Icon(10.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, subtitle == nil ? 5 : 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                shape.fill((isHovered || isHighlighted) && isEnabled ? K9Surface.hoverFill(colorScheme) : Color.clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func toneDot(_ tone: K9StatusTone) -> some View {
+        Circle()
+            .fill(tone.symbolColor)
+            .frame(width: 7, height: 7)
+            .k9Help(toneLabel)
+            .accessibilityLabel(toneLabel ?? "")
+            .accessibilityHidden(toneLabel == nil)
+    }
+}
+
+extension K9PopoverMenuRow where Leading == EmptyView {
+    init(
+        title: String,
+        titleText: Text? = nil,
+        subtitle: String? = nil,
+        symbolName: String? = nil,
+        tone: K9StatusTone? = nil,
+        toneLabel: String? = nil,
+        count: Int? = nil,
+        trailingText: String? = nil,
+        isSelected: Bool = false,
+        isHighlighted: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.init(
+            title: title,
+            titleText: titleText,
+            subtitle: subtitle,
+            symbolName: symbolName,
+            tone: tone,
+            toneLabel: toneLabel,
+            count: count,
+            trailingText: trailingText,
+            isSelected: isSelected,
+            isHighlighted: isHighlighted,
+            leading: { EmptyView() },
+            action: action
+        )
     }
 }
 
@@ -99,6 +174,7 @@ struct K9PopoverMenuSectionHeader: View {
             .font(.k9(.meta, weight: .semibold))
             .foregroundStyle(K9TextColor.tertiary)
             .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 2)

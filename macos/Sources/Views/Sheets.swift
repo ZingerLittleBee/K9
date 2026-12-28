@@ -32,7 +32,7 @@ struct EnqueueTaskSheet: View {
             case .pr: return String(localized: "Pull Request")
             case .issue: return String(localized: "Issue")
             case .task: return String(localized: "Task")
-            case .featureEval: return String(localized: "Feature Eval")
+            case .featureEval: return String(localized: "Evaluation")
             case .local: return String(localized: "Local Branch")
             }
         }
@@ -117,10 +117,10 @@ struct EnqueueTaskSheet: View {
                         targetKind == .task
                             ? String(localized: "New Task")
                             : (targetKind == .local
-                                ? String(localized: "Enqueue Local Branch")
+                                ? String(localized: "Add Local Branch")
                                 : (targetKind == .featureEval
-                                    ? String(localized: "New Feature Evaluation")
-                                    : String(localized: "Enqueue PR or Issue")))
+                                    ? String(localized: "New Evaluation")
+                                    : String(localized: "New Task")))
                     )
                     .font(.k9(.title, weight: .semibold))
                     .lineLimit(1)
@@ -339,9 +339,9 @@ struct EnqueueTaskSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Rex Engine")
+                    Text("Engine")
                         .font(.k9(.caption, weight: .medium))
-                    Picker("Rex Engine", selection: $selectedEngine) {
+                    Picker("Engine", selection: $selectedEngine) {
                         Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: selectedRepo?.effectiveEngine ?? store.activeEngine)))")).tag("")
                         ForEach(store.availableEngines, id: \.self) { engine in
                             Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
@@ -413,7 +413,7 @@ struct EnqueueTaskSheet: View {
                 if taskId != nil {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Failed to dispatch task \(trimmedTitle).")
+                    validationError = store.errorMessage ?? String(localized: "Couldn't start task \(trimmedTitle).")
                 }
             }
             return
@@ -439,7 +439,7 @@ struct EnqueueTaskSheet: View {
                 if ok {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Failed to enqueue branch \(trimmedBranch).")
+                    validationError = store.errorMessage ?? String(localized: "Couldn't add branch \(trimmedBranch).")
                 }
             }
             return
@@ -474,7 +474,7 @@ struct EnqueueTaskSheet: View {
                 if ok {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Failed to create feature evaluation.")
+                    validationError = store.errorMessage ?? String(localized: "Couldn't create the evaluation.")
                 }
             }
             return
@@ -497,7 +497,7 @@ struct EnqueueTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                validationError = store.errorMessage ?? String(localized: "Failed to enqueue #\(String(number)).")
+                validationError = store.errorMessage ?? String(localized: "Couldn't add #\(String(number)).")
             }
         }
     }
@@ -1074,7 +1074,158 @@ struct MergePRSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Failed to merge PR #\(String(context.task.number)).")
+                submitError = store.errorMessage ?? String(localized: "Couldn't merge PR #\(String(context.task.number)).")
+            }
+        }
+    }
+}
+
+struct MergeStackContext: Identifiable, Equatable {
+    let id = UUID()
+    let task: TaskRecord
+}
+
+struct MergeStackSheet: View {
+    let store: K9Store
+    let context: MergeStackContext
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var method: PRMergeMethod
+    @State private var submittedTasks: [TaskRecord]?
+    @State private var submitError: String?
+
+    init(store: K9Store, context: MergeStackContext) {
+        self.store = store
+        self.context = context
+        _method = State(initialValue: context.task.autoMergeMethodEnum ?? .merge)
+    }
+
+    private var isSubmitting: Bool {
+        submittedTasks != nil
+    }
+
+    private var stackTasks: [TaskRecord] {
+        guard let stackId = context.task.stackId, !stackId.isEmpty else {
+            return [context.task]
+        }
+        return store.allTasks
+            .filter { $0.isPR && $0.stackId == stackId && $0.status != .archived }
+            .sorted { ($0.stackOrder ?? Int.max, $0.number) < ($1.stackOrder ?? Int.max, $1.number) }
+    }
+
+    var body: some View {
+        let tasks = submittedTasks ?? stackTasks
+        VStack(alignment: .leading, spacing: 14) {
+            K9SheetHeader(
+                symbolName: "arrow.triangle.merge",
+                title: String(localized: "Merge Stack"),
+                onClose: { dismiss() }
+            ) {
+                if let base = tasks.first?.effectiveBaseBranch {
+                    Text(String(localized: "\(tasks.count) PRs into \(base)"))
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+            }
+
+            SettingsSheetField(title: String(localized: "Merge Order"), labelsContent: false) {
+                taskList(tasks)
+            }
+
+            SettingsSheetField(title: String(localized: "Merge Method")) {
+                Picker(String(localized: "Merge Method"), selection: $method) {
+                    ForEach(PRMergeMethod.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(isSubmitting)
+            }
+
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: String(localized: "K9 merges these PRs on GitHub from top to bottom and rebases the next one after each merge. It stops at the first PR that isn't ready, fails to merge, or needs new checks after the rebase. PRs merged before that stay merged, and K9 archives their tasks and removes their worktrees.")
+            )
+
+            if let submitError {
+                K9InlineError(message: submitError)
+            }
+
+            Divider()
+
+            K9SheetFooter(
+                primaryTitle: String(localized: "Merge Stack"),
+                primarySymbol: "arrow.triangle.merge",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: !tasks.isEmpty && store.offlineReason == nil && !store.isPerformingAction,
+                primaryHelp: store.offlineReason,
+                onCancel: { dismiss() },
+                onPrimary: { submit(tasks) }
+            )
+        }
+        .k9SheetFrame(.standard)
+    }
+
+    private func taskList(_ tasks: [TaskRecord]) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
+                    taskRow(store.task(for: task.id) ?? task, position: index + 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(K9Layout.wellInset)
+        }
+        .frame(maxHeight: 240)
+        .k9WellSurface()
+    }
+
+    private func taskRow(_ task: TaskRecord, position: Int) -> some View {
+        K9AdaptiveRow(horizontalSpacing: 8, verticalSpacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(String(position))
+                    .font(.k9(.meta, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .frame(minWidth: 16, alignment: .trailing)
+                Text(verbatim: "\(task.displayNumber) \(task.title)")
+                    .font(.k9(.caption, weight: .medium))
+                    .lineLimit(2)
+            }
+        } trailing: {
+            if task.status == .archived {
+                K9StatusBadge(
+                    text: task.effectiveStatusDisplayLabel,
+                    tone: task.effectiveStatusTone,
+                    symbolName: task.effectiveStatusSymbolName
+                )
+            } else if let tier = task.blockerTierEnum {
+                K9StatusBadge(
+                    text: tier.displayLabel,
+                    tone: tier.tone,
+                    symbolName: tier.symbolName
+                )
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func submit(_ tasks: [TaskRecord]) {
+        submitError = nil
+        submittedTasks = tasks
+        Task {
+            let isDone = await store.shipStack(for: context.task, method: method)
+            if isDone {
+                dismiss()
+            } else {
+                submittedTasks = nil
+                submitError = store.errorMessage ?? String(localized: "Couldn't merge the PR stack.")
             }
         }
     }
@@ -1264,8 +1415,8 @@ struct CreatePRSheet: View {
             } else {
                 submitError = store.errorMessage ?? (
                     context.task.hasGitHubItem
-                        ? String(localized: "Failed to create PR for Issue #\(String(context.task.number)).")
-                        : String(localized: "Failed to create PR for \(context.task.displayBadgeTag).")
+                        ? String(localized: "Couldn't create a PR for Issue #\(String(context.task.number)).")
+                        : String(localized: "Couldn't create a PR for \(context.task.displayBadgeTag).")
                 )
             }
         }
@@ -1461,7 +1612,7 @@ struct MergeLocalTaskSheet: View {
             if result.ok {
                 dismiss()
             } else {
-                submitError = result.error ?? String(localized: "Failed to merge \(context.branchName) into \(context.task.effectiveBaseBranch).")
+                submitError = result.error ?? String(localized: "Couldn't merge \(context.branchName) into \(context.task.effectiveBaseBranch).")
             }
         }
     }
@@ -1545,7 +1696,7 @@ struct CloseTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Failed to close \(context.task.id).")
+                submitError = store.errorMessage ?? String(localized: "Couldn't close \(context.task.id).")
             }
         }
     }
@@ -1642,7 +1793,7 @@ struct RejectEvaluationSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Failed to reject \(context.task.id).")
+                submitError = store.errorMessage ?? String(localized: "Couldn't reject \(context.task.id).")
             }
         }
     }
@@ -1805,7 +1956,7 @@ struct ForceApproveEvaluationSheet: View {
                 context.onApproved?()
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Failed to approve \(context.task.id).")
+                submitError = store.errorMessage ?? String(localized: "Couldn't approve \(context.task.id).")
             }
         }
     }

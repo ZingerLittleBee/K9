@@ -187,7 +187,7 @@ public enum RexCLIRunner {
     ) async -> (exitCode: Int32, stdout: Data, stderr: String) {
         let environment = await K9SocketClient.processEnvironment(k9Home: K9SocketClient.resolveK9HomeURL())
         guard let rexPath = resolveRexExecutable(searchPath: environment["PATH"]) else {
-            return (-1, Data(), String(localized: "Could not locate the rex CLI. Install Rex and open it once."))
+            return (-1, Data(), String(localized: "Couldn't find the rex command. Install Rex and open it once."))
         }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -420,6 +420,22 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     @Published public private(set) var hasExited: Bool = false
     @Published public private(set) var isSizeControlledElsewhere: Bool = false
     @Published public private(set) var resolvedBlockId: String?
+
+    public func paneState(isAwaitingInput: Bool, isRunning: Bool) -> K9TerminalPaneState {
+        if lastError != nil {
+            return .failed
+        }
+        if isAwaitingInput {
+            return .awaitingInput
+        }
+        if hasExited {
+            return .exited
+        }
+        if isSizeControlledElsewhere {
+            return .controlledElsewhere
+        }
+        return isConnected || isRunning ? .connected : .connecting
+    }
 
     private let stream: RexTerminalStream?
     private let demoReplay: DemoReplay?
@@ -1036,13 +1052,13 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     private static func message(for problem: RexStreamProblem) -> String {
         switch problem {
         case .serverUnreachable:
-            return String(localized: "Can't reach the Rex server. Retrying…")
+            return String(localized: "Couldn't reach the Rex server. Retrying…")
         case .streamUnavailable:
-            return String(localized: "This Rex block has no terminal stream.")
+            return String(localized: "Couldn't show this pane. It has no terminal.")
         case .incompatibleServer:
             return String(localized: "This Rex server uses an incompatible API version. Update Rex or K9.")
         case .connectionFailed:
-            return String(localized: "Lost the Rex terminal stream. Use Resync Terminal to try again.")
+            return String(localized: "Couldn't keep the terminal connected. Resync it to try again.")
         case .screenLoadFailed:
             return String(localized: "Couldn't load the Rex terminal screen. Retrying…")
         }
@@ -1918,12 +1934,12 @@ public final class K9TerminalManager {
             ? workingDirectory
             : NSHomeDirectory()
         let dirName = URL(fileURLWithPath: resolvedDir).lastPathComponent
-        let displayTitle = title ?? (dirName.isEmpty ? "Shell \(localCounter)" : dirName)
+        let displayTitle = title ?? (dirName.isEmpty ? String(localized: "Shell \(localCounter)") : dirName)
         let descriptor = K9TerminalDescriptor(
             kind: .localShell(id: tabId, workingDirectory: resolvedDir),
             title: displayTitle,
             subtitle: resolvedDir,
-            sessionLabel: String(localized: "Local PTY"),
+            sessionLabel: String(localized: "Local Shell"),
             matchedTaskId: matchedTaskId,
             isK9Session: false,
             customTitle: nil
@@ -2009,7 +2025,7 @@ public final class K9TerminalManager {
 
                 case .rex(let host, let sessionId, let sessionLabel, _, _):
                     guard !K9DemoMode.isEnabled else {
-                        store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                        store.errorMessage = K9DemoMode.unavailableMessage
                         return
                     }
                     guard beginCreating(on: host) else { return }
@@ -2063,7 +2079,7 @@ public final class K9TerminalManager {
 
                 case .rex(let host, let sessionId, let sessionLabel, _, let blockId):
                     guard !K9DemoMode.isEnabled else {
-                        store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                        store.errorMessage = K9DemoMode.unavailableMessage
                         return
                     }
                     guard beginCreating(on: host) else { return }
@@ -2090,7 +2106,7 @@ public final class K9TerminalManager {
         }
 
         guard !K9DemoMode.isEnabled else {
-            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            store.errorMessage = K9DemoMode.unavailableMessage
             return
         }
         guard !isCreatingTab else { return }
@@ -2129,7 +2145,7 @@ public final class K9TerminalManager {
 
     public func createNewRexSession(host: RexHostID = .local, store: K9Store) async {
         guard !K9DemoMode.isEnabled else {
-            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            store.errorMessage = K9DemoMode.unavailableMessage
             return
         }
         if case .remote(let hostId) = host,
@@ -2242,7 +2258,12 @@ public final class K9TerminalManager {
             requestPaneFocus(newPaneId)
         } catch {
             guard isCurrent(control, for: host) else { return }
-            store.errorMessage = errorMessage(for: error, host: host, opensTerminal: true)
+            store.errorMessage = errorMessage(
+                for: error,
+                host: host,
+                failure: String(localized: "Couldn't open a new terminal."),
+                opensTerminal: true
+            )
         }
     }
 
@@ -2261,7 +2282,7 @@ public final class K9TerminalManager {
             )
             guard isCurrent(control, for: host) else { return }
             guard let firstWindow = created.initialWindows.first else {
-                store.errorMessage = String(localized: "Failed to create Rex session")
+                store.errorMessage = String(localized: "Couldn't create the Rex session.")
                 return
             }
             let blockId = firstWindow.blockIds.first ?? ""
@@ -2305,7 +2326,12 @@ public final class K9TerminalManager {
             requestPaneFocus(newPaneId)
         } catch {
             guard isCurrent(control, for: host) else { return }
-            store.errorMessage = errorMessage(for: error, host: host, opensTerminal: true)
+            store.errorMessage = errorMessage(
+                for: error,
+                host: host,
+                failure: String(localized: "Couldn't open a new terminal."),
+                opensTerminal: true
+            )
         }
     }
 
@@ -2324,14 +2350,22 @@ public final class K9TerminalManager {
         return error.kind == .notConnected || error.kind == .incompatible
     }
 
-    private func errorMessage(for error: Error, host: RexHostID, opensTerminal: Bool) -> String {
+    private func errorMessage(
+        for error: Error,
+        host: RexHostID,
+        failure: String,
+        opensTerminal: Bool = false
+    ) -> String {
         if case .remote(let hostId) = host, isUnreachableError(error) {
             let label = remoteHosts[hostId]?.record.label ?? hostId
             return opensTerminal && wasNeverSent(error)
                 ? String(localized: "Couldn't reach \(label), so no terminal was opened.")
                 : String(localized: "Couldn't reach \(label).")
         }
-        return (error as? RexCallError)?.message ?? error.localizedDescription
+        return K9Failure.message(
+            failure,
+            reason: (error as? RexCallError)?.userMessage ?? error.localizedDescription
+        )
     }
 
     private func resolveInheritedWorkingDirectory(
@@ -2473,7 +2507,7 @@ public final class K9TerminalManager {
 
         case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
-                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                store.errorMessage = K9DemoMode.unavailableMessage
                 return
             }
             if case .remote(let hostId) = host {
@@ -2494,7 +2528,7 @@ public final class K9TerminalManager {
                     refreshRemoteHosts()
                 } catch {
                     guard isCurrent(control, for: host) else { return }
-                    store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
+                    store.errorMessage = errorMessage(for: error, host: host, failure: String(localized: "Couldn't rename the tab."))
                 }
                 return
             }
@@ -2508,13 +2542,9 @@ public final class K9TerminalManager {
             do {
                 try await rexControl.setWindowLabel(sessionId: sessionId, windowId: windowId, label: trimmed)
                 await store.refreshSnapshot()
-            } catch let error as RexCallError {
-                store.optimisticRenameRexWindow(sessionId: sessionId, windowId: windowId, label: rollbackLabel)
-                store.errorMessage = error.message
-                await store.refreshSnapshot()
             } catch {
                 store.optimisticRenameRexWindow(sessionId: sessionId, windowId: windowId, label: rollbackLabel)
-                store.errorMessage = error.localizedDescription
+                store.errorMessage = errorMessage(for: error, host: host, failure: String(localized: "Couldn't rename the tab."))
                 await store.refreshSnapshot()
             }
         }
@@ -2577,7 +2607,7 @@ public final class K9TerminalManager {
         case .rex(let host, let sessionId, _, let windowId, _):
             guard host.isLocal else { return }
             guard !K9DemoMode.isEnabled else {
-                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                store.errorMessage = K9DemoMode.unavailableMessage
                 return
             }
             guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
@@ -2593,13 +2623,9 @@ public final class K9TerminalManager {
             do {
                 try await rexControl.moveWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
                 await store.refreshSnapshot()
-            } catch let error as RexCallError {
-                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
-                store.errorMessage = error.message
-                await store.refreshSnapshot()
             } catch {
                 store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
-                store.errorMessage = error.localizedDescription
+                store.errorMessage = errorMessage(for: error, host: host, failure: String(localized: "Couldn't move the tab."))
                 await store.refreshSnapshot()
             }
         }
@@ -2620,7 +2646,7 @@ public final class K9TerminalManager {
         case .rex(let host, let sessionId, _, let windowId, _):
             guard host.isLocal else { return }
             guard !K9DemoMode.isEnabled else {
-                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                store.errorMessage = K9DemoMode.unavailableMessage
                 return
             }
             guard let windows = store.rexSessions.first(where: { $0.sessionId == sessionId })?.windowList,
@@ -2636,13 +2662,9 @@ public final class K9TerminalManager {
             do {
                 try await rexControl.moveWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: beforeWindowId)
                 await store.refreshSnapshot()
-            } catch let error as RexCallError {
-                store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
-                store.errorMessage = error.message
-                await store.refreshSnapshot()
             } catch {
                 store.optimisticMoveRexWindow(sessionId: sessionId, windowId: windowId, beforeWindowId: rollbackBeforeWindowId)
-                store.errorMessage = error.localizedDescription
+                store.errorMessage = errorMessage(for: error, host: host, failure: String(localized: "Couldn't move the tab."))
                 await store.refreshSnapshot()
             }
         }
@@ -2662,7 +2684,7 @@ public final class K9TerminalManager {
         }
         guard sourceSessionId != targetSessionId else { return }
         guard !K9DemoMode.isEnabled else {
-            store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+            store.errorMessage = K9DemoMode.unavailableMessage
             return
         }
         guard let targetSession = store.rexSessions.first(where: { $0.sessionId == targetSessionId }) else {
@@ -2755,19 +2777,6 @@ public final class K9TerminalManager {
                 requestRexViewSync(sessionId: sourceSessionId)
             }
             await store.refreshSnapshot()
-        } catch let error as RexCallError {
-            rollbackFailedTransfer(
-                descriptor: descriptor,
-                sourceSessionId: sourceSessionId,
-                targetSessionId: targetSessionId,
-                windowId: windowId,
-                oldTabId: oldTabId,
-                newTabId: newTabId,
-                rollbackBeforeWindowId: rollbackBeforeWindowId,
-                store: store,
-                errorMessage: error.message
-            )
-            await store.refreshSnapshot()
         } catch {
             rollbackFailedTransfer(
                 descriptor: descriptor,
@@ -2778,7 +2787,7 @@ public final class K9TerminalManager {
                 newTabId: newTabId,
                 rollbackBeforeWindowId: rollbackBeforeWindowId,
                 store: store,
-                errorMessage: error.localizedDescription
+                errorMessage: errorMessage(for: error, host: .local, failure: String(localized: "Couldn't move the tab."))
             )
             await store.refreshSnapshot()
         }
@@ -2887,7 +2896,7 @@ public final class K9TerminalManager {
             closeLocalTab(id: descriptor.id, store: store)
         case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
-                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                store.errorMessage = K9DemoMode.unavailableMessage
                 return
             }
             guard !closingTabIds.contains(descriptor.id) else { return }
@@ -2911,7 +2920,7 @@ public final class K9TerminalManager {
                 }
                 guard isCurrent(control, for: host) else { return }
                 if !isClosed {
-                    store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
+                    store.errorMessage = errorMessage(for: error, host: host, failure: String(localized: "Couldn't close the tab."))
                     return
                 }
             }
@@ -3418,7 +3427,7 @@ public final class K9TerminalManager {
 
         case .rex(let host, let sessionId, _, let windowId, _):
             guard !K9DemoMode.isEnabled else {
-                store.errorMessage = K9DemoMode.unavailableMessage("Rex")
+                store.errorMessage = K9DemoMode.unavailableMessage
                 return
             }
             guard !closingTabIds.contains(tabId) else { return }
@@ -3440,7 +3449,11 @@ public final class K9TerminalManager {
                 } catch {
                     guard isCurrent(control, for: host) else { return }
                     guard (error as? RexCallError)?.isGone == true else {
-                        store.errorMessage = errorMessage(for: error, host: host, opensTerminal: false)
+                        store.errorMessage = errorMessage(
+                            for: error,
+                            host: host,
+                            failure: String(localized: "Couldn't close the pane.")
+                        )
                         return
                     }
                 }

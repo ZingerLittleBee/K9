@@ -1075,7 +1075,8 @@ private struct LiveRexProgramBadge: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let corner = (size * 0.27).rounded()
+        let side = K9TextScale.shared.scaled(size)
+        let corner = (side * 0.27).rounded()
         if let artwork = K9HarnessMark.artwork(for: programKey) {
             if isSelected {
                 if artwork.artName != nil {
@@ -1088,7 +1089,7 @@ private struct LiveRexProgramBadge: View {
                             )
                         K9HarnessIcon(name: programKey, size: (size * 0.66).rounded())
                     }
-                    .frame(width: size, height: size)
+                    .frame(width: side, height: side)
                 } else {
                     ZStack {
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -1098,21 +1099,21 @@ private struct LiveRexProgramBadge: View {
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
-                            .frame(width: (size * 0.64).rounded(), height: (size * 0.64).rounded())
+                            .frame(width: (side * 0.64).rounded(), height: (side * 0.64).rounded())
                             .foregroundStyle(Color.white)
                     }
-                    .frame(width: size, height: size)
+                    .frame(width: side, height: side)
                 }
             } else {
                 K9HarnessBadge(name: programKey, size: size)
             }
         } else {
-            nonAgentBadge(corner: corner)
+            nonAgentBadge(side: side, corner: corner)
         }
     }
 
     @ViewBuilder
-    private func nonAgentBadge(corner: CGFloat) -> some View {
+    private func nonAgentBadge(side: CGFloat, corner: CGFloat) -> some View {
         switch LiveRexProgramStyle(programKey: programKey) {
         case .packageManager:
             ZStack {
@@ -1123,10 +1124,10 @@ private struct LiveRexProgramBadge: View {
                             .strokeBorder(Color.white.opacity(isSelected ? 0.38 : 0.14), lineWidth: 0.5)
                     )
                 Image(systemName: "shippingbox.fill")
-                    .font(.system(size: (size * 0.54).rounded(), weight: .semibold))
+                    .font(.k9Icon((size * 0.54).rounded(), weight: .semibold))
                     .foregroundStyle(Color(red: 0.17, green: 0.11, blue: 0.02))
             }
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
         case .tool(let symbol, let hue):
             ZStack {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -1136,10 +1137,10 @@ private struct LiveRexProgramBadge: View {
                             : hue.baseColor.opacity(colorScheme == .dark ? 0.20 : 0.13)
                     )
                 Image(systemName: symbol)
-                    .font(.system(size: (size * 0.52).rounded(), weight: .semibold))
+                    .font(.k9Icon((size * 0.52).rounded(), weight: .semibold))
                     .foregroundStyle(isSelected ? Color.white : hue.symbolColor)
             }
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
         case .shell:
             ZStack {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -1152,10 +1153,10 @@ private struct LiveRexProgramBadge: View {
                             )
                     )
                 Image(systemName: "terminal")
-                    .font(.system(size: (size * 0.52).rounded(), weight: .semibold))
+                    .font(.k9Icon((size * 0.52).rounded(), weight: .semibold))
                     .foregroundStyle(shellForeground)
             }
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
         }
     }
 
@@ -1193,7 +1194,8 @@ private struct LiveRexStackedProgramBadge: View {
 
     var body: some View {
         let clampedCount = max(1, paneCount)
-        let slotWidth = size + 4
+        let side = K9TextScale.shared.scaled(size)
+        let slotWidth = K9TextScale.shared.scaled(size + 4)
         if clampedCount <= 1 {
             LiveRexProgramBadge(
                 programKey: programKeys.first ?? nil,
@@ -1201,11 +1203,13 @@ private struct LiveRexStackedProgramBadge: View {
                 isSelected: isSelected,
                 size: size
             )
-            .frame(width: slotWidth, height: size, alignment: .center)
+            .frame(width: slotWidth, height: side, alignment: .center)
         } else {
             let visibleCount = min(clampedCount, 3)
             let cardSize = max(12, size - 2)
-            let corner = (cardSize * 0.27).rounded()
+            let cardSide = K9TextScale.shared.scaled(cardSize)
+            let spread = CGFloat(K9TextScale.shared.percent) / 100
+            let corner = (cardSide * 0.27).rounded()
 
             ZStack {
                 ForEach((0..<visibleCount).reversed(), id: \.self) { depth in
@@ -1225,12 +1229,12 @@ private struct LiveRexStackedProgramBadge: View {
                         RoundedRectangle(cornerRadius: corner, style: .continuous)
                             .strokeBorder(cardRimColor(depth: depth), lineWidth: depth == 0 ? 0.85 : 0.7)
                     }
-                    .frame(width: cardSize, height: cardSize)
+                    .frame(width: cardSide, height: cardSide)
                     .scaleEffect(cardScale(forDepth: depth))
                     .rotationEffect(.degrees(cardRotation(forDepth: depth, total: visibleCount)))
                     .offset(
-                        x: cardXOffset(forDepth: depth, total: visibleCount),
-                        y: cardYOffset(forDepth: depth, total: visibleCount)
+                        x: cardXOffset(forDepth: depth, total: visibleCount) * spread,
+                        y: cardYOffset(forDepth: depth, total: visibleCount) * spread
                     )
                     .shadow(
                         color: cardShadowColor(depth: depth),
@@ -1240,7 +1244,7 @@ private struct LiveRexStackedProgramBadge: View {
                     )
                 }
             }
-            .frame(width: slotWidth, height: size, alignment: .center)
+            .frame(width: slotWidth, height: side, alignment: .center)
         }
     }
 

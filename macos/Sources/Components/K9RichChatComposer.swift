@@ -605,9 +605,9 @@ public struct K9RichChatComposer: View {
             return placeholder
         }
         if isRunning {
-            return String(localized: "Agent is running. Write a follow-up to queue it...")
+            return String(localized: "Agent is running. Write a follow-up to queue it…")
         }
-        return String(localized: "Ask the Agent a question or request a follow-up change...")
+        return String(localized: "Ask the Agent a question or request a follow-up change…")
     }
 
     private var activeController: K9RichComposerController {

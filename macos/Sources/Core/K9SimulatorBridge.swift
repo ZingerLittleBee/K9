@@ -11,6 +11,25 @@ public enum K9SimulatorStreamState: Equatable {
     case shutdown
     case streaming(width: Int, height: Int)
     case unavailable(String)
+
+    public var displayLabel: String {
+        switch self {
+        case .idle, .connecting: return String(localized: "Connecting…")
+        case .booting: return String(localized: "Booting…")
+        case .shutdown: return String(localized: "simulator.off", defaultValue: "Off")
+        case .streaming: return String(localized: "Live")
+        case .unavailable: return String(localized: "Unavailable")
+        }
+    }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .streaming: return .green
+        case .idle, .connecting, .booting: return .blue
+        case .shutdown: return .gray
+        case .unavailable: return .red
+        }
+    }
 }
 
 @MainActor
@@ -62,7 +81,7 @@ public final class K9SimulatorBridge {
         ]
 
         guard dlopen(coreSimPath, RTLD_NOW) != nil else {
-            let msg = String(localized: "CoreSimulator.framework not found")
+            let msg = String(localized: "Couldn't load the simulator tools. Install Xcode, then retry.")
             loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 2, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
@@ -90,7 +109,7 @@ public final class K9SimulatorBridge {
         }
 
         guard let ctxCls = NSClassFromString("SimServiceContext") else {
-            let msg = String(localized: "SimServiceContext unavailable")
+            let msg = String(localized: "Couldn't load the simulator tools. This Xcode version isn't supported.")
             loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 3, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
@@ -99,7 +118,7 @@ public final class K9SimulatorBridge {
         guard let meta = object_getClass(ctxCls),
               let imp = class_getMethodImplementation(meta, sel)
         else {
-            let msg = String(localized: "SimServiceContext initializer unavailable")
+            let msg = String(localized: "Couldn't load the simulator tools. This Xcode version isn't supported.")
             loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 4, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
@@ -107,7 +126,10 @@ public final class K9SimulatorBridge {
         let fn = unsafeBitCast(imp, to: SharedContextFn.self)
         var err: NSError?
         guard let ctx = fn(ctxCls, sel, devDir as NSString, &err) as? NSObject else {
-            let msg = err?.localizedDescription ?? String(localized: "Failed to initialize CoreSimulator context")
+            let msg = K9Failure.message(
+                String(localized: "Couldn't load the simulator tools."),
+                reason: err?.localizedDescription
+            )
             loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 5, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
@@ -427,7 +449,7 @@ public final class K9SimulatorScreenSession {
         }
 
         guard let dev = bridge.device(udid: udid) else {
-            state = .unavailable(String(localized: "Simulator not found on this Mac"))
+            state = .unavailable(String(localized: "Couldn't find this simulator on this Mac."))
             return
         }
 

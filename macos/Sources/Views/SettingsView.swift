@@ -25,7 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .autonomy: return String(localized: "Autonomy")
         case .providers: return String(localized: "API Providers")
         case .skills: return String(localized: "Skills")
-        case .engines: return String(localized: "Rex Engines")
+        case .engines: return String(localized: "Engines")
         case .simulators: return String(localized: "Simulators & Build")
         case .terminal: return String(localized: "Terminal Appearance")
         case .app: return String(localized: "App")
@@ -259,13 +259,29 @@ struct SettingsFilter {
 
 struct SettingsChip: Hashable {
     enum Style: Hashable {
-        case chip
+        case fact
         case badge
     }
 
     let text: String
     let tone: K9StatusTone
-    var style: Style = .chip
+    let style: Style
+    let symbolName: String?
+    let help: String?
+
+    init(
+        text: String,
+        tone: K9StatusTone = .gray,
+        style: Style? = nil,
+        symbolName: String? = nil,
+        help: String? = nil
+    ) {
+        self.text = text
+        self.tone = tone
+        self.style = style ?? (tone == .gray ? .fact : .badge)
+        self.symbolName = symbolName
+        self.help = help
+    }
 
     static var pendingRestart: SettingsChip {
         SettingsChip(text: String(localized: "Pending Restart"), tone: .amber)
@@ -881,7 +897,6 @@ struct SettingsView: View {
                 case .banner:
                     return AnyView(
                         VStack(alignment: .leading, spacing: 0) {
-                            SettingsStoppedBannerView(store: store)
                             SettingsStatusBlockView(store: store)
                         }
                     )
@@ -1248,13 +1263,13 @@ struct SettingsView: View {
             return [SettingsChip(text: store.agentModelMissingText, tone: .amber)]
         }
         if settings.memoryWaiting == "budget" {
-            return [SettingsChip(text: String(localized: "Paused to save the monthly budget"), tone: .amber)]
+            return [SettingsChip(text: String(localized: "Paused for Budget"), style: .badge)]
         }
         return []
     }
 
     private func memoryLimitChips(_ settings: SettingsPayload) -> [SettingsChip] {
-        settings.memoryWaiting == "limit" ? [SettingsChip(text: String(localized: "Reached today"), tone: .amber)] : []
+        settings.memoryWaiting == "limit" ? [SettingsChip(text: String(localized: "Daily Limit Reached"), style: .badge)] : []
     }
 
     private func schedulingCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
@@ -1539,7 +1554,7 @@ struct SettingsView: View {
     private func selfPrModeDescription(_ mode: String) -> String {
         switch mode {
         case "ignore":
-            return String(localized: "New PRs aren't added to the queue. PRs already in K9 keep syncing and being looked after.")
+            return String(localized: "New PRs aren't added. PRs already in K9 keep syncing and being looked after.")
         case "auto":
             return String(localized: "Screened and handled like anyone else's PRs.")
         default:
@@ -1783,7 +1798,7 @@ struct SettingsView: View {
                     K9RowDivider()
                 }
                 row("updateBranch", filter) {
-                    SettingsChipView(chip: SettingsChip(text: String(localized: "Always On"), tone: .gray))
+                    K9MetaTag(text: String(localized: "Always On"))
                 }
             }
         } note: {
@@ -2006,7 +2021,7 @@ struct SettingsView: View {
             }
         } rows: {
             if showEmpty {
-                K9EmptyRow(String(localized: "No Rex engines are configured yet."))
+                K9EmptyRow(String(localized: "No engines are configured yet."))
             }
             ForEach(Array(visibleEngines.enumerated()), id: \.element.id) { index, engine in
                 if index > 0 || showEmpty {
@@ -2036,7 +2051,7 @@ struct SettingsView: View {
                 }
             }
         } note: {
-            Text("The selected engine is the default. You can switch engines for a single task when adding it to the queue.")
+            Text("The selected engine is the default. You can choose another one when you add a task.")
         }
     }
 
@@ -2245,7 +2260,7 @@ struct SettingsView: View {
         add(
             "server", .server, String(localized: "K9 Server"),
             String(localized: "The app starts the server automatically when it launches."),
-            ["server", "pid", "running", "stopped", "connected", String(localized: "Restart"), String(localized: "Stop"), String(localized: "Start Server")]
+            ["server", "pid", "running", "stopped", "connected", String(localized: "Restart"), String(localized: "Stop"), String(localized: "Start K9 Server")]
         )
         add(
             "setupGuide", .server, String(localized: "Setup Guide"),
@@ -2524,7 +2539,7 @@ struct SettingsView: View {
         )
         add(
             "verifierHarness", .verification, String(localized: "Verifier Engine"),
-            String(localized: "The Rex engine used for independent verification. If it wrote the change being verified, K9 switches to another one."),
+            String(localized: "The engine used for independent verification. If it wrote the change being verified, K9 switches to another one."),
             ["autonomy.verifier_harness"] + settings.engines.map(\.name)
         )
         add(
@@ -2832,7 +2847,7 @@ struct SettingsView: View {
         current: String,
         isEnabled: Bool = true
     ) -> some View {
-        SettingsActionButton(title: String(localized: "Change Directory..."), isEnabled: canWrite && isEnabled) {
+        SettingsActionButton(title: String(localized: "Change Directory…"), isEnabled: canWrite && isEnabled) {
             guard let chosen = store.chooseDirectory(title: title, message: message, current: SettingsPath.expanded(current)) else {
                 return
             }
@@ -3794,26 +3809,6 @@ private struct SettingsCommandLineToolRefresher: View {
     }
 }
 
-private struct SettingsStoppedBannerView: View {
-    let store: K9Store
-
-    var body: some View {
-        if !store.connectionState.isConnected && store.connectionState != .connecting {
-            K9Callout(
-                hue: .amber,
-                symbolName: "server.rack",
-                title: String(localized: "K9 server is stopped"),
-                message: String(localized: "Settings can't be saved right now. Start the server to edit them.")
-            ) {
-                SettingsActionButton(title: String(localized: "Start K9 Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
-                    Task { await store.startServer() }
-                }
-            }
-            .padding(.bottom, 22)
-        }
-    }
-}
-
 private struct SettingsStatusBlockView: View {
     let store: K9Store
 
@@ -3904,7 +3899,7 @@ private struct SettingsServerCardView: View {
                                 Task { await store.stopServer() }
                             }
                         } else {
-                            SettingsActionButton(title: String(localized: "Start Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
+                            SettingsActionButton(title: String(localized: "Start K9 Server"), symbolName: "play.circle", isEnabled: !store.isPerformingAction) {
                                 Task { await store.startServer() }
                             }
                         }
@@ -3953,7 +3948,7 @@ private struct SettingsPollingRowView: View {
             SettingsRow(
                 title: String(localized: "GitHub Polling"),
                 detail: pollingDetail(paused: paused, now: context.date),
-                chips: paused ? [SettingsChip(text: String(localized: "Paused"), tone: .amber, style: .badge)] : [],
+                chips: paused ? [SettingsChip(text: String(localized: "Paused"), style: .badge)] : [],
                 error: rowError
             ) {
                 SettingsActionButton(
@@ -4000,7 +3995,7 @@ private struct SettingsPollIntervalRowView: View {
             error: rowError
         ) {
             if pendingRestart {
-                SettingsActionButton(title: String(localized: "Restart Server"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
+                SettingsActionButton(title: String(localized: "Restart K9 Server"), symbolName: "arrow.clockwise", isEnabled: !store.isPerformingAction) {
                     Task { await store.restartServer() }
                 }
             }
@@ -4064,8 +4059,8 @@ private struct SettingsSchedulingCardView: View {
                 }
                 SettingsRow(
                     title: filter.title("simulatorLimit"),
-                    detail: filter.detail("simulatorLimit"),
-                    chips: [simulatorLimitChip(pooled)],
+                    detail: simulatorLimitDetail(pooled),
+                    chips: [simulatorPoolChip(pooled)],
                     error: simulatorLimitError
                 ) {
                     SettingsStepperField(
@@ -4121,20 +4116,17 @@ private struct SettingsSchedulingCardView: View {
         }
     }
 
-    private func simulatorLimitChip(_ pooled: [SettingsSimulator]) -> SettingsChip {
-        if simulatorLimit > pooled.count {
-            return SettingsChip(
-                text: String(localized: "\(String(simulatorLimit - pooled.count)) more than the simulator pool, extra tasks wait in the queue"),
-                tone: .amber
-            )
+    private func simulatorLimitDetail(_ pooled: [SettingsSimulator]) -> String? {
+        let detail = filter.detail("simulatorLimit")
+        if let detail, simulatorLimit > pooled.count {
+            return String(localized: "\(detail) The simulator pool is \(simulatorLimit - pooled.count) short of this limit, so extra tasks wait in the queue.")
         }
+        return detail
+    }
+
+    private func simulatorPoolChip(_ pooled: [SettingsSimulator]) -> SettingsChip {
         let iPhones = pooled.filter { $0.family == "iphone" }.count
-        return SettingsChip(
-            text: iPhones == 1
-                ? String(localized: "Simulator pool: 1 iPhone")
-                : String(localized: "Simulator pool: \(String(iPhones)) iPhones"),
-            tone: .gray
-        )
+        return SettingsChip(text: String(localized: "Simulator Pool: \(iPhones) iPhones"))
     }
 }
 
@@ -4490,7 +4482,7 @@ private struct SettingsSkillRow: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if skill.byNameOnly {
-                        SettingsChipView(chip: SettingsChip(text: String(localized: "On Request Only"), tone: .gray))
+                        K9MetaTag(text: String(localized: "On Request Only"))
                             .fixedSize()
                             .help(String(localized: "The skill's author marked it for use on request only, so the K9 Agent loads it only when you name it."))
                     }
@@ -4960,9 +4952,8 @@ struct SettingsCard<Trailing: View, Rows: View, Note: View>: View {
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 9)
-                    .padding(.bottom, 11)
+                    .padding(.horizontal, K9Layout.cardInset)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -4995,6 +4986,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
     let error: String?
     let isDimmed: Bool
     let indent: CGFloat
+    let disabledReason: String?
     let control: Control
     let footer: Footer
 
@@ -5005,6 +4997,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
         error: String? = nil,
         isDimmed: Bool = false,
         indent: CGFloat = 0,
+        disabledReason: String? = nil,
         @ViewBuilder control: () -> Control,
         @ViewBuilder footer: () -> Footer
     ) {
@@ -5014,6 +5007,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
         self.error = error
         self.isDimmed = isDimmed
         self.indent = indent
+        self.disabledReason = disabledReason
         self.control = control()
         self.footer = footer()
     }
@@ -5025,29 +5019,32 @@ struct SettingsRow<Control: View, Footer: View>: View {
                     labelBlock
                         .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
 
-                    HStack(alignment: .center, spacing: 8) {
-                        control
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
+                    controls
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
                     labelBlock
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(alignment: .center, spacing: 8) {
-                        control
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    controls
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             footer
         }
-        .padding(.leading, 14 + indent)
-        .padding(.trailing, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, K9Layout.cardInset + indent)
+        .padding(.trailing, K9Layout.cardInset)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+    }
+
+    private var controls: some View {
+        HStack(alignment: .center, spacing: 8) {
+            control
+        }
+        .help(disabledReason ?? "")
     }
 
     private var labelBlock: some View {
@@ -5067,17 +5064,16 @@ struct SettingsRow<Control: View, Footer: View>: View {
                         VStack(alignment: .leading, spacing: 4) {
                             titleText
                             ForEach(chips, id: \.self) { chip in
-                                SettingsChipView(chip: chip, wraps: true)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                SettingsChipView(chip: chip)
                             }
                         }
                     }
                 }
             }
-            .opacity(isDimmed ? 0.45 : 1)
+            .opacity(isDimmed ? K9Layout.disabledOpacity : 1)
             if let detail, !detail.isEmpty {
                 SettingsDetailText(text: detail)
-                    .opacity(isDimmed ? 0.45 : 1)
+                    .opacity(isDimmed ? K9Layout.disabledOpacity : 1)
             }
             if let error, !error.isEmpty {
                 Text(error)
@@ -5090,7 +5086,7 @@ struct SettingsRow<Control: View, Footer: View>: View {
 
     private var titleText: some View {
         SettingsHighlightedText(text: title)
-            .font(.k9(.body, weight: .semibold))
+            .font(.k9(.body, weight: .medium))
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -5103,6 +5099,7 @@ extension SettingsRow where Footer == EmptyView {
         error: String? = nil,
         isDimmed: Bool = false,
         indent: CGFloat = 0,
+        disabledReason: String? = nil,
         @ViewBuilder control: () -> Control
     ) {
         self.init(
@@ -5112,6 +5109,7 @@ extension SettingsRow where Footer == EmptyView {
             error: error,
             isDimmed: isDimmed,
             indent: indent,
+            disabledReason: disabledReason,
             control: control,
             footer: { EmptyView() }
         )
@@ -5135,7 +5133,7 @@ struct SettingsHighlightedText: View {
         guard let range = attributed.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) else {
             return attributed
         }
-        attributed[range][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = K9Hue.yellow.baseColor.opacity(0.35)
+        attributed[range][AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] = K9Hue.yellow.softFillColor
         return attributed
     }
 }
@@ -5172,7 +5170,7 @@ struct SettingsDetailText: View {
                 Text(verbatim: text)
             }
         }
-        .font(.k9(.meta))
+        .font(.k9(.caption))
         .foregroundStyle(K9TextColor.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -5180,25 +5178,17 @@ struct SettingsDetailText: View {
 
 struct SettingsChipView: View {
     let chip: SettingsChip
-    var wraps: Bool = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        switch chip.style {
-        case .badge:
-            K9StatusBadge(text: chip.text, tone: chip.tone)
-        case .chip:
-            Text(chip.text)
-                .font(.k9(.micro, weight: .medium))
-                .lineLimit(wraps ? nil : 1)
-                .foregroundStyle(chip.tone == .gray ? K9TextColor.secondary : chip.tone.textColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1.5)
-                .background(
-                    Capsule()
-                        .fill(chip.tone == .gray ? K9Surface.subtleFill(colorScheme) : chip.tone.softBackgroundColor)
-                )
+        Group {
+            switch chip.style {
+            case .fact:
+                K9MetaTag(text: chip.text, symbolName: chip.symbolName)
+            case .badge:
+                K9StatusBadge(text: chip.text, tone: chip.tone, symbolName: chip.symbolName)
+            }
         }
+        .help(chip.help ?? "")
     }
 }
 
@@ -5216,14 +5206,14 @@ struct SettingsSwitchToggleStyle: ToggleStyle {
                     .fill(
                         configuration.isOn
                             ? Color.accentColor
-                            : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.14))
+                            : K9Surface.activeFill(colorScheme)
                     )
                     .overlay(
                         Capsule(style: .continuous)
                             .strokeBorder(
                                 configuration.isOn
                                     ? Color.clear
-                                    : (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.08)),
+                                    : K9Surface.hairlineBorder(colorScheme),
                                 lineWidth: 0.5
                             )
                     )
@@ -5233,9 +5223,10 @@ struct SettingsSwitchToggleStyle: ToggleStyle {
                     .padding(2)
             }
             .frame(width: 28, height: 16)
-            .contentShape(Capsule(style: .continuous))
-            .opacity(isEnabled ? 1 : 0.45)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+            .frame(minHeight: 20)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
+            .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: configuration.isOn)
         }
         .buttonStyle(.plain)
         .accessibilityRepresentation {
@@ -5247,45 +5238,59 @@ struct SettingsSwitchToggleStyle: ToggleStyle {
     }
 }
 
+private struct SettingsButtonSurface: ViewModifier {
+    let isHovered: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+        content
+            .padding(.horizontal, 8)
+            .frame(minHeight: max(20, K9TextScale.shared.scaled(22)))
+            .background(shape.fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.inputFill(colorScheme)))
+            .overlay(shape.strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5))
+            .contentShape(shape)
+    }
+}
+
 struct SettingsActionButton: View {
     let title: String
     var symbolName: String? = nil
     var isEnabled: Bool = true
+    var isLoading: Bool = false
+    var disabledReason: String? = nil
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isSurroundingEnabled
+    @State private var isHovered = false
+
+    private var isAvailable: Bool {
+        isEnabled && isSurroundingEnabled
+    }
 
     var body: some View {
+        if let disabledReason, !isAvailable {
+            button.help(disabledReason)
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
         Button(action: action) {
-            Group {
-                if let symbolName {
-                    K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10.5, weight: .medium)
-                } else {
-                    Text(title)
-                        .font(.k9(.caption, weight: .medium))
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(Color.primary)
-            .padding(.horizontal, 9)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.085) : Color.white)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
+                .foregroundStyle(Color.primary)
+                .modifier(SettingsButtonSurface(isHovered: isHovered && isAvailable && !isLoading))
         }
         .buttonStyle(K9PressableStyle())
         .fixedSize()
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.45)
+        .disabled(!isEnabled || isLoading)
+        .opacity(isAvailable || isLoading ? 1 : K9Layout.disabledOpacity)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
     }
 }
 
@@ -5295,17 +5300,7 @@ struct SettingsLinkButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 4) {
-                Image(systemName: symbolName)
-                    .font(.k9Icon(10.5, weight: .medium))
-                Text(title)
-                    .font(.k9(.caption, weight: .medium))
-            }
-            .foregroundStyle(Color.accentColor)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        K9TextButton(title: title, symbolName: symbolName, action: action)
     }
 }
 
@@ -5351,7 +5346,6 @@ struct SettingsStepperField: View {
     let isDisabled: Bool
     let onCommit: (Int) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var text: String
     @FocusState private var isFocused: Bool
 
@@ -5379,34 +5373,25 @@ struct SettingsStepperField: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 TextField("", text: $text)
                     .accessibilityLabel(Text(label))
-                    .textFieldStyle(.plain)
-                    .font(.k9(.caption, weight: .medium, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.k9(.caption, weight: .medium))
+                    .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .focused($isFocused)
                     .onSubmit(commitText)
-                    .frame(width: 52)
+                    .frame(width: K9TextScale.shared.scaled(60))
                 Text(unit)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
+                    .opacity(isDisabled ? K9Layout.disabledOpacity : 1)
             }
-            .padding(.horizontal, 8)
-            .frame(minWidth: 76, minHeight: 22, alignment: .trailing)
-            .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
 
             Stepper(label, onIncrement: incrementAction, onDecrement: decrementAction)
                 .labelsHidden()
-                .controlSize(.small)
         }
+        .controlSize(.small)
         .disabled(isDisabled)
-        .opacity(isDisabled ? 0.55 : 1)
         .onChange(of: value) { _, newValue in
             text = String(newValue)
         }
@@ -5460,13 +5445,13 @@ struct SettingsRadio: View {
             if isSelected {
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 6, height: 6)
+                    .k9IconSlot(6, height: 6)
             } else {
                 Circle()
                     .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
             }
         }
-        .frame(width: 15, height: 15)
+        .k9IconSlot(15, height: 15)
     }
 }
 
@@ -6045,14 +6030,14 @@ struct SettingsTerminalThemePicker: View {
     let isEnabled: Bool
     let onSelect: (String) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isPresented = false
+    @State private var isHovered = false
 
     var body: some View {
         Button {
             isPresented = true
         } label: {
-            HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: .center, spacing: 6) {
                 SettingsTerminalThemeSwatch(
                     colors: K9TerminalThemes.resolvedColors(named: selection, dark: dark),
                     height: 16
@@ -6063,29 +6048,21 @@ struct SettingsTerminalThemePicker: View {
                     .truncationMode(.tail)
                     .frame(maxWidth: 180, alignment: .leading)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.k9Icon(8.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
             }
             .foregroundStyle(Color.primary)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.085) : Color.white)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.14),
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+            .modifier(SettingsButtonSurface(isHovered: isHovered && isEnabled))
         }
         .buttonStyle(K9PressableStyle())
         .fixedSize()
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.45)
+        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
         .accessibilityLabel(title)
         .accessibilityValue(selection)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {

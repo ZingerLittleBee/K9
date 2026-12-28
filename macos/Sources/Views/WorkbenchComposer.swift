@@ -761,9 +761,9 @@ struct WorkbenchComposer: View {
 
     private var placeholder: String {
         if isBusy {
-            return String(localized: "The agent is replying. Write the next message and it will be queued...")
+            return String(localized: "The agent is replying. Write the next message and it will be queued…")
         }
-        return String(localized: "Ask K9 Agent, or tell it what to start...")
+        return String(localized: "Ask K9 Agent, or tell it what to start…")
     }
 
     private var contextBar: some View {
@@ -1401,7 +1401,7 @@ struct WorkbenchComposer: View {
         if !missing.isEmpty {
             updateDraft { draft in
                 for index in draft.images.indices where missing.contains(draft.images[index].id) {
-                    draft.images[index].state = .failed(String(localized: "Unable to read image file"))
+                    draft.images[index].state = .failed(String(localized: "Couldn't read the image file."))
                 }
             }
             return

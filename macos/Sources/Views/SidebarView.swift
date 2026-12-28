@@ -730,18 +730,8 @@ private struct SidebarPreviewRow: View, Equatable {
     }
 
     var body: some View {
-        let dotColor: Color = switch preview.status {
-        case "running": K9Hue.green.symbolColor
-        case "starting": K9Hue.amber.symbolColor
-        case "failed": K9Hue.red.symbolColor
-        default: K9TextColor.tertiary
-        }
-        let statusText: String = switch preview.status {
-        case "running": String(localized: "Running")
-        case "starting": String(localized: "Starting")
-        case "failed": String(localized: "Errored")
-        default: String(localized: "Stopped")
-        }
+        let dotColor = preview.tone.symbolColor
+        let statusText = preview.displayLabel
 
         Button(action: action) {
             HStack(alignment: .center, spacing: 9) {
@@ -807,7 +797,7 @@ private struct SidebarSimulatorRow: View, Equatable {
 
     var body: some View {
         let shortId = String(sim.udid.prefix(8))
-        let dotColor = sim.statusDotColor
+        let dotColor = sim.tone.symbolColor
 
         Button(action: action) {
             HStack(alignment: .center, spacing: 9) {
@@ -986,30 +976,6 @@ private struct SidebarServerFooterView: View {
     @State private var isServerActionHovered = false
     @State private var isSettingsHovered = false
 
-    private var serverStatusColor: Color {
-        switch store.connectionState {
-        case .connected:
-            return K9Hue.green.symbolColor
-        case .connecting, .disconnected:
-            return K9Hue.amber.symbolColor
-        case .serverStopped:
-            return K9TextColor.tertiary
-        }
-    }
-
-    private var serverSubtitle: String {
-        switch store.connectionState {
-        case .connected:
-            return String(localized: "Running")
-        case .connecting:
-            return String(localized: "connecting...")
-        case .disconnected:
-            return String(localized: "reconnecting...")
-        case .serverStopped:
-            return String(localized: "stopped")
-        }
-    }
-
     private var serverTooltip: String {
         if store.connectionState.isConnected {
             let pidText = store.serverPid.map { "pid \(String($0))" } ?? String(localized: "running")
@@ -1023,7 +989,7 @@ private struct SidebarServerFooterView: View {
         HStack(alignment: .center, spacing: 4) {
             HStack(alignment: .center, spacing: 0) {
                 Circle()
-                    .fill(serverStatusColor)
+                    .fill(store.connectionState.tone.symbolColor)
                     .frame(width: 7, height: 7)
                     .k9IconSlot(18)
 
@@ -1037,7 +1003,7 @@ private struct SidebarServerFooterView: View {
 
                 Spacer(minLength: 6)
 
-                Text(serverSubtitle)
+                Text(store.connectionState.statusLine)
                     .font(.k9(.meta))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
@@ -1131,14 +1097,5 @@ private struct SidebarServerFooterView: View {
         .padding(.leading, 8)
         .padding(.trailing, 2)
         .frame(height: 28)
-    }
-}
-
-extension SimulatorLease {
-    var statusDotColor: Color {
-        if isBusy {
-            return K9Hue.blue.symbolColor
-        }
-        return booted == false ? K9TextColor.tertiary.opacity(0.5) : K9Hue.green.symbolColor
     }
 }

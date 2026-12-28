@@ -35,11 +35,6 @@ struct SideChatStarGlyph: Shape {
 }
 
 private enum SideChatPalette {
-    static let tealSymbol = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x2DD4BF), light: .k9RGB(0x0D9488)))
-    static let tealText = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x74EFE0), light: .k9RGB(0x0F766E)))
-    static let tealSoft = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x2DD4BF), light: .k9RGB(0x0D9488))).opacity(0.15)
-    static let tealBorder = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x2DD4BF), light: .k9RGB(0x0D9488))).opacity(0.36)
-
     static func islandTint(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 34 / 255, green: 37 / 255, blue: 45 / 255).opacity(0.70)
@@ -212,6 +207,9 @@ struct SideChatView: View {
     }
 
     private var agentStatus: K9SideChatAgentStatus {
+        guard store.connectionState.isConnected else {
+            return .offline(store.connectionState)
+        }
         if isBusy {
             if let activity = session?.activity {
                 if activity.phase == "tool", let name = activity.toolName {
@@ -441,20 +439,7 @@ struct SideChatView: View {
     }
 
     private var islandAccessibilityLabel: String {
-        switch agentStatus {
-        case .idle:
-            return String(localized: "K9 Side Chat: Ready")
-        case .thinking:
-            return String(localized: "K9 Side Chat: Thinking")
-        case .tool(let name):
-            return String(localized: "K9 Side Chat: \(name)")
-        case .writing:
-            return String(localized: "K9 Side Chat: Replying")
-        case .watching(let count):
-            return String(localized: "K9 Side Chat: Watching \(count)")
-        case .error:
-            return String(localized: "K9 Side Chat: Error")
-        }
+        String(localized: "K9 Side Chat: \(agentStatus.displayLabel)")
     }
 
     private var islandCompactPill: some View {
@@ -463,9 +448,9 @@ struct SideChatView: View {
             SideChatStarGlyph()
                 .fill(Color.primary.opacity(0.92))
                 .frame(width: 12.5, height: 12.5)
-            Text(statusShortLabel(for: agentStatus))
+            Text(agentStatus.displayLabel)
                 .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(statusLabelColor(for: agentStatus))
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
             if store.isSideChatUnread {
                 Circle()
@@ -517,7 +502,7 @@ struct SideChatView: View {
     }
 
     private var islandBusyPill: some View {
-        let accent = statusAccentColor(for: agentStatus)
+        let accent = agentStatus.tone.symbolColor
         return ZStack {
             Capsule(style: .continuous)
                 .fill(
@@ -538,7 +523,7 @@ struct SideChatView: View {
                 SideChatStarGlyph()
                     .fill(Color.primary.opacity(0.92))
                     .frame(width: 12.5, height: 12.5)
-                Text(statusShortLabel(for: agentStatus))
+                Text(agentStatus.displayLabel)
                     .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
@@ -620,9 +605,9 @@ struct SideChatView: View {
                     )
                 }
                 Spacer(minLength: 4)
-                Text(statusHoverSubtitle(for: agentStatus))
+                Text(agentStatus.displayLabel)
                     .font(.k9(.micro, weight: .medium))
-                    .foregroundStyle(statusTextColor(for: agentStatus))
+                    .foregroundStyle(agentStatus.tone.textColor)
                     .lineLimit(1)
             }
         }
@@ -871,9 +856,9 @@ struct SideChatView: View {
     private var headerStatusPill: some View {
         HStack(alignment: .center, spacing: 5) {
             statusCueView(for: agentStatus, compact: true)
-            Text(statusBadgeLabel(for: agentStatus))
+            Text(agentStatus.displayLabel)
                 .font(.k9(.micro, weight: .medium))
-                .foregroundStyle(statusTextColor(for: agentStatus))
+                .foregroundStyle(agentStatus.tone.textColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: 96, alignment: .leading)
@@ -882,11 +867,11 @@ struct SideChatView: View {
         .frame(height: 21)
         .background(
             Capsule(style: .continuous)
-                .fill(statusSoftFill(for: agentStatus))
+                .fill(agentStatus.tone.softBackgroundColor)
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(statusBorderColor(for: agentStatus), lineWidth: 0.5)
+                .strokeBorder(agentStatus.tone.borderColor, lineWidth: 0.5)
         )
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -1177,150 +1162,25 @@ struct SideChatView: View {
     @ViewBuilder
     private func statusCueView(for status: K9SideChatAgentStatus, compact: Bool) -> some View {
         switch status {
-        case .idle:
+        case .offline(.connecting), .offline(.disconnected):
+            K9Spinner()
+        case .offline:
             Circle()
-                .fill(K9Hue.green.symbolColor)
+                .fill(status.tone.symbolColor)
                 .frame(width: 7, height: 7)
-                .shadow(color: K9Hue.green.symbolColor.opacity(0.45), radius: 3)
+        case .idle, .error:
+            Circle()
+                .fill(status.tone.symbolColor)
+                .frame(width: 7, height: 7)
+                .shadow(color: status.tone.symbolColor.opacity(0.45), radius: 3)
         case .thinking:
-            SideChatBreathingDot(color: K9Hue.indigo.symbolColor, duration: 1.25)
+            SideChatBreathingDot(color: status.tone.symbolColor, duration: 1.25)
         case .tool:
-            SideChatSpinnerRing(color: K9Hue.blue.symbolColor, size: compact ? 11.5 : 12.5)
+            SideChatSpinnerRing(color: status.tone.symbolColor, size: compact ? 11.5 : 12.5)
         case .writing:
-            SideChatWaveformBars(color: K9Hue.blue.symbolColor)
+            SideChatWaveformBars(color: status.tone.symbolColor)
         case .watching:
-            SideChatBreathingDot(color: SideChatPalette.tealSymbol, duration: 2.0)
-        case .error:
-            Circle()
-                .fill(K9Hue.red.symbolColor)
-                .frame(width: 7, height: 7)
-                .shadow(color: K9Hue.red.symbolColor.opacity(0.45), radius: 3)
-        }
-    }
-
-    private func statusShortLabel(for status: K9SideChatAgentStatus) -> String {
-        switch status {
-        case .idle:
-            return String(localized: "K9 Ready")
-        case .thinking:
-            return String(localized: "Thinking…")
-        case .tool(let name):
-            return name
-        case .writing:
-            return String(localized: "Replying…")
-        case .watching(let count):
-            return String(localized: "Watching \(count)")
-        case .error:
-            return String(localized: "Error")
-        }
-    }
-
-    private func statusBadgeLabel(for status: K9SideChatAgentStatus) -> String {
-        switch status {
-        case .idle:
-            return String(localized: "Ready")
-        case .thinking:
-            return String(localized: "Thinking…")
-        case .tool(let name):
-            return name
-        case .writing:
-            return String(localized: "Replying…")
-        case .watching(let count):
-            return String(localized: "Watching \(count)")
-        case .error:
-            return String(localized: "Error")
-        }
-    }
-
-    private func statusHoverSubtitle(for status: K9SideChatAgentStatus) -> String {
-        switch status {
-        case .idle:
-            return String(localized: "Ready")
-        case .thinking:
-            return String(localized: "Thinking…")
-        case .tool(let name):
-            return name
-        case .writing:
-            return String(localized: "Replying…")
-        case .watching(let count):
-            return String(localized: "Watching \(count)")
-        case .error:
-            return String(localized: "Error")
-        }
-    }
-
-    private func statusLabelColor(for status: K9SideChatAgentStatus) -> Color {
-        switch status {
-        case .idle:
-            return Color.primary
-        case .thinking:
-            return K9Hue.indigo.textColor
-        case .tool, .writing:
-            return K9Hue.blue.textColor
-        case .watching:
-            return SideChatPalette.tealText
-        case .error:
-            return K9Hue.red.textColor
-        }
-    }
-
-    private func statusTextColor(for status: K9SideChatAgentStatus) -> Color {
-        switch status {
-        case .idle:
-            return K9Hue.green.textColor
-        case .thinking:
-            return K9Hue.indigo.textColor
-        case .tool, .writing:
-            return K9Hue.blue.textColor
-        case .watching:
-            return SideChatPalette.tealText
-        case .error:
-            return K9Hue.red.textColor
-        }
-    }
-
-    private func statusAccentColor(for status: K9SideChatAgentStatus) -> Color {
-        switch status {
-        case .idle:
-            return K9Hue.green.symbolColor
-        case .thinking:
-            return K9Hue.indigo.symbolColor
-        case .tool, .writing:
-            return K9Hue.blue.symbolColor
-        case .watching:
-            return SideChatPalette.tealSymbol
-        case .error:
-            return K9Hue.red.symbolColor
-        }
-    }
-
-    private func statusSoftFill(for status: K9SideChatAgentStatus) -> Color {
-        switch status {
-        case .idle:
-            return K9Hue.green.softFillColor
-        case .thinking:
-            return K9Hue.indigo.softFillColor
-        case .tool, .writing:
-            return K9Hue.blue.softFillColor
-        case .watching:
-            return SideChatPalette.tealSoft
-        case .error:
-            return K9Hue.red.softFillColor
-        }
-    }
-
-    private func statusBorderColor(for status: K9SideChatAgentStatus) -> Color {
-        switch status {
-        case .idle:
-            return K9Hue.green.borderColor
-        case .thinking:
-            return K9Hue.indigo.borderColor
-        case .tool, .writing:
-            return K9Hue.blue.borderColor
-        case .watching:
-            return SideChatPalette.tealBorder
-        case .error:
-            return K9Hue.red.borderColor
+            SideChatBreathingDot(color: status.tone.symbolColor, duration: 2.0)
         }
     }
 

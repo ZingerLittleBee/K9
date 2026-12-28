@@ -299,14 +299,15 @@ extension K9Store {
     }
 
     public func testProvider(_ name: String) async -> ProviderTestResult? {
+        let failure = String(localized: "Couldn't test the connection.")
         do {
             let response = try await client.send(action: .providerTest, payload: ["name": .string(name)])
             if response.ok == true, let result = response.data?.decoded(as: ProviderTestResult.self) {
                 return result
             }
-            errorMessage = response.error ?? String(localized: "Couldn't test the connection.")
+            errorMessage = K9Failure.message(failure, reason: response.error)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
         }
         return nil
     }
@@ -316,15 +317,16 @@ extension K9Store {
         guard !setupCenter.isCheckingEnvironment else { return setupEnvironment }
         setupCenter.isCheckingEnvironment = true
         defer { setupCenter.isCheckingEnvironment = false }
+        let failure = String(localized: "Couldn't check this Mac.")
         do {
             let response = try await client.send(action: .environmentCheck, payload: [:])
             if response.ok == true, let environment = response.data?.decoded(as: SetupEnvironment.self) {
                 setupCenter.adoptEnvironment(environment)
                 return environment
             }
-            errorMessage = response.error ?? String(localized: "Couldn't check this Mac.")
+            errorMessage = K9Failure.message(failure, reason: response.error)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
         }
         return nil
     }
@@ -343,9 +345,9 @@ extension K9Store {
                 setupCenter.record(flow, started: started)
                 return flow
             }
-            errorMessage = response.error ?? failureMessage
+            errorMessage = K9Failure.message(failureMessage, reason: response.error)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failureMessage, reason: error.localizedDescription)
         }
         return nil
     }

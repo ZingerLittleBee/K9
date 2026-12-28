@@ -103,11 +103,7 @@ struct K9App: App {
             }
 
             CommandGroup(replacing: .newItem) {
-                Button(
-                    store.scopeHasGitHubRepo
-                        ? String(localized: "New Task or Enqueue...")
-                        : String(localized: "New Task...")
-                ) {
+                Button("New Task…") {
                     isEnqueueSheetPresented = true
                 }
                 .keyboardShortcut("n", modifiers: [.command])
@@ -119,7 +115,11 @@ struct K9App: App {
             }
 
             CommandGroup(replacing: .sidebar) {
-                Button("Toggle Sidebar") {
+                Button(
+                    store.isSidebarEffectivelyVisible
+                        ? String(localized: "Hide Sidebar")
+                        : String(localized: "Show Sidebar")
+                ) {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
                         store.toggleSidebar()
                     }
@@ -136,7 +136,7 @@ struct K9App: App {
 
                 Button(
                     store.isSideChatExpanded
-                        ? String(localized: "Dock Side Chat")
+                        ? String(localized: "Hide Side Chat")
                         : String(localized: "Show Side Chat")
                 ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
@@ -173,27 +173,27 @@ struct K9App: App {
                 }
                 .keyboardShortcut("1", modifiers: [.command])
 
-                Button("Workbench") {
+                Button(K9Tab.workbench.title) {
                     store.selectTab(.workbench)
                 }
                 .keyboardShortcut("2", modifiers: [.command])
 
-                Button("Pull Requests") {
+                Button(K9Tab.prs.title) {
                     store.selectTab(.prs)
                 }
                 .keyboardShortcut("3", modifiers: [.command])
 
-                Button("Issues") {
+                Button(K9Tab.issues.title) {
                     store.selectTab(.issues)
                 }
                 .keyboardShortcut("4", modifiers: [.command])
 
-                Button("Feature Evaluation") {
+                Button(K9Tab.evaluations.title) {
                     store.selectTab(.evaluations)
                 }
                 .keyboardShortcut("5", modifiers: [.command])
 
-                Button("Local Branches") {
+                Button(K9Tab.local.title) {
                     store.selectTab(.local)
                 }
                 .keyboardShortcut("6", modifiers: [.command])
@@ -203,19 +203,19 @@ struct K9App: App {
                 }
                 .keyboardShortcut("7", modifiers: [.command])
 
-                Button("Live Rex") {
+                Button(K9Tab.liveRex.title) {
                     store.selectTab(.liveRex)
                 }
                 .keyboardShortcut("8", modifiers: [.command])
 
-                Button("Runtime & Logs") {
+                Button(K9Tab.runtime.title) {
                     store.selectTab(.runtime)
                 }
                 .keyboardShortcut("9", modifiers: [.command])
 
                 Divider()
 
-                Button("Open Live Rex Terminal") {
+                Button("Open in Live Rex") {
                     if store.selectedTab.showsTaskList, store.activeInspectorTask != nil {
                         store.inspectorTab = .liveRex
                     } else if store.selectedTab == .workbench,
@@ -256,7 +256,7 @@ struct K9App: App {
                 .keyboardShortcut("t", modifiers: [.command])
                 .disabled(!canUseLiveRexCommands)
 
-                Button("New Session") {
+                Button("New Rex Session") {
                     store.terminalManager.requestNewSession()
                 }
                 .disabled(!canUseLiveRexCommands)
@@ -356,7 +356,7 @@ struct K9App: App {
                 .keyboardShortcut("p", modifiers: [.command])
                 .disabled(!store.connectionState.isConnected || !store.anyRepoHasGitHubSync)
 
-                Button("Run Garbage Collection") {
+                Button("Archive Finished Tasks") {
                     Task { await store.runGC() }
                 }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
@@ -364,12 +364,12 @@ struct K9App: App {
 
                 Divider()
 
-                Button("Cycle API Provider") {
+                Button("Use Next API Provider") {
                     Task { await store.cycleProvider() }
                 }
                 .disabled(!store.connectionState.isConnected)
 
-                Button("Cycle Rex Engine") {
+                Button("Use Next Engine") {
                     Task { await store.cycleEngine() }
                 }
                 .disabled(!store.connectionState.isConnected)

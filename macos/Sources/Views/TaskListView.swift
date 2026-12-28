@@ -46,7 +46,7 @@ struct TaskListView: View {
     private func listHeader(overviewItems: [K9OverviewItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             K9SearchField(
-                prompt: String(localized: "Filter by #number, title, author..."),
+                prompt: String(localized: "Filter by #number, title, author…"),
                 text: $store.searchQuery,
                 isFocused: $isSearchFocused
             )

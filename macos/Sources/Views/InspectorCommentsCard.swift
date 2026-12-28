@@ -289,7 +289,7 @@ struct TaskCommentsCardView: View {
                 }
                 Spacer(minLength: 4)
                 if let state = entry.k9State {
-                    K9MetaTag(text: state.label, symbolName: state.symbolName, hue: state.hue)
+                    K9MetaTag(text: state.displayLabel, symbolName: state.symbolName, hue: state.tone.hue)
                         .fixedSize(horizontal: true, vertical: false)
                         .help(state.help(reason: entry.k9Reason))
                 }

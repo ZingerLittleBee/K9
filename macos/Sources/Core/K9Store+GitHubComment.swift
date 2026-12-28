@@ -31,7 +31,8 @@ extension K9Store {
             draft.isComposing = true
             draft.error = nil
         }
-        var failure: String
+        let sentence = String(localized: "Couldn't translate your notes.")
+        let failure: String
         do {
             let response = try await client.send(
                 action: .composeGitHubComment,
@@ -47,9 +48,9 @@ extension K9Store {
                 }
                 return
             }
-            failure = response.error ?? String(localized: "The K9 server didn't return a comment.")
+            failure = K9Failure.message(sentence, reason: response.error)
         } catch {
-            failure = error.localizedDescription
+            failure = K9Failure.message(sentence, reason: error.localizedDescription)
         }
         updateGitHubCommentDraft(taskId) { draft in
             draft.isComposing = false
@@ -65,7 +66,8 @@ extension K9Store {
             draft.isPosting = true
             draft.error = nil
         }
-        var failure: String
+        let sentence = String(localized: "Couldn't post the comment.")
+        let failure: String
         do {
             let response = try await client.send(
                 action: .postGitHubComment,
@@ -83,12 +85,12 @@ extension K9Store {
                 githubCommentDrafts.removeValue(forKey: task.id)
                 noticeMessage = task.isPR
                     ? String(localized: "Posted your comment on PR #\(String(task.number))")
-                    : String(localized: "Posted your comment on issue #\(String(task.number))")
+                    : String(localized: "Posted your comment on Issue #\(String(task.number))")
                 return
             }
-            failure = response.error ?? String(localized: "The comment wasn't posted.")
+            failure = K9Failure.message(sentence, reason: response.error)
         } catch {
-            failure = error.localizedDescription
+            failure = K9Failure.message(sentence, reason: error.localizedDescription)
         }
         updateGitHubCommentDraft(task.id) { draft in
             draft.isPosting = false

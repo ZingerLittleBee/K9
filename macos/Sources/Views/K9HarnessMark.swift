@@ -196,13 +196,14 @@ struct K9HarnessIcon: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let side = K9TextScale.shared.scaled(size)
         if let artwork = K9HarnessMark.artwork(for: name) {
             if let artName = artwork.artName {
                 Image(artName)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
-                    .frame(width: size, height: size)
+                    .frame(width: side, height: side)
             } else {
                 let tintRgb = colorScheme == .dark ? artwork.darkTint : artwork.lightTint
                 Image(artwork.templateName)
@@ -210,14 +211,14 @@ struct K9HarnessIcon: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
-                    .frame(width: size, height: size)
+                    .frame(width: side, height: side)
                     .foregroundStyle(tintRgb.map(K9HarnessMark.color(rgb:)) ?? Color.primary)
             }
         } else {
             Image(systemName: fallbackSymbol)
-                .font(.system(size: max(10, size * 0.85), weight: .medium))
+                .font(.k9Icon(max(10, size * 0.85), weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
-                .frame(width: size, height: size, alignment: .center)
+                .frame(width: side, height: side, alignment: .center)
         }
     }
 }
@@ -229,7 +230,8 @@ struct K9HarnessBadge: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let corner = (size * 0.27).rounded()
+        let side = K9TextScale.shared.scaled(size)
+        let corner = (side * 0.27).rounded()
         let tintRgb: UInt32? = {
             guard let art = K9HarnessMark.artwork(for: name) else { return nil }
             return colorScheme == .dark ? art.darkTint : art.lightTint
@@ -246,7 +248,7 @@ struct K9HarnessBadge: View {
                 fallbackSymbol: fallbackSymbol
             )
         }
-        .frame(width: size, height: size)
+        .frame(width: side, height: side)
     }
 }
 

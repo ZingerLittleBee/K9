@@ -28,6 +28,23 @@ struct RexCallError: Error {
         code == "not_found" || code == "session_not_found"
     }
 
+    var userMessage: String {
+        switch kind {
+        case .server:
+            return message
+        case .connectionLost, .notConnected:
+            return String(localized: "The Rex server isn't reachable.")
+        case .timedOut:
+            return String(localized: "The Rex server didn't answer in time.")
+        case .tooLarge:
+            return String(localized: "The request is too large.")
+        case .invalidResponse:
+            return String(localized: "The Rex server sent an unexpected reply.")
+        case .incompatible:
+            return String(localized: "This Rex server uses an incompatible API version. Update Rex or K9.")
+        }
+    }
+
     var logLabel: String {
         switch kind {
         case .server(_, let status):

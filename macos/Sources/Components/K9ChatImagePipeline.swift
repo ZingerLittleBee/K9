@@ -127,7 +127,7 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
             return K9ComposerAttachment(
                 url: url,
                 filename: displayName,
-                state: .failed(String(localized: "Unable to read image file"))
+                state: .failed(String(localized: "Couldn't read the image file."))
             )
         }
         return K9ComposerAttachment(
@@ -186,7 +186,7 @@ public actor K9ChatImagePreparer {
             case .emptyInput:
                 return String(localized: "Empty image data")
             case .unreadableFile:
-                return String(localized: "Unable to read image file")
+                return String(localized: "Couldn't read the image file.")
             case .invalidImage:
                 return String(localized: "Unsupported or corrupted image")
             case .sourceTooLarge:
@@ -194,7 +194,7 @@ public actor K9ChatImagePreparer {
             case .unableToEncodeWithinLimit:
                 return String(localized: "Image exceeds 16 MB limit")
             case .storageFailed:
-                return String(localized: "Failed to save prepared image")
+                return String(localized: "Couldn't save the prepared image.")
             }
         }
     }
@@ -1305,7 +1305,7 @@ public struct K9ImageLightboxSheet: View {
                         Image(systemName: "photo.badge.exclamationmark")
                             .font(.k9Icon(28, weight: .regular))
                             .foregroundStyle(K9TextColor.tertiary)
-                        Text(String(localized: "Unable to load image"))
+                        Text(String(localized: "Couldn't load the image."))
                             .font(.k9(.body, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         if let currentURL {

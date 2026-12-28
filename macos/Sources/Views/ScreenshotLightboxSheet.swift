@@ -1115,12 +1115,12 @@ struct ScreenshotLightboxSheet: View {
                 Spacer(minLength: 0)
                 if let check {
                     HStack(spacing: 4) {
-                        Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        Image(systemName: check.symbolName)
                             .font(.k9Icon(10.5))
-                        Text(check.passed ? String(localized: "Check Passed") : String(localized: "Check Failed"))
+                        Text(check.displayLabel)
                             .font(.k9(.meta, weight: .medium))
                     }
-                    .foregroundStyle(check.passed ? K9Hue.green.textColor : K9Hue.red.textColor)
+                    .foregroundStyle(check.tone.textColor)
                     .help(check.name)
                 }
             }

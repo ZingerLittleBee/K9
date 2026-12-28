@@ -193,9 +193,9 @@ enum WorkbenchFormat {
         case "ask_maintainer": return String(localized: "Ask you")
         case "close_question": return String(localized: "Close a question")
         case "update_plan": return String(localized: "Update progress")
-        case "enqueue_pr": return String(localized: "Enqueue PR")
-        case "enqueue_issue": return String(localized: "Enqueue issue")
-        case "enqueue_local_branch": return String(localized: "Enqueue local branch")
+        case "enqueue_pr": return String(localized: "Add PR")
+        case "enqueue_issue": return String(localized: "Add Issue")
+        case "enqueue_local_branch": return String(localized: "Add Local Branch")
         case "start_task": return String(localized: "Start task")
         case "implement_issue": return String(localized: "Implement issue")
         case "rerun_task": return String(localized: "Rerun task")
@@ -244,7 +244,7 @@ enum WorkbenchFormat {
         case "cancel_fix_ci": return String(localized: "Cancel CI fix")
         case "approve_pr_workflows": return String(localized: "Approve PR workflows")
         case "create_issue": return String(localized: "Create issue")
-        case "create_feature_eval": return String(localized: "Create feature evaluation")
+        case "create_feature_eval": return String(localized: "Create Evaluation")
         case "approve_evaluation": return String(localized: "Approve evaluation")
         case "reject_evaluation": return String(localized: "Reject evaluation")
         case "test_evaluation": return String(localized: "Test evaluation")
@@ -353,27 +353,6 @@ enum WorkbenchFormat {
         }
     }
 
-    static func actionStateTitle(_ state: String) -> String {
-        switch state {
-        case "pending": return String(localized: "Needs confirmation")
-        case "running": return String(localized: "Running")
-        case "confirmed": return String(localized: "Done")
-        case "cancelled": return String(localized: "Cancelled")
-        case "expired": return String(localized: "Expired")
-        default: return String(localized: "Failed")
-        }
-    }
-
-    static func actionStateTone(_ state: String) -> K9StatusTone {
-        switch state {
-        case "pending": return .amber
-        case "running": return .blue
-        case "confirmed": return .green
-        case "cancelled", "expired": return .gray
-        default: return .red
-        }
-    }
-
     static func duration(_ milliseconds: Int) -> String {
         if milliseconds < 1000 {
             return String(format: "%.1fs", Double(milliseconds) / 1000)
@@ -449,39 +428,6 @@ enum WorkbenchFormat {
             return String(localized: "Yesterday")
         }
         return shortDayFormatter.string(from: date)
-    }
-
-    static func eventSymbol(_ code: String?) -> String {
-        switch code {
-        case "finished": return "checkmark.circle.fill"
-        case "failed": return "xmark.octagon.fill"
-        case "stalled": return "exclamationmark.triangle.fill"
-        case "needs_input": return "questionmark.bubble.fill"
-        case "action_done": return "checkmark.seal.fill"
-        case "action_failed": return "xmark.octagon.fill"
-        default: return "minus.circle"
-        }
-    }
-
-    static func eventHue(_ code: String?) -> K9Hue? {
-        switch code {
-        case "finished", "action_done": return .green
-        case "failed", "action_failed": return .red
-        case "stalled", "needs_input": return .amber
-        default: return nil
-        }
-    }
-
-    static func eventTitle(_ code: String?) -> String {
-        switch code {
-        case "finished": return String(localized: "Finished")
-        case "failed": return String(localized: "Failed")
-        case "stalled": return String(localized: "Stalled")
-        case "needs_input": return String(localized: "Waiting for input")
-        case "action_done": return String(localized: "Confirmed action done")
-        case "action_failed": return String(localized: "Confirmed action failed")
-        default: return String(localized: "No longer tracked")
-        }
     }
 
     static func activityLabel(_ activity: WorkbenchActivity?) -> String {
@@ -1531,7 +1477,7 @@ struct WorkbenchAgentView: View {
                 lines.append("- \(WorkbenchFormat.toolTitle(message.toolName ?? ""))\(detail)")
             case "action":
                 if let action = message.action {
-                    let state = WorkbenchFormat.actionStateTitle(action.effectiveState(at: Date()))
+                    let state = action.resolvedState(at: Date()).displayLabel
                     lines.append("- \(WorkbenchFormat.toolTitle(action.tool)) (\(action.summary)) · \(state)")
                 }
             case "question":
@@ -1540,7 +1486,7 @@ struct WorkbenchAgentView: View {
                     lines += question.items.enumerated().map { "> \($0.offset + 1). \($0.element.text)" }
                 }
             case "event":
-                lines.append("> \(message.taskId ?? "") \(WorkbenchFormat.eventTitle(message.code))")
+                lines.append("> \(message.taskId ?? "") \(message.eventCode.displayLabel)")
             default:
                 if !message.text.isEmpty {
                     lines.append("> \(message.text)")
@@ -2064,7 +2010,7 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func reportMeta(_ event: WorkbenchMessage) -> some View {
-        let isTrouble = event.code != "finished" && event.code != "action_done"
+        let isTrouble = event.eventCode.tone != .green
         let facts = [
             event.engines.flatMap { $0.isEmpty ? nil : ListFormatter.localizedString(byJoining: $0) },
             event.durationMs.map(WorkbenchFormat.runDuration),
@@ -2074,12 +2020,12 @@ struct WorkbenchTranscriptView: View {
             taskReference(event)
             if isTrouble {
                 HStack(alignment: .center, spacing: 4) {
-                    Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                    Image(systemName: event.eventCode.symbolName)
                         .font(.k9Icon(11, weight: .semibold))
-                        .foregroundStyle(WorkbenchFormat.eventHue(event.code)?.symbolColor ?? K9TextColor.tertiary)
-                    Text(WorkbenchFormat.eventTitle(event.code))
+                        .foregroundStyle(event.eventCode.tone.symbolColor)
+                    Text(event.eventCode.displayLabel)
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(WorkbenchFormat.eventHue(event.code)?.textColor ?? K9TextColor.secondary)
+                        .foregroundStyle(event.eventCode.tone.textColor)
                 }
                 .fixedSize()
             } else if let toolName = event.toolName {
@@ -2273,14 +2219,14 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func eventRow(_ event: WorkbenchMessage) -> some View {
-        let hue = WorkbenchFormat.eventHue(event.code)
-        let title = [WorkbenchFormat.eventTitle(event.code), event.toolName.map(WorkbenchFormat.toolTitle)]
+        let hue = event.eventCode.tone.hue
+        let title = [event.eventCode.displayLabel, event.toolName.map(WorkbenchFormat.toolTitle)]
             .compactMap { $0 }
             .joined(separator: " · ")
         return HStack(alignment: .center, spacing: 8) {
             taskReference(event)
             if let hue, hue != .green {
-                Image(systemName: WorkbenchFormat.eventSymbol(event.code))
+                Image(systemName: event.eventCode.symbolName)
                     .font(.k9Icon(11, weight: .semibold))
                     .foregroundStyle(hue.symbolColor)
             }
@@ -2722,7 +2668,7 @@ struct WorkbenchTranscriptView: View {
                     }
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
-                        Text(verbatim: "\(WorkbenchFormat.toolTitle(action.tool)) · \(WorkbenchFormat.actionStateTitle(action.state))")
+                        Text(verbatim: "\(WorkbenchFormat.toolTitle(action.tool)) · \(WorkbenchActionState(action.state).displayLabel)")
                             .font(.k9(.caption))
                             .lineLimit(1)
                         Image(systemName: "chevron.right")
@@ -2798,7 +2744,7 @@ struct WorkbenchTranscriptView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                K9StatusBadge(text: WorkbenchFormat.actionStateTitle(state), tone: WorkbenchFormat.actionStateTone(state))
+                K9StatusBadge(text: WorkbenchActionState(state).displayLabel, tone: WorkbenchActionState(state).tone)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -2815,7 +2761,7 @@ struct WorkbenchTranscriptView: View {
 
     private func actionCardBody(_ action: WorkbenchAction, state: String, messageId: String) -> some View {
         let isPending = state == "pending"
-        let tone = WorkbenchFormat.actionStateTone(state)
+        let tone = WorkbenchActionState(state).tone
         let task = action.taskId.flatMap { store.task(for: $0) }
         let showsDetail = expandedDetails.contains(messageId)
         let canResolve = isPending && store.connectionState.isConnected && !isArchived
@@ -2826,7 +2772,7 @@ struct WorkbenchTranscriptView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
-                K9StatusBadge(text: WorkbenchFormat.actionStateTitle(state), tone: tone)
+                K9StatusBadge(text: WorkbenchActionState(state).displayLabel, tone: tone)
                 Spacer(minLength: 6)
                 if state == "running" {
                     ProgressView()
@@ -2974,28 +2920,9 @@ struct WorkbenchTranscriptView: View {
 
     private func noticeCard(_ message: WorkbenchMessage, turn: WorkbenchTurn, canAct: Bool) -> some View {
         let code = message.code ?? "failed"
-        let hue: K9Hue? = code == "failed" ? .red : (code == "empty" || code == "refused" ? .amber : nil)
-        let symbol: String = {
-            switch code {
-            case "failed": return "exclamationmark.octagon.fill"
-            case "empty": return "questionmark.bubble"
-            case "refused": return "hand.raised"
-            case "stopped": return "stop.circle"
-            case "step_limit": return "pause.circle"
-            default: return "info.circle"
-            }
-        }()
-        let title: String = {
-            switch code {
-            case "failed": return String(localized: "The request failed")
-            case "empty": return String(localized: "The agent returned no reply")
-            case "refused": return String(localized: "The model declined this request. Rephrase it, or start a new conversation.")
-            case "stopped": return String(localized: "Stopped.")
-            case "step_limit": return String(localized: "Paused after many rounds of tool calls. Send a message to let it continue.")
-            case "truncated": return String(localized: "The reply was cut off at the output limit.")
-            default: return message.text
-            }
-        }()
+        let hue = message.noticeCode?.tone.hue
+        let symbol = message.noticeCode?.symbolName ?? "info.circle"
+        let title = message.noticeCode?.displayLabel ?? message.text
         let retry = outgoing(repeating: turn.user)
         let proceed = outgoing(repeating: turn.user, text: String(localized: "Continue"))
 

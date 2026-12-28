@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var lightboxContext: ScreenshotLightboxContext?
     @State private var pendingPublishDraft: DraftRecord?
     @State private var mergePRContext: MergePRContext?
+    @State private var mergeStackContext: MergeStackContext?
     @State private var createPRContext: CreatePRContext?
     @State private var mergeLocalContext: MergeLocalContext?
     @State private var closeTaskContext: CloseTaskContext?
@@ -64,6 +65,10 @@ struct ContentView: View {
 
     private var showsInlineSidebar: Bool {
         usesInlineSidebar && !store.isSidebarCollapsed
+    }
+
+    private var isSidebarVisible: Bool {
+        usesInlineSidebar ? !store.isSidebarCollapsed : isSidebarDrawerPresented
     }
 
     private var sidebarOccupiedWidth: CGFloat {
@@ -175,7 +180,7 @@ struct ContentView: View {
 
                 K9IconButton(
                     symbolName: "sidebar.left",
-                    label: (usesInlineSidebar ? !store.isSidebarCollapsed : isSidebarDrawerPresented)
+                    label: isSidebarVisible
                         ? String(localized: "Hide Sidebar")
                         : String(localized: "Show Sidebar"),
                     shortcut: "⌘/",
@@ -243,6 +248,9 @@ struct ContentView: View {
                 windowHeight = newHeight
             }
         }
+        .onChange(of: isSidebarVisible, initial: true) { _, isVisible in
+            store.isSidebarEffectivelyVisible = isVisible
+        }
         .onChange(of: usesInlineSidebar) { _, inline in
             if inline && isSidebarDrawerPresented {
                 isSidebarDrawerPresented = false
@@ -298,6 +306,11 @@ struct ContentView: View {
         }
         .sheet(item: $mergePRContext) { context in
             MergePRSheet(store: store, context: context)
+                .focusEffectDisabled()
+                .k9PreventInitialAutoFocus()
+        }
+        .sheet(item: $mergeStackContext) { context in
+            MergeStackSheet(store: store, context: context)
                 .focusEffectDisabled()
                 .k9PreventInitialAutoFocus()
         }
@@ -466,6 +479,9 @@ struct ContentView: View {
                     },
                     onRequestMergePR: { context in
                         mergePRContext = context
+                    },
+                    onRequestMergeStack: { context in
+                        mergeStackContext = context
                     },
                     onRequestCreatePR: { context in
                         createPRContext = context
@@ -855,6 +871,7 @@ struct ContentView: View {
             || lightboxContext != nil
             || pendingPublishDraft != nil
             || mergePRContext != nil
+            || mergeStackContext != nil
             || createPRContext != nil
             || mergeLocalContext != nil
             || closeTaskContext != nil
@@ -1114,7 +1131,7 @@ private struct TopChromeBarView: View {
 
     private var headerSubtitleText: String {
         if store.isPerformingAction {
-            return store.activeActionLabel ?? String(localized: "Working...")
+            return store.activeActionLabel ?? String(localized: "Working…")
         }
         if store.selectedTab == .settings {
             return [store.scopeTitle ?? shortRepoName, String(localized: "Changes apply immediately")].joined(separator: " · ")
@@ -1201,12 +1218,12 @@ private struct TopChromeBarView: View {
                 TopHarnessMenuButton(
                     id: "engine",
                     activeValue: store.activeEngine,
-                    sectionTitle: String(localized: "Choose Rex Engine"),
+                    sectionTitle: String(localized: "Choose Engine"),
                     options: store.availableEngines,
                     chainLabel: store.engineChainLabel,
                     effort: store.engineEffort,
                     fallbackSymbol: "bolt.horizontal.circle",
-                    tooltip: String(localized: "Rex Engine: \(store.engineChainLabel ?? "-") (Click to choose)"),
+                    tooltip: String(localized: "Engine: \(store.engineChainLabel ?? "-") (Click to choose)"),
                     compact: usesCompactHarnessMenus,
                     isDisabled: !store.connectionState.isConnected || store.isPerformingAction || store.availableEngines.isEmpty,
                     openPopoverId: $openTopPopoverId,
@@ -1260,9 +1277,7 @@ private struct TopChromeBarView: View {
 
                 K9IconButton(
                     symbolName: "plus",
-                    label: store.scopeHasGitHubRepo
-                        ? String(localized: "New Task or Enqueue")
-                        : String(localized: "New Task"),
+                    label: String(localized: "New Task"),
                     shortcut: "⌘N",
                     disabledReason: disconnectedReason
                 ) {
@@ -1427,10 +1442,6 @@ private struct ContentStatusBannersView: View {
         store.connectionState == .serverStopped
     }
 
-    private var showsServerStoppedBanner: Bool {
-        isServerStopped && store.selectedTab != .settings
-    }
-
     private var showsOutdatedServerBanner: Bool {
         !isServerStopped && store.outdatedServer != nil
     }
@@ -1441,8 +1452,8 @@ private struct ContentStatusBannersView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsServerStoppedBanner {
-                serverStoppedStrip
+            if isServerStopped {
+                ServerStoppedBanner(store: store)
                     .transition(
                         reduceMotion
                             ? .opacity
@@ -1468,29 +1479,9 @@ private struct ContentStatusBannersView: View {
                     )
             }
         }
-        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isServerStopped)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsOutdatedServerBanner)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: memoryNotice != nil)
-    }
-
-    private var serverStoppedStrip: some View {
-        K9StatusStrip(
-            hue: .amber,
-            symbolName: "bolt.slash.circle.fill",
-            message: String(localized: "K9 server is stopped. Start it to resume syncing, Rex monitoring, and actions.")
-        ) {
-            Button {
-                Task { await store.startServer() }
-            } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Start K9 Server"),
-                    symbolName: "play.fill",
-                    weight: .semibold
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.isPerformingAction)
-        }
     }
 }
 
@@ -1502,6 +1493,7 @@ private struct ContentTabHostView: View {
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
     var onRequestMergePR: (MergePRContext) -> Void
+    var onRequestMergeStack: (MergeStackContext) -> Void
     var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestMergeLocal: (MergeLocalContext) -> Void
     var onRequestCloseTask: (CloseTaskContext) -> Void
@@ -1519,6 +1511,7 @@ private struct ContentTabHostView: View {
         onOpenLightbox: @escaping (ScreenshotLightboxContext) -> Void,
         onRequestPublishDraft: @escaping (DraftRecord) -> Void,
         onRequestMergePR: @escaping (MergePRContext) -> Void,
+        onRequestMergeStack: @escaping (MergeStackContext) -> Void,
         onRequestCreatePR: @escaping (CreatePRContext) -> Void,
         onRequestMergeLocal: @escaping (MergeLocalContext) -> Void,
         onRequestCloseTask: @escaping (CloseTaskContext) -> Void,
@@ -1533,6 +1526,7 @@ private struct ContentTabHostView: View {
         self.onOpenLightbox = onOpenLightbox
         self.onRequestPublishDraft = onRequestPublishDraft
         self.onRequestMergePR = onRequestMergePR
+        self.onRequestMergeStack = onRequestMergeStack
         self.onRequestCreatePR = onRequestCreatePR
         self.onRequestMergeLocal = onRequestMergeLocal
         self.onRequestCloseTask = onRequestCloseTask
@@ -1564,6 +1558,7 @@ private struct ContentTabHostView: View {
                         onOpenLightbox: onOpenLightbox,
                         onRequestPublishDraft: onRequestPublishDraft,
                         onRequestMergePR: onRequestMergePR,
+                        onRequestMergeStack: onRequestMergeStack,
                         onRequestCreatePR: onRequestCreatePR,
                         onRequestMergeLocal: onRequestMergeLocal,
                         onRequestCloseTask: onRequestCloseTask,
@@ -1815,6 +1810,7 @@ private struct ContentTaskSplitPane: View {
     var onOpenLightbox: (ScreenshotLightboxContext) -> Void
     var onRequestPublishDraft: (DraftRecord) -> Void
     var onRequestMergePR: (MergePRContext) -> Void
+    var onRequestMergeStack: (MergeStackContext) -> Void
     var onRequestCreatePR: (CreatePRContext) -> Void
     var onRequestMergeLocal: (MergeLocalContext) -> Void
     var onRequestCloseTask: (CloseTaskContext) -> Void
@@ -1945,6 +1941,7 @@ private struct ContentTaskSplitPane: View {
             onOpenLightbox: onOpenLightbox,
             onRequestPublishDraft: onRequestPublishDraft,
             onRequestMergePR: onRequestMergePR,
+            onRequestMergeStack: onRequestMergeStack,
             onRequestCreatePR: onRequestCreatePR,
             onRequestMergeLocal: onRequestMergeLocal,
             onRequestCloseTask: onRequestCloseTask,

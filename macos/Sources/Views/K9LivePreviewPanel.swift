@@ -334,7 +334,7 @@ struct K9LivePreviewPanel: View {
         HStack(alignment: .center, spacing: 6) {
             HStack(alignment: .center, spacing: 6) {
                 Circle()
-                    .fill(statusDotColor)
+                    .fill(preview?.tone.symbolColor ?? K9TextColor.secondary)
                     .frame(width: 6.5, height: 6.5)
                 Text(task?.title ?? taskId)
                     .font(.k9(.caption, weight: .semibold))
@@ -827,18 +827,5 @@ struct K9LivePreviewPanel: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 38)
-    }
-
-    private var statusDotColor: Color {
-        switch preview?.status {
-        case "running":
-            return K9Hue.green.symbolColor
-        case "starting":
-            return K9Hue.amber.symbolColor
-        case "failed":
-            return K9Hue.red.symbolColor
-        default:
-            return K9TextColor.tertiary
-        }
     }
 }

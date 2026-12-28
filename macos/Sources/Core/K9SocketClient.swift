@@ -15,28 +15,28 @@ public enum K9SocketError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidSocketPath(let path):
-            return String(localized: "Invalid Unix socket path: \(path)")
+            return String(localized: "The path of the K9 server socket is too long: \(path).")
         case .socketNotFound:
-            return String(localized: "K9 server is not running")
+            return String(localized: "The K9 server isn't running.")
         case .connectionFailed(let code, let message):
             let codeText = String(code)
-            return String(localized: "Failed to connect to K9 server (\(codeText)): \(message)")
+            return String(localized: "Couldn't connect to the K9 server (\(codeText)): \(message)")
         case .writeFailed(let code, let message):
             let codeText = String(code)
             return String(localized: "Couldn't reach the K9 server (\(codeText)): \(message)")
         case .closedBeforeResponse:
-            return String(localized: "Connection closed before K9 server responded")
+            return String(localized: "The K9 server closed the connection before it answered.")
         case .timedOut:
             return String(localized: "The K9 server didn't answer in time.")
         case .serverError(let message):
             return message
         case .k9ExecutableNotFound:
-            return String(localized: "Could not locate the k9 CLI executable")
+            return String(localized: "Couldn't find the k9 command.")
         case .processFailed(let status, let output):
             let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 let statusText = String(status)
-                return String(localized: "k9 command exited with status \(statusText)")
+                return String(localized: "The k9 command stopped with exit code \(statusText).")
             }
             return trimmed
         }
@@ -727,7 +727,7 @@ public final class K9SocketClient: @unchecked Sendable {
             if !FileManager.default.fileExists(atPath: socketPath) {
                 emit(.serverStopped)
             } else {
-                emit(.disconnected(String(localized: "Lost connection to K9 server")))
+                emit(.disconnected(String(localized: "Lost the connection to the K9 server.")))
             }
         }
         scheduleReconnect()

@@ -97,7 +97,7 @@ public final class ProjectDraftCenter {
                 let name = incoming.projects?.first(where: { $0.id == projectId })?.name ?? projectId
                 store.noticeMessage = current.isReady
                     ? String(localized: "The document draft for “\(name)” is ready. Open it in Settings › Projects.")
-                    : String(localized: "Drafting the document for “\(name)” failed.")
+                    : String(localized: "Couldn't draft the document for “\(name)”.")
             } else if restarted, existing.contains(projectId) {
                 lostProjectIds.insert(projectId)
             }
@@ -155,20 +155,22 @@ extension K9Store {
         if !trimmedNotes.isEmpty {
             payload["notes"] = .string(trimmedNotes)
         }
+        let failure = String(localized: "Couldn't start the draft.")
         do {
             let response = try await client.send(action: .draftProjectDocument, payload: payload, timeoutSeconds: 15.0)
             if response.ok == true, let draft = response.data?["draft"]?.decoded(as: ProjectDocumentDraft.self) {
                 return draft
             }
-            errorMessage = response.error ?? String(localized: "Failed to start the draft")
+            errorMessage = K9Failure.message(failure, reason: response.error)
             return nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
             return nil
         }
     }
 
     public func stopProjectDraft(projectId: String) async {
+        let failure = String(localized: "Couldn't stop the draft.")
         do {
             let response = try await client.send(
                 action: .stopProjectDocumentDraft,
@@ -176,14 +178,15 @@ extension K9Store {
                 timeoutSeconds: 10.0
             )
             if response.ok != true {
-                errorMessage = response.error ?? String(localized: "Action \(IpcAction.stopProjectDocumentDraft.rawValue) failed")
+                errorMessage = K9Failure.message(failure, reason: response.error)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
         }
     }
 
     public func loadProjectDraftResult(projectId: String, jobId: String) async -> ProjectDocumentDraftResult? {
+        let failure = String(localized: "Couldn't load the draft.")
         do {
             let response = try await client.send(
                 action: .getProjectDocumentDraft,
@@ -195,10 +198,10 @@ extension K9Store {
                result.text != nil {
                 return result
             }
-            errorMessage = response.error ?? String(localized: "Failed to load the draft")
+            errorMessage = K9Failure.message(failure, reason: response.error)
             return nil
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
             return nil
         }
     }

@@ -235,20 +235,11 @@ private struct SetupCheckRow: View {
                 .controlSize(.small)
                 .scaleEffect(0.75)
         } else {
-            switch check.status {
-            case "ok":
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.k9Icon(14, weight: .medium))
-                    .foregroundStyle(K9Hue.green.symbolColor)
-            case "missing":
-                Image(systemName: "xmark.circle.fill")
-                    .font(.k9Icon(14, weight: .medium))
-                    .foregroundStyle(K9Hue.red.symbolColor)
-            default:
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.k9Icon(13, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-            }
+            Image(systemName: check.symbolName)
+                .font(.k9Icon(14, weight: .medium))
+                .foregroundStyle(check.tone.symbolColor)
+                .help(check.displayLabel)
+                .accessibilityLabel(check.displayLabel)
         }
     }
 }
@@ -534,7 +525,7 @@ struct SetupRepositoryStep: View {
         SetupStepScroll {
             SetupStepHeader(
                 title: repos.isEmpty ? String(localized: "Add Your First Repository") : String(localized: "Add a Repository"),
-                message: String(localized: "Pick a local clone. K9 reads its GitHub origin and starts watching it right away. It handles pull requests and issues opened from now on; enqueue older ones with ⌘N.")
+                message: String(localized: "Pick a local clone. K9 reads its GitHub origin and starts watching it right away. It handles pull requests and issues opened from now on. Add older ones with ⌘N.")
             )
             if !repos.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -601,7 +592,7 @@ struct SetupRepositoryStep: View {
             SettingsSheetField(title: String(localized: "Local Clone"), error: model.repoPathError, labelsContent: false) {
                 HStack(alignment: .center, spacing: 8) {
                     SettingsSheetStaticValue(text: model.repoPath)
-                    Button(String(localized: "Choose...")) {
+                    Button(String(localized: "Choose…")) {
                         chooseClone()
                     }
                     .disabled(model.isAddingRepository)
@@ -759,7 +750,7 @@ struct SetupReadyStep: View {
                 bullet("ladybug", String(localized: "New issues are triaged. Bugs get reproduced with evidence before any fix starts."))
                 bullet("text.bubble", String(localized: "Comments and closes wait as drafts until you approve them."))
                 bullet("brain", String(localized: "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General."))
-                bullet("clock.arrow.circlepath", String(localized: "Pull requests and issues opened before you added the repository are left alone. Enqueue them with ⌘N."))
+                bullet("clock.arrow.circlepath", String(localized: "Pull requests and issues opened before you added the repository are left alone. Add them with ⌘N."))
             }
 
             VStack(alignment: .leading, spacing: 10) {

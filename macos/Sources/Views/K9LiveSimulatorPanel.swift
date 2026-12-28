@@ -468,13 +468,13 @@ struct K9LiveSimulatorPanel: View {
         }
         controller.teardown()
         if screen == nil {
-            controller.streamState = .unavailable(K9DemoMode.unavailableMessage("The Simulator stream"))
+            controller.streamState = .unavailable(K9DemoMode.unavailableMessage)
         }
     }
 
     private func simulatorControl(_ action: () -> Void) {
         guard !K9DemoMode.isEnabled else {
-            store.errorMessage = K9DemoMode.unavailableMessage("Simulator control")
+            store.errorMessage = K9DemoMode.unavailableMessage
             return
         }
         action()
@@ -576,7 +576,7 @@ struct K9LiveSimulatorPanel: View {
                 } label: {
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(sim.statusDotColor)
+                            .fill(sim.tone.symbolColor)
                             .frame(width: 6.5, height: 6.5)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(sim.name)
@@ -723,14 +723,14 @@ struct K9LiveSimulatorPanel: View {
             case .connecting, .idle:
                 ProgressView()
                     .controlSize(.regular)
-                Text("Connecting to Simulator...")
+                Text("Connecting to Simulator…")
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
 
             case .booting:
                 ProgressView()
                     .controlSize(.regular)
-                Text("Booting Simulator...")
+                Text("Booting Simulator…")
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
 
@@ -763,7 +763,7 @@ struct K9LiveSimulatorPanel: View {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.k9Icon(26, weight: .light))
                     .foregroundStyle(K9Hue.amber.symbolColor)
-                Text("Unable to Stream Simulator")
+                Text("Couldn't show the simulator")
                     .font(.k9(.body, weight: .semibold))
                 Text(reason)
                     .font(.k9(.meta))
@@ -883,28 +883,16 @@ struct K9LiveSimulatorPanel: View {
     }
 
     private var statusDotColor: Color {
-        switch streamState {
-        case .streaming:
-            return activeLease?.isBusy == true ? K9Hue.blue.symbolColor : K9Hue.green.symbolColor
-        case .connecting, .booting:
-            return K9Hue.amber.symbolColor
-        case .shutdown, .idle, .unavailable:
-            return K9TextColor.tertiary
+        if isStreaming, let activeLease, activeLease.isBusy {
+            return activeLease.tone.symbolColor
         }
+        return streamState.tone.symbolColor
     }
 
     private var streamStatusSummary: String {
-        switch streamState {
-        case .streaming(let w, let h):
-            return String(localized: "Live · \(String(w))×\(String(h))")
-        case .connecting, .idle:
-            return String(localized: "Connecting...")
-        case .booting:
-            return String(localized: "Booting...")
-        case .shutdown:
-            return String(localized: "Shutdown")
-        case .unavailable:
-            return String(localized: "Unavailable")
+        if case .streaming(let width, let height) = streamState {
+            return "\(streamState.displayLabel) · \(width)×\(height)"
         }
+        return streamState.displayLabel
     }
 }
