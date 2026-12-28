@@ -202,6 +202,8 @@ function summarizeChecksForBriefing(checks?: CICheckItem[]): {
   return { total, passed, failing, actionRequired, pending };
 }
 
+const ENGINE_LABELS: Record<string, string> = { agy: "Antigravity", claude: "Claude", codex: "Codex" };
+
 function formatListPreview(items: string[], maxItems = 5, isZh = false): string {
   if (items.length <= maxItems) {
     return items.join(isZh ? "、" : ", ");
@@ -339,7 +341,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
 
   if (verifierVerdict) {
-    const engineSuffix = task.verifier_engine ? ` · ${task.verifier_engine}` : "";
+    const verifierEngine = task.verifier_engine || "";
+    const engineSuffix = verifierEngine ? ` · ${ENGINE_LABELS[verifierEngine] || verifierEngine}` : "";
     const passed = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
     signals.push({
       label: passed
@@ -380,7 +383,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     });
   } else if (effectiveShotCount > 0) {
     signals.push({
-      label: isZh ? `截图 ${effectiveShotCount} 张` : `${effectiveShotCount} screenshots`,
+      label: isZh ? `截图 ${effectiveShotCount} 张` : `${effectiveShotCount} screenshot${effectiveShotCount === 1 ? "" : "s"}`,
       tone: "info",
     });
   }
