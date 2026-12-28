@@ -515,7 +515,7 @@
           "source": "https://github.com/lobehub/lobe-icons/tree/c71762f85b4eb965f369de91a1063cd5cebbd623",
           "license": "MIT",
           "notes": [
-            "The agent logos in K9.app's asset catalog (the AgentMark and AgentArt image sets) are based on LobeHub's lobe-icons. Product names and logos are trademarks of their respective owners. K9 shows them only to identify the matching command-line agent, and their use implies no affiliation or endorsement."
+            "The agent logos in K9.app's asset catalog (the AgentMark image sets) are based on LobeHub's lobe-icons. Product names and logos are trademarks of their respective owners. K9 shows them only to identify the matching command-line agent, and their use implies no affiliation or endorsement."
           ],
           "files": ["lobe-icons/LICENSE"]
         },
