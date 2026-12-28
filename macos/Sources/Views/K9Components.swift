@@ -1834,6 +1834,7 @@ private struct K9SegmentsModifier<Spoken: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .accessibilityElement(children: .ignore)
             .accessibilityHidden(true)
             .overlay {
                 Color.clear
