@@ -154,9 +154,9 @@ export function Inspector(props: {
     task.status === "awaiting_input"
       ? { color: "yellow" as const, text: `! Action Needed: switch to Rex "${task.rex_session_label || task.id}" to confirm prompt.` }
       : parkedForDecision
-        ? { color: "magenta" as const, text: "◆ Decide after the run: [y] approve & continue · [x] skip/archive · [o] report" }
+        ? { color: "yellow" as const, text: "◆ Decide after the run: [y] approve & continue · [x] skip/archive · [o] report" }
         : task.status === "needs_decision"
-          ? { color: "magenta" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
+          ? { color: "yellow" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
           : task.needs_device === 1
             ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
             : null;
@@ -265,10 +265,10 @@ export function Inspector(props: {
       {showProgress && (
         <Box justifyContent="space-between" width={innerWidth}>
           <Text color={task.status === "awaiting_input" ? "yellow" : "cyan"} bold wrap="truncate-end">
-            {barPrefix} {truncate(task.progress_step || "Working...", stepBudget)}
+            {barPrefix} {truncate(task.progress_step || "Working…", stepBudget)}
           </Text>
           {task.screenshot_count > 0 && (
-            <Text color="green" wrap="truncate-end">
+            <Text dimColor wrap="truncate-end">
               Shots:{task.screenshot_count}
             </Text>
           )}
@@ -297,7 +297,7 @@ export function Inspector(props: {
       )}
 
       {decisionLine && (
-        <Text color="magenta" wrap="truncate-end">
+        <Text color={parkedForDecision ? "yellow" : undefined} dimColor={!parkedForDecision} wrap="truncate-end">
           {truncate(decisionLine, innerWidth)}
         </Text>
       )}
@@ -310,7 +310,7 @@ export function Inspector(props: {
             </Text>
             {liveRexLoading && rexLines.length === 0 ? (
               <Text dimColor wrap="truncate-end">
-                Capturing Rex pane...
+                Capturing Rex pane…
               </Text>
             ) : rexLines.length > 0 ? (
               rexLines.map((line, i) => (

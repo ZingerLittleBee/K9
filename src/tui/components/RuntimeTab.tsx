@@ -29,14 +29,14 @@ export function RuntimeTab(props: {
       <Box flexDirection="column" width={leftWidth} height={leftHeight} flexShrink={0}>
         <Box
           borderStyle="single"
-          borderColor="cyan"
+          borderColor="gray"
           paddingX={1}
           flexDirection="column"
           width={leftWidth}
           height={simHeight}
           flexShrink={0}
         >
-          <Text bold color="cyan" wrap="truncate-end">
+          <Text bold wrap="truncate-end">
             SIMULATOR POOL ({snapshot.simulators.length})
           </Text>
           {snapshot.simulators.length === 0 ? (
@@ -49,7 +49,7 @@ export function RuntimeTab(props: {
               const nameBudget = Math.max(8, leftInner - statusText.length - 3);
               return (
                 <Box key={sim.udid} justifyContent="space-between" width={leftInner}>
-                  <Text color={sim.task_id ? "yellow" : "green"} wrap="truncate-end">
+                  <Text color={sim.task_id ? "cyan" : "gray"} wrap="truncate-end">
                     {sim.task_id ? "●" : "○"} {truncate(sim.name, nameBudget)}
                   </Text>
                   <Text dimColor wrap="truncate-end">
@@ -63,14 +63,14 @@ export function RuntimeTab(props: {
 
         <Box
           borderStyle="single"
-          borderColor="green"
+          borderColor="gray"
           paddingX={1}
           flexDirection="column"
           width={leftWidth}
           height={rexHeight}
           flexShrink={0}
         >
-          <Text bold color="green" wrap="truncate-end">
+          <Text bold wrap="truncate-end">
             REX SESSIONS ({snapshot.rex_sessions.length})
           </Text>
           {snapshot.rex_sessions.length === 0 ? (

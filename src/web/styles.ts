@@ -213,7 +213,7 @@ a {
 }
 
 .status-dot.paused {
-  background: var(--warn);
+  background: var(--ink-muted);
 }
 
 .status-dot.offline {
@@ -262,12 +262,6 @@ a {
 .icon-btn[disabled] {
   opacity: 0.55;
   cursor: default;
-}
-
-.icon-btn.active-warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-  border-color: transparent;
 }
 
 .icon-btn svg {
@@ -403,9 +397,7 @@ a {
   line-height: 1.15;
 }
 
-.stat-value.accent { color: var(--accent-ink); }
 .stat-value.warn { color: var(--warn); }
-.stat-value.ok { color: var(--ok); }
 
 .search-row {
   position: relative;
@@ -981,12 +973,6 @@ a {
   background: var(--accent);
   color: #ffffff;
   border-color: var(--accent);
-}
-
-.btn-ok {
-  background: var(--ok);
-  color: #ffffff;
-  border-color: var(--ok);
 }
 
 .btn-danger {

@@ -83,15 +83,11 @@ export function statusColor(status: string): string {
     case "reproduced":
       return "green";
     case "running":
-      return "cyan";
-    case "queued":
     case "triaging":
-      return "blueBright";
+      return "cyan";
     case "needs_decision":
-      return "magenta";
     case "awaiting_input":
     case "needs_device":
-    case "needs_info":
     case "needs_review":
       return "yellow";
     case "close_recommended":
@@ -99,6 +95,8 @@ export function statusColor(status: string): string {
     case "stalled":
     case "failed":
       return "red";
+    case "queued":
+    case "needs_info":
     case "tracking":
     case "on_hold":
     case "archived":
@@ -175,29 +173,29 @@ export function wrapLines(text: string, width: number, maxLines: number): string
 export function statusShortLabel(status: string): string {
   switch (status) {
     case "awaiting_input":
-      return "INPUT!";
+      return "Input";
     case "ready_to_merge":
-      return "ready";
+      return "Ready";
     case "took_over_and_fixed":
-      return "fixed+ready";
+      return "Fixed";
     case "fix_ready_for_pr":
-      return "pr-ready";
+      return "PR Ready";
     case "needs_decision":
-      return "decision";
+      return "Decision";
     case "needs_device":
-      return "needs-dev";
+      return "Device";
     case "needs_info":
-      return "needs-info";
+      return "Info";
     case "needs_review":
-      return "review";
+      return "Review";
     case "close_recommended":
-      return "close-rec";
+      return "Close";
     case "security_blocked":
-      return "sec-block";
+      return "Security";
     case "on_hold":
-      return "on-hold";
+      return "On Hold";
     default:
-      return status;
+      return status.charAt(0).toUpperCase() + status.slice(1);
   }
 }
 

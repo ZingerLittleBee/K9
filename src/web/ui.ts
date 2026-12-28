@@ -36,7 +36,7 @@ export function renderConsoleHtml(): string {
           </div>
           <div class="conn-status">
             <span id="conn-dot" class="status-dot offline"></span>
-            <span id="conn-text">Connecting...</span>
+            <span id="conn-text">Connecting…</span>
           </div>
         </div>
       </div>

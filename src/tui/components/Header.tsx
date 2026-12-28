@@ -70,7 +70,7 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
             </Text>
           )}
           {(!compact || decisionCount > 0) && (
-            <Text color={decisionCount > 0 ? "magenta" : "gray"} wrap="truncate-end">
+            <Text color={decisionCount > 0 ? "yellow" : "gray"} wrap="truncate-end">
               ◆ {compact ? "Dec" : "Decision"} {decisionCount}
             </Text>
           )}
@@ -105,17 +105,17 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
           {apiConnected ? (
             <>
               <Text dimColor>API </Text>
-              <Text color="cyan">{providerChain}</Text>
+              <Text>{providerChain}</Text>
               <Text dimColor>({snapshot.provider_effort})</Text>
             </>
           ) : (
             <Text color="yellow">{API_NOT_CONNECTED}</Text>
           )}
           <Text dimColor>  Rex </Text>
-          <Text color="green">{engineChain}</Text>
+          <Text>{engineChain}</Text>
           <Text dimColor>({snapshot.engine_effort})</Text>
           <Text dimColor>  Poll </Text>
-          <Text color={snapshot.paused ? "yellow" : "green"}>
+          <Text color={snapshot.paused ? "gray" : "green"}>
             {snapshot.paused ? "PAUSED" : `${pollSeconds}s`}
           </Text>
         </Text>

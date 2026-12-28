@@ -101,7 +101,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
       case "needs_device":
         return { label: "Needs Device", tone: "warn", pulse: false };
       case "needs_info":
-        return { label: "Needs Info", tone: "warn", pulse: false };
+        return { label: "Needs Info", tone: "muted", pulse: false };
       case "ready_to_merge":
         return { label: "Ready to Merge", tone: "ok", pulse: false };
       case "took_over_and_fixed":
@@ -389,10 +389,10 @@ export const WEB_CONSOLE_CLIENT_JS = `
     if (dot && text) {
       if (!state.snapshot) {
         dot.className = "status-dot offline";
-        text.textContent = "Connecting...";
+        text.textContent = "Connecting…";
       } else if (!state.connected) {
         dot.className = "status-dot offline";
-        text.textContent = "Reconnecting...";
+        text.textContent = "Reconnecting…";
       } else if (state.snapshot.paused) {
         dot.className = "status-dot paused";
         text.textContent = "Paused · synced " + formatRelativeTime(state.snapshot.last_tick_at);
@@ -404,7 +404,6 @@ export const WEB_CONSOLE_CLIENT_JS = `
     var pauseBtn = el("pause-btn");
     if (pauseBtn && state.snapshot) {
       var paused = Boolean(state.snapshot.paused);
-      pauseBtn.className = paused ? "icon-btn active-warn" : "icon-btn";
       pauseBtn.setAttribute("aria-label", paused ? "Resume polling" : "Pause polling");
       pauseBtn.setAttribute("title", paused ? "Resume polling" : "Pause polling");
       pauseBtn.querySelector(".pause-label").textContent = paused ? "Resume" : "Pause";
@@ -565,7 +564,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
         pct +
         '%"></div></div>' +
         '<div class="progress-meta"><span class="progress-step">' +
-        escapeHtml(task.progress_step || task.live_activity || "Working...") +
+        escapeHtml(task.progress_step || task.live_activity || "Working…") +
         "</span><span>" +
         pct +
         "%</span></div>" +
@@ -619,15 +618,15 @@ export const WEB_CONSOLE_CLIENT_JS = `
         "</span></button>" +
         '<button type="button" class="stat-card' +
         (state.filter === "ready" ? " selected" : "") +
-        '" data-filter="ready"><span class="stat-label">Ready</span><span class="stat-value ok">' +
+        '" data-filter="ready"><span class="stat-label">Ready</span><span class="stat-value">' +
         counts.ready +
         "</span></button>" +
         '<button type="button" class="stat-card' +
         (state.filter === "drafts" ? " selected" : "") +
-        '" data-filter="drafts"><span class="stat-label">Pending Drafts</span><span class="stat-value accent">' +
+        '" data-filter="drafts"><span class="stat-label">Pending Drafts</span><span class="stat-value">' +
         counts.draftTotal +
         "</span></button>" +
-        '<button type="button" class="stat-card" data-jump-tab="active"><span class="stat-label">In Progress</span><span class="stat-value accent">' +
+        '<button type="button" class="stat-card" data-jump-tab="active"><span class="stat-label">In Progress</span><span class="stat-value">' +
         counts.active +
         "</span></button>";
     }
@@ -686,7 +685,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
         '<div id="queue-stats" class="stats-grid"></div>' +
         '<div class="search-row">' +
         '<svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>' +
-        '<input id="task-search-input" class="search-input" type="search" placeholder="Search tasks, repos, branches..." autocomplete="off" value="' +
+        '<input id="task-search-input" class="search-input" type="search" placeholder="Search tasks, repositories, branches" autocomplete="off" value="' +
         escapeHtml(state.search) +
         '">' +
         '<button id="task-search-clear" type="button" class="search-clear" aria-label="Clear search">&times;</button>' +
@@ -791,7 +790,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
   function renderRuntimeView(root) {
     var snap = state.snapshot;
     if (!snap) {
-      root.innerHTML = '<div class="empty-state">Loading runtime status...</div>';
+      root.innerHTML = '<div class="empty-state">Loading runtime status…</div>';
       return;
     }
     var providers = Array.isArray(snap.available_providers) ? snap.available_providers : [];
@@ -983,7 +982,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
   function renderProjectsView(root) {
     var snap = state.snapshot;
     if (!snap) {
-      root.innerHTML = '<div class="empty-state">Loading projects...</div>';
+      root.innerHTML = '<div class="empty-state">Loading projects…</div>';
       return;
     }
     var projects = Array.isArray(snap.projects) ? snap.projects : [];
@@ -1024,7 +1023,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
                 '<div class="row-item"><div class="row-item-head"><strong class="mono">' +
                 escapeHtml(r.key) +
                 '</strong><div class="task-meta-row">' +
-                '<span class="meta-tag accent">' +
+                '<span class="meta-tag">' +
                 escapeHtml(r.platform) +
                 "</span>" +
                 '<span class="meta-tag mono">' +
@@ -1076,7 +1075,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     var root = el("view-root");
     if (!root) return;
     if (!state.snapshot) {
-      root.innerHTML = '<div class="empty-state"><div class="empty-state-title">Connecting to K9...</div><div>Waiting for server snapshot.</div></div>';
+      root.innerHTML = '<div class="empty-state"><div class="empty-state-title">Connecting to K9…</div><div>Tasks appear here once the K9 server answers.</div></div>';
       return;
     }
     if (state.tab === "queue") {
@@ -1191,14 +1190,14 @@ export const WEB_CONSOLE_CLIENT_JS = `
     var preview = previewForTask(task.id);
 
     if (isArchived) {
-      buttons.push({ action: "unarchive", label: "Unarchive", cls: "btn-primary" });
+      buttons.push({ action: "unarchive", label: "Restore", cls: "btn-primary" });
     } else if (isActive) {
       buttons.push({ action: "cancel", label: "Stop Run", cls: "btn-danger", confirm: true });
       buttons.push({ action: "hold", label: "Put On Hold", cls: "" });
     } else if (isOnHold) {
       buttons.push({ action: "unhold", label: "Resume", cls: "btn-primary" });
       buttons.push({ action: "dispatch", label: "Run Now", cls: "" });
-      buttons.push({ action: "archive", label: "Archive", cls: "btn-danger", confirm: true });
+      buttons.push({ action: "archive", label: "Archive", cls: "", confirm: true });
     } else {
       if (task.status === "needs_decision" || task.status === "queued" || task.status === "tracking") {
         buttons.push({
@@ -1228,7 +1227,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
         buttons.push({ action: "reject_eval", label: "Reject", cls: "btn-danger", confirm: true });
       }
       buttons.push({ action: "hold", label: "Hold", cls: "" });
-      buttons.push({ action: "archive", label: "Archive", cls: "btn-danger", confirm: true });
+      buttons.push({ action: "archive", label: "Archive", cls: "", confirm: true });
     }
 
     if (preview && preview.status === "running") {
@@ -1240,10 +1239,10 @@ export const WEB_CONSOLE_CLIENT_JS = `
         var key = "task:" + task.id + ":" + b.action;
         var waitingConfirm = b.confirm && state.confirmKey === key;
         var busy = state.busyAction === key;
-        var text = busy ? "Working..." : waitingConfirm ? "Tap to confirm" : b.label;
+        var text = busy ? "Working…" : waitingConfirm ? "Tap to confirm" : b.label;
         return (
           '<button type="button" class="btn ' +
-          (waitingConfirm ? "btn-danger" : b.cls) +
+          (waitingConfirm && !b.cls ? "btn-primary" : b.cls) +
           '" data-task-action="' +
           b.action +
           '" data-confirm="' +
@@ -1315,7 +1314,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
       if (linkEl) linkEl.style.display = "none";
       bodyEl.innerHTML = state.detailError
         ? '<div class="banner-warn">' + escapeHtml(state.detailError) + "</div>"
-        : '<div class="empty-state">Loading task...</div>';
+        : '<div class="empty-state">Loading task…</div>';
       return;
     }
 
@@ -1362,7 +1361,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
         pct +
         '%"></div></div>' +
         '<div class="prose">' +
-        escapeHtml(task.progress_step || task.live_activity || "Running...") +
+        escapeHtml(task.progress_step || task.live_activity || "Running…") +
         "</div></div></div>";
     }
 
@@ -1634,9 +1633,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
                 escapeHtml(value) +
                 "</textarea>" +
                 '<div class="action-bar" style="margin-bottom:0">' +
-                '<button type="button" class="btn ' +
-                (waitingConfirm ? "btn-ok" : "btn-primary") +
-                '" data-draft-action="approve" data-draft-id="' +
+                '<button type="button" class="btn btn-primary" data-draft-action="approve" data-draft-id="' +
                 escapeHtml(draft.id) +
                 '"' +
                 (state.busyAction ? " disabled" : "") +
@@ -1723,7 +1720,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     }
     var followupVal = state.followupEdits[task.id] || "";
     html +=
-      '<textarea id="followup-input" class="followup-input" placeholder="Send a follow-up instruction to K9...">' +
+      '<textarea id="followup-input" class="followup-input" placeholder="Send a follow-up to the agent">' +
       escapeHtml(followupVal) +
       "</textarea>" +
       '<div class="action-bar" style="margin-top:8px;margin-bottom:0">' +

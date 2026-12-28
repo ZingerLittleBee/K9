@@ -573,7 +573,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
         const where = multiRepo ? ` in ${repo.key}` : "";
         setModal({ type: "none" });
         const action = kind === "pr" ? "enqueue_pr" : "enqueue_issue";
-        setNotice(`Screening ${kind} #${num}${where}...`);
+        setNotice(`Screening ${kind} #${num}${where}…`);
         void fireAction(action, { number: num, repo: repo.key }, `Processed ${kind} #${num}${where}`);
         return;
       }
@@ -790,7 +790,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
   if (!snapshot) {
     return (
       <Box padding={1}>
-        <Text color="cyan">Connecting to K9 server...</Text>
+        <Text color="cyan">Connecting to the K9 server…</Text>
       </Box>
     );
   }
@@ -844,10 +844,10 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           <Text bold={tab === "issues"} color={tab === "issues" ? "blueBright" : "gray"} underline={tab === "issues"}>
             [2] Issues ({activeIssueCount})
           </Text>
-          <Text bold={tab === "inbox"} color={tab === "inbox" ? "magentaBright" : "gray"} underline={tab === "inbox"}>
+          <Text bold={tab === "inbox"} color={tab === "inbox" ? "blueBright" : "gray"} underline={tab === "inbox"}>
             {compactTabs ? `[3] Inbox (${totalInboxCount})` : `[3] Decisions & Inbox (${totalInboxCount})`}
           </Text>
-          <Text bold={tab === "runtime"} color={tab === "runtime" ? "cyanBright" : "gray"} underline={tab === "runtime"}>
+          <Text bold={tab === "runtime"} color={tab === "runtime" ? "blueBright" : "gray"} underline={tab === "runtime"}>
             {compactTabs ? "[4] Runtime" : "[4] Runtime & Logs"}
           </Text>
         </Box>
@@ -977,7 +977,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                   );
                   return (
                     <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
-                      <Text color={active ? "magentaBright" : "magenta"} bold={active} wrap="truncate-end">
+                      <Text color={active ? "yellowBright" : "yellow"} bold={active} wrap="truncate-end">
                         {active ? "▸ " : "  "}◆ {idLabel} {truncate(row.task.title, titleWidth)}
                       </Text>
                       <Box gap={1} flexShrink={0}>
