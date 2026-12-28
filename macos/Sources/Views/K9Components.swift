@@ -100,9 +100,8 @@ private struct K9FloatingSurfaceModifier<SurfaceShape: InsettableShape>: ViewMod
 
     func body(content: Content) -> some View {
         content
-            .background(.ultraThickMaterial, in: shape)
+            .background(shape.fill(K9Surface.floatingFill(colorScheme)).k9Elevation(.floating))
             .overlay(K9SurfaceEdge(shape: shape, color: border ?? K9Surface.hairlineBorder(colorScheme)))
-            .k9Elevation(.floating)
     }
 }
 
@@ -138,6 +137,7 @@ struct K9RaisedBackground<SurfaceShape: InsettableShape>: View {
         case panel
         case card
         case row
+        case floating
     }
 
     let shape: SurfaceShape
@@ -147,7 +147,7 @@ struct K9RaisedBackground<SurfaceShape: InsettableShape>: View {
     var body: some View {
         shape
             .fill(level == .panel ? K9Surface.panelBackground(colorScheme) : K9Surface.raisedFill(colorScheme))
-            .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, y: level == .card ? 2 : 1)
+            .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, y: shadowOffset)
             .overlay(K9SurfaceEdge(shape: shape, color: K9Surface.raisedEdge(colorScheme)))
     }
 
@@ -156,6 +156,7 @@ struct K9RaisedBackground<SurfaceShape: InsettableShape>: View {
         case .panel: return colorScheme == .dark ? 0.30 : 0.08
         case .card: return colorScheme == .dark ? 0.22 : 0.07
         case .row: return colorScheme == .dark ? 0.30 : 0.10
+        case .floating: return K9Elevation.floating.opacity(colorScheme)
         }
     }
 
@@ -164,6 +165,15 @@ struct K9RaisedBackground<SurfaceShape: InsettableShape>: View {
         case .panel: return 6
         case .card: return 6
         case .row: return 1.5
+        case .floating: return K9Elevation.floating.radius
+        }
+    }
+
+    private var shadowOffset: CGFloat {
+        switch level {
+        case .panel, .row: return 1
+        case .card: return 2
+        case .floating: return K9Elevation.floating.offset.height
         }
     }
 }
@@ -996,8 +1006,10 @@ struct K9Toast<Trailing: View>: View {
         }
         .padding(.horizontal, K9Layout.cardInset)
         .padding(.vertical, 10)
-        .k9CardSurface()
-        .k9Elevation(.floating)
+        .background(K9RaisedBackground(
+            shape: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous),
+            level: .floating
+        ))
     }
 
     private var displayMessage: String {

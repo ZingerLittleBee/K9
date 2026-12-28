@@ -136,7 +136,7 @@ Glyph tiles and device frames scale their radius with their size.
 - **Lines** are 0.5 pt, between rows of a list and as the edge of a surface, never both a line and a fill to say the same. 1 pt marks the focused image tile, 2 pt in accent marks a drop target.
 - **Scrolling content** fades at a pinned header and at a bottom bar. No line, and no half line of text at the edge. The fade paints the color of the surface over the content, `K9Surface.wellBackground` in a well; a mask over scrolling content costs a redraw per frame.
 - **Fills and borders** come from `K9Surface`, `K9Hue` or `K9StatusTone`.
-- **Shadow** comes with the surface: `K9RaisedBackground` brings the soft one of a panel, a raised block or a selected row, `.k9Elevation(.floating)` the one of toasts, pills and popups, `.k9Elevation(.drawer)` over `K9Surface.scrim` the one of drawers. The sidebar and the list of terminals are drawers in a narrow window and touch its edge; a simulator or a preview stays an inset panel. Everything else lies flat. Popovers, menus and sheets keep the chrome macOS gives them.
+- **Shadow** comes with the surface: `K9RaisedBackground` brings the soft one of a panel, a raised block or a selected row, `.k9Elevation(.floating)` the one of toasts, pills and popups, `.k9Elevation(.drawer)` over `K9Surface.scrim` the one of drawers. The sidebar and the list of terminals are drawers in a narrow window and touch its edge; a simulator or a preview stays an inset panel. Everything else lies flat. The shadow goes on the shape behind the content, never on the content, or every letter casts one too. A popup, a pill or a toast is opaque, `.k9FloatingSurface` or `K9RaisedBackground` with `level: .floating`: a material turns grey while another app is in front. Popovers, menus and sheets keep the chrome macOS gives them.
 
 ## Type
 
@@ -271,7 +271,7 @@ An idea that is missing here gets a symbol no other row uses, and a row in this 
 
 Selection looks the same everywhere, on a task, a page of the sidebar, a conversation, a tab and a filter: a raised neutral surface with a fine edge, through `K9RowBackground` or `K9RaisedBackground`. Text keeps its colors. Blue never marks a selection.
 
-- Rows change on hover. A button that appears there stands on the line with the least important text, never over the state. In a popover a trailing checkmark marks the current value.
+- Rows change on hover. A button that appears there stands on the line with the least important text, never over the state. In a popover or popup a trailing checkmark marks the current value, and the row under the pointer or the arrow keys gets `K9Surface.hoverFill`.
 - Clicking a row keeps the scroll position. Arrow keys and automatic selection scroll the row into view.
 - Unread is a blue dot before the row. Selecting the row marks it read, so nothing is selected until the person does it, and the row stays under an Unread filter until the filter changes.
 - A row that stands for an object has a context menu, which also holds everything the row offers on hover or double-click. Rows in Settings need none, their controls are visible. Hover buttons take reserved space, so nothing moves.

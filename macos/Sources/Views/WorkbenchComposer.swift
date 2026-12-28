@@ -1063,7 +1063,8 @@ struct WorkbenchComposer: View {
         .padding(.horizontal, K9Layout.raisedInset - 6)
         .frame(height: Self.suggestionRowHeight)
         .background(
-            K9RowBackground(isSelected: isHighlighted, isHovered: false, colorScheme: colorScheme)
+            RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
+                .fill(isHighlighted ? K9Surface.hoverFill(colorScheme) : .clear)
         )
         .contentShape(Rectangle())
         .padding(.horizontal, 6)

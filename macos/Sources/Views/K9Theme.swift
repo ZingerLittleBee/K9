@@ -131,6 +131,10 @@ enum K9Surface {
             : .white
     }
 
+    static func floatingFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? raisedFill(scheme) : panelBackground(scheme)
+    }
+
     static func raisedEdge(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color.white.opacity(0.10)

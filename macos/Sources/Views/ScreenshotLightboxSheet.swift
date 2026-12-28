@@ -773,8 +773,7 @@ struct ScreenshotLightboxSheet: View {
                         .font(.k9Icon(K9IconSize.standard, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .k9RGB(0x111111)))
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.white))
-                        .k9Elevation(.floating)
+                        .background(Circle().fill(Color.white).k9Elevation(.floating))
                         .offset(x: imageSize.width * position - 15, y: imageSize.height / 2 - 15)
                 }
                 .frame(width: imageSize.width, height: imageSize.height, alignment: .topLeading)
