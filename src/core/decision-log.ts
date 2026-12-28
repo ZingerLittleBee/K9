@@ -209,7 +209,7 @@ function formatListPreview(items: string[], maxItems = 5, isZh = false): string 
     return items.join(isZh ? "、" : ", ");
   }
   const suffix = isZh
-    ? ` (其余 ${items.length - maxItems} 项)`
+    ? `（其余 ${items.length - maxItems} 项）`
     : ` (+${items.length - maxItems} more)`;
   return `${items.slice(0, maxItems).join(isZh ? "、" : ", ")}${suffix}`;
 }
@@ -259,7 +259,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     } else if (checkSummary.actionRequired.length > 0 || task.ci_status === "action_required") {
       signals.push({
         label: isZh
-          ? `CI 待审批 (${checkSummary.actionRequired.length || 1})`
+          ? `CI 待批准（${checkSummary.actionRequired.length || 1}）`
           : `CI approval needed (${checkSummary.actionRequired.length || 1})`,
         tone: "pending",
         detail: checkSummary.actionRequired.join("\n") || undefined,
@@ -278,7 +278,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   } else if (task.ci_status === "failing") {
     signals.push({ label: isZh ? "CI 失败" : "CI failing", tone: "fail" });
   } else if (task.ci_status === "action_required") {
-    signals.push({ label: isZh ? "CI 待审批" : "CI approval needed", tone: "pending" });
+    signals.push({ label: isZh ? "CI 待批准" : "CI approval needed", tone: "pending" });
   } else if (task.ci_status === "pending") {
     signals.push({ label: isZh ? "CI 运行中" : "CI running", tone: "pending" });
   } else if (task.ci_status === "passing") {
@@ -358,7 +358,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
       detail: verifierSummary || undefined,
     });
     if (passed && verifierSummary) {
-      verified.unshift(isZh ? `独立验证: ${verifierSummary}` : `Independent verifier: ${verifierSummary}`);
+      verified.unshift(isZh ? `独立验证：${verifierSummary}` : `Independent verifier: ${verifierSummary}`);
     }
   }
 
@@ -449,7 +449,11 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
       .map((thread) => thread.path)
       .filter((path): path is string => Boolean(path));
     const suffix =
-      samplePaths.length > 0 ? ` (${formatListPreview(samplePaths, 2, isZh)})` : "";
+      samplePaths.length > 0
+        ? isZh
+          ? `（${formatListPreview(samplePaths, 2, true)}）`
+          : ` (${formatListPreview(samplePaths, 2, false)})`
+        : "";
     attention.push(
       isZh
         ? `存在 ${unresolvedCount} 条未解决的评审评论${suffix}。`
@@ -459,7 +463,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   if (checkSummary.failing.length > 0) {
     attention.push(
       isZh
-        ? `CI 失败: ${formatListPreview(checkSummary.failing, 3, true)}。`
+        ? `CI 失败：${formatListPreview(checkSummary.failing, 3, true)}。`
         : `Failing CI: ${formatListPreview(checkSummary.failing, 3, false)}.`
     );
   } else if (task.ci_status === "failing") {
@@ -467,13 +471,13 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   } else if (checkSummary.actionRequired.length > 0) {
     attention.push(
       isZh
-        ? `GitHub Actions 工作流等待维护者审批: ${formatListPreview(checkSummary.actionRequired, 3, true)}。`
+        ? `GitHub Actions 工作流等待维护者批准：${formatListPreview(checkSummary.actionRequired, 3, true)}。`
         : `GitHub Actions workflow awaiting maintainer approval: ${formatListPreview(checkSummary.actionRequired, 3, false)}.`
     );
   } else if (task.ci_status === "action_required") {
     attention.push(
       isZh
-        ? "GitHub Actions 工作流等待维护者审批后才能运行。"
+        ? "GitHub Actions 工作流等待维护者批准后才能运行。"
         : "GitHub Actions workflow awaits maintainer approval before running."
     );
   }
@@ -491,7 +495,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     attention.push(
       isZh
         ? verifierSummary
-          ? `独立验证未通过: ${verifierSummary}`
+          ? `独立验证未通过：${verifierSummary}`
           : "独立验证未通过。"
         : verifierSummary
           ? `Independent verifier failed: ${verifierSummary}`
@@ -554,7 +558,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   } else if (task.existing_fix_ref && task.kind !== "pr") {
     recommendedAction = isZh ? "验证已有修复" : "Verify Fix";
   } else if (checkSummary.actionRequired.length > 0 || task.ci_status === "action_required") {
-    recommendedAction = isZh ? "审批 CI" : "Approve CI";
+    recommendedAction = isZh ? "批准 CI" : "Approve CI";
   } else if (reviewDecision === "CHANGES_REQUESTED" || task.blocker_tier === "merge-gate") {
     recommendedAction = isZh ? "处理门禁" : "Merge Gate";
   } else if (task.status === "needs_decision") {
