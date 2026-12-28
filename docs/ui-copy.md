@@ -70,6 +70,7 @@ One idea has one name in each language.
 | Restack | 整理 | |
 | Archive, Restore | 归档、取消归档 | |
 | Merge, Auto-Merge | 合并、自动合并 | |
+| Required CI | 必要 CI | The checks GitHub requires before a merge into the base branch |
 | Autonomy | 自治 | The setting is 自治策略 |
 | Provider, API Provider | 通道、API 通道 | An API account |
 | API Key | API key | |

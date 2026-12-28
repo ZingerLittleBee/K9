@@ -749,11 +749,16 @@ private struct TaskRowView: View, Equatable {
                !step.hasPrefix("Finished (") {
                 return step
             }
-            if task.autoMergeSkipsCI {
+            let ciWait = task.autoMergeCIWait ?? .all
+            let waitsForRequiredCI = ciWait == .required && task.hasRequiredCI
+            let gateStatus = task.mergeGateStatus(ciWait: ciWait)
+            if ciWait == .nothing || (waitsForRequiredCI && gateStatus == .passing) {
                 return String(localized: "Waiting for GitHub to allow the merge")
             }
-            if task.ciStatus == .pending || task.ciStatus == .actionRequired {
-                return String(localized: "Waiting for CI to auto-merge")
+            if gateStatus == .pending || gateStatus == .actionRequired {
+                return waitsForRequiredCI
+                    ? String(localized: "Waiting for required CI to auto-merge")
+                    : String(localized: "Waiting for CI to auto-merge")
             }
         }
         return nil

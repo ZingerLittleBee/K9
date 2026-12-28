@@ -4201,7 +4201,7 @@ public final class K9Store {
         _ task: TaskRecord,
         method: PRMergeMethod = .merge,
         pushFixes: Bool = false,
-        waitForCI: Bool = true,
+        ciWait: MergeCIWait = .required,
         publishingDrafts drafts: [DraftRecord] = []
     ) async -> Bool {
         for draft in drafts {
@@ -4211,23 +4211,24 @@ public final class K9Store {
             "task_id": .string(task.id),
             "method": .string(method.rawValue),
             "push_fixes": .bool(pushFixes),
-            "wait_for_ci": .bool(waitForCI)
+            "wait_for_ci": .string(ciWait.rawValue)
         ]
         let numberText = String(task.number)
+        let mergesAtOnce = task.mergesAtOnce(ciWait: ciWait, pushFixes: pushFixes)
         let label: String
-        if pushFixes && waitForCI {
+        if pushFixes && !mergesAtOnce {
             label = String(localized: "Pushing the fixes and turning on auto-merge for PR #\(numberText)…")
         } else if pushFixes {
             label = String(localized: "Pushing the fixes and merging PR #\(numberText)…")
-        } else if waitForCI {
+        } else if !mergesAtOnce {
             label = String(localized: "Turning on auto-merge for PR #\(numberText)…")
         } else {
             label = String(localized: "Merging PR #\(numberText)…")
         }
 
-        let failure = waitForCI
-            ? String(localized: "Couldn't turn on auto-merge for PR #\(numberText).")
-            : String(localized: "Couldn't merge PR #\(numberText).")
+        let failure = mergesAtOnce
+            ? String(localized: "Couldn't merge PR #\(numberText).")
+            : String(localized: "Couldn't turn on auto-merge for PR #\(numberText).")
         errorMessage = nil
         beginAction(.mergePr, on: task.id, label: label)
         defer {

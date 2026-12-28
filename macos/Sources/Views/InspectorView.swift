@@ -869,14 +869,17 @@ struct InspectorView: View {
         let methodTitle = (task.autoMergeMethodEnum ?? .merge).title
         let isConflicting = conflictState == .conflicting
         let omitsPRActions = nextStepOmitsPRActions(task)
-        let detail: String = switch (isConflicting, task.autoMergeSkipsCI) {
-        case (true, true):
+        let ciWait = task.autoMergeCIWait ?? .all
+        let detail: String = switch (isConflicting, ciWait) {
+        case (true, .nothing):
             String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first, then merge without waiting for CI.")
-        case (true, false):
+        case (true, _):
             String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
-        case (false, true):
+        case (false, .required) where task.hasRequiredCI || task.ciChecks.isEmpty:
+            String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once the required CI checks pass.")
+        case (false, .nothing):
             String(localized: "K9 will merge and clean up as soon as GitHub allows it, without waiting for CI to finish.")
-        case (false, false):
+        case (false, _):
             String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
         }
 
@@ -918,7 +921,7 @@ struct InspectorView: View {
                                         decisionCard: artifacts.decisionCard,
                                         diffSummary: artifacts.diffSummary,
                                         pushFixes: artifacts.diffSummary?.hasAheadCommits == true,
-                                        defaultWaitForCI: false
+                                        defaultCIWait: .nothing
                                     )
                                 )
                             }
@@ -2802,7 +2805,7 @@ struct InspectorView: View {
                 Task { await store.cancelFixCILoop(for: task) }
             }
             if conflictState != .conflicting {
-                mergePRButton(task, artifacts: artifacts, title: String(localized: "Merge PR…"), waitsForCI: true)
+                mergePRButton(task, artifacts: artifacts, title: String(localized: "Merge PR…"))
             }
         } else if task.isPR && conflictState == .conflicting {
             if task.isAutoMergeArmed {
@@ -2816,7 +2819,7 @@ struct InspectorView: View {
             )
         } else if task.isPR && task.isAutoMergeArmed {
             cancelAutoMergeButton(task)
-            mergePRButton(task, artifacts: artifacts, title: String(localized: "Merge Now…"), waitsForCI: false)
+            mergePRButton(task, artifacts: artifacts, title: String(localized: "Merge Now…"), ciWait: .nothing)
             if isCIFailing {
                 fixCIButton(task, isFilled: isYours)
             }
@@ -3063,7 +3066,7 @@ struct InspectorView: View {
         artifacts: TaskArtifacts,
         title: String,
         pushesFixes: Bool? = nil,
-        waitsForCI: Bool? = nil,
+        ciWait: MergeCIWait? = nil,
         isFilled: Bool = false
     ) -> some View {
         let isTracking = task.status == .tracking
@@ -3074,7 +3077,7 @@ struct InspectorView: View {
                     decisionCard: isTracking ? nil : artifacts.decisionCard,
                     diffSummary: artifacts.diffSummary,
                     pushFixes: pushesFixes ?? (!isTracking && artifacts.diffSummary?.hasAheadCommits == true),
-                    defaultWaitForCI: waitsForCI
+                    defaultCIWait: ciWait
                 )
             )
         }

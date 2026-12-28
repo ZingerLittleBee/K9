@@ -717,7 +717,7 @@ struct MergePRSheet: View {
 
     @State private var method: PRMergeMethod = .merge
     @State private var pushFixes: Bool
-    @State private var waitForCI: Bool
+    @State private var ciWait: MergeCIWait
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
     @State private var isClosed = false
@@ -728,22 +728,30 @@ struct MergePRSheet: View {
         self.context = context
         _method = State(initialValue: context.task.autoMergeMethodEnum ?? .merge)
         _pushFixes = State(initialValue: context.pushFixes)
-        _waitForCI = State(initialValue: context.defaultWaitForCI ?? true)
+        _ciWait = State(initialValue: context.defaultCIWait ?? context.task.autoMergeCIWait ?? .required)
+    }
+
+    private var mergesAtOnce: Bool {
+        mergesAtOnce(ciWait)
+    }
+
+    private func mergesAtOnce(_ option: MergeCIWait) -> Bool {
+        context.task.mergesAtOnce(ciWait: option, pushFixes: pushFixes)
     }
 
     private var primaryButtonTitle: String {
-        if waitForCI {
+        if mergesAtOnce {
             return pushFixes
-                ? String(localized: "Push & Auto-Merge")
-                : String(localized: "Turn On Auto-Merge")
+                ? String(localized: "Push & Merge Now")
+                : String(localized: "Merge Now")
         }
         return pushFixes
-            ? String(localized: "Push & Merge Now")
-            : String(localized: "Merge Now")
+            ? String(localized: "Push & Auto-Merge")
+            : String(localized: "Turn On Auto-Merge")
     }
 
     private var primaryButtonSymbol: String {
-        waitForCI ? "clock.badge.checkmark" : "arrow.triangle.merge"
+        mergesAtOnce ? "arrow.triangle.merge" : "clock.badge.checkmark"
     }
 
     private var commitsToShow: [String] {
@@ -852,22 +860,31 @@ struct MergePRSheet: View {
                 }
             }
 
-            K9CheckboxRow(
-                title: String(localized: "Auto-merge after CI passes"),
-                isOn: $waitForCI,
-                isDisabled: isSubmitting
-            ) {
-                waitForCIDetail
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: K9TextScale.shared.scaled(46),
-                        alignment: .topLeading
-                    )
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsSheetField(title: String(localized: "When to Merge")) {
+                    Picker("", selection: $ciWait) {
+                        ForEach(MergeCIWait.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(isSubmitting)
+                }
+
+                ZStack(alignment: .topLeading) {
+                    ForEach(MergeCIWait.allCases) { option in
+                        ciWaitDetail(option)
+                            .opacity(option == ciWait ? 1 : 0)
+                            .accessibilityHidden(option != ciWait)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(K9Layout.wellInset)
+                .k9WellSurface()
             }
-            .padding(K9Layout.wellInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .k9WellSurface()
 
             K9Callout(hue: nil, symbolName: "info.circle", message: cleanupMessage)
 
@@ -900,16 +917,40 @@ struct MergePRSheet: View {
         .onDisappear { isClosed = true }
     }
 
+    private func ciWaitExplanation(_ option: MergeCIWait) -> String {
+        let task = context.task
+        if task.ciStatus == .passing && mergesAtOnce(option) {
+            return String(localized: "All CI checks are already passing. The PR merges right away.")
+        }
+        guard option == .required else {
+            return pushFixes
+                ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+        }
+        if !task.ciChecks.isEmpty && !task.hasRequiredCI {
+            return String(localized: "K9 found no required CI checks for \(task.effectiveBaseBranch) on GitHub, so it merges after all checks pass and cancels with a notification if one fails.")
+        }
+        if mergesAtOnce(option) {
+            return String(localized: "The required CI checks have passed. The PR merges right away, even if other checks are still running or failed.")
+        }
+        return pushFixes
+            ? String(localized: "K9 will push your local commits and check GitHub CI every 20s. It merges and cleans up once the required checks pass, even if others are still running or failed, and cancels with a notification if a required check fails.")
+            : String(localized: "K9 will check GitHub CI every 20s. It merges and cleans up once the required checks pass, even if others are still running or failed, and cancels with a notification if a required check fails.")
+    }
+
     @ViewBuilder
-    private var waitForCIDetail: some View {
-        if waitForCI {
-            Text(
-                pushFixes
-                    ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                    : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-            )
-            .font(.k9(.caption))
-            .foregroundStyle(K9TextColor.secondary)
+    private func ciWaitDetail(_ option: MergeCIWait) -> some View {
+        if option != .nothing {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ciWaitExplanation(option))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                if option == .required && !context.task.requiredCIChecks.isEmpty {
+                    Text("Required: \(context.task.requiredCIChecks.map(\.name).joined(separator: ", "))")
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                }
+            }
         } else if pushFixes || context.task.ciStatus != .passing {
             HStack(alignment: .top, spacing: 6) {
                 K9LineAlignedIcon(
@@ -949,7 +990,7 @@ struct MergePRSheet: View {
                 if isConflicting {
                     return String(localized: "GitHub CI is running (\(pending) pending), and will re-run after merge conflicts are resolved.")
                 }
-                return String(localized: "GitHub CI is still running (\(pending) pending). Consider waiting for checks to finish before merging.")
+                return String(localized: "GitHub CI is still running (\(pending) pending).")
             case .actionRequired:
                 if isConflicting {
                     return String(localized: "A GitHub Actions workflow awaits approval; resolve merge conflicts first so CI runs on the merged commit.")
@@ -980,7 +1021,7 @@ struct MergePRSheet: View {
                 context.task,
                 method: method,
                 pushFixes: pushFixes,
-                waitForCI: waitForCI,
+                ciWait: ciWait,
                 publishingDrafts: publishesReplies ? pendingReplies : []
             )
             isSubmitting = false

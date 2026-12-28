@@ -1250,6 +1250,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
     public let conclusion: String?
     public let url: String?
     public let workflow: String?
+    public let isRequired: Bool?
 
     enum CodingKeys: String, CodingKey {
         case name
@@ -1259,6 +1260,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
         case detailsUrl
         case workflow
         case workflowName
+        case isRequired = "required"
     }
 
     public init(
@@ -1266,19 +1268,22 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
         status: String,
         conclusion: String? = nil,
         url: String? = nil,
-        workflow: String? = nil
+        workflow: String? = nil,
+        isRequired: Bool? = nil
     ) {
         self.name = name
         self.status = status
         self.conclusion = conclusion
         self.url = url
         self.workflow = workflow
+        self.isRequired = isRequired
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
         status = try container.decode(String.self, forKey: .status)
+        isRequired = try container.decodeIfPresent(Bool.self, forKey: .isRequired)
         conclusion = try container.decodeIfPresent(String.self, forKey: .conclusion)
         url = (try? container.decodeIfPresent(String.self, forKey: .url))
             ?? (try? container.decodeIfPresent(String.self, forKey: .detailsUrl))
@@ -1293,6 +1298,7 @@ public struct CICheckItem: Identifiable, Codable, Equatable, Hashable, Sendable 
         try container.encodeIfPresent(conclusion, forKey: .conclusion)
         try container.encodeIfPresent(url, forKey: .url)
         try container.encodeIfPresent(workflow, forKey: .workflow)
+        try container.encodeIfPresent(isRequired, forKey: .isRequired)
     }
 
     public var id: String {
@@ -1584,7 +1590,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let conflictFilesJson: String?
     public let autoMergeMethod: String?
     public let autoMergeSha: String?
-    public let autoMergeSkipCIRaw: Int
+    public let autoMergeCIWait: MergeCIWait?
     public let ciFixLoopActiveRaw: Int
     public let ciFixAttempt: Int
     public let ciFixMaxAttempts: Int
@@ -1710,7 +1716,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case conflictFilesJson = "conflict_files_json"
         case autoMergeMethod = "auto_merge_method"
         case autoMergeSha = "auto_merge_sha"
-        case autoMergeSkipCIRaw = "auto_merge_skip_ci"
+        case autoMergeCIWait = "auto_merge_ci_wait"
         case ciFixLoopActiveRaw = "ci_fix_loop_active"
         case ciFixAttempt = "ci_fix_attempt"
         case ciFixMaxAttempts = "ci_fix_max_attempts"
@@ -1822,13 +1828,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         conflictFilesJson = try container.decodeIfPresent(String.self, forKey: .conflictFilesJson)
         autoMergeMethod = try container.decodeIfPresent(String.self, forKey: .autoMergeMethod)
         autoMergeSha = try container.decodeIfPresent(String.self, forKey: .autoMergeSha)
-        if let intVal = try? container.decodeIfPresent(Int.self, forKey: .autoMergeSkipCIRaw) {
-            autoMergeSkipCIRaw = intVal
-        } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .autoMergeSkipCIRaw) {
-            autoMergeSkipCIRaw = boolVal ? 1 : 0
-        } else {
-            autoMergeSkipCIRaw = 0
-        }
+        autoMergeCIWait = try container.decodeIfPresent(MergeCIWait.self, forKey: .autoMergeCIWait)
         if let intVal = try? container.decodeIfPresent(Int.self, forKey: .ciFixLoopActiveRaw) {
             ciFixLoopActiveRaw = intVal
         } else if let boolVal = try? container.decodeIfPresent(Bool.self, forKey: .ciFixLoopActiveRaw) {
@@ -2101,8 +2101,29 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         ciFixLoopActiveRaw != 0
     }
 
-    public var autoMergeSkipsCI: Bool {
-        autoMergeSkipCIRaw != 0
+    public var requiredCIChecks: [CICheckItem] {
+        ciChecks.filter { $0.isRequired == true }
+    }
+
+    public var hasRequiredCI: Bool {
+        ciChecks.contains { $0.isRequired != nil }
+    }
+
+    public func mergeGateStatus(ciWait: MergeCIWait) -> CIStatus? {
+        guard ciWait == .required, hasRequiredCI else { return ciStatus }
+        let checks = requiredCIChecks
+        if checks.contains(where: \.isFailing) { return .failing }
+        if checks.contains(where: \.isActionRequired) { return .actionRequired }
+        return !checks.isEmpty && checks.allSatisfy(\.isPassing) ? .passing : .pending
+    }
+
+    public func mergesAtOnce(ciWait: MergeCIWait, pushFixes: Bool) -> Bool {
+        if ciWait == .nothing { return true }
+        let mergeState = mergeStateStatus?.uppercased()
+        return !pushFixes
+            && mergeState != "BEHIND"
+            && mergeState != "BLOCKED"
+            && mergeGateStatus(ciWait: ciWait) == .passing
     }
 
     public var ciFixShortSha: String? {
@@ -3111,6 +3132,22 @@ public enum PRMergeMethod: String, Codable, CaseIterable, Identifiable, Hashable
         case .merge: return String(localized: "Merge")
         case .squash: return String(localized: "Squash")
         case .rebase: return String(localized: "Rebase")
+        }
+    }
+}
+
+public enum MergeCIWait: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case required = "required"
+    case all = "all"
+    case nothing = "none"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .required: return String(localized: "After Required CI")
+        case .all: return String(localized: "After All CI")
+        case .nothing: return String(localized: "Right Away")
         }
     }
 }

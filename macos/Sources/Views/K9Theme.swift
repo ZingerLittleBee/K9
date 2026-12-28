@@ -2164,20 +2164,20 @@ struct MergePRContext: Identifiable, Equatable {
     let decisionCard: DecisionCard?
     let diffSummary: WorktreeDiffSummary?
     let pushFixes: Bool
-    let defaultWaitForCI: Bool?
+    let defaultCIWait: MergeCIWait?
 
     init(
         task: TaskRecord,
         decisionCard: DecisionCard?,
         diffSummary: WorktreeDiffSummary?,
         pushFixes: Bool,
-        defaultWaitForCI: Bool? = nil
+        defaultCIWait: MergeCIWait? = nil
     ) {
         self.task = task
         self.decisionCard = decisionCard
         self.diffSummary = diffSummary
         self.pushFixes = pushFixes
-        self.defaultWaitForCI = defaultWaitForCI
+        self.defaultCIWait = defaultCIWait
     }
 }
 
