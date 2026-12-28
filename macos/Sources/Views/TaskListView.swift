@@ -755,6 +755,9 @@ private struct TaskRowView: View, Equatable {
             if ciWait == .nothing || (waitsForRequiredCI && gateStatus == .passing) {
                 return String(localized: "Waiting for GitHub to allow the merge")
             }
+            if task.hasNoCIChecks {
+                return String(localized: "No CI so far, waiting to auto-merge")
+            }
             if gateStatus == .pending || gateStatus == .actionRequired {
                 return waitsForRequiredCI
                     ? String(localized: "Waiting for required CI to auto-merge")

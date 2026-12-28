@@ -875,10 +875,12 @@ struct InspectorView: View {
             String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first, then merge without waiting for CI.")
         case (true, _):
             String(localized: "Paused for merge conflicts with \(task.baseRef). K9 will resolve conflicts first before waiting for CI to auto-merge.")
-        case (false, .required) where task.hasRequiredCI || task.ciChecks.isEmpty:
-            String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once the required CI checks pass.")
         case (false, .nothing):
             String(localized: "K9 will merge and clean up as soon as GitHub allows it, without waiting for CI to finish.")
+        case (false, _) where task.hasNoCIChecks:
+            String(localized: "This PR has no CI checks so far. K9 will merge and clean up once none have shown up for 5 minutes and GitHub allows the merge.")
+        case (false, .required) where task.hasRequiredCI || task.ciChecks.isEmpty:
+            String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once the required CI checks pass.")
         case (false, _):
             String(localized: "Monitoring GitHub CI every 20s. K9 will merge and clean up automatically once all checks pass.")
         }

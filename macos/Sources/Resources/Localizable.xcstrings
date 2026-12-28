@@ -3896,6 +3896,23 @@
         }
       }
     },
+    "No CI so far, waiting to auto-merge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No CI so far, waiting to auto-merge"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无 CI，等待自动合并"
+          }
+        }
+      }
+    },
     "Required: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6731,6 +6748,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "这份分析针对的是更早的提交。PR 之后有了新改动，决策简报描述的是当前提交。"
+          }
+        }
+      }
+    },
+    "This PR has no CI checks so far. K9 merges and cleans up once none have shown up for 5 minutes. If some do, K9 waits for them.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PR has no CI checks so far. K9 merges and cleans up once none have shown up for 5 minutes. If some do, K9 waits for them."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 PR 目前没有 CI 检查。连续 5 分钟没有出现检查，K9 就会合并并清理；如果出现了，会等它们通过。"
+          }
+        }
+      }
+    },
+    "This PR has no CI checks so far. K9 will merge and clean up once none have shown up for 5 minutes and GitHub allows the merge.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This PR has no CI checks so far. K9 will merge and clean up once none have shown up for 5 minutes and GitHub allows the merge."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个 PR 目前没有 CI 检查。连续 5 分钟没有出现检查，并且 GitHub 允许合并，K9 就会合并并清理。"
           }
         }
       }

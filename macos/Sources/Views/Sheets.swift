@@ -922,6 +922,9 @@ struct MergePRSheet: View {
         if task.ciStatus == .passing && mergesAtOnce(option) {
             return String(localized: "All CI checks are already passing. The PR merges right away.")
         }
+        if task.hasNoCIChecks && !pushFixes {
+            return String(localized: "This PR has no CI checks so far. K9 merges and cleans up once none have shown up for 5 minutes. If some do, K9 waits for them.")
+        }
         guard option == .required else {
             return pushFixes
                 ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")

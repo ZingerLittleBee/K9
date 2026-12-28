@@ -2109,6 +2109,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         ciChecks.contains { $0.isRequired != nil }
     }
 
+    public var hasNoCIChecks: Bool {
+        (ciStatus ?? CIStatus.none) == CIStatus.none && ciChecks.isEmpty
+    }
+
     public func mergeGateStatus(ciWait: MergeCIWait) -> CIStatus? {
         guard ciWait == .required, hasRequiredCI else { return ciStatus }
         let checks = requiredCIChecks
