@@ -206,7 +206,7 @@ struct TranscriptRowsView: View {
                 Image(systemName: "person.fill")
                     .font(.k9Icon(10, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14)
+                    .k9IconSlot(14)
                 Text(row.text)
                     .font(.k9(.caption))
                     .foregroundStyle(.primary)
@@ -265,7 +265,7 @@ private struct TranscriptRowIcon: View {
         Image(systemName: symbolName)
             .font(.k9Icon(10.5, weight: .medium))
             .foregroundStyle(K9TextColor.secondary)
-            .frame(width: 14)
+            .k9IconSlot(14)
             .accessibilityHidden(true)
     }
 }
@@ -516,14 +516,7 @@ private struct TranscriptToolRow: View {
                     .padding(4)
                     .help(String(localized: "Copy output"))
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(K9Surface.inputFill(colorScheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
+                .k9InputSurface()
                 if tool.outputTruncated {
                     Text(String(localized: "Output truncated."))
                         .font(.k9(.meta))

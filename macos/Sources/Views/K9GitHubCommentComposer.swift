@@ -508,14 +508,7 @@ struct K9GrowingTextEditor: View {
             )
             .frame(height: min(max(measuredHeight, minHeight), maxHeight))
         }
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9InputSurface(isEditor: true)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.7 : 1)
     }

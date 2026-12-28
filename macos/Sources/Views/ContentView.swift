@@ -173,11 +173,13 @@ struct ContentView: View {
                         .zIndex(20)
                 }
 
-                SidebarToggleButton(
-                    isShown: usesInlineSidebar ? !store.isSidebarCollapsed : isSidebarDrawerPresented,
-                    isDrawerOpen: !usesInlineSidebar && isSidebarDrawerPresented,
-                    colorScheme: colorScheme,
-                    leadingPadding: Self.sidebarToggleLeading
+                K9IconButton(
+                    symbolName: "sidebar.left",
+                    label: (usesInlineSidebar ? !store.isSidebarCollapsed : isSidebarDrawerPresented)
+                        ? String(localized: "Hide Sidebar")
+                        : String(localized: "Show Sidebar"),
+                    shortcut: "⌘/",
+                    isOn: !usesInlineSidebar && isSidebarDrawerPresented
                 ) {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         if usesInlineSidebar {
@@ -187,6 +189,8 @@ struct ContentView: View {
                         }
                     }
                 }
+                .frame(height: K9Surface.topChromeHeight)
+                .padding(.leading, Self.sidebarToggleLeading)
                 .zIndex(30)
 
                 if showsNavigationControls {
@@ -399,7 +403,7 @@ struct ContentView: View {
     private var sidebarDrawerOverlay: some View {
         let drawerWidth = min(Self.sidebarWidth, max(220, windowWidth - 52))
         return ZStack(alignment: .leading) {
-            Color.black.opacity(colorScheme == .dark ? 0.44 : 0.22)
+            K9Surface.scrim(colorScheme)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
@@ -420,7 +424,7 @@ struct ContentView: View {
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(width: 0.5)
             }
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 20, x: 4, y: 0)
+            .k9Elevation(.drawer(.leading))
             .transition(.move(edge: .leading))
         }
     }
@@ -504,7 +508,7 @@ struct ContentView: View {
         let isFullWidthOverlay = layoutMode == .compact
         ZStack(alignment: .trailing) {
             if !isFullWidthOverlay {
-                Color.black.opacity(colorScheme == .dark ? 0.40 : 0.18)
+                K9Surface.scrim(colorScheme)
                     .onTapGesture {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             if store.activeSimulatorUdid != nil {
@@ -534,7 +538,7 @@ struct ContentView: View {
                         .frame(maxWidth: isFullWidthOverlay ? .infinity : nil, maxHeight: .infinity)
                 }
             }
-            .shadow(color: isFullWidthOverlay ? .clear : .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 20, x: -4, y: 0)
+            .k9Elevation(isFullWidthOverlay ? nil : .drawer(.trailing))
             .transition(.move(edge: .trailing))
         }
     }
@@ -1028,111 +1032,20 @@ struct ContentView: View {
     }
 }
 
-private struct SidebarToggleButton: View {
-    let isShown: Bool
-    let isDrawerOpen: Bool
-    let colorScheme: ColorScheme
-    let leadingPadding: CGFloat
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "sidebar.left")
-                .font(.k9Icon(13, weight: .regular))
-                .foregroundStyle(isHovered || isDrawerOpen ? Color.primary : K9TextColor.secondary)
-                .frame(width: 26, height: 24, alignment: .center)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(
-                            isHovered
-                                ? K9Surface.hoverFill(colorScheme)
-                                : (isDrawerOpen ? K9Surface.subtleFill(colorScheme) : Color.clear)
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .accessibilityLabel(
-            isShown
-                ? String(localized: "Hide Sidebar")
-                : String(localized: "Show Sidebar")
-        )
-        .help(isShown ? String(localized: "Hide Sidebar (⌘/)") : String(localized: "Show Sidebar (⌘/)"))
-        .frame(height: K9Surface.topChromeHeight, alignment: .center)
-        .padding(.leading, leadingPadding)
-    }
-}
-
-private struct TopChromeIconButton: View {
-    let symbol: String
-    let disabled: Bool
-    let label: String
-    let help: String
-    var isActive: Bool = false
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    var body: some View {
-        let highlighted = isHovered && !disabled
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.k9Icon(12, weight: .medium))
-                .foregroundStyle(isActive ? Color.accentColor : (highlighted ? Color.primary : K9TextColor.secondary))
-                .frame(width: 26, height: 24, alignment: .center)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(
-                            isActive
-                                ? Color.accentColor.opacity(0.14)
-                                : (highlighted ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.4 : 1)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .accessibilityLabel(label)
-        .help(help)
-    }
-}
-
 private struct NavigationControlsView: View {
     @Bindable var store: K9Store
     let leadingPadding: CGFloat
 
     var body: some View {
         HStack(spacing: ContentView.navigationButtonSpacing) {
-            TopChromeIconButton(
-                symbol: "chevron.left",
-                disabled: !store.canGoBack,
-                label: String(localized: "Back"),
-                help: String(localized: "Back (⌘[)")
-            ) {
+            K9IconButton(symbolName: "chevron.left", label: String(localized: "Back"), shortcut: "⌘[") {
                 store.goBack()
             }
-            TopChromeIconButton(
-                symbol: "chevron.right",
-                disabled: !store.canGoForward,
-                label: String(localized: "Forward"),
-                help: String(localized: "Forward (⌘])")
-            ) {
+            .disabled(!store.canGoBack)
+            K9IconButton(symbolName: "chevron.right", label: String(localized: "Forward"), shortcut: "⌘]") {
                 store.goForward()
             }
+            .disabled(!store.canGoForward)
         }
         .frame(height: K9Surface.topChromeHeight, alignment: .center)
         .padding(.leading, leadingPadding)
@@ -1155,6 +1068,10 @@ private struct TopChromeBarView: View {
 
     private var usesCompactHarnessMenus: Bool {
         topBarContentWidth < 530
+    }
+
+    private var disconnectedReason: String? {
+        store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped")
     }
 
     private var collapsesTopActionsIntoMenu: Bool {
@@ -1301,12 +1218,10 @@ private struct TopChromeBarView: View {
                 if store.scopeHasIOSRepo && !store.simulators.isEmpty {
                     let preferredUdid = activeInspectorTask?.simulatorUdid ?? store.simulators.first?.udid
                     let isSimOpen = store.activeSimulatorUdid != nil
-                    TopChromeIconButton(
-                        symbol: "iphone",
-                        disabled: false,
+                    K9IconButton(
+                        symbolName: "iphone",
                         label: isSimOpen ? String(localized: "Hide Live Simulator") : String(localized: "Show Live Simulator"),
-                        help: isSimOpen ? String(localized: "Hide Live Simulator") : String(localized: "Show Live Simulator inside K9"),
-                        isActive: isSimOpen
+                        isOn: isSimOpen
                     ) {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             if isSimOpen {
@@ -1320,12 +1235,10 @@ private struct TopChromeBarView: View {
 
                 if store.scopeHasWebRepo, let previewTask = activeInspectorTask, previewTask.isWebRepo {
                     let isPreviewOpen = store.activePreviewTaskId == previewTask.id
-                    TopChromeIconButton(
-                        symbol: "globe",
-                        disabled: false,
+                    K9IconButton(
+                        symbolName: "globe",
                         label: isPreviewOpen ? String(localized: "Hide Live Preview") : String(localized: "Show Live Preview"),
-                        help: isPreviewOpen ? String(localized: "Hide Live Preview") : String(localized: "Show this task's live preview inside K9"),
-                        isActive: isPreviewOpen
+                        isOn: isPreviewOpen
                     ) {
                         withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                             if isPreviewOpen {
@@ -1345,22 +1258,21 @@ private struct TopChromeBarView: View {
                         .allowsHitTesting(false)
                 }
 
-                TopChromeIconButton(
-                    symbol: "plus",
-                    disabled: !store.connectionState.isConnected,
+                K9IconButton(
+                    symbolName: "plus",
                     label: store.scopeHasGitHubRepo
                         ? String(localized: "New Task or Enqueue")
                         : String(localized: "New Task"),
-                    help: store.scopeHasGitHubRepo
-                        ? String(localized: "New Task or Enqueue (⌘N)")
-                        : String(localized: "New Task (⌘N)")
+                    shortcut: "⌘N",
+                    disabledReason: disconnectedReason
                 ) {
                     isEnqueueSheetPresented = true
                 }
+                .disabled(!store.connectionState.isConnected)
 
                 if store.scopeHasGitHubRepo {
                     if collapsesTopActionsIntoMenu {
-                        Menu {
+                        K9IconMenu(label: String(localized: "More Actions")) {
                             Button {
                                 Task { await store.syncNow() }
                             } label: {
@@ -1379,39 +1291,29 @@ private struct TopChromeBarView: View {
                                 )
                             }
                             .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.k9Icon(12, weight: .medium))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .frame(width: 26, height: 24, alignment: .center)
-                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help(String(localized: "More Actions"))
                     } else {
-                        TopChromeIconButton(
-                            symbol: "arrow.clockwise",
-                            disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                        K9IconButton(
+                            symbolName: "arrow.clockwise",
                             label: String(localized: "Sync Now"),
-                            help: String(localized: "Sync Now with GitHub (⌘R)")
+                            shortcut: "⌘R",
+                            disabledReason: disconnectedReason
                         ) {
                             Task { await store.syncNow() }
                         }
+                        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
 
-                        TopChromeIconButton(
-                            symbol: store.serverPaused == true ? "play.fill" : "pause.fill",
-                            disabled: !store.connectionState.isConnected || store.isPerformingAction,
+                        K9IconButton(
+                            symbolName: store.serverPaused == true ? "play.fill" : "pause.fill",
                             label: store.serverPaused == true
                                 ? String(localized: "Resume Polling")
                                 : String(localized: "Pause Polling"),
-                            help: store.serverPaused == true
-                                ? String(localized: "Resume Polling (⌘P)")
-                                : String(localized: "Pause Polling (⌘P)")
+                            shortcut: "⌘P",
+                            disabledReason: disconnectedReason
                         ) {
                             Task { await store.togglePausePolling() }
                         }
+                        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
                     }
                 }
             }
@@ -1520,7 +1422,6 @@ private struct TopHarnessMenuButton: View {
 private struct ContentStatusBannersView: View {
     @Bindable var store: K9Store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     private var isServerStopped: Bool {
         store.connectionState == .serverStopped
@@ -1541,15 +1442,12 @@ private struct ContentStatusBannersView: View {
     var body: some View {
         VStack(spacing: 0) {
             if showsServerStoppedBanner {
-                serverStoppedBanner
+                serverStoppedStrip
                     .transition(
                         reduceMotion
                             ? .opacity
                             : .move(edge: .top).combined(with: .opacity)
                     )
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
             }
 
             if showsOutdatedServerBanner, let outdated = store.outdatedServer {
@@ -1559,9 +1457,6 @@ private struct ContentStatusBannersView: View {
                             ? .opacity
                             : .move(edge: .top).combined(with: .opacity)
                     )
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
             }
 
             if let memoryNotice {
@@ -1571,9 +1466,6 @@ private struct ContentStatusBannersView: View {
                             ? .opacity
                             : .move(edge: .top).combined(with: .opacity)
                     )
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
             }
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsServerStoppedBanner)
@@ -1581,38 +1473,24 @@ private struct ContentStatusBannersView: View {
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: memoryNotice != nil)
     }
 
-    private var serverStoppedBanner: some View {
-        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                K9LineAlignedIcon(
-                    symbolName: "bolt.slash.circle.fill",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 14,
-                    boxWidth: 16,
-                    lineHeight: 16
-                )
-                Text("K9 server is stopped. Start the daemon to resume live polling, Rex monitoring, and IPC actions.")
-                    .font(.k9(.caption, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } trailing: {
+    private var serverStoppedStrip: some View {
+        K9StatusStrip(
+            hue: .amber,
+            symbolName: "bolt.slash.circle.fill",
+            message: String(localized: "K9 server is stopped. Start it to resume syncing, Rex monitoring, and actions.")
+        ) {
             Button {
                 Task { await store.startServer() }
             } label: {
                 K9ActionButtonLabel(
                     title: String(localized: "Start K9 Server"),
                     symbolName: "play.fill",
-                    iconSize: 10,
                     weight: .semibold
                 )
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
             .disabled(store.isPerformingAction)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(nsColor: .systemOrange).opacity(0.14))
     }
 }
 
@@ -2086,7 +1964,6 @@ private struct ContentToastOverlayView: View {
     let dockedLivePanelWidth: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let toastMaxWidth = min(380, max(220, windowWidth - 28))
@@ -2112,68 +1989,21 @@ private struct ContentToastOverlayView: View {
 
         VStack(alignment: .trailing, spacing: 8) {
             if let error = store.errorMessage {
-                HStack(alignment: .center, spacing: 8) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 13,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(error)
-                        .font(.k9(.caption, weight: .medium))
-                        .lineLimit(2)
-                    Button {
+                K9Toast(tone: .failed, message: error) {
+                    K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss error")) {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                             store.clearError()
                         }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.k9Icon(10, weight: .bold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .frame(width: 20, height: 20, alignment: .center)
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Dismiss error"))
                 }
-                .padding(.leading, 13)
-                .padding(.trailing, 8)
-                .padding(.vertical, 9)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .strokeBorder(Color(nsColor: .systemRed).opacity(0.35), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 12, y: 4)
                 .frame(maxWidth: toastMaxWidth, alignment: .trailing)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
             if let notice = store.noticeMessage, store.errorMessage == nil, store.selectedTab != .liveRex {
-                HStack(alignment: .center, spacing: 8) {
-                    K9LineAlignedIcon(
-                        symbolName: "checkmark.circle.fill",
-                        color: K9Hue.green.symbolColor,
-                        iconSize: K9IconSize.standard,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(notice)
-                        .font(.k9(.caption, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 8)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
-                .frame(maxWidth: min(340, toastMaxWidth), alignment: .trailing)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                K9Toast(tone: .done, message: notice)
+                    .frame(maxWidth: min(340, toastMaxWidth), alignment: .trailing)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(.trailing, toastTrailing)

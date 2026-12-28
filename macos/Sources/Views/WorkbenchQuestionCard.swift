@@ -93,11 +93,11 @@ struct WorkbenchQuestionCard: View {
         .padding(.vertical, compact ? 11 : 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: K9Radius.sheet, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
                 .fill(K9Surface.cardFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.sheet, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
         .environment(\.openURL, OpenURLAction { url in
@@ -182,14 +182,7 @@ struct WorkbenchQuestionCard: View {
                     .lineLimit(1...4)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface(isEditor: true)
                     .padding(.leading, 22)
                     .transition(.opacity)
             }
@@ -244,7 +237,7 @@ struct WorkbenchQuestionCard: View {
             Image(systemName: question.state == "answered" ? "checkmark" : "minus")
                 .font(.k9Icon(10, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
-                .frame(width: 14)
+                .k9IconSlot(14)
             Text(resolvedText)
                 .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)

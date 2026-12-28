@@ -16,6 +16,7 @@ struct LiveRexHostHeader: View {
     let onToggle: () -> Void
     let onNewSession: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
@@ -41,22 +42,17 @@ struct LiveRexHostHeader: View {
                 Color.clear
                     .frame(width: buttonSide, height: 1)
 
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(9, weight: .bold))
-                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .foregroundStyle(isHovered ? K9TextColor.secondary : K9TextColor.tertiary)
+                K9DisclosureChevron(isExpanded: !isCollapsed, isHighlighted: isHovered)
                     .frame(width: LiveRexHostMetrics.chevronSlot)
                     .help(isCollapsed ? String(localized: "Expand") : String(localized: "Collapse"))
-                    .accessibilityHidden(true)
             }
             .padding(.horizontal, LiveRexHostMetrics.horizontalPadding)
             .frame(height: K9TextScale.shared.scaled(28))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(Color.primary.opacity(isHovered ? 0.06 : 0))
+                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
@@ -102,12 +98,8 @@ struct LiveRexHostStatusRow: View {
     private var content: some View {
         switch kind {
         case .connecting:
-            let side = K9TextScale.shared.scaled(12)
             HStack(spacing: LiveRexHostMetrics.spacing) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(side / 16)
-                    .frame(width: side, height: side)
+                K9Spinner()
                     .frame(width: LiveRexHostMetrics.iconSlot)
                 Text("Connecting…")
                     .font(.k9(.meta))

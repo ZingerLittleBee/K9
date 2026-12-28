@@ -35,7 +35,7 @@ struct K9AgentIndicatorView: View {
                 )
         case .replied:
             Circle()
-                .fill(inverted ? Color.white : Color.accentColor)
+                .fill(inverted ? Color.white : K9Hue.blue.symbolColor)
                 .frame(width: dot, height: dot)
         }
     }

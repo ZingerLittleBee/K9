@@ -183,7 +183,7 @@ struct LiveRexView: View {
 
             if usesCompactRail && isCompactRailPresented {
                 ZStack(alignment: .leading) {
-                    Color.black.opacity(colorScheme == .dark ? 0.42 : 0.20)
+                    K9Surface.scrim(colorScheme)
                         .onTapGesture {
                             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                                 isCompactRailPresented = false
@@ -199,7 +199,7 @@ struct LiveRexView: View {
                             .fill(K9Surface.columnSeam(colorScheme))
                             .frame(width: 0.5)
                     }
-                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 18, x: 4, y: 0)
+                    .k9Elevation(.drawer(.leading))
                     .transition(.move(edge: .leading))
                 }
                 .zIndex(15)
@@ -357,13 +357,7 @@ struct LiveRexView: View {
                 }
 
                 if railTabCount > 0 {
-                    Text(String(railTabCount))
-                        .font(.k9(.meta, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(K9TextColor.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    K9CountBadge(count: railTabCount)
                 }
 
                 Spacer()
@@ -397,20 +391,11 @@ struct LiveRexView: View {
             Divider()
 
             if !manager.showsHostHeaders && thisMacDescriptors.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "terminal")
-                        .font(.k9Icon(24, weight: .light))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    Text("No Open Terminals")
-                        .font(.k9(.body, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                    Text("Create a Rex tab or launch a local Ghostty shell to start working.")
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                K9EmptyState(
+                    symbolName: "terminal",
+                    title: String(localized: "No Open Terminals"),
+                    message: String(localized: "Create a Rex tab or launch a local Ghostty shell to start working.")
+                )
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -1491,7 +1476,17 @@ private struct LiveRexRailRowView: View {
     let onClose: () -> Void
     let onViewTask: (TaskRecord) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var isHovered = false
+
+    private var isWindowKey: Bool {
+        controlActiveState == .key || controlActiveState == .active
+    }
+
+    private var isEmphasized: Bool {
+        isSelected && isWindowKey
+    }
 
     private var displayTitle: String {
         windowMeta?.displayTitle ?? descriptor.title
@@ -1544,7 +1539,7 @@ private struct LiveRexRailRowView: View {
                     programKeys: paneProgramKeys,
                     paneCount: paneCount,
                     isLocalShell: descriptor.kind.isLocalShell,
-                    isSelected: isSelected,
+                    isSelected: isEmphasized,
                     size: 18
                 )
 
@@ -1552,7 +1547,7 @@ private struct LiveRexRailRowView: View {
                     HStack(spacing: 5) {
                         Text(displayTitle)
                             .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .foregroundStyle(isEmphasized ? Color.white : Color.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
 
@@ -1561,7 +1556,7 @@ private struct LiveRexRailRowView: View {
                         if isMuted {
                             Image(systemName: "speaker.slash")
                                 .font(.k9Icon(10.5, weight: .medium))
-                                .foregroundStyle(isSelected ? Color.white.opacity(0.75) : K9TextColor.secondary)
+                                .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary)
                                 .help(String(localized: "Muted"))
                                 .accessibilityLabel(String(localized: "Muted"))
                         }
@@ -1569,13 +1564,13 @@ private struct LiveRexRailRowView: View {
                         if let trailingStatus {
                             LiveRexAgentStatusIndicatorView(
                                 status: trailingStatus,
-                                inverted: isSelected
+                                inverted: isEmphasized
                             )
                         }
 
                         if showsUnreadDot {
                             LiveRexUnreadDotView(
-                                isSelected: isSelected,
+                                isSelected: isEmphasized,
                                 isManual: isManuallyUnread
                             )
                         }
@@ -1584,12 +1579,12 @@ private struct LiveRexRailRowView: View {
                             K9StatusBadge(
                                 text: linkedTask.status.shortLabel,
                                 tone: linkedTask.status.tone,
-                                inverted: isSelected
+                                inverted: isEmphasized
                             )
                         } else if showsSessionLabel && !descriptor.isK9Session {
                             Text(descriptor.sessionLabel)
                                 .font(.k9(.micro, weight: .medium, design: .monospaced))
-                                .foregroundStyle(isSelected ? Color.white : K9TextColor.secondary)
+                                .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                                 .lineLimit(1)
                         }
                     }
@@ -1597,7 +1592,7 @@ private struct LiveRexRailRowView: View {
                     if let rowSubtitle, !rowSubtitle.isEmpty {
                         Text(rowSubtitle)
                             .font(.k9(.meta))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.85) : K9TextColor.secondary)
+                            .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -1610,14 +1605,9 @@ private struct LiveRexRailRowView: View {
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? K9Hue.blue.solidFillColor
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                    )
+                K9RowBackground(kind: .content(isWindowKey: isWindowKey), isSelected: isSelected, isHovered: isHovered, colorScheme: colorScheme)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .overlay(alignment: .trailing) {
@@ -1625,7 +1615,7 @@ private struct LiveRexRailRowView: View {
                 K9RowHoverButton(
                     symbolName: "xmark",
                     help: String(localized: "Close Tab"),
-                    isOnAccent: isSelected,
+                    isOnAccent: isEmphasized,
                     action: onClose
                 )
                 .padding(.trailing, 6)

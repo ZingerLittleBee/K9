@@ -51,6 +51,7 @@ extension K9Store {
     func fetchCommentFeed() async {
         guard connectionState.isConnected, !isFetchingCommentFeed else { return }
         isFetchingCommentFeed = true
+        commentFeedLoadError = nil
         defer { isFetchingCommentFeed = false }
         while connectionState.isConnected {
             let signature = commentFeedSignature
@@ -64,13 +65,17 @@ extension K9Store {
                     timeoutSeconds: 15.0,
                     decoding: CommentFeedResponse.self
                 )
-                guard response.ok == true, let feed = response.data else { return }
+                guard response.ok == true, let feed = response.data else {
+                    commentFeedLoadError = response.error ?? String(localized: "The K9 server sent an unexpected reply.")
+                    return
+                }
                 if commentFeed != feed.entries {
                     commentFeed = feed.entries
                 }
                 hasLoadedCommentFeed = true
                 commentFeedLoadedSignature = signature
             } catch {
+                commentFeedLoadError = error.localizedDescription
                 return
             }
         }

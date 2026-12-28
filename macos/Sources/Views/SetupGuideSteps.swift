@@ -36,65 +36,6 @@ struct SetupStepHeader: View {
     }
 }
 
-struct SetupCard<Content: View>: View {
-    var padding: CGFloat = 14
-    @ViewBuilder let content: () -> Content
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-        }
-        .padding(padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
-    }
-}
-
-struct SetupCallout<Trailing: View>: View {
-    let symbolName: String
-    let hue: K9Hue
-    let text: String
-    @ViewBuilder var trailing: () -> Trailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 9) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(13, weight: .semibold))
-                .foregroundStyle(hue.symbolColor)
-            Text(text)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(hue.textColor)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            trailing()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hue.baseColor.opacity(0.11))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(hue.baseColor.opacity(0.32), lineWidth: 0.75)
-        )
-    }
-}
-
-extension SetupCallout where Trailing == EmptyView {
-    init(symbolName: String, hue: K9Hue, text: String) {
-        self.init(symbolName: symbolName, hue: hue, text: text, trailing: { EmptyView() })
-    }
-}
-
 struct SetupWelcomeStep: View {
     var body: some View {
         SetupStepScroll {
@@ -167,17 +108,17 @@ struct SetupCheckStep: View {
                 message: String(localized: "K9 relies on a few command-line tools. The server looks for them on your login shell's PATH.")
             )
             if let environment, environment.hasMissingRequired, !checking {
-                SetupCallout(
-                    symbolName: "exclamationmark.triangle.fill",
+                K9Callout(
                     hue: .amber,
-                    text: String(localized: "Some required tools are missing. K9 can't run agents until they're installed.")
+                    symbolName: "exclamationmark.triangle.fill",
+                    message: String(localized: "Some required tools are missing. K9 can't run agents until they're installed.")
                 )
             }
             if let error = model.checkError, !checking {
-                SettingsSheetError(message: error)
+                K9InlineError(message: error)
             }
             if let environment, !environment.checks.isEmpty {
-                SetupCard(padding: 0) {
+                K9Card(padding: 0) {
                     ForEach(Array(environment.checks.enumerated()), id: \.element.id) { index, check in
                         if index > 0 {
                             Divider()
@@ -187,15 +128,8 @@ struct SetupCheckStep: View {
                     }
                 }
             } else if checking {
-                SetupCard {
-                    HStack(alignment: .center, spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.8)
-                        Text("Checking…")
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                    }
+                K9Card {
+                    K9LoadingRow(message: String(localized: "Checking…"))
                 }
             }
         }
@@ -277,14 +211,7 @@ private struct SetupCheckRow: View {
                                 .padding(.leading, 7)
                             K9MessageCopyButton(text: fix, compact: true, isCopied: $copied)
                         }
-                        .background(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .fill(K9Surface.inputFill(colorScheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
+                        .k9InputSurface()
                     }
                     .padding(.top, 3)
                 }
@@ -378,7 +305,7 @@ struct SetupConnectStep: View {
                 }
             }
             if let subscriptionId {
-                SetupCard {
+                K9Card {
                     SubscriptionLoginPanel(
                         store: store,
                         subscriptionId: subscriptionId,
@@ -387,7 +314,7 @@ struct SetupConnectStep: View {
                     )
                 }
             }
-            SetupCard {
+            K9Card {
                 apiKeyCard
             }
             if !store.setupHasReadyChannel {
@@ -614,7 +541,7 @@ struct SetupRepositoryStep: View {
                     Text("Already Watching")
                         .font(.k9(.meta, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
-                    SetupCard(padding: 0) {
+                    K9Card(padding: 0) {
                         ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
                             if index > 0 {
                                 Divider()
@@ -633,7 +560,7 @@ struct SetupRepositoryStep: View {
                 }
             }
             if showsForm {
-                SetupCard {
+                K9Card {
                     form
                 }
             }
@@ -650,7 +577,7 @@ struct SetupRepositoryStep: View {
             Image(systemName: repo.isIOS ? "iphone" : (repo.isWeb ? "globe" : "shippingbox"))
                 .font(.k9Icon(13, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
-                .frame(width: 18)
+                .k9IconSlot(18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: repo.repo.isEmpty ? repo.key : repo.repo)
                     .font(.k9(.body, weight: .semibold))
@@ -723,7 +650,7 @@ struct SetupRepositoryStep: View {
                 .disabled(model.isAddingRepository)
             }
             if let error = model.repositoryError {
-                SettingsSheetError(message: error)
+                K9InlineError(message: error)
             }
         }
     }
@@ -854,7 +781,7 @@ struct SetupReadyStep: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 480, alignment: .leading)
                 if let error = model.levelError {
-                    SettingsSheetError(message: error)
+                    K9InlineError(message: error)
                 }
                 Text("You can change this any time in Settings › Autonomy.")
                     .font(.k9(.meta))

@@ -752,10 +752,10 @@ struct ScreenshotGallerySection: View {
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             if isExpanded && !model.pairs.isEmpty {
-                ScreenshotSegmentedControl(
+                K9SegmentedControl(
                     options: [
-                        ScreenshotSegmentOption(id: "compare", title: String(localized: "Compare"), symbolName: "rectangle.split.2x1"),
-                        ScreenshotSegmentOption(id: "all", title: String(localized: "All"), symbolName: "square.grid.2x2"),
+                        K9SegmentOption(id: "compare", title: String(localized: "Compare"), symbolName: "rectangle.split.2x1"),
+                        K9SegmentOption(id: "all", title: String(localized: "All"), symbolName: "square.grid.2x2"),
                     ],
                     selection: showsAll ? "all" : "compare",
                     height: 22
@@ -992,66 +992,5 @@ struct ScreenshotBaselineNotice: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 13)
         .padding(.top, 11)
-    }
-}
-
-struct ScreenshotSegmentOption: Identifiable {
-    let id: String
-    let title: String
-    var symbolName: String? = nil
-    var isEnabled: Bool = true
-    var help: String? = nil
-}
-
-struct ScreenshotSegmentedControl: View {
-    let options: [ScreenshotSegmentOption]
-    let selection: String
-    var height: CGFloat = 24
-    let onSelect: (String) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options) { option in
-                let isSelected = option.id == selection
-                Button {
-                    onSelect(option.id)
-                } label: {
-                    HStack(spacing: 4) {
-                        if let symbolName = option.symbolName {
-                            Image(systemName: symbolName)
-                                .font(.system(size: height * 0.44, weight: .semibold))
-                        }
-                        Text(option.title)
-                            .font(.k9(height >= 24 ? .caption : .meta, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
-                    .padding(.horizontal, height >= 24 ? 12 : 8)
-                    .frame(height: height)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(isSelected ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.1) : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(!option.isEnabled)
-                .opacity(option.isEnabled ? 1 : 0.4)
-                .help(option.help ?? option.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
-        .fixedSize()
     }
 }

@@ -3,7 +3,6 @@ import Foundation
 public enum K9StatusTone: String, Hashable, Sendable {
     case green
     case blue
-    case cyan
     case purple
     case amber
     case red
@@ -113,7 +112,7 @@ public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable 
     public var tone: K9StatusTone {
         switch self {
         case .evaluating, .testing, .implementing: return .blue
-        case .reviewed: return .purple
+        case .reviewed: return .amber
         }
     }
 }
@@ -190,8 +189,7 @@ public enum AutonomyLevel: String, Codable, CaseIterable, Identifiable, Hashable
     public var tone: K9StatusTone {
         switch self {
         case .manual: return .gray
-        case .babysit: return .blue
-        case .autopilot: return .purple
+        case .babysit, .autopilot: return .blue
         }
     }
 }
@@ -359,7 +357,7 @@ public enum BlockerTier: String, Codable, Hashable, Sendable {
         case .mergeConflicts: return .red
         case .reviewThreads: return .amber
         case .failingChecks: return .red
-        case .mergeGate: return .purple
+        case .mergeGate: return .gray
         case .ready: return .green
         }
     }
@@ -886,7 +884,7 @@ public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Senda
         switch self {
         case .activeTask: return .blue
         case .holdWip: return .amber
-        case .holdOpenPr: return .purple
+        case .holdOpenPr: return .gray
         case .safe: return .green
         case .review: return .gray
         }
@@ -1106,13 +1104,11 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
             return .green
         case .running, .triaging:
             return .blue
-        case .needsDecision:
-            return .purple
-        case .awaitingInput, .needsDevice, .needsInfo, .needsReview:
+        case .needsDecision, .awaitingInput, .needsDevice, .needsReview:
             return .amber
         case .closeRecommended, .securityBlocked, .stalled, .failed:
             return .red
-        case .queued, .tracking, .onHold, .archived:
+        case .needsInfo, .queued, .tracking, .onHold, .archived:
             return .gray
         }
     }
@@ -2357,7 +2353,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             return status.tone
         }
         if isWaitingForAutoMerge {
-            return .cyan
+            return .blue
         }
         if isWaitingOnCIFixLoopChecks {
             return (ciStatus == .failing || ciFailedCount > 0 || mergeConflictState() == .conflicting) ? .amber : .blue
@@ -2765,7 +2761,7 @@ public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .merge: return .green
         case .mergeAfterDeviceCheck: return .amber
-        case .needsReview: return .purple
+        case .needsReview: return .amber
         case .close: return .red
         }
     }
@@ -5799,7 +5795,7 @@ public enum K9Tab: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .issues: return "exclamationmark.circle"
         case .evaluations: return "lightbulb.max"
         case .local: return "arrow.triangle.branch"
-        case .liveRex: return "terminal.fill"
+        case .liveRex: return "terminal"
         case .runtime: return "waveform.path.ecg"
         case .settings: return "gearshape"
         }

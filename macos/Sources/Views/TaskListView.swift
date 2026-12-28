@@ -45,39 +45,10 @@ struct TaskListView: View {
 
     private func listHeader(overviewItems: [K9OverviewItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 14, height: 14, alignment: .center)
-                TextField("Filter by #number, title, author...", text: $store.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.k9(.body))
-                    .focused($isSearchFocused)
-                Button {
-                    store.searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.k9Icon(12))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .frame(width: 22, height: 22, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear search"))
-                .opacity(store.searchQuery.isEmpty ? 0 : 1)
-                .allowsHitTesting(!store.searchQuery.isEmpty)
-            }
-            .padding(.leading, 8)
-            .padding(.trailing, 3)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            K9SearchField(
+                prompt: String(localized: "Filter by #number, title, author..."),
+                text: $store.searchQuery,
+                isFocused: $isSearchFocused
             )
 
             if store.selectedTab == .overview {
@@ -376,19 +347,7 @@ struct TaskListView: View {
     }
 
     private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: symbolName)
-                .font(.k9Icon(26, weight: .light))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(title)
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-            Text(subtitle)
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+        K9EmptyState(symbolName: symbolName, title: title, message: subtitle) {
             if !store.searchQuery.isEmpty || (store.selectedTab.isBrowseTab && store.filterMode != .active) {
                 Button("Reset Filters") {
                     withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
@@ -396,13 +355,8 @@ struct TaskListView: View {
                         store.filterMode = .active
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.top, 4)
             }
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var currentTasks: [TaskRecord] {
@@ -442,16 +396,22 @@ struct TaskListView: View {
             if Self.isInteractiveSurfaceResponder(keyWindow.firstResponder) {
                 return event
             }
-            if keyWindow.firstResponder is NSTextView {
+            if let editor = keyWindow.firstResponder as? NSTextView {
                 let inSearchField = MainActor.assumeIsolated { isSearchFocused }
-                if !inSearchField {
+                if !inSearchField || editor.hasMarkedText() {
                     return event
                 }
                 if event.keyCode == 53 {
-                    MainActor.assumeIsolated {
-                        isSearchFocused = false
+                    if MainActor.assumeIsolated({ store.searchQuery.isEmpty }) {
+                        MainActor.assumeIsolated {
+                            isSearchFocused = false
+                        }
+                        keyWindow.makeFirstResponder(nil)
+                    } else {
+                        MainActor.assumeIsolated {
+                            store.searchQuery = ""
+                        }
                     }
-                    keyWindow.makeFirstResponder(nil)
                     return nil
                 }
             }
@@ -555,7 +515,7 @@ struct FilterPillView: View {
                         .animation(K9Motion.hoverEase, value: isHovered)
                     if isActive {
                         Capsule()
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                            .fill(K9Surface.activeFill(colorScheme))
                             .overlay(
                                 Capsule()
                                     .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
@@ -571,6 +531,7 @@ struct FilterPillView: View {
                 isHovered = hovering
             }
         }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
@@ -588,28 +549,14 @@ private struct OverviewSectionHeader: View {
             onToggle(NSEvent.modifierFlags.contains(.option))
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(10, weight: .bold))
-                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .frame(width: 12, height: 12, alignment: .center)
-                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                Image(section.octiconName)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: iconSide, height: iconSide)
+                K9DisclosureChevron(isExpanded: !isCollapsed, isHighlighted: isHovered)
+                K9Octicon(name: section.octiconName, size: 16)
                     .foregroundStyle(Color.primary)
-                    .accessibilityHidden(true)
                 Text(section.title)
                     .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
-                Text(String(count))
-                    .font(.k9(.micro, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(K9Surface.subtleFill(colorScheme)))
+                K9CountBadge(count: count)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
@@ -636,10 +583,6 @@ private struct OverviewSectionHeader: View {
         .accessibilityLabel("\(section.title), \(String(count))")
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
-    }
-
-    private var iconSide: CGFloat {
-        K9TextScale.shared.scaled(16)
     }
 }
 
@@ -839,7 +782,7 @@ private struct TaskRowView: View, Equatable {
                         Image(systemName: effectiveSymbol)
                             .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : effectiveTone.symbolColor)
-                            .frame(width: 14, height: 14, alignment: .center)
+                            .k9IconSlot(14, height: 14)
                         Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
                             .font(.k9(.meta, weight: .medium, design: .monospaced))
                             .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : K9TextColor.secondary)
@@ -1013,7 +956,7 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: String(localized: "automerge.pill", defaultValue: "Auto-Merge"),
                                 symbol: "clock.badge.checkmark",
-                                hue: .cyan,
+                                hue: .blue,
                                 inverted: isEmphasized
                             )
                             .help(
@@ -1055,7 +998,7 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: stackLabel,
                                 symbol: "square.stack.3d.up",
-                                hue: .indigo,
+                                hue: nil,
                                 inverted: isEmphasized
                             )
                             .help(String(localized: "Stacked PR \(stackLabel) on \(task.effectiveBaseBranch)"))
@@ -1085,11 +1028,10 @@ private struct TaskRowView: View, Equatable {
                             let pillText = extraCount > 0
                                 ? "\(relatedPR.compactRowPillLabel) +\(String(extraCount))"
                                 : relatedPR.compactRowPillLabel
-                            let pillHue: K9Hue? = relatedPR.isMerged ? .purple : (relatedPR.isOpen ? .amber : nil)
                             rowMiniPill(
                                 text: pillText,
                                 symbol: relatedPR.stateSymbolName,
-                                hue: pillHue,
+                                hue: relatedPR.stateTone.hue,
                                 inverted: isEmphasized
                             )
                             .help(relatedPRTooltip(for: task))
@@ -1109,7 +1051,7 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: String(localized: "Auto-PR"),
                                 symbol: "arrow.up.doc.fill",
-                                hue: .cyan,
+                                hue: .blue,
                                 inverted: isEmphasized
                             )
                         }
@@ -1215,7 +1157,7 @@ private struct TaskRowView: View, Equatable {
     }
 
     private func rowMiniPill(text: String, symbol: String, hue: K9Hue?, inverted: Bool) -> some View {
-        TaskRowMiniPill(text: text, symbol: symbol, hue: hue, inverted: inverted, colorScheme: colorScheme)
+        K9MiniTag(text: text, symbolName: symbol, hue: hue, inverted: inverted, colorScheme: colorScheme)
     }
 
     private func conflictTooltip(for task: TaskRecord, state: MergeConflictState) -> String {
@@ -1451,13 +1393,13 @@ private struct OverviewRowView: View, Equatable {
     var body: some View {
         let isEmphasized = isSelected && isWindowKey
         let primary: Color = isEmphasized ? .white : .primary
-        let tertiary: Color = isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary
+        let tertiary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary
         let title = item.task.kind == .pr ? Self.splitTitle(item.task.title) : (scope: nil, text: item.task.title)
         let contentOpacity: Double = handledOutcome == nil ? 1 : 0.5
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
-                octicon(item.task.kind.octiconName, size: 16)
+                K9Octicon(name: item.task.kind.octiconName, size: 16)
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                     .frame(width: tileSize, height: tileSize)
                     .background(
@@ -1502,15 +1444,14 @@ private struct OverviewRowView: View, Equatable {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? (isWindowKey ? Color.accentColor : K9Surface.subtleFill(colorScheme))
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .content(isWindowKey: isWindowKey),
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .allowsHitTesting(handledOutcome == nil)
@@ -1575,13 +1516,13 @@ private struct OverviewRowView: View, Equatable {
                 .fixedSize()
         }
         if item.task.ciStatus == .failing {
-            octicon("Octicon/x", size: 14)
+            K9Octicon(name: "Octicon/x", size: 14)
                 .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemRed))
                 .help(String(localized: "CI Failing"))
         }
         if item.draftCount > 0 {
             HStack(spacing: 3) {
-                octicon("Octicon/comment", size: 14)
+                K9Octicon(name: "Octicon/comment", size: 14)
                 Text(String(item.draftCount))
                     .font(.k9(.meta))
                     .monospacedDigit()
@@ -1594,14 +1535,6 @@ private struct OverviewRowView: View, Equatable {
 
     private var repliesText: String {
         item.draftCount == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(item.draftCount)) replies to send")
-    }
-
-    private func octicon(_ name: String, size: CGFloat) -> some View {
-        let side = K9TextScale.shared.scaled(size)
-        return Image(name)
-            .renderingMode(.template)
-            .resizable()
-            .frame(width: side, height: side)
     }
 
     private var tileSize: CGFloat {
@@ -1697,43 +1630,15 @@ private struct OverviewRowView: View, Equatable {
     }
 }
 
-private struct TaskRowMiniPill: View {
-    let text: String
-    let symbol: String
-    let hue: K9Hue?
-    let inverted: Bool
-    let colorScheme: ColorScheme
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 3) {
-            Image(systemName: symbol)
-                .font(.k9Icon(9.5, weight: .semibold))
-                .frame(height: 12, alignment: .center)
-            Text(text)
-                .font(.k9(.micro, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .foregroundStyle(inverted ? Color.white.opacity(0.92) : (hue?.textColor ?? K9TextColor.secondary))
-        .padding(.horizontal, 5.5)
-        .padding(.vertical, 2)
-        .background(
-            Capsule()
-                .fill(inverted ? Color.white.opacity(0.2) : (hue?.softFillColor ?? K9Surface.subtleFill(colorScheme)))
-        )
-        .fixedSize(horizontal: true, vertical: false)
-    }
-}
-
 private struct UnreadCommentsPill: View {
     let task: TaskRecord
     let inverted: Bool
     let colorScheme: ColorScheme
 
     var body: some View {
-        TaskRowMiniPill(
+        K9MiniTag(
             text: String(task.unreadCommentCount),
-            symbol: "bubble.left.fill",
+            symbolName: "bubble.left.fill",
             hue: .blue,
             inverted: inverted,
             colorScheme: colorScheme

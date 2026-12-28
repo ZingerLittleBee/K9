@@ -54,7 +54,7 @@ struct K9PopoverMenuRow: View {
                     Image(systemName: symbolName)
                         .font(.k9Icon(11, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 16, height: 16, alignment: .center)
+                        .k9IconSlot(16, height: 16)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
@@ -73,7 +73,7 @@ struct K9PopoverMenuRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
             }
             .padding(.horizontal, 8)

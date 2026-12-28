@@ -439,14 +439,9 @@ private struct SetupGuideRail: View {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isCurrent
-                            ? K9Surface.sidebarSelectedFill(colorScheme)
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
+                K9RowBackground(kind: .place, isSelected: isCurrent, isHovered: isHovered, colorScheme: colorScheme)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])

@@ -10,7 +10,7 @@ struct RuntimeView: View {
     @State private var contentWidth: CGFloat = 960
 
     private var horizontalPadding: CGFloat {
-        contentWidth < 520 ? 12 : 20
+        K9Layout.pageGutter(for: contentWidth)
     }
 
     private var telemetryColumnCount: Int {
@@ -70,7 +70,7 @@ struct RuntimeView: View {
 
     private var headerRow: some View {
         K9AdaptiveRow(alignment: .center, horizontalSpacing: 12, verticalSpacing: 8) {
-            Text("Live daemon telemetry, leased simulators, active Rex sessions, and server event stream.")
+            Text("Server health, simulators in use, active Rex sessions, and the server's event log.")
                 .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -190,7 +190,7 @@ struct RuntimeView: View {
                     Image(systemName: symbol)
                         .font(.k9Icon(11.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 14, height: 14, alignment: .center)
+                        .k9IconSlot(14, height: 14)
                     Text(title)
                         .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
@@ -217,14 +217,7 @@ struct RuntimeView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9CardSurface()
     }
 
     private func harnessTelemetryCard<Detail: View>(
@@ -245,7 +238,7 @@ struct RuntimeView: View {
                     Image(systemName: symbol)
                         .font(.k9Icon(11.5, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 14, height: 14, alignment: .center)
+                        .k9IconSlot(14, height: 14)
                     Text(title)
                         .font(.k9(.meta, weight: .semibold))
                         .foregroundStyle(K9TextColor.secondary)
@@ -286,14 +279,7 @@ struct RuntimeView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9CardSurface()
     }
 
     private var simulatorsCard: some View {
@@ -316,7 +302,7 @@ struct RuntimeView: View {
                                 Image(systemName: "iphone")
                                     .font(.k9Icon(14, weight: .medium))
                                     .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
-                                    .frame(width: 18, height: 18, alignment: .center)
+                                    .k9IconSlot(18, height: 18)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(sim.name)
                                         .font(.k9(.body, weight: .semibold))
@@ -405,7 +391,7 @@ struct RuntimeView: View {
                                 Image(systemName: "terminal.fill")
                                     .font(.k9Icon(13))
                                     .foregroundStyle(Color.accentColor)
-                                    .frame(width: 18, height: 18, alignment: .center)
+                                    .k9IconSlot(18, height: 18)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(alignment: .center, spacing: 6) {
                                         Text(session.label)
@@ -509,7 +495,7 @@ struct RuntimeView: View {
                         Image(systemName: "text.alignleft")
                             .font(.k9Icon(11.5, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 14, height: 14, alignment: .center)
+                            .k9IconSlot(14, height: 14)
                         Text("Server Logs")
                             .font(.k9(.caption, weight: .semibold))
                             .foregroundStyle(.white)

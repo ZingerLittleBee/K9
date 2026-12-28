@@ -20,7 +20,7 @@ struct SettingsSubscriptionsCard: View {
         SettingsCard(kind: .subscriptions) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, subscription in
                 if index > 0 {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row(subscription)
             }

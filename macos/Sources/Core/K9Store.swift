@@ -424,6 +424,7 @@ public final class K9Store {
     @ObservationIgnored private var commentsReadRequests: [String: String] = [:]
     public internal(set) var commentFeed: [CommentFeedItem] = []
     public internal(set) var hasLoadedCommentFeed = false
+    public internal(set) var commentFeedLoadError: String?
     public var commentSearchQuery: String = ""
     public var commentFilter: K9CommentFilter = .all {
         didSet {

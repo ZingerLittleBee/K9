@@ -149,7 +149,6 @@ struct ProjectDocumentEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "doc.text",
-                color: K9Hue.blue.symbolColor,
                 title: String(localized: "Shared Document"),
                 onClose: requestClose
             ) {
@@ -256,7 +255,7 @@ struct ProjectDocumentEditor: View {
 
             if let errorText {
                 HStack(alignment: .center, spacing: 8) {
-                    SettingsSheetError(message: errorText)
+                    K9InlineError(message: errorText)
                     Spacer(minLength: 8)
                     if document == nil {
                         SettingsActionButton(
@@ -297,8 +296,7 @@ struct ProjectDocumentEditor: View {
                 .keyboardShortcut("s", modifiers: .command)
             }
         }
-        .padding(20)
-        .frame(width: 720)
+        .k9SheetFrame(.wide)
         .interactiveDismissDisabled(hasUnsavedChanges || isSaving)
         .onAppear {
             draftCenter.openEditorProjectId = project.id
@@ -372,14 +370,7 @@ struct ProjectDocumentEditor: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9InputSurface(isEditor: true)
     }
 
     @ViewBuilder

@@ -270,7 +270,7 @@ struct ScreenshotLightboxSheet: View {
             Image(systemName: model.symbolName)
                 .font(.k9Icon(14, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
-                .frame(width: 18)
+                .k9IconSlot(18)
             Text(verbatim: "\(taskTag) · \(isShowingCompare ? String(localized: "Before / After Compare") : String(localized: "Screenshot Details"))")
                 .font(.k9(.headline, weight: .semibold))
                 .lineLimit(1)
@@ -286,10 +286,10 @@ struct ScreenshotLightboxSheet: View {
                     .fixedSize()
             }
             Spacer(minLength: 8)
-            ScreenshotSegmentedControl(
+            K9SegmentedControl(
                 options: [
-                    ScreenshotSegmentOption(id: "single", title: String(localized: "Single")),
-                    ScreenshotSegmentOption(
+                    K9SegmentOption(id: "single", title: String(localized: "Single")),
+                    K9SegmentOption(
                         id: "compare",
                         title: String(localized: "Compare"),
                         isEnabled: currentPair != nil || customCompare != nil,
@@ -577,7 +577,7 @@ struct ScreenshotLightboxSheet: View {
                 Image(systemName: "xmark")
                     .font(.k9Icon(7, weight: .heavy))
                     .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
+                    .k9IconSlot(18, height: 18)
                     .background(Circle().fill(ScreenshotLightboxPalette.removeBadge))
                     .overlay(Circle().strokeBorder(ScreenshotLightboxPalette.tray, lineWidth: 1.5))
                     .contentShape(Circle())
@@ -940,14 +940,14 @@ struct ScreenshotLightboxSheet: View {
     @ViewBuilder
     private func centerControls(showsHint: Bool) -> some View {
         if isShowingCompare {
-            ScreenshotSegmentedControl(
+            K9SegmentedControl(
                 options: [
-                    ScreenshotSegmentOption(
+                    K9SegmentOption(
                         id: ScreenshotCompareLayout.split.rawValue,
                         title: String(localized: "Split"),
                         help: String(localized: "Show both shots, side by side or stacked to fit")
                     ),
-                    ScreenshotSegmentOption(
+                    K9SegmentOption(
                         id: ScreenshotCompareLayout.slider.rawValue,
                         title: String(localized: "Slider"),
                         help: String(localized: "Overlay both shots and drag the handle to compare")
@@ -961,10 +961,10 @@ struct ScreenshotLightboxSheet: View {
             }
         } else if let pair = currentPair {
             HStack(spacing: 10) {
-                ScreenshotSegmentedControl(
+                K9SegmentedControl(
                     options: [
-                        ScreenshotSegmentOption(id: ScreenshotPhase.before.rawValue, title: pair.before.style.label),
-                        ScreenshotSegmentOption(id: ScreenshotPhase.after.rawValue, title: pair.after.style.label),
+                        K9SegmentOption(id: ScreenshotPhase.before.rawValue, title: pair.before.style.label),
+                        K9SegmentOption(id: ScreenshotPhase.after.rawValue, title: pair.after.style.label),
                     ],
                     selection: side.rawValue
                 ) { id in
@@ -1400,7 +1400,7 @@ private struct ScreenshotLightboxRailRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(8, weight: .heavy))
                     .foregroundStyle(.white)
-                    .frame(width: 16, height: 16)
+                    .k9IconSlot(16, height: 16)
                     .background(Circle().fill(ScreenshotLightboxPalette.accent))
                     .overlay(Circle().strokeBorder(ScreenshotLightboxPalette.rail, lineWidth: 1.5))
                     .offset(x: 4, y: -4)

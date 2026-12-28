@@ -106,7 +106,7 @@ struct IssueOverviewCardView: View {
             HStack(alignment: .center, spacing: 5) {
                 Image(systemName: symbolName)
                     .font(.k9Icon(10.5, weight: .semibold))
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                 Text(title)
                     .font(.k9(.meta, weight: .semibold))
             }
@@ -152,14 +152,7 @@ struct IssueOverviewCardView: View {
                 K9MarkdownBody(markdown: originalPost)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9WellSurface()
             }
         }
     }
@@ -691,14 +684,7 @@ private struct K9MarkdownCodeBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9InputSurface()
         .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
     }
 

@@ -961,7 +961,7 @@ struct SideChatView: View {
                                 Image(systemName: symbol)
                                     .font(.k9Icon(11, weight: .medium))
                                     .foregroundStyle(K9TextColor.tertiary)
-                                    .frame(width: 15)
+                                    .k9IconSlot(15)
                                 Text(shortLabel)
                                     .font(.k9(.caption, weight: .medium))
                                     .foregroundStyle(Color.primary)
@@ -973,14 +973,7 @@ struct SideChatView: View {
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 30)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(K9Surface.subtleFill(colorScheme))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                            )
+                            .k9WellSurface()
                             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(K9PressableStyle(pressedScale: 0.98))
@@ -1071,7 +1064,7 @@ struct SideChatView: View {
                         Image(systemName: "xmark")
                             .font(.k9Icon(8, weight: .bold))
                             .foregroundStyle(K9TextColor.tertiary)
-                            .frame(width: 14, height: 14)
+                            .k9IconSlot(14, height: 14)
                             .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
                             .contentShape(Circle())
                     }

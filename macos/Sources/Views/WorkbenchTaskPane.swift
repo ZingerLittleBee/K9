@@ -154,8 +154,8 @@ struct WorkbenchTaskPane: View {
 
     private var tabs: some View {
         HStack(spacing: 0) {
-            ScreenshotSegmentedControl(
-                options: availableViews.map { ScreenshotSegmentOption(id: $0.rawValue, title: title(of: $0)) },
+            K9SegmentedControl(
+                options: availableViews.map { K9SegmentOption(id: $0.rawValue, title: title(of: $0)) },
                 selection: store.workbenchTaskView.rawValue,
                 height: 26
             ) { id in
@@ -389,7 +389,7 @@ private struct WorkbenchTaskResultView: View {
                         checksSection(checks)
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
                 .padding(.horizontal, 22)
                 .padding(.top, 8)
                 .padding(.bottom, 28)
@@ -534,7 +534,7 @@ private struct WorkbenchTaskChangesView: View {
                         }
                     }
                 }
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
                 .padding(.horizontal, 22)
                 .padding(.top, 8)
                 .padding(.bottom, 28)

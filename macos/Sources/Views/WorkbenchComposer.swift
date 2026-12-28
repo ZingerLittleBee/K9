@@ -912,7 +912,7 @@ struct WorkbenchComposer: View {
                 Image(systemName: "xmark")
                     .font(.k9Icon(8, weight: .bold))
                     .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 14, height: 14)
+                    .k9IconSlot(14, height: 14)
                     .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
                     .contentShape(Circle())
             }

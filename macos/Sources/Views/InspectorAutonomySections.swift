@@ -524,7 +524,7 @@ struct StackedPRCardView: View {
         ) {
             K9FlowLayout(spacing: 6, lineSpacing: 4) {
                 if let pos = task.stackPositionLabel {
-                    K9StatusBadge(text: pos, tone: .purple, symbolName: "square.stack.3d.up")
+                    K9MetaTag(text: pos, symbolName: "square.stack.3d.up")
                 }
                 if let base = task.baseBranch, !base.isEmpty {
                     K9MetaTag(text: base, symbolName: "arrow.branch", monospaced: true)
@@ -754,14 +754,7 @@ struct ReviewThreadsCardView: View {
                     .padding(.horizontal, 8)
                     .frame(minWidth: 140, maxWidth: .infinity)
                     .frame(height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface()
                     .disabled(isReplying || !store.connectionState.isConnected)
             } trailing: {
                 K9FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -802,14 +795,7 @@ struct ReviewThreadsCardView: View {
             }
         }
         .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9WellSurface()
     }
 
     private func sendReply(thread: ReviewThreadItem, resolve: Bool) {
@@ -1009,7 +995,7 @@ struct QualityGatesCardView: View {
                         Image(systemName: "text.magnifyingglass")
                             .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
-                            .frame(width: 18, height: 18, alignment: .center)
+                            .k9IconSlot(18, height: 18)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Comment Hygiene"))
@@ -1139,7 +1125,7 @@ struct QualityGatesCardView: View {
                         Image(systemName: "checkmark.shield")
                             .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
-                            .frame(width: 18, height: 18, alignment: .center)
+                            .k9IconSlot(18, height: 18)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Independent Verify"))
@@ -1275,7 +1261,7 @@ struct QualityGatesCardView: View {
                         Image(systemName: "magnifyingglass.circle")
                             .font(.k9Icon(12.5, weight: .semibold))
                             .foregroundStyle(iconColor)
-                            .frame(width: 18, height: 18, alignment: .center)
+                            .k9IconSlot(18, height: 18)
 
                         K9FlowLayout(spacing: 6, lineSpacing: 4) {
                             Text(String(localized: "Interrogate"))
@@ -1889,7 +1875,7 @@ private struct FollowupAuthorLabel: View {
                 Image(systemName: "gearshape.2.fill")
                     .font(.k9Icon(8.5, weight: .semibold))
                     .foregroundStyle(K9Hue.blue.symbolColor)
-                    .frame(width: 16, height: 16)
+                    .k9IconSlot(16, height: 16)
                     .background(
                         RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                             .fill(K9Hue.blue.softFillColor)
@@ -2882,14 +2868,7 @@ struct FollowupConversationPane: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9WellSurface()
         .animation(nil, value: task.status)
     }
 

@@ -99,13 +99,9 @@ struct WorkbenchTaskPill: View {
     @State private var isHovered = false
 
     var body: some View {
-        let glyph = K9TextScale.shared.scaled(12)
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 5) {
-                Image(task.kind.octiconName)
-                    .renderingMode(.template)
-                    .resizable()
-                    .frame(width: glyph, height: glyph)
+                K9Octicon(name: task.kind.octiconName, size: 12)
                     .foregroundStyle(K9TextColor.secondary)
                 Text(task.workbenchReferenceLabel)
                     .font(.k9(.caption, weight: .medium))

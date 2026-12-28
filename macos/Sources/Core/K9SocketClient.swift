@@ -7,7 +7,7 @@ public enum K9SocketError: LocalizedError, Sendable {
     case connectionFailed(Int32, String)
     case writeFailed(Int32, String)
     case closedBeforeResponse
-    case timedOut(IpcAction)
+    case timedOut
     case serverError(String)
     case k9ExecutableNotFound
     case processFailed(Int32, String)
@@ -23,11 +23,11 @@ public enum K9SocketError: LocalizedError, Sendable {
             return String(localized: "Failed to connect to K9 server (\(codeText)): \(message)")
         case .writeFailed(let code, let message):
             let codeText = String(code)
-            return String(localized: "Failed to send IPC request (\(codeText)): \(message)")
+            return String(localized: "Couldn't reach the K9 server (\(codeText)): \(message)")
         case .closedBeforeResponse:
             return String(localized: "Connection closed before K9 server responded")
-        case .timedOut(let action):
-            return String(localized: "IPC request \"\(action.rawValue)\" timed out")
+        case .timedOut:
+            return String(localized: "The K9 server didn't answer in time.")
         case .serverError(let message):
             return message
         case .k9ExecutableNotFound:
@@ -427,7 +427,7 @@ public final class K9SocketClient: @unchecked Sendable {
 
                 timer.schedule(deadline: .now() + effectiveTimeout)
                 timer.setEventHandler {
-                    finish(.failure(K9SocketError.timedOut(action)))
+                    finish(.failure(K9SocketError.timedOut))
                 }
 
                 readSource.resume()

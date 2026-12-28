@@ -597,7 +597,7 @@ struct K9LiveSimulatorPanel: View {
                         Image(systemName: "checkmark")
                             .font(.k9Icon(10.5, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
-                            .frame(width: 14, height: 14, alignment: .center)
+                            .k9IconSlot(14, height: 14)
                             .opacity(isSelected ? 1 : 0)
                     }
                     .padding(.horizontal, 8)

@@ -86,7 +86,7 @@ struct ProjectDocumentDraftPanel: View {
                     .foregroundStyle(K9TextColor.secondary)
                 notesEditor
                 if notesTooLong {
-                    SettingsSheetError(message: String(localized: "Notes can be at most 8,000 characters."))
+                    K9InlineError(message: String(localized: "Notes can be at most 8,000 characters."))
                 }
             }
             repositories
@@ -96,7 +96,7 @@ struct ProjectDocumentDraftPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             footer
             if let errorMessage {
-                SettingsSheetError(message: errorMessage)
+                K9InlineError(message: errorMessage)
             } else if isStopped {
                 Text("Draft stopped.")
                     .font(.k9(.meta))

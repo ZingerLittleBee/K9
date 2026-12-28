@@ -355,49 +355,22 @@ struct EnqueueTaskSheet: View {
             Spacer(minLength: 0)
 
             if let validationError {
-                HStack(alignment: .top, spacing: 7) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 12,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(validationError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                K9InlineError(message: validationError)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: targetKind == .task ? String(localized: "Dispatch Task") : String(localized: "Enqueue"),
-                        symbolName: targetKind == .task ? "paperplane.fill" : "plus.circle.fill",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: targetKind == .task ? String(localized: "Dispatch Task") : String(localized: "Enqueue"),
+                primarySymbol: targetKind == .task ? "paperplane.fill" : "plus.circle.fill",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: true,
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 560, height: 600, alignment: .topLeading)
+        .frame(height: 560, alignment: .topLeading)
+        .k9SheetFrame(.standard)
     }
 
     private var parsedNumber: Int? {
@@ -615,7 +588,6 @@ struct DraftPublishConfirmationSheet: View {
     let repoSlug: String?
     var onConfirm: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     @State private var editedBody: String
 
     init(
@@ -639,7 +611,6 @@ struct DraftPublishConfirmationSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "paperplane.fill",
-                color: Color.accentColor,
                 title: String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"),
                 onClose: { dismiss() }
             ) {
@@ -655,29 +626,10 @@ struct DraftPublishConfirmationSheet: View {
                     .lineLimit(2)
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                K9LineAlignedIcon(
-                    symbolName: "exclamationmark.triangle.fill",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 13,
-                    boxWidth: 16,
-                    lineHeight: 17
-                )
-                Text("This action posts publicly to GitHub and cannot be undone from K9.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .systemOrange).opacity(0.13))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: String(localized: "This action posts publicly to GitHub and cannot be undone from K9.")
             )
 
             VStack(alignment: .leading, spacing: 6) {
@@ -688,45 +640,53 @@ struct DraftPublishConfirmationSheet: View {
                     .frame(minHeight: 130, maxHeight: 240)
                     .padding(6)
                     .scrollContentBackground(.hidden)
-                    .background(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface(isEditor: true)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button {
+            K9SheetFooter(
+                primaryTitle: String(localized: "Publish to GitHub"),
+                primarySymbol: "paperplane.fill",
+                isSubmitting: false,
+                isPrimaryEnabled: !trimmedBody.isEmpty,
+                onCancel: { dismiss() },
+                onPrimary: {
                     let finalBody = trimmedBody
                     dismiss()
                     onConfirm(finalBody)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Publish to GitHub"),
-                        symbolName: "paperplane.fill",
-                        iconSize: 11,
-                        weight: .semibold
-                    )
                 }
-                .buttonStyle(.borderedProminent)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(trimmedBody.isEmpty)
-                .keyboardShortcut(.defaultAction)
-            }
+            )
         }
-        .padding(20)
-        .frame(width: 540)
+        .k9SheetFrame(.standard)
+    }
+}
+
+private struct SheetCommitList: View {
+    let commits: [String]
+    let maxHeight: CGFloat
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(commits.enumerated()), id: \.offset) { index, commit in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(String(index + 1))
+                            .font(.k9(.meta, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(K9TextColor.tertiary)
+                            .frame(minWidth: 16, alignment: .trailing)
+                        Text(commit)
+                            .font(.k9(.caption, design: .monospaced))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+        }
+        .frame(maxHeight: maxHeight)
+        .k9WellSurface()
     }
 }
 
@@ -789,7 +749,6 @@ struct MergePRSheet: View {
         VStack(alignment: .leading, spacing: 15) {
             K9SheetHeader(
                 symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
-                color: K9Hue.green.symbolColor,
                 title: context.pushFixes
                     ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
                     : String(localized: "Merge PR #\(String(context.task.number))"),
@@ -832,27 +791,10 @@ struct MergePRSheet: View {
             }
 
             if context.task.status == .needsDevice || context.task.needsDevice {
-                HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
-                    bannerIcon(
-                        symbolName: "iphone.gen3.radiowaves.left.and.right",
-                        color: K9Hue.amber.symbolColor
-                    )
-                    Text("This PR recommends physical iPhone verification. Confirm device behavior before merging.")
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, bannerHorizontalPadding)
-                .padding(.vertical, bannerVerticalPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(nsColor: .systemOrange).opacity(0.12))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+                K9Callout(
+                    hue: .amber,
+                    symbolName: "iphone",
+                    message: String(localized: "This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                 )
             }
 
@@ -897,44 +839,14 @@ struct MergePRSheet: View {
                             text: commitsToShow.count == 1
                                 ? String(localized: "1 commit")
                                 : String(localized: "\(String(commitsToShow.count)) commits"),
-                            symbolName: "arrow.up",
-                            hue: .purple
+                            symbolName: "arrow.up"
                         )
                     }
                     .padding(.horizontal, bannerHorizontalPadding)
 
                     if !commitsToShow.isEmpty {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        Text(String(idx + 1))
-                                            .font(.k9(.micro, weight: .bold, design: .rounded))
-                                            .foregroundStyle(K9Hue.purple.textColor)
-                                            .frame(width: 16, height: 16, alignment: .center)
-                                            .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
-                                            .frame(width: 18, height: bannerLineHeight, alignment: .center)
-                                        Text(item)
-                                            .font(.k9(.caption, design: .monospaced))
-                                            .foregroundStyle(.primary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, bannerHorizontalPadding)
-                            .padding(.vertical, bannerVerticalPadding)
-                        }
-                        .frame(maxHeight: 130)
-                        .opacity(pushFixes ? 1.0 : 0.48)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color(nsColor: .controlBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-                        )
+                        SheetCommitList(commits: commitsToShow, maxHeight: 130)
+                            .opacity(pushFixes ? 1 : K9Layout.disabledOpacity)
                     }
                 }
             }
@@ -997,40 +909,14 @@ struct MergePRSheet: View {
             .padding(.horizontal, bannerHorizontalPadding)
             .padding(.vertical, bannerVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-            )
+            .k9WellSurface()
 
-            HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
-                bannerIcon(
-                    symbolName: "sparkles",
-                    color: Color.accentColor
-                )
-                Text(
-                    context.task.isIOSRepo
-                        ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
-                        : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, bannerHorizontalPadding)
-            .padding(.vertical, bannerVerticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.09))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5)
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: context.task.isIOSRepo
+                    ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
+                    : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
             )
 
             if !pendingReplies.isEmpty {
@@ -1047,25 +933,18 @@ struct MergePRSheet: View {
             }
 
             if let submitError {
-                HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
-                    bannerIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor
-                    )
-                    Text(submitError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, bannerHorizontalPadding)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
             HStack {
                 Spacer()
-                Button("Cancel") {
+                Button {
                     dismiss()
+                } label: {
+                    Text("Cancel")
+                        .font(.k9(.caption, weight: .medium))
                 }
                 .keyboardShortcut(.cancelAction)
                 .disabled(isSubmitting)
@@ -1112,67 +991,26 @@ struct MergePRSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
                 .fixedSize(horizontal: true, vertical: false)
                 .disabled(isSubmitting || conflictState == .conflicting)
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 520)
+        .k9SheetFrame(.standard)
     }
 
     private func mergeConflictSheetBanner(state: MergeConflictState) -> some View {
         let isConflicting = state == .conflicting
-        let tone: K9StatusTone = isConflicting ? .red : .amber
+        let hue: K9Hue = isConflicting ? .red : .amber
         let symbol = isConflicting ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"
         let message: String = isConflicting
             ? String(localized: "This PR has unresolved merge conflicts with the latest \(context.task.baseRef). Resolve conflicts in Rex before merging.")
             : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest \(context.task.effectiveBaseBranch). Push to resolve and merge.")
 
-        return HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
-            bannerIcon(
-                symbolName: symbol,
-                color: tone.symbolColor
-            )
-            Text(message)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, bannerHorizontalPadding)
-        .padding(.vertical, bannerVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(tone.softBackgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(tone.borderColor, lineWidth: 0.5)
-        )
+        return K9Callout(hue: hue, symbolName: symbol, message: message)
     }
 
     private func mergeCIBanner(status: CIStatus, isConflicting: Bool) -> some View {
-        let tone: K9StatusTone = {
-            switch status {
-            case .passing: return .green
-            case .pending: return .amber
-            case .actionRequired: return .amber
-            case .failing: return .red
-            case .none: return .gray
-            }
-        }()
-        let symbol: String = {
-            switch status {
-            case .passing: return "checkmark.circle.fill"
-            case .pending: return "clock.fill"
-            case .actionRequired: return "hand.raised.fill"
-            case .failing: return "xmark.octagon.fill"
-            case .none: return "minus.circle"
-            }
-        }()
         let message: String = {
             let total = String(context.task.ciChecks.count)
             let passed = String(context.task.ciPassedCount)
@@ -1201,28 +1039,7 @@ struct MergePRSheet: View {
             }
         }()
 
-        return HStack(alignment: .firstTextBaseline, spacing: bannerSpacing) {
-            bannerIcon(
-                symbolName: symbol,
-                color: tone.symbolColor
-            )
-            Text(message)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, bannerHorizontalPadding)
-        .padding(.vertical, bannerVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(tone.softBackgroundColor)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(tone.borderColor, lineWidth: 0.5)
-        )
+        return K9Callout(hue: status.tone.hue, symbolName: status.symbolName, message: message)
     }
 
     private func bannerIcon(
@@ -1302,7 +1119,6 @@ struct CreatePRSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "arrow.up.doc.fill",
-                color: K9Hue.green.symbolColor,
                 title: context.task.hasGitHubItem
                     ? String(localized: "Create Pull Request · Issue #\(String(context.task.number))")
                     : String(localized: "Create Pull Request · \(context.task.displayBadgeTag)"),
@@ -1349,18 +1165,8 @@ struct CreatePRSheet: View {
                 Text("PR Title")
                     .font(.k9(.caption, weight: .semibold))
                 TextField("Pull request title", text: $titleText)
-                    .textFieldStyle(.plain)
+                    .textFieldStyle(.roundedBorder)
                     .font(.k9(.body))
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
-                    )
                     .disabled(isSubmitting)
             }
 
@@ -1371,14 +1177,8 @@ struct CreatePRSheet: View {
                     .font(.k9(.caption))
                     .frame(minHeight: 110, maxHeight: 160)
                     .padding(6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
-                    )
+                    .scrollContentBackground(.hidden)
+                    .k9InputSurface(isEditor: true)
                     .disabled(isSubmitting)
             }
 
@@ -1386,36 +1186,7 @@ struct CreatePRSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Local Commits to Push")
                         .font(.k9(.caption, weight: .semibold))
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(String(idx + 1))
-                                        .font(.k9(.micro, weight: .bold, design: .rounded))
-                                        .foregroundStyle(K9Hue.purple.textColor)
-                                        .frame(width: 16, height: 16, alignment: .center)
-                                        .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
-                                        .frame(width: 18, height: bannerLineHeight, alignment: .center)
-                                    Text(item)
-                                        .font(.k9(.caption, design: .monospaced))
-                                        .foregroundStyle(.primary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, bannerHorizontalPadding)
-                        .padding(.vertical, bannerVerticalPadding)
-                    }
-                    .frame(maxHeight: 110)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-                    )
+                    SheetCommitList(commits: commitsToShow, maxHeight: 110)
                 }
             }
 
@@ -1449,92 +1220,33 @@ struct CreatePRSheet: View {
             .padding(.horizontal, bannerHorizontalPadding)
             .padding(.vertical, bannerVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-            )
+            .k9WellSurface()
 
-            HStack(alignment: .top, spacing: bannerSpacing) {
-                K9LineAlignedIcon(
-                    symbolName: "sparkles",
-                    color: Color.accentColor,
-                    iconSize: 13,
-                    boxWidth: bannerLeadingWidth,
-                    lineHeight: bannerLineHeight
-                )
-                Text(
-                    context.task.isIOSRepo
-                        ? String(localized: "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
-                        : String(localized: "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, bannerHorizontalPadding)
-            .padding(.vertical, bannerVerticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.09))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5)
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: context.task.isIOSRepo
+                    ? String(localized: "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
+                    : String(localized: "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.")
             )
 
             if let submitError {
-                HStack(alignment: .top, spacing: bannerSpacing) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 13,
-                        boxWidth: bannerLeadingWidth,
-                        lineHeight: bannerLineHeight
-                    )
-                    Text(submitError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, bannerHorizontalPadding)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Push & Create PR"),
-                        symbolName: "arrow.up.doc.fill",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || trimmedTitle.isEmpty || !store.connectionState.isConnected)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: String(localized: "Push & Create PR"),
+                primarySymbol: "arrow.up.doc.fill",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: !trimmedTitle.isEmpty && store.connectionState.isConnected,
+                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 540)
+        .k9SheetFrame(.standard)
     }
 
     private func submit() {
@@ -1599,7 +1311,6 @@ struct MergeLocalTaskSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "arrow.triangle.merge",
-                color: K9Hue.green.symbolColor,
                 title: String(localized: "Merge into \(context.task.effectiveBaseBranch)"),
                 onClose: { dismiss() }
             ) {
@@ -1659,18 +1370,8 @@ struct MergeLocalTaskSheet: View {
                     Text("Commit Message")
                         .font(.k9(.caption, weight: .semibold))
                     TextField("Commit message", text: $commitMessage)
-                        .textFieldStyle(.plain)
+                        .textFieldStyle(.roundedBorder)
                         .font(.k9(.body))
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color(nsColor: .controlBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.5)
-                        )
                         .disabled(isSubmitting)
                 }
             }
@@ -1679,36 +1380,7 @@ struct MergeLocalTaskSheet: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Local Commits to Merge")
                         .font(.k9(.caption, weight: .semibold))
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(commitsToShow.enumerated()), id: \.offset) { idx, item in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(String(idx + 1))
-                                        .font(.k9(.micro, weight: .bold, design: .rounded))
-                                        .foregroundStyle(K9Hue.purple.textColor)
-                                        .frame(width: 16, height: 16, alignment: .center)
-                                        .background(Circle().fill(Color(nsColor: .systemPurple).opacity(0.15)))
-                                        .frame(width: 18, height: bannerLineHeight, alignment: .center)
-                                    Text(item)
-                                        .font(.k9(.caption, design: .monospaced))
-                                        .foregroundStyle(.primary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, bannerHorizontalPadding)
-                        .padding(.vertical, bannerVerticalPadding)
-                    }
-                    .frame(maxHeight: 110)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-                    )
+                    SheetCommitList(commits: commitsToShow, maxHeight: 110)
                 }
             }
 
@@ -1742,92 +1414,38 @@ struct MergeLocalTaskSheet: View {
             .padding(.horizontal, bannerHorizontalPadding)
             .padding(.vertical, bannerVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.5)
-            )
+            .k9WellSurface()
 
             if let submitError {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: bannerSpacing) {
-                        K9LineAlignedIcon(
-                            symbolName: "exclamationmark.triangle.fill",
-                            color: K9Hue.red.symbolColor,
-                            iconSize: 13,
-                            boxWidth: bannerLeadingWidth,
-                            lineHeight: bannerLineHeight
+                K9InlineError(message: submitError)
+                if canOpenRex {
+                    Button {
+                        store.openInRex(for: context.task)
+                        dismiss()
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Open in Rex"),
+                            symbolName: "arrow.up.forward.app"
                         )
-                        Text(submitError)
-                            .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    if canOpenRex {
-                        HStack {
-                            Spacer()
-                            Button {
-                                store.openInRex(for: context.task)
-                                dismiss()
-                            } label: {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "Open in Rex"),
-                                    symbolName: "terminal",
-                                    iconSize: 11
-                                )
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
-                .padding(.horizontal, bannerHorizontalPadding)
-                .padding(.vertical, bannerVerticalPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(K9Hue.red.softFillColor.opacity(0.55))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(K9Hue.red.borderColor.opacity(0.6), lineWidth: 0.5)
-                )
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Merge Locally"),
-                        symbolName: "arrow.triangle.merge",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.green.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || !store.connectionState.isConnected)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: String(localized: "Merge Locally"),
+                primarySymbol: "arrow.triangle.merge",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: store.connectionState.isConnected,
+                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 540)
+        .k9SheetFrame(.standard)
     }
 
     private func submit() {
@@ -1853,7 +1471,6 @@ struct CloseTaskSheet: View {
     @Bindable var store: K9Store
     let context: CloseTaskContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var commentText: String
     @State private var isSubmitting: Bool = false
@@ -1868,8 +1485,8 @@ struct CloseTaskSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
-                symbolName: "xmark.octagon.fill",
-                color: K9Hue.red.symbolColor,
+                symbolName: "xmark.octagon",
+                isDestructive: true,
                 title: context.task.isPR
                     ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
                     : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?"),
@@ -1890,84 +1507,32 @@ struct CloseTaskSheet: View {
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
                     .scrollContentBackground(.hidden)
-                    .background(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface(isEditor: true)
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                K9LineAlignedIcon(
-                    symbolName: "exclamationmark.triangle.fill",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 13,
-                    boxWidth: 16,
-                    lineHeight: 16
-                )
-                Text("Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .systemOrange).opacity(0.12))
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: String(localized: "Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
             )
 
             if let submitError {
-                HStack(alignment: .top, spacing: 7) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 12,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(submitError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button(role: .destructive) {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Close on GitHub"),
-                        symbolName: "xmark.octagon.fill",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.red.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: String(localized: "Close on GitHub"),
+                primarySymbol: "xmark.octagon",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: true,
+                isDestructive: true,
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 520)
+        .k9SheetFrame(.standard)
     }
 
     private func submit() {
@@ -1990,7 +1555,6 @@ struct RejectEvaluationSheet: View {
     @Bindable var store: K9Store
     let context: RejectEvaluationContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var reasonText: String
     @State private var isSubmitting: Bool = false
@@ -2009,8 +1573,8 @@ struct RejectEvaluationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
-                symbolName: "xmark.circle.fill",
-                color: K9Hue.red.symbolColor,
+                symbolName: "xmark.circle",
+                isDestructive: true,
                 title: String(localized: "Reject & Archive Evaluation"),
                 onClose: { dismiss() }
             ) {
@@ -2029,92 +1593,39 @@ struct RejectEvaluationSheet: View {
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
                     .scrollContentBackground(.hidden)
-                    .background(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface(isEditor: true)
                     .disabled(isSubmitting)
                 Text("This reason will be saved and displayed on the archived evaluation.")
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                K9LineAlignedIcon(
-                    symbolName: "archivebox.fill",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 13,
-                    boxWidth: 16,
-                    lineHeight: 16
-                )
-                Text(
-                    context.task.hasGitHubItem
-                        ? String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason. The GitHub issue remains open unless you close it separately.")
-                        : String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .systemOrange).opacity(0.10))
+            K9Callout(
+                hue: nil,
+                symbolName: "info.circle",
+                message: context.task.hasGitHubItem
+                    ? String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason. The GitHub issue remains open unless you close it separately.")
+                    : String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason.")
             )
 
             if let submitError {
-                HStack(alignment: .top, spacing: 7) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 12,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(submitError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button(role: .destructive) {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Reject & Archive"),
-                        symbolName: "xmark.circle.fill",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.red.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || trimmedReason.isEmpty || !store.connectionState.isConnected)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: String(localized: "Reject & Archive"),
+                primarySymbol: "xmark.circle",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: !trimmedReason.isEmpty && store.connectionState.isConnected,
+                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                isDestructive: true,
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 520)
+        .k9SheetFrame(.standard)
     }
 
     private func submit() {
@@ -2141,7 +1652,6 @@ struct ForceApproveEvaluationSheet: View {
     @Bindable var store: K9Store
     let context: ForceApproveEvaluationContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
@@ -2154,7 +1664,6 @@ struct ForceApproveEvaluationSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "exclamationmark.triangle.fill",
-                color: K9Hue.amber.symbolColor,
                 title: String(localized: "Existing PR Found"),
                 onClose: { dismiss() }
             ) {
@@ -2165,29 +1674,10 @@ struct ForceApproveEvaluationSheet: View {
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                K9LineAlignedIcon(
-                    symbolName: "exclamationmark.triangle.fill",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 13,
-                    boxWidth: 16,
-                    lineHeight: 17
-                )
-                Text("An open or merged pull request already exists for this evaluation. Approving now will start implementation and may duplicate existing work.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .systemOrange).opacity(0.12))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color(nsColor: .systemOrange).opacity(0.32), lineWidth: 0.5)
+            K9Callout(
+                hue: .amber,
+                symbolName: "exclamationmark.triangle.fill",
+                message: String(localized: "An open or merged pull request already exists for this evaluation. Approving now will start implementation and may duplicate existing work.")
             )
 
             VStack(alignment: .leading, spacing: 6) {
@@ -2205,7 +1695,7 @@ struct ForceApproveEvaluationSheet: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     Text("#\(String(pr.number))")
-                                        .font(.k9(.meta, weight: .medium, design: .monospaced))
+                                        .font(.k9(.meta, weight: .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: true, vertical: false)
@@ -2232,15 +1722,8 @@ struct ForceApproveEvaluationSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(K9Surface.subtleFill(colorScheme))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .k9WellSurface()
+                                .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -2253,7 +1736,7 @@ struct ForceApproveEvaluationSheet: View {
                             } label: {
                                 HStack(alignment: .center, spacing: 8) {
                                     Text("#\(String(prNumber))")
-                                        .font(.k9(.meta, weight: .medium, design: .monospaced))
+                                        .font(.k9(.meta, weight: .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(K9TextColor.secondary)
                                         .fixedSize(horizontal: true, vertical: false)
@@ -2279,15 +1762,8 @@ struct ForceApproveEvaluationSheet: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(K9Surface.subtleFill(colorScheme))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .k9WellSurface()
+                                .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
                             }
                             .buttonStyle(.plain)
                         }
@@ -2297,51 +1773,22 @@ struct ForceApproveEvaluationSheet: View {
             }
 
             if let submitError {
-                HStack(alignment: .top, spacing: 7) {
-                    K9LineAlignedIcon(
-                        symbolName: "exclamationmark.triangle.fill",
-                        color: K9Hue.red.symbolColor,
-                        iconSize: 12,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(submitError)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button {
-                    submit()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Implement Anyway"),
-                        symbolName: "exclamationmark.triangle.fill",
-                        iconSize: 11,
-                        weight: .semibold,
-                        isLoading: isSubmitting
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(K9Hue.amber.solidFillColor)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || !store.connectionState.isConnected)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: String(localized: "Implement Anyway"),
+                primarySymbol: "exclamationmark.triangle.fill",
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: store.connectionState.isConnected,
+                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
-        .padding(20)
-        .frame(width: 520)
+        .k9SheetFrame(.standard)
     }
 
     private func submit() {

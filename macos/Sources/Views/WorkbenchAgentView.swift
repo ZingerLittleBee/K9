@@ -990,7 +990,7 @@ struct WorkbenchAgentView: View {
     @State private var viewWidth: CGFloat = 780
     @FocusState private var isRenameFocused: Bool
 
-    private static let columnWidth: CGFloat = 680
+    private static let columnWidth: CGFloat = K9Layout.readingWidth
 
     private var isCompactWidth: Bool {
         viewWidth < 540
@@ -1192,7 +1192,7 @@ struct WorkbenchAgentView: View {
                     if isCompactWidth {
                         Image(systemName: "stop.fill")
                             .font(.k9Icon(10, weight: .semibold))
-                            .frame(width: 14, height: 14)
+                            .k9IconSlot(14, height: 14)
                     } else {
                         K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10)
                     }
@@ -1254,14 +1254,7 @@ struct WorkbenchAgentView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(K9Surface.inputFill(colorScheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
+                .k9InputSurface()
                 .frame(maxWidth: 420)
         } else {
             Text(session?.title ?? String(localized: "New Conversation"))
@@ -1451,14 +1444,7 @@ struct WorkbenchAgentView: View {
         }
         .padding(.horizontal, 3)
         .padding(.bottom, 4)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9CardSurface()
     }
 
     private func monitorRow(_ task: TaskRecord) -> some View {
@@ -1571,7 +1557,7 @@ struct WorkbenchTranscriptView: View {
     let sessionId: String?
     var compact: Bool = false
     var suppressInlineApprovals: Bool = false
-    var columnWidth: CGFloat = 680
+    var columnWidth: CGFloat = K9Layout.readingWidth
     var horizontalPadding: CGFloat = 24
     var topPadding: CGFloat = 22
     var showsTopFade: Bool = true
@@ -2612,7 +2598,7 @@ struct WorkbenchTranscriptView: View {
                 Image(systemName: WorkbenchFormat.toolSymbol(name))
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(ok ? (isAction ? Color.primary : K9TextColor.secondary) : K9Hue.red.symbolColor)
-                    .frame(width: 16)
+                    .k9IconSlot(16)
                 Text(WorkbenchFormat.toolTitle(name))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(ok ? Color.primary : K9Hue.red.textColor)
@@ -3018,7 +3004,7 @@ struct WorkbenchTranscriptView: View {
                 Image(systemName: symbol)
                     .font(.k9Icon(11.5, weight: .semibold))
                     .foregroundStyle(hue?.symbolColor ?? K9TextColor.secondary)
-                    .frame(width: 16)
+                    .k9IconSlot(16)
                 Text(title)
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
@@ -3477,7 +3463,7 @@ private struct WorkbenchMonitorRowView: View {
                             .foregroundStyle(task.status.tone.symbolColor)
                     }
                 }
-                .frame(width: 16, height: 16)
+                .k9IconSlot(16, height: 16)
                 Text(task.workbenchReferenceLabel)
                     .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)

@@ -516,7 +516,7 @@ private struct WorkbenchOutputRow: View {
                 }
             }
             .foregroundStyle(K9TextColor.secondary)
-            .frame(width: 14)
+            .k9IconSlot(14)
             Text(title)
                 .font(.k9(.caption))
                 .lineLimit(1)
@@ -659,11 +659,7 @@ struct WorkbenchTaskKindTile: View {
 
     var body: some View {
         let side = K9TextScale.shared.scaled(size)
-        let glyph = K9TextScale.shared.scaled(size * 0.56)
-        Image(kind.octiconName)
-            .renderingMode(.template)
-            .resizable()
-            .frame(width: glyph, height: glyph)
+        K9Octicon(name: kind.octiconName, size: size * 0.56)
             .foregroundStyle(K9TextColor.secondary)
             .frame(width: side, height: side)
             .background(

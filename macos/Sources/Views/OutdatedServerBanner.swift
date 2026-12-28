@@ -13,37 +13,22 @@ struct OutdatedServerBanner: View {
     }
 
     var body: some View {
-        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                K9LineAlignedIcon(
-                    symbolName: "exclamationmark.arrow.circlepath",
-                    color: K9Hue.amber.symbolColor,
-                    iconSize: 14,
-                    boxWidth: 16,
-                    lineHeight: 16
-                )
-                Text(message)
-                    .font(.k9(.caption, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-        } trailing: {
+        K9StatusStrip(
+            hue: .amber,
+            symbolName: "exclamationmark.arrow.circlepath",
+            message: message
+        ) {
             Button {
                 Task { await store.restartOutdatedServer() }
             } label: {
                 K9ActionButtonLabel(
                     title: String(localized: "Restart K9 Server"),
                     symbolName: "arrow.clockwise",
-                    iconSize: 10,
                     weight: .semibold
                 )
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
             .disabled(store.isPerformingAction)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(nsColor: .systemOrange).opacity(0.14))
     }
 }

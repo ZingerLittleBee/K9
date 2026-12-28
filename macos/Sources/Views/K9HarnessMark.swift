@@ -252,6 +252,7 @@ struct K9HarnessBadge: View {
 
 struct K9HarnessMetaTag: View {
     let name: String
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
@@ -264,8 +265,8 @@ struct K9HarnessMetaTag: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                .fill(K9Surface.subtleFill(colorScheme))
         )
     }
 }
@@ -368,7 +369,7 @@ struct K9HarnessPickerPopover: View {
                             Image(systemName: "checkmark")
                                 .font(.k9Icon(11, weight: .bold))
                                 .foregroundStyle(Color.accentColor)
-                                .frame(width: 14, height: 14, alignment: .center)
+                                .k9IconSlot(14, height: 14)
                                 .opacity(isSelected ? 1 : 0)
                         }
                         .padding(.horizontal, 8)

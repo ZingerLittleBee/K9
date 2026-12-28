@@ -161,7 +161,7 @@ struct SubscriptionLoginPanel: View {
         switch phase {
         case .idle:
             if let problem = subscription?.problem {
-                SettingsSheetError(message: problem)
+                K9InlineError(message: problem)
             }
         case .signedIn(let account):
             signedInView(account)
@@ -171,7 +171,7 @@ struct SubscriptionLoginPanel: View {
             statusLine(symbolName: "checkmark.circle.fill", hue: .green, text: SubscriptionLoginCopy.successMessage(flow))
         case .failed(let message):
             HStack(alignment: .top, spacing: 10) {
-                SettingsSheetError(message: message)
+                K9InlineError(message: message)
                 Spacer(minLength: 8)
                 SettingsActionButton(title: String(localized: "Try Again"), symbolName: "arrow.clockwise", isEnabled: canStart) {
                     retry()
@@ -211,7 +211,7 @@ struct SubscriptionLoginPanel: View {
                 }
             }
             if canSwitch, let switchError {
-                SettingsSheetError(message: switchError)
+                K9InlineError(message: switchError)
             }
         }
     }
@@ -322,7 +322,7 @@ struct SubscriptionLoginPanel: View {
                     }
                 }
                 if let promptError {
-                    SettingsSheetError(message: promptError)
+                    K9InlineError(message: promptError)
                 }
             }
         default:
@@ -376,7 +376,7 @@ struct SubscriptionLoginPanel: View {
                 .disabled(trimmed.isEmpty || isAnswering)
             }
             if let promptError {
-                SettingsSheetError(message: promptError)
+                K9InlineError(message: promptError)
             }
         }
     }
@@ -461,7 +461,6 @@ struct SubscriptionLoginSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "person.crop.circle.badge.checkmark",
-                color: K9Hue.green.symbolColor,
                 title: String(localized: "Sign in with ChatGPT"),
                 onClose: { dismiss() }
             ) {
@@ -504,8 +503,7 @@ struct SubscriptionLoginSheet: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .k9SheetFrame(.compact)
         .k9PreventInitialAutoFocus()
     }
 

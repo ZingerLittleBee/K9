@@ -432,13 +432,6 @@ final class SettingsTerminalFontState {
     }
 }
 
-struct SettingsRowDivider: View {
-    var body: some View {
-        Divider()
-            .padding(.leading, 14)
-    }
-}
-
 enum SettingsCommandPreview {
     static func line(command: String, args: [String], promptMode: String, effort: String) -> String {
         var parts = [command] + args
@@ -694,17 +687,10 @@ struct SettingsView: View {
                     }
                 } label: {
                     Image(systemName: "doc.text")
-                        .font(.k9Icon(11.5, weight: .medium))
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
                         .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 28, height: 28, alignment: .center)
-                        .background(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .fill(K9Surface.inputFill(colorScheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
+                        .frame(width: K9TextScale.shared.scaled(28), height: K9TextScale.shared.scaled(28))
+                        .k9InputSurface()
                         .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
                 }
                 .menuStyle(.borderlessButton)
@@ -740,7 +726,7 @@ struct SettingsView: View {
                                 Capsule()
                                     .fill(
                                         isActive
-                                            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
+                                            ? K9Surface.activeFill(colorScheme)
                                             : K9Surface.subtleFill(colorScheme)
                                     )
                             )
@@ -806,51 +792,11 @@ struct SettingsView: View {
     }
 
     private var searchField: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-                .frame(width: 14, height: 14, alignment: .center)
-            TextField("Search Settings", text: $query)
-                .textFieldStyle(.plain)
-                .font(.k9(.body))
-                .focused($isSearchFocused)
-                .onExitCommand {
-                    if query.isEmpty {
-                        isSearchFocused = false
-                    } else {
-                        query = ""
-                    }
-                }
-            if query.isEmpty {
-                Text(verbatim: "⌘F")
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(.trailing, 6)
-            } else {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.k9Icon(12))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .frame(width: 22, height: 22, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear search"))
-            }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 3)
-        .frame(height: 28)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        K9SearchField(
+            prompt: String(localized: "Search Settings"),
+            text: $query,
+            isFocused: $isSearchFocused,
+            shortcut: "⌘F"
         )
     }
 
@@ -1222,7 +1168,7 @@ struct SettingsView: View {
             }
             if showAutoPoll {
                 if showPolling {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("autoPoll", filter) {
                     toggle("auto_poll_github", values.autoPollGithub, row: "autoPoll", in: filter)
@@ -1230,7 +1176,7 @@ struct SettingsView: View {
             }
             if showPollInterval {
                 if showPolling || showAutoPoll {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsPollIntervalRowView(
                     store: store,
@@ -1260,7 +1206,7 @@ struct SettingsView: View {
             }
             if let savedLimit = settings.values.memoryDailyLimitUsd, filter.row("memoryLimit") {
                 if showSwitch {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("memoryLimit", filter, chips: isOn ? memoryLimitChips(settings) : [], isDimmed: !isOn, indent: 20) {
                     SettingsStepperField(
@@ -1361,7 +1307,7 @@ struct SettingsView: View {
             }
             if let settings = store.settings, showGitHub {
                 if showReport {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("githubLanguage", filter) {
                     Picker(filter.title("githubLanguage"), selection: Binding(
@@ -1384,7 +1330,7 @@ struct SettingsView: View {
             }
             if showInterface {
                 if showReport || showGitHub {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 let targetLocalization = interfaceLanguage.resolvedLocalization(systemLocalization: systemLocalization)
                 let needsRestart = interfaceLanguage.needsRestart(systemLocalization: systemLocalization)
@@ -1442,7 +1388,7 @@ struct SettingsView: View {
             }
             if showTextSize {
                 if showReport || showGitHub || showInterface {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("textSize"), detail: filter.detail("textSize")) {
                     SettingsStepperField(
@@ -1458,7 +1404,7 @@ struct SettingsView: View {
             }
             if let settings = store.settings, showNotifications {
                 if showReport || showGitHub || showInterface || showTextSize {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("notifications", filter) {
                     toggle("notifications.macos_popup", settings.values.macosPopup, row: "notifications", in: filter)
@@ -1499,13 +1445,13 @@ struct SettingsView: View {
             }
             if showLogin {
                 if showRepo {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 githubLoginRow(settings, filter)
             }
             if showRepoPath {
                 if showRepo || showLogin {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("repoPath", filter) {
                     SettingsPathText(text: repoPath)
@@ -1521,7 +1467,7 @@ struct SettingsView: View {
             }
             if showWorktree {
                 if showRepo || showLogin || showRepoPath {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("worktreeRoot", filter) {
                     SettingsPathText(text: worktreeRoot)
@@ -1550,7 +1496,7 @@ struct SettingsView: View {
             }
             if showAuthors {
                 if showLogin {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 listRow("selfAuthors", filter) {
                     EmptyView()
@@ -1575,7 +1521,7 @@ struct SettingsView: View {
             }
             if showMode {
                 if showLogin || showAuthors {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("selfPrMode", filter, detail: selfPrModeDescription(mode)) {
                     segmented(
@@ -1695,7 +1641,7 @@ struct SettingsView: View {
             }
             if showTriage {
                 if showCI {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("autoTriage", filter) {
                     toggle("autonomy.auto_triage_review_threads", autonomy.autoTriageReviewThreads, row: "autoTriage", in: filter)
@@ -1703,7 +1649,7 @@ struct SettingsView: View {
             }
             if showReplies {
                 if showCI || showTriage {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("publishReplies", filter) {
                     toggle("draft_only", settings.values.draftOnly, row: "publishReplies", in: filter, inverted: true)
@@ -1711,7 +1657,7 @@ struct SettingsView: View {
             }
             if showAdvance {
                 if showCI || showTriage || showReplies {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("autoAdvance", filter) {
                     toggle("autonomy.auto_advance_reproduced_issue", autonomy.autoAdvanceReproducedIssue, row: "autoAdvance", in: filter)
@@ -1719,7 +1665,7 @@ struct SettingsView: View {
             }
             if showCommentFollowup {
                 if showCI || showTriage || showReplies || showAdvance {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("commentFollowup", filter) {
                     toggle("autonomy.auto_followup_new_comments", autonomy.autoFollowupNewComments, row: "commentFollowup", in: filter)
@@ -1745,7 +1691,7 @@ struct SettingsView: View {
             }
             if showInterrogate {
                 if showVerify {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("interrogate", filter) {
                     toggle("autonomy.auto_interrogate_high_risk", autonomy.autoInterrogateHighRisk, row: "interrogate", in: filter)
@@ -1753,7 +1699,7 @@ struct SettingsView: View {
             }
             if showComment {
                 if showVerify || showInterrogate {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("commentGate", filter) {
                     toggle("autonomy.comment_gate", autonomy.commentGate, row: "commentGate", in: filter)
@@ -1761,7 +1707,7 @@ struct SettingsView: View {
             }
             if showFix {
                 if showVerify || showInterrogate || showComment {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("fixGate", filter) {
                     toggle("autonomy.auto_fix_gate_findings", autonomy.autoFixGateFindings, row: "fixGate", in: filter)
@@ -1769,7 +1715,7 @@ struct SettingsView: View {
             }
             if showShip {
                 if showVerify || showInterrogate || showComment || showFix {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("ship", filter) {
                     toggle("autonomy.auto_ship_after_gates", autonomy.autoShipAfterGates, row: "ship", in: filter)
@@ -1792,7 +1738,7 @@ struct SettingsView: View {
             }
             if showHarness {
                 if showRequire {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("verifierHarness", filter) {
                     verifierMenu(settings)
@@ -1834,7 +1780,7 @@ struct SettingsView: View {
             }
             if showUpdateBranch {
                 if showRestack {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("updateBranch", filter) {
                     SettingsChipView(chip: SettingsChip(text: String(localized: "Always On"), tone: .gray))
@@ -1855,11 +1801,11 @@ struct SettingsView: View {
             }
         } rows: {
             if showEmpty {
-                settingsEmptyRow(String(localized: "No API providers are configured yet."))
+                K9EmptyRow(String(localized: "No API providers are configured yet."))
             }
             ForEach(Array(visibleProviders.enumerated()), id: \.element.id) { index, provider in
                 if index > 0 || showEmpty {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsOptionRow(
                     isSelected: provider.name == active,
@@ -1942,14 +1888,14 @@ struct SettingsView: View {
     private func providerUsageCard(_ report: ApiUsageReport) -> some View {
         SettingsCard(kind: .providerUsage) {
             if report.total.calls == 0 {
-                settingsEmptyRow(String(localized: "No API calls recorded yet."))
+                K9EmptyRow(String(localized: "No API calls recorded yet."))
             } else {
                 ApiUsageSummaryTiles(report: report)
-                SettingsRowDivider()
+                K9RowDivider()
                 ApiUsageDailyChart(report: report)
                     .equatable()
                 if !report.purposes.isEmpty {
-                    SettingsRowDivider()
+                    K9RowDivider()
                     ApiUsagePurposeList(purposes: report.purposes)
                 }
             }
@@ -1996,7 +1942,7 @@ struct SettingsView: View {
             }
             if showEffort {
                 if showFallback {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("providerEffort", filter) {
                     segmented("dispatcher.effort", values.providerEffort, options: SettingsStaticMetadata.effortOptions, row: "providerEffort", in: filter)
@@ -2004,7 +1950,7 @@ struct SettingsView: View {
             }
             if showAgentModel {
                 if showFallback || showEffort {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("agentModel", filter) {
                     agentModelValue(settings)
@@ -2060,11 +2006,11 @@ struct SettingsView: View {
             }
         } rows: {
             if showEmpty {
-                settingsEmptyRow(String(localized: "No Rex engines are configured yet."))
+                K9EmptyRow(String(localized: "No Rex engines are configured yet."))
             }
             ForEach(Array(visibleEngines.enumerated()), id: \.element.id) { index, engine in
                 if index > 0 || showEmpty {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsOptionRow(
                     isSelected: engine.name == active,
@@ -2120,7 +2066,7 @@ struct SettingsView: View {
             }
             if showEffort {
                 if showFallback {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("engineEffort", filter) {
                     segmented("executor.effort", values.engineEffort, options: SettingsStaticMetadata.effortOptions, row: "engineEffort", in: filter)
@@ -2161,14 +2107,6 @@ struct SettingsView: View {
         )
     }
 
-    private func settingsEmptyRow(_ message: String) -> some View {
-        Text(message)
-            .font(.k9(.caption))
-            .foregroundStyle(K9TextColor.tertiary)
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func buildCacheCard(_ settings: SettingsPayload, _ filter: SettingsFilter) -> some View {
         let values = settings.values
         let isCacheOn = boolValue("build_cache.enabled", values.buildCacheEnabled)
@@ -2186,7 +2124,7 @@ struct SettingsView: View {
             }
             if showCas {
                 if showEnabled {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("cas", filter, isDimmed: !isCacheOn, indent: 20) {
                     toggle("build_cache.enable_cas", values.enableCas, row: "cas", in: filter, isEnabled: isCacheOn)
@@ -2194,7 +2132,7 @@ struct SettingsView: View {
             }
             if showRoot {
                 if showEnabled || showCas {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("cacheRoot", filter, isDimmed: !isCacheOn) {
                     SettingsPathText(text: root)
@@ -2211,7 +2149,7 @@ struct SettingsView: View {
             }
             if showDerived {
                 if showEnabled || showCas || showRoot {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("deviceDerived", filter, isDimmed: !isCacheOn) {
                     if derived.isEmpty {
@@ -2271,7 +2209,7 @@ struct SettingsView: View {
             }
             if showSource {
                 if showNotices {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 row("sourceCode", filter) {
                     SettingsActionButton(
@@ -3333,7 +3271,7 @@ private struct SettingsNativeScrollView: NSViewRepresentable {
         private static let topPadding: CGFloat = 18
         private static let bottomPadding: CGFloat = 64
         private static let horizontalPadding: CGFloat = 28
-        private static let maxPaddedWidth: CGFloat = 780
+        private static let maxPaddedWidth: CGFloat = K9Layout.formWidth
         private static let cullBuffer: CGFloat = 240
 
         private struct LayoutRow {
@@ -3856,48 +3794,14 @@ private struct SettingsCommandLineToolRefresher: View {
     }
 }
 
-private struct SettingsNoticeBanner<Action: View>: View {
-    let symbolName: String
-    let hue: K9Hue
-    let title: String
-    let message: String
-    @ViewBuilder let action: () -> Action
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 11) {
-            K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.k9(.body, weight: .semibold))
-                Text(message)
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            action()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(hue.baseColor.opacity(0.11))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(hue.baseColor.opacity(0.32), lineWidth: 0.75)
-        )
-    }
-}
-
 private struct SettingsStoppedBannerView: View {
     let store: K9Store
 
     var body: some View {
         if !store.connectionState.isConnected && store.connectionState != .connecting {
-            SettingsNoticeBanner(
-                symbolName: "server.rack",
+            K9Callout(
                 hue: .amber,
+                symbolName: "server.rack",
                 title: String(localized: "K9 server is stopped"),
                 message: String(localized: "Settings can't be saved right now. Start the server to edit them.")
             ) {
@@ -3915,9 +3819,9 @@ private struct SettingsStatusBlockView: View {
 
     var body: some View {
         if store.connectionState.isConnected, let error = store.settingsLoadError {
-            SettingsNoticeBanner(
-                symbolName: "exclamationmark.triangle",
+            K9Callout(
                 hue: .red,
+                symbolName: "exclamationmark.triangle",
                 title: String(localized: "Couldn't load settings"),
                 message: error
             ) {
@@ -3927,13 +3831,7 @@ private struct SettingsStatusBlockView: View {
             }
             .padding(.bottom, 22)
         } else if store.settings == nil, store.isLoadingSettings {
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Loading settings…")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-            }
+            K9LoadingRow(message: String(localized: "Loading settings…"))
             .padding(.bottom, 22)
         }
     }
@@ -3950,19 +3848,7 @@ private struct SettingsRemovalToastOverlay: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if let removal = lastRemoval {
-                HStack(alignment: .center, spacing: 8) {
-                    K9LineAlignedIcon(
-                        symbolName: "checkmark.circle.fill",
-                        color: K9Hue.green.symbolColor,
-                        iconSize: K9IconSize.standard,
-                        boxWidth: 15,
-                        lineHeight: 16
-                    )
-                    Text(String(localized: "Removed \(removal.item)."))
-                        .font(.k9(.caption, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 260, alignment: .leading)
+                K9Toast(tone: .done, message: String(localized: "Removed \(removal.item)")) {
                     Button(String(localized: "Undo")) {
                         onUndo(removal)
                     }
@@ -3971,15 +3857,7 @@ private struct SettingsRemovalToastOverlay: View {
                     .foregroundStyle(Color.accentColor)
                     .disabled(!canWrite)
                 }
-                .fixedSize()
-                .padding(.horizontal, 13)
-                .padding(.vertical, 8)
-                .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.28 : 0.10), radius: 10, y: 4)
+                .frame(maxWidth: 340, alignment: .trailing)
                 .padding(18)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
@@ -4035,7 +3913,7 @@ private struct SettingsServerCardView: View {
             }
             if filter.row("setupGuide") {
                 if showsRow {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("setupGuide"), detail: filter.detail("setupGuide")) {
                     SettingsActionButton(title: String(localized: "Open"), symbolName: "checklist") {
@@ -4182,7 +4060,7 @@ private struct SettingsSchedulingCardView: View {
             }
             if showSimulatorLimit {
                 if showConcurrency {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(
                     title: filter.title("simulatorLimit"),
@@ -4202,7 +4080,7 @@ private struct SettingsSchedulingCardView: View {
             }
             if showStall {
                 if showConcurrency || showSimulatorLimit {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(
                     title: filter.title("stallTimeout"),
@@ -4222,7 +4100,7 @@ private struct SettingsSchedulingCardView: View {
             }
             if showTabClose {
                 if showConcurrency || showSimulatorLimit || showStall {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(
                     title: filter.title("tabClose"),
@@ -4303,25 +4181,25 @@ private struct SettingsSimulatorPoolCardView: View {
             }
             ForEach(Array(visiblePrimary.enumerated()), id: \.element.id) { index, simulator in
                 if index > 0 || showEmpty {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 simulatorRow(simulator, leasesByUdid: leasesByUdid)
             }
             if isSearching {
                 ForEach(Array(visibleOthers.enumerated()), id: \.element.id) { index, simulator in
                     if index > 0 || hasPrimaryOrEmpty {
-                        SettingsRowDivider()
+                        K9RowDivider()
                     }
                     simulatorRow(simulator, leasesByUdid: leasesByUdid)
                 }
             } else if !others.isEmpty {
                 if hasPrimaryOrEmpty {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 moreSimulatorsButton(count: others.count)
                 if poolState.showsAllSimulators {
                     ForEach(others) { simulator in
-                        SettingsRowDivider()
+                        K9RowDivider()
                         simulatorRow(simulator, leasesByUdid: leasesByUdid)
                     }
                 }
@@ -4511,11 +4389,11 @@ private struct SettingsSkillsCardView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                SettingsRowDivider()
+                K9RowDivider()
             }
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, skill in
                 if index > 0 {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsSkillRow(
                     skill: skill,
@@ -4528,7 +4406,7 @@ private struct SettingsSkillsCardView: View {
                 )
             }
             if collapses, matching.count > Self.collapsedCount {
-                SettingsRowDivider()
+                K9RowDivider()
                 moreSkillsButton(count: matching.count - Self.collapsedCount)
             }
         } note: {
@@ -4673,7 +4551,7 @@ private struct SettingsTerminalFontCardView: View {
             }
             if showSize {
                 if showFamily {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalFontSize"), detail: filter.detail("terminalFontSize")) {
                     SettingsStepperField(
@@ -4688,7 +4566,7 @@ private struct SettingsTerminalFontCardView: View {
             }
             if showLineHeight {
                 if showFamily || showSize {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalLineHeight"), detail: filter.detail("terminalLineHeight")) {
                     SettingsStepperField(
@@ -4704,7 +4582,7 @@ private struct SettingsTerminalFontCardView: View {
             }
             if showThicken {
                 if showFamily || showSize || showLineHeight {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalThicken"), detail: filter.detail("terminalThicken")) {
                     Toggle(filter.title("terminalThicken"), isOn: Binding(
@@ -4746,7 +4624,7 @@ private struct SettingsTerminalCursorCardView: View {
             }
             if showBlink {
                 if showStyle {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalCursorBlink"), detail: filter.detail("terminalCursorBlink")) {
                     Toggle(filter.title("terminalCursorBlink"), isOn: Binding(
@@ -4794,7 +4672,7 @@ private struct SettingsTerminalColorsCardView: View {
             }
             if showLight {
                 if showSource {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalLightTheme"), detail: filter.detail("terminalLightTheme"), isDimmed: !isCustom) {
                     SettingsTerminalThemePicker(
@@ -4809,7 +4687,7 @@ private struct SettingsTerminalColorsCardView: View {
             }
             if showDark {
                 if showSource || showLight {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalDarkTheme"), detail: filter.detail("terminalDarkTheme"), isDimmed: !isCustom) {
                     SettingsTerminalThemePicker(
@@ -4858,7 +4736,7 @@ private struct SettingsTerminalPaddingCardView: View {
             }
             if showY {
                 if showX {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("terminalPaddingY"), detail: filter.detail("terminalPaddingY")) {
                     SettingsStepperField(
@@ -4896,7 +4774,7 @@ private struct SettingsUpdatesCardView: View {
             }
             if showAuto {
                 if showVersion {
-                    SettingsRowDivider()
+                    K9RowDivider()
                 }
                 SettingsRow(title: filter.title("automaticUpdates"), detail: filter.detail("automaticUpdates"), isDimmed: !K9AppUpdater.isEnabled) {
                     Toggle(filter.title("automaticUpdates"), isOn: Binding(
@@ -5005,7 +4883,7 @@ struct SettingsCategoryList: View {
                 Image(systemName: section.symbolName)
                     .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
                 Text(section.title)
                     .font(.k9(.body, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
@@ -5705,7 +5583,7 @@ struct SettingsSimulatorRow: View {
             Image(systemName: simulator.family == "ipad" ? "ipad" : "iphone")
                 .font(.k9Icon(14, weight: .medium))
                 .foregroundStyle(leasedTaskId != nil ? K9Hue.blue.symbolColor : K9TextColor.secondary)
-                .frame(width: 18, alignment: .center)
+                .k9IconSlot(18)
 
             VStack(alignment: .leading, spacing: 2) {
                 SettingsHighlightedText(text: simulator.name)
@@ -5801,7 +5679,7 @@ struct SettingsTagList: View {
                 Image(systemName: "xmark")
                     .font(.k9Icon(8.5, weight: .bold))
                     .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -5852,14 +5730,7 @@ struct SettingsTagList: View {
             .frame(width: 160)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
+            .k9InputSurface()
             .onAppear {
                 DispatchQueue.main.async {
                     isFieldFocused = true
@@ -5941,7 +5812,7 @@ struct SettingsOrderedList: View {
             Image(systemName: "line.3.horizontal")
                 .font(.k9Icon(10, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
-                .frame(width: 16, alignment: .center)
+                .k9IconSlot(16)
             Text(String(index + 1))
                 .font(.k9(.meta, weight: .semibold, design: .monospaced))
                 .foregroundStyle(K9TextColor.tertiary)
@@ -5969,7 +5840,7 @@ struct SettingsOrderedList: View {
                 Image(systemName: "xmark")
                     .font(.k9Icon(9.5, weight: .semibold))
                     .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 18, height: 18, alignment: .center)
+                    .k9IconSlot(18, height: 18)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -6218,12 +6089,18 @@ struct SettingsTerminalThemePicker: View {
         .accessibilityLabel(title)
         .accessibilityValue(selection)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            SettingsTerminalThemeList(title: title, dark: dark, selection: selection) { name in
-                isPresented = false
-                if name != selection {
-                    onSelect(name)
-                }
-            }
+            SettingsTerminalThemeList(
+                title: title,
+                dark: dark,
+                selection: selection,
+                onSelect: { name in
+                    isPresented = false
+                    if name != selection {
+                        onSelect(name)
+                    }
+                },
+                onDismiss: { isPresented = false }
+            )
             .focusEffectDisabled()
         }
     }
@@ -6234,6 +6111,7 @@ struct SettingsTerminalThemeList: View {
     let dark: Bool
     let selection: String
     let onSelect: (String) -> Void
+    let onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var query = ""
@@ -6241,11 +6119,18 @@ struct SettingsTerminalThemeList: View {
     @State private var hasScrolledToSelection = false
     @FocusState private var isSearchFocused: Bool
 
-    init(title: String, dark: Bool, selection: String, onSelect: @escaping (String) -> Void) {
+    init(
+        title: String,
+        dark: Bool,
+        selection: String,
+        onSelect: @escaping (String) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
         self.title = title
         self.dark = dark
         self.selection = selection
         self.onSelect = onSelect
+        self.onDismiss = onDismiss
         _baseChoices = State(initialValue: K9TerminalThemes.builtInChoices(dark: dark))
     }
 
@@ -6309,45 +6194,17 @@ struct SettingsTerminalThemeList: View {
     }
 
     private func searchField(_ visible: [K9TerminalThemeChoice]) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-                .frame(width: 14, height: 14, alignment: .center)
-            TextField("Search Themes", text: $query)
-                .textFieldStyle(.plain)
-                .font(.k9(.body))
-                .focused($isSearchFocused)
-                .onSubmit {
-                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = visible.first {
-                        onSelect(first.name)
-                    }
+        K9SearchField(
+            prompt: String(localized: "Search Themes"),
+            text: $query,
+            isFocused: $isSearchFocused,
+            onLeave: onDismiss
+        )
+            .onSubmit {
+                if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let first = visible.first {
+                    onSelect(first.name)
                 }
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.k9Icon(12))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .frame(width: 22, height: 22, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear search"))
             }
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 3)
-        .frame(height: 28)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
     }
 }
 
@@ -6373,7 +6230,7 @@ private struct SettingsTerminalThemeRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
             }
             .padding(.horizontal, 8)

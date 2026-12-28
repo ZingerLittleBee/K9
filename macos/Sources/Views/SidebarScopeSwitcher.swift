@@ -146,7 +146,7 @@ struct SidebarScopeSwitcher: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.k9Icon(12, weight: .medium))
                         .foregroundStyle(isClearHovered ? Color.primary : K9TextColor.tertiary)
-                        .frame(width: 18, height: 18, alignment: .center)
+                        .k9IconSlot(18, height: 18)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -172,7 +172,7 @@ struct SidebarScopeSwitcher: View {
             .accessibilityHidden(true)
         }
         .padding(.horizontal, 8)
-        .frame(height: 42)
+        .frame(height: K9TextScale.shared.scaled(42))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -823,7 +823,7 @@ private struct ScopeAllRepositoriesRow: View {
                 Image(systemName: "square.grid.2x2")
                     .font(.k9Icon(11, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
 
                 Text(String(localized: "All Repositories"))
                     .font(.system(size: K9TextScale.shared.scaled(12.5), weight: .medium))
@@ -841,7 +841,7 @@ private struct ScopeAllRepositoriesRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
             }
             .padding(.horizontal, 8)
@@ -886,7 +886,7 @@ private struct ScopeProjectSearchRow: View {
                 Image(systemName: "folder")
                     .font(.k9Icon(11, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
 
                 Text(project.name)
                     .font(.system(size: K9TextScale.shared.scaled(12.5), weight: .medium))
@@ -907,7 +907,7 @@ private struct ScopeProjectSearchRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
             }
             .padding(.horizontal, 8)
@@ -944,7 +944,7 @@ private struct ScopeRepositoryRow: View {
                 Image(systemName: "shippingbox")
                     .font(.k9Icon(10.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.accentColor : K9TextColor.tertiary)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
 
                 DimmedRepoKeyText(
                     split: split,
@@ -974,7 +974,7 @@ private struct ScopeRepositoryRow: View {
                 Image(systemName: "checkmark")
                     .font(.k9Icon(10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 14, height: 14, alignment: .center)
+                    .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
             }
             .padding(.horizontal, 8)

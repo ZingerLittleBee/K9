@@ -160,11 +160,11 @@ struct SidebarView: View {
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                SidebarHeaderIconButton(
+                K9IconButton(
                     symbolName: "magnifyingglass",
-                    isOn: isSearchingConversations,
-                    help: String(localized: "Search conversations"),
-                    colorScheme: colorScheme
+                    label: String(localized: "Search conversations"),
+                    size: .compact,
+                    isOn: isSearchingConversations
                 ) {
                     withAnimation(K9Motion.hoverEase) {
                         if isSearchingConversations {
@@ -175,16 +175,14 @@ struct SidebarView: View {
                         }
                     }
                 }
-                .equatable()
-                SidebarHeaderIconButton(
+                K9IconButton(
                     symbolName: "square.and.pencil",
-                    isOn: false,
-                    help: String(localized: "Start a new conversation (⇧⌘N)"),
-                    colorScheme: colorScheme
+                    label: String(localized: "Start a new conversation"),
+                    shortcut: "⇧⌘N",
+                    size: .compact
                 ) {
                     startNewConversation()
                 }
-                .equatable()
             }
             .padding(.leading, 8)
             .frame(height: 24)
@@ -198,36 +196,15 @@ struct SidebarView: View {
     }
 
     private var conversationSearchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.k9Icon(10.5, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-            TextField(String(localized: "Search conversations"), text: $conversationQuery)
-                .textFieldStyle(.plain)
-                .font(.k9(.caption))
-                .focused($isConversationSearchFocused)
-                .onExitCommand {
-                    withAnimation(K9Motion.hoverEase) {
-                        closeConversationSearch()
-                    }
+        K9SearchField(
+            prompt: String(localized: "Search conversations"),
+            text: $conversationQuery,
+            isFocused: $isConversationSearchFocused,
+            onLeave: {
+                withAnimation(K9Motion.hoverEase) {
+                    closeConversationSearch()
                 }
-            if !conversationQuery.isEmpty {
-                Button {
-                    conversationQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.k9Icon(10.5))
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "Clear search"))
             }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
         )
     }
 
@@ -435,7 +412,7 @@ private struct SidebarTabRow: View, Equatable {
                 Image(systemName: tab.symbolName)
                     .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(isSelected ? Color.primary : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
 
                 Text(tab.title)
                     .font(.k9(.body, weight: .medium))
@@ -471,54 +448,15 @@ private struct SidebarTabRow: View, Equatable {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? K9Surface.sidebarSelectedFill(colorScheme)
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isSelected)
-                    .animation(K9Motion.hoverEase, value: isHovered)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if isHovered != hovering {
-                isHovered = hovering
-            }
-        }
-    }
-}
-
-private struct SidebarHeaderIconButton: View, Equatable {
-    let symbolName: String
-    let isOn: Bool
-    let help: String
-    let colorScheme: ColorScheme
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    static func == (lhs: SidebarHeaderIconButton, rhs: SidebarHeaderIconButton) -> Bool {
-        lhs.symbolName == rhs.symbolName
-            && lhs.isOn == rhs.isOn
-            && lhs.help == rhs.help
-            && lhs.colorScheme == rhs.colorScheme
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(11.5, weight: .medium))
-                .foregroundStyle(isOn || isHovered ? Color.primary : K9TextColor.tertiary)
-                .frame(width: 22, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isOn ? K9Surface.sidebarSelectedFill(colorScheme) : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear))
-                        .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .place,
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isSelected)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -526,8 +464,6 @@ private struct SidebarHeaderIconButton: View, Equatable {
                 isHovered = hovering
             }
         }
-        .help(help)
-        .accessibilityLabel(help)
     }
 }
 
@@ -663,7 +599,7 @@ private struct SidebarConversationRowLabel<Indicator: View>: View {
             Text(stamp)
                 .font(.k9(.meta))
                 .monospacedDigit()
-                .foregroundStyle(isEmphasized ? Color.white.opacity(0.78) : K9TextColor.tertiary)
+                .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary)
                 .lineLimit(1)
                 .fixedSize()
         }
@@ -671,16 +607,15 @@ private struct SidebarConversationRowLabel<Indicator: View>: View {
         .padding(.trailing, 8)
         .frame(height: 28)
         .background(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .fill(
-                    isSelected
-                        ? (isWindowKey ? Color.accentColor : K9Surface.sidebarSelectedFill(colorScheme))
-                        : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                )
-                .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isSelected)
-                .animation(K9Motion.hoverEase, value: isHovered)
+            K9RowBackground(
+                kind: .content(isWindowKey: isWindowKey),
+                isSelected: isSelected,
+                isHovered: isHovered,
+                colorScheme: colorScheme
+            )
+            .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isSelected)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
     }
 }
 
@@ -747,7 +682,7 @@ private struct SidebarFinishSetupRow: View {
                 Image(systemName: "checklist")
                     .font(.k9Icon(13.5, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
 
                 Text("Finish Setup")
                     .font(.k9(.body, weight: .medium))
@@ -813,7 +748,7 @@ private struct SidebarPreviewRow: View, Equatable {
                 Image(systemName: "globe")
                     .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle((isActive || preview.isRunning) ? Color.accentColor : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
@@ -837,15 +772,14 @@ private struct SidebarPreviewRow: View, Equatable {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isActive
-                            ? K9Surface.sidebarSelectedFill(colorScheme)
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .place,
+                    isSelected: isActive,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -880,7 +814,7 @@ private struct SidebarSimulatorRow: View, Equatable {
                 Image(systemName: "iphone")
                     .font(.k9Icon(13, weight: .medium))
                     .foregroundStyle((isActive || sim.isBusy) ? Color.accentColor : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(sim.name)
@@ -904,15 +838,14 @@ private struct SidebarSimulatorRow: View, Equatable {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .fill(
-                        isActive
-                            ? K9Surface.sidebarSelectedFill(colorScheme)
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .place,
+                    isSelected: isActive,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -965,7 +898,7 @@ private struct SidebarSimulatorFooterRow: View {
                 Image(systemName: "iphone")
                     .font(.k9Icon(12.5, weight: .medium))
                     .foregroundStyle(isActive ? Color.accentColor : K9TextColor.secondary)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
                 Text(String(localized: "Simulators"))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.9))
@@ -1092,7 +1025,7 @@ private struct SidebarServerFooterView: View {
                 Circle()
                     .fill(serverStatusColor)
                     .frame(width: 7, height: 7)
-                    .frame(width: 18, alignment: .center)
+                    .k9IconSlot(18)
 
                 Text("k9 server")
                     .font(.k9(.caption, weight: .medium))

@@ -127,39 +127,10 @@ private struct CommentFeedColumn: View {
     private var header: some View {
         let unreadCount = store.unreadCommentDisplayCount
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 14, height: 14, alignment: .center)
-                TextField(String(localized: "Search comments, authors, or #number"), text: $store.commentSearchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.k9(.body))
-                    .focused($isSearchFocused)
-                Button {
-                    store.commentSearchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.k9Icon(12))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .frame(width: 22, height: 22, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear search"))
-                .opacity(store.commentSearchQuery.isEmpty ? 0 : 1)
-                .allowsHitTesting(!store.commentSearchQuery.isEmpty)
-            }
-            .padding(.leading, 8)
-            .padding(.trailing, 3)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+            K9SearchField(
+                prompt: String(localized: "Search comments, authors, or #number"),
+                text: $store.commentSearchQuery,
+                isFocused: $isSearchFocused
             )
 
             HStack(alignment: .center, spacing: 3) {
@@ -199,17 +170,26 @@ private struct CommentFeedColumn: View {
     @ViewBuilder
     private func content(items: [CommentFeedItem]) -> some View {
         if !store.hasLoadedCommentFeed {
-            if store.connectionState.isConnected {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
+            if store.connectionState == .serverStopped {
                 emptyState(
                     symbolName: "bubble.left.and.bubble.right",
-                    title: String(localized: "Couldn't load comments"),
+                    title: String(localized: "K9 server is stopped"),
                     subtitle: String(localized: "Comments load once the K9 server is running."),
                     showsReset: false
                 )
+            } else if store.connectionState.isConnected, let loadError = store.commentFeedLoadError {
+                K9EmptyState(
+                    symbolName: "exclamationmark.triangle",
+                    title: String(localized: "Couldn't load comments"),
+                    message: loadError
+                ) {
+                    Button("Retry") {
+                        Task { await store.fetchCommentFeed() }
+                    }
+                }
+            } else {
+                K9Spinner(size: .area)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if items.isEmpty {
             if !store.commentSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -316,19 +296,7 @@ private struct CommentFeedColumn: View {
     }
 
     private func emptyState(symbolName: String, title: String, subtitle: String, showsReset: Bool) -> some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: symbolName)
-                .font(.k9Icon(26, weight: .light))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(title)
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-            Text(subtitle)
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
+        K9EmptyState(symbolName: symbolName, title: title, message: subtitle) {
             if showsReset {
                 Button("Reset Filters") {
                     withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
@@ -336,13 +304,8 @@ private struct CommentFeedColumn: View {
                         store.commentFilter = .all
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.top, 4)
             }
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private static func daySections(_ items: [CommentFeedItem]) -> [CommentDaySection] {
@@ -406,16 +369,22 @@ private struct CommentFeedColumn: View {
             guard isCommentsTab else {
                 return event
             }
-            if keyWindow.firstResponder is NSTextView {
+            if let editor = keyWindow.firstResponder as? NSTextView {
                 let inSearchField = MainActor.assumeIsolated { isSearchFocused }
-                if !inSearchField {
+                if !inSearchField || editor.hasMarkedText() {
                     return event
                 }
                 if event.keyCode == 53 {
-                    MainActor.assumeIsolated {
-                        isSearchFocused = false
+                    if MainActor.assumeIsolated({ store.commentSearchQuery.isEmpty }) {
+                        MainActor.assumeIsolated {
+                            isSearchFocused = false
+                        }
+                        keyWindow.makeFirstResponder(nil)
+                    } else {
+                        MainActor.assumeIsolated {
+                            store.commentSearchQuery = ""
+                        }
                     }
-                    keyWindow.makeFirstResponder(nil)
                     return nil
                 }
                 if event.keyCode == 36 || event.keyCode == 76 {
@@ -486,8 +455,8 @@ private struct CommentFeedRowView: View, Equatable {
         let entry = item.entry
         let isEmphasized = isSelected && isWindowKey
         let primary: Color = isEmphasized ? .white : .primary
-        let secondary: Color = isEmphasized ? Color.white.opacity(0.86) : K9TextColor.secondary
-        let tertiary: Color = isEmphasized ? Color.white.opacity(0.74) : K9TextColor.tertiary
+        let secondary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary
+        let tertiary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary
         let avatarSide = K9TextScale.shared.scaled(26)
 
         Button {
@@ -529,7 +498,7 @@ private struct CommentFeedRowView: View, Equatable {
                             .fixedSize()
                     }
                     HStack(alignment: .center, spacing: 5) {
-                        octicon(line.octiconName, size: 13)
+                        K9Octicon(name: line.octiconName)
                             .foregroundStyle(tertiary)
                         Text(verbatim: line.numberText)
                             .font(.k9(.meta, weight: .medium))
@@ -548,7 +517,7 @@ private struct CommentFeedRowView: View, Equatable {
                                 .padding(.horizontal, 5)
                                 .frame(height: 16)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
                                         .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
                                 )
                                 .fixedSize()
@@ -567,15 +536,14 @@ private struct CommentFeedRowView: View, Equatable {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? (isWindowKey ? Color.accentColor : K9Surface.subtleFill(colorScheme))
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .content(isWindowKey: isWindowKey),
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -614,15 +582,6 @@ private struct CommentFeedRowView: View, Equatable {
         }
         return parts.joined(separator: ", ")
     }
-
-    private func octicon(_ name: String, size: CGFloat) -> some View {
-        let side = K9TextScale.shared.scaled(size)
-        return Image(name)
-            .renderingMode(.template)
-            .resizable()
-            .frame(width: side, height: side)
-            .accessibilityHidden(true)
-    }
 }
 
 private struct CommentThreadPane: View {
@@ -644,20 +603,11 @@ private struct CommentThreadPane: View {
     }
 
     private var placeholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.k9Icon(32, weight: .ultraLight))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(String(localized: "Select a Comment"))
-                .font(.k9(.headline, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-            Text(String(localized: "Pick a comment to read its thread here. Double-click or press Return to open its task."))
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        K9EmptyState(
+            symbolName: "bubble.left.and.bubble.right",
+            title: String(localized: "Select a Comment"),
+            message: String(localized: "Pick a comment to read its thread here. Double-click or press Return to open its task.")
+        )
     }
 }
 
@@ -687,7 +637,7 @@ private struct CommentThreadView: View {
     }
 
     private var horizontalPadding: CGFloat {
-        width < 520 ? 12 : 20
+        K9Layout.pageGutter(for: width)
     }
 
     var body: some View {
@@ -725,14 +675,7 @@ private struct CommentThreadView: View {
                         if task.acceptsGitHubComments {
                             K9GitHubCommentComposer(store: store, task: task)
                                 .padding(12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(K9Surface.cardFill(colorScheme))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                                )
+                                .k9CardSurface()
                         }
                     }
                     .padding(.horizontal, horizontalPadding)
@@ -786,12 +729,8 @@ private struct CommentThreadView: View {
             if let onBack {
                 K9CompactBackButton(title: String(localized: "Comments"), action: onBack)
             }
-            Image(task.kind.octiconName)
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: K9TextScale.shared.scaled(15), height: K9TextScale.shared.scaled(15))
+            K9Octicon(name: task.kind.octiconName, size: 16)
                 .foregroundStyle(K9TextColor.secondary)
-                .accessibilityHidden(true)
             Text(verbatim: [kindPrefix, task.displayNumber].compactMap { $0 }.joined(separator: " "))
                 .font(.k9(.body, weight: .semibold))
                 .lineLimit(1)
@@ -820,7 +759,7 @@ private struct CommentThreadView: View {
             .help(String(localized: "Open Task (Return)"))
         }
         .padding(.horizontal, horizontalPadding)
-        .frame(height: 42)
+        .frame(height: K9TextScale.shared.scaled(42))
     }
 
     private var titleBlock: some View {
@@ -893,7 +832,7 @@ private struct CommentThreadView: View {
                 if let url = entry.url.flatMap(URL.init(string:)) {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
-                            .font(.k9Icon(11))
+                            .font(.k9Icon(K9IconSize.compact, weight: .medium))
                             .foregroundStyle(K9TextColor.secondary)
                     }
                     .help(String(localized: "Open on GitHub"))
@@ -907,11 +846,11 @@ private struct CommentThreadView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .fill(isFocused ? Color.accentColor.opacity(0.08) : K9Surface.cardFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
                 .strokeBorder(
                     isFocused ? Color.accentColor.opacity(0.5) : K9Surface.hairlineBorder(colorScheme),
                     lineWidth: isFocused ? 1 : 0.5

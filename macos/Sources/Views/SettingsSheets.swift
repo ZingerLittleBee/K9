@@ -83,26 +83,6 @@ struct SettingsSheetField<Content: View>: View {
     }
 }
 
-struct SettingsSheetError: View {
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            K9LineAlignedIcon(
-                symbolName: "exclamationmark.triangle.fill",
-                color: K9Hue.red.symbolColor,
-                iconSize: 12,
-                boxWidth: 15,
-                lineHeight: 16
-            )
-            Text(message)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9Hue.red.textColor)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
 struct SettingsSheetStaticValue: View {
     let text: String
     @Environment(\.colorScheme) private var colorScheme
@@ -122,45 +102,6 @@ struct SettingsSheetStaticValue: View {
                     .fill(K9Surface.subtleFill(colorScheme))
             )
             .help(text)
-    }
-}
-
-struct SettingsSheetFooter: View {
-    let primaryTitle: String
-    let primarySymbol: String
-    let isSubmitting: Bool
-    let isPrimaryEnabled: Bool
-    var deleteTitle: String? = nil
-    var onDelete: (() -> Void)? = nil
-    let onCancel: () -> Void
-    let onPrimary: () -> Void
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if let deleteTitle, let onDelete {
-                Button(role: .destructive, action: onDelete) {
-                    Text(deleteTitle)
-                }
-                .disabled(isSubmitting)
-            }
-            Spacer()
-            Button("Cancel", action: onCancel)
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-            Button(action: onPrimary) {
-                K9ActionButtonLabel(
-                    title: primaryTitle,
-                    symbolName: primarySymbol,
-                    iconSize: 11.5,
-                    weight: .semibold,
-                    isLoading: isSubmitting
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(!isPrimaryEnabled || isSubmitting)
-            .keyboardShortcut(.defaultAction)
-        }
     }
 }
 
@@ -406,7 +347,6 @@ struct ProviderEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "cpu",
-                color: K9Hue.blue.symbolColor,
                 title: provider.map { String(localized: "Edit \(K9HarnessMark.displayTitle(for: $0.name))") }
                     ?? String(localized: "Add API Provider"),
                 onClose: { dismiss() }
@@ -489,12 +429,12 @@ struct ProviderEditorSheet: View {
             }
 
             if let submitError {
-                SettingsSheetError(message: submitError)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            SettingsSheetFooter(
+            K9SheetFooter(
                 primaryTitle: provider == nil ? String(localized: "Add Provider") : String(localized: "Save"),
                 primarySymbol: provider == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
@@ -505,8 +445,7 @@ struct ProviderEditorSheet: View {
                 onPrimary: save
             )
         }
-        .padding(20)
-        .frame(width: 480)
+        .k9SheetFrame(.standard)
         .onChange(of: type) { oldValue, newValue in
             if trimmedKeyEnv.isEmpty || trimmedKeyEnv == Self.defaultKeyEnv(for: oldValue) {
                 apiKeyEnv = Self.defaultKeyEnv(for: newValue)
@@ -737,7 +676,6 @@ struct EngineEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "terminal",
-                color: K9Hue.purple.symbolColor,
                 title: engine.map { String(localized: "Edit \(K9HarnessMark.displayTitle(for: $0.name))") }
                     ?? String(localized: "Add Rex Engine"),
                 onClose: { dismiss() }
@@ -769,14 +707,7 @@ struct EngineEditorSheet: View {
                     .frame(minHeight: 56, maxHeight: 110)
                     .padding(6)
                     .scrollContentBackground(.hidden)
-                    .background(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.inputFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                    )
+                    .k9InputSurface(isEditor: true)
             }
 
             SettingsSheetField(title: String(localized: "Prompt Mode"), hint: promptModeHint) {
@@ -807,12 +738,12 @@ struct EngineEditorSheet: View {
             }
 
             if let submitError {
-                SettingsSheetError(message: submitError)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            SettingsSheetFooter(
+            K9SheetFooter(
                 primaryTitle: engine == nil ? String(localized: "Add Engine") : String(localized: "Save"),
                 primarySymbol: engine == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
@@ -823,8 +754,7 @@ struct EngineEditorSheet: View {
                 onPrimary: save
             )
         }
-        .padding(20)
-        .frame(width: 500)
+        .k9SheetFrame(.standard)
         .confirmationDialog(
             String(localized: "Delete \(engine?.name ?? "")?"),
             isPresented: $showsDeleteConfirmation
@@ -962,7 +892,6 @@ struct NewSimulatorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "iphone",
-                color: K9Hue.blue.symbolColor,
                 title: String(localized: "New Simulator"),
                 onClose: { dismiss() }
             ) {
@@ -1025,13 +954,13 @@ struct NewSimulatorSheet: View {
             }
 
             if let submitError {
-                SettingsSheetError(message: submitError)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            SettingsSheetFooter(
-                primaryTitle: isSubmitting ? String(localized: "Creating…") : String(localized: "Create"),
+            K9SheetFooter(
+                primaryTitle: String(localized: "Create"),
                 primarySymbol: "plus",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canCreate,
@@ -1039,8 +968,7 @@ struct NewSimulatorSheet: View {
                 onPrimary: create
             )
         }
-        .padding(20)
-        .frame(width: 460)
+        .k9SheetFrame(.compact)
         .onChange(of: compatibleRuntimes) { _, compatible in
             if !compatible.contains(where: { $0.identifier == runtime }) {
                 runtime = compatible.first?.identifier ?? ""
@@ -1197,7 +1125,6 @@ struct ProjectEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "square.stack.3d.up",
-                color: K9Hue.blue.symbolColor,
                 title: project.map { String(localized: "Edit \($0.name)") } ?? String(localized: "Add Project"),
                 onClose: { dismiss() }
             ) {
@@ -1256,12 +1183,12 @@ struct ProjectEditorSheet: View {
             )
 
             if let submitError {
-                SettingsSheetError(message: submitError)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            SettingsSheetFooter(
+            K9SheetFooter(
                 primaryTitle: project == nil ? String(localized: "Add Project") : String(localized: "Save"),
                 primarySymbol: project == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
@@ -1270,8 +1197,7 @@ struct ProjectEditorSheet: View {
                 onPrimary: save
             )
         }
-        .padding(20)
-        .frame(width: 460)
+        .k9SheetFrame(.compact)
         .onChange(of: name) { _, newValue in
             guard project == nil, projectId == autoId else { return }
             let suggestion = SettingsSlugRule.slug(from: newValue)
@@ -1564,7 +1490,6 @@ struct RepoEditorSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "shippingbox",
-                color: K9Hue.blue.symbolColor,
                 title: repo.map { String(localized: "Edit \($0.key)") } ?? String(localized: "Add Repository"),
                 onClose: { dismiss() }
             ) {
@@ -1718,12 +1643,12 @@ struct RepoEditorSheet: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if let submitError {
-                SettingsSheetError(message: submitError)
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
-            SettingsSheetFooter(
+            K9SheetFooter(
                 primaryTitle: repo == nil ? String(localized: "Add Repository") : String(localized: "Save"),
                 primarySymbol: repo == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
@@ -1732,8 +1657,7 @@ struct RepoEditorSheet: View {
                 onPrimary: save
             )
         }
-        .padding(20)
-        .frame(width: 540)
+        .k9SheetFrame(.standard)
     }
 
     private func chooseClone() {

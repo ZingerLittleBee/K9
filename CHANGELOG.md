@@ -33,6 +33,9 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Changed
 
+- K9.app is more consistent. Orange now only marks what waits for you: a task that needs a decision or a reviewed evaluation used to be purple, and a task that waits for its author used to be orange. An armed auto-merge is blue. The one filled button of a sheet is blue, or red when it closes or rejects something, and Return no longer presses that red button. The selected row in the task, comment, conversation and terminal lists uses the selection color of macOS.
+- Esc in the search field of the task list, the Comments page and the conversation list clears the text first and leaves the field when you press it again.
+- With a larger text size (⌘+), icons in K9.app keep their distance from the text beside them.
 - Your Turn in the Overview has three groups instead of up to ten, ordered by how close a task is to done, so you can start at the top: Ready to Merge (merge it or open its PR), Check the Results (K9 finished a run and you judge it) and Decide Whether to Start (issues, feature evaluations and PRs K9 has not run yet). A fourth group, Stuck, appears above them only while an agent waits for your answer, a run failed or merge conflicts block a PR that is otherwise ready to merge. K9 Is on It and Waiting on Others are plain lists without group headers, and each row says what happens to it, such as Queued or Needs Info. Groups you had collapsed are expanded once after the update.
 - K9 Agent conversations in the Workbench are easier to read. A report starts with its outcome as a headline, below the task, the engine, the duration and the time, and an earlier report on the same task folds to that one line once a newer one is there. The tools a reply used fold to one line under it, confirmed, cancelled and expired actions take one line, dates separate the days, and While you were away marks what is new when you come back. Long conversations load the latest 60 exchanges first, with Show earlier messages above them.
 - The Comments sidebar row shows the unread comment count, replacing the blue dots on the Pull Requests and Issues rows.
@@ -54,6 +57,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- The Comments page says why the comments could not be loaded and offers Retry, instead of showing a spinner that never ends.
 - Text in K9 Agent conversations, comments and reports no longer overlaps or leaves gaps after the column gets narrower or wider, for example when you resize the window or show a panel.
 - A task shows its report, checks and decision card again when the agent wrote one field of its result in an unexpected form. K9.app used to drop the whole result.
 - Rows in the overview's Your Turn groups keep their place: they are ordered by PR or issue number, newest first, like the other groups, instead of jumping to the top whenever K9 touched the task, for example when its Rex tab opened or closed or a poll refreshed it.
