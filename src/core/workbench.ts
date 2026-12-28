@@ -3377,7 +3377,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "merge_pr",
     description:
-      "Merge a tracked PR on GitHub (Merge PR in the app). push_fixes first pushes the commits K9's agents made in the task's worktree to the PR branch. wait_for_ci says what must pass first: required (default) waits only for the checks GitHub requires on the base branch, or for all checks when it requires none; all waits for every check; none merges as soon as GitHub allows it. K9 arms auto-merge while it waits.",
+      "Merge a tracked PR on GitHub (Merge PR in the app). push_fixes first pushes the commits K9's agents made in the task's worktree to the PR branch. wait_for_ci says what must pass first: required (default) waits only for the checks GitHub requires on the base branch, or for all checks when it requires none; all waits for every check; none merges as soon as GitHub allows it. K9 arms auto-merge while it waits. A PR without any checks is armed too, unless wait_for_ci is none, and merges once none have shown up for 5 minutes.",
     parameters: taskSchema({
       method: { type: "string", enum: ["merge", "squash", "rebase"], description: "Merge method (default merge)" },
       push_fixes: { type: "boolean", description: "Push K9's local fix commits before merging (default false)" },

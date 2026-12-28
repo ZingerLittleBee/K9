@@ -1985,6 +1985,40 @@ export async function resolvePRReviewThread(threadId: string): Promise<void> {
   );
 }
 
+export async function hasPRCommitWithChecks(repo: string, number: number): Promise<boolean> {
+  const [owner, name] = repo.split("/");
+  const query = `
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          commits(last: 100) {
+            nodes {
+              commit {
+                statusCheckRollup {
+                  state
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+  const stdout = await runGhApiWithJsonInput("graphql", { query, variables: { owner, name, number } }, [], 25000);
+  const parsed = JSON.parse(stdout) as {
+    data?: {
+      repository?: {
+        pullRequest?: { commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } }> } };
+      };
+    };
+  };
+  const nodes = parsed.data?.repository?.pullRequest?.commits?.nodes;
+  if (!Array.isArray(nodes)) {
+    throw new Error(`No commits returned for PR #${number} in ${repo}`);
+  }
+  return nodes.some((node) => Boolean(node.commit?.statusCheckRollup));
+}
+
 export async function readBackPRMergeState(repo: string, prNumber: number): Promise<PRMergeReadBack> {
   const res = await runCommand(
     [

@@ -65,6 +65,7 @@ import {
   getPRFiles,
   getPRMergeInfo,
   getPRPushTarget,
+  hasPRCommitWithChecks,
   hasRunningCheck,
   isBranchBehindError,
   isBranchProtected,
@@ -1258,11 +1259,30 @@ async function resolveTaskCIStatus(
     retryRunnerless: mayRetryRunnerlessChecks(config, task, Boolean(options.requested)),
   });
   if (task) {
+    trackMissingChecks(task.id, pr.headRefOid, ci.ciStatus);
     for (const event of ci.runnerEvents) {
       reportRunnerlessRetry(config, task, event, log);
     }
   }
   return ci;
+}
+
+const MISSING_CHECKS_TIMEOUT_MS = 5 * 60_000;
+const missingChecksSince = new Map<string, { sha: string; since: number }>();
+
+function trackMissingChecks(taskId: string, headSha: string | null | undefined, ciStatus: CIStatus): void {
+  if (ciStatus !== "none" || !headSha) {
+    missingChecksSince.delete(taskId);
+  } else if (missingChecksSince.get(taskId)?.sha !== headSha) {
+    missingChecksSince.set(taskId, { sha: headSha, since: Date.now() });
+  }
+}
+
+function checksStayedMissing(taskId: string, headSha: string | null | undefined): boolean {
+  const missing = missingChecksSince.get(taskId);
+  return (
+    missing !== undefined && missing.sha === headSha && Date.now() - missing.since >= MISSING_CHECKS_TIMEOUT_MS
+  );
 }
 
 function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLevel {
@@ -12732,7 +12752,7 @@ export async function checkActiveCIFixLoops(
     }
 
     if (ci.ciStatus === "none") {
-      if (pushedAgeMs >= 5 * 60_000) {
+      if (pushedAgeMs >= MISSING_CHECKS_TIMEOUT_MS) {
         db.setTaskCIFixLoop(task.id, { active: false, watchedSha: null, pushedAt: null });
         db.updateTask(task.id, {
           progress_step: "No GitHub CI checks reported within 5m after push",
@@ -13837,7 +13857,9 @@ export async function mergePRAction(
         "K9 · Auto-Merge Armed",
         ciWait === "required" && requiredCiStatus !== null
           ? `Waiting for the required checks to pass on PR #${task.number}`
-          : `Waiting for CI to pass on PR #${task.number}`,
+          : currentCiStatus === "none"
+            ? `PR #${task.number} has no CI checks so far; merging it if none show up`
+            : `Waiting for CI to pass on PR #${task.number}`,
         task.title
       );
     }
@@ -14310,7 +14332,14 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
       continue;
     }
 
-    if (!hasMergeConflict && (ci.ciStatus === "passing" || mergeAllowedBeforeAllCI)) {
+    const hasNoChecks =
+      ciWait !== "none" &&
+      ci.ciStatus === "none" &&
+      ci.requiredCiStatus === null &&
+      MERGE_STATES_WITHOUT_CI.has(mergeStateStatus || "") &&
+      checksStayedMissing(task.id, pr.headRefOid);
+
+    if (!hasMergeConflict && (ci.ciStatus === "passing" || mergeAllowedBeforeAllCI || hasNoChecks)) {
       if (
         (task.ci_fix_loop_active === 1 && !mergeAllowedBeforeAllCI) ||
         task.status === "queued" ||
@@ -14319,6 +14348,36 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
         Boolean(db.nextPendingRun(task.id))
       ) {
         continue;
+      }
+      if (hasNoChecks) {
+        let hadChecks: boolean;
+        try {
+          hadChecks = await hasPRCommitWithChecks(config.repo, task.number);
+        } catch (err) {
+          log(`Auto-merge check failed for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
+        if (hadChecks) {
+          const why = "GitHub started no CI checks for the latest commit, although earlier commits had them";
+          autoMergeBranchUpdateAttempts.delete(task.id);
+          clearWorkflowApprovalState(task.id);
+          db.setTaskAutoMerge(task.id, null, null);
+          db.updateTask(task.id, { progress_step: `Auto-merge cancelled: ${why}` });
+          recordTaskDecision(task.id, {
+            phase: "merge",
+            decision: "auto-merge-disarmed",
+            why,
+            evidence: `head=${shortSha(pr.headRefOid) || "unknown"} ci=none mergeState=${mergeStateStatus || "UNKNOWN"}`,
+            result: "blocked",
+          });
+          refreshTaskDecisionBrief(config, db, task.id);
+          log(`Disarmed auto-merge for ${task.id}: ${why}`);
+          if (config.notifications.macos_popup) {
+            notifyMacOS("K9 · Auto-Merge Cancelled", `PR #${task.number}: ${why}`, task.title);
+          }
+          changed = true;
+          continue;
+        }
       }
       const armedBase = pr.baseRefName || task.base_branch || config.base_branch;
       let mergedBase: MergedBase | null;
@@ -14448,7 +14507,9 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
         log(
           gateStatus === "passing"
             ? `${ci.ciStatus === "passing" ? "CI" : "The required checks"} passed for ${task.id}; auto-merging PR #${task.number} via ${method}...`
-            : `GitHub allows merging ${task.id} (mergeState=${mergeStateStatus}, CI=${ci.ciStatus}); auto-merging PR #${task.number} via ${method} without waiting for CI...`
+            : hasNoChecks
+              ? `PR #${task.number} has no CI checks; auto-merging ${task.id} via ${method}...`
+              : `GitHub allows merging ${task.id} (mergeState=${mergeStateStatus}, CI=${ci.ciStatus}); auto-merging PR #${task.number} via ${method} without waiting for CI...`
         );
         await mergePR(config.repo, task.number, method, pr.headRefOid || null);
         const readBack = await readBackPRMergeState(config.repo, task.number);
@@ -14490,7 +14551,9 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
               ? "CI passed; merged and cleaned up"
               : requiredChecksPassed
                 ? "The required checks passed; merged and cleaned up"
-                : "Merged without waiting for CI and cleaned up",
+                : hasNoChecks
+                  ? "The PR has no CI checks; merged and cleaned up"
+                  : "Merged without waiting for CI and cleaned up",
             task.title
           );
         }
