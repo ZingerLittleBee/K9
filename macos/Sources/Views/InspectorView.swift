@@ -28,6 +28,7 @@ struct InspectorView: View {
     @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var fsFlagsByTaskId: [String: TaskFSFlags] = [:]
+    @State private var overviewPageIdentity = OverviewPageIdentity()
     @Namespace private var tabNamespace
 
     private static let overviewTopAnchorId = "k9-inspector-overview-top"
@@ -503,9 +504,15 @@ struct InspectorView: View {
                 .padding(.horizontal, horizontalContentPadding)
                 .padding(.top, 12)
                 .padding(.bottom, 20)
+                .id(overviewPageIdentity.value(for: task.id))
                 .task(id: "\(task.id)|\(task.updatedAt)|\(task.issueBriefJson ?? "")") {
                     await store.fetchTaskApiUsage(for: task.id)
                 }
+            }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y > 1
+            } action: { _, isScrolled in
+                overviewPageIdentity.isScrolled = isScrolled
             }
             .onChange(of: task.id) { _, _ in
                 scrollProxy.scrollTo(Self.overviewTopAnchorId, anchor: .top)
@@ -4917,5 +4924,22 @@ private struct InspectorTabPillView<Accessory: View>: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+private final class OverviewPageIdentity {
+    var isScrolled = false
+    private var taskId: String?
+    private var generation = 0
+
+    func value(for taskId: String) -> Int {
+        if self.taskId != taskId {
+            if isScrolled {
+                generation += 1
+                isScrolled = false
+            }
+            self.taskId = taskId
+        }
+        return generation
     }
 }

@@ -430,6 +430,7 @@ public final class K9Store {
     public private(set) var decisionLogLoadErrors: [String: String] = [:]
     public var taskApiUsageByTaskId: [String: TaskApiUsage] = [:]
     public internal(set) var taskCommentsByTaskId: [String: TaskCommentsResponse] = [:]
+    var reviewReplyDraftByThreadId: [String: String] = [:]
     public private(set) var taskCommentsLoadErrors: [String: String] = [:]
     @ObservationIgnored private var commentsReadRequests: [String: String] = [:]
     public internal(set) var commentFeed: [CommentFeedItem] = []

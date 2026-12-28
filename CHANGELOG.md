@@ -58,6 +58,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 ### Fixed
 
 - The Comments page says why the comments could not be loaded and offers Retry, instead of showing a spinner that never ends.
+- Opening another task after you scrolled down on a task page no longer sometimes shows an empty page until you scroll.
 - Text in K9 Agent conversations, comments and reports no longer overlaps or leaves gaps after the column gets narrower or wider, for example when you resize the window or show a panel.
 - A task shows its report, checks and decision card again when the agent wrote one field of its result in an unexpected form. K9.app used to drop the whole result.
 - Rows in the overview's Your Turn groups keep their place: they are ordered by PR or issue number, newest first, like the other groups, instead of jumping to the top whenever K9 touched the task, for example when its Rex tab opened or closed or a poll refreshed it.

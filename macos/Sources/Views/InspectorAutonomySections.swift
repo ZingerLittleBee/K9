@@ -604,7 +604,6 @@ struct ReviewThreadsCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @K9StoredExpansion("k9.inspector.reviewThreadsExpanded") private var isExpanded = true
-    @State private var replyDraftByThreadId: [String: String] = [:]
 
     private var unresolvedThreads: [ReviewThreadItem] {
         task.reviewThreads.filter { !$0.isResolved }
@@ -699,10 +698,10 @@ struct ReviewThreadsCardView: View {
     private func threadRow(_ thread: ReviewThreadItem) -> some View {
         let isReplying = store.replyingThreadId == thread.id
         let replyBinding = Binding<String>(
-            get: { replyDraftByThreadId[thread.id] ?? "" },
-            set: { replyDraftByThreadId[thread.id] = $0 }
+            get: { store.reviewReplyDraftByThreadId[thread.id] ?? "" },
+            set: { store.reviewReplyDraftByThreadId[thread.id] = $0 }
         )
-        let trimmedReply = (replyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedReply = (store.reviewReplyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: 7) {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
@@ -792,12 +791,12 @@ struct ReviewThreadsCardView: View {
     }
 
     private func sendReply(thread: ReviewThreadItem, resolve: Bool) {
-        let text = (replyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (store.reviewReplyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         Task {
             let ok = await store.replyReviewThread(task: task, thread: thread, body: text, resolve: resolve)
             if ok {
-                replyDraftByThreadId[thread.id] = ""
+                store.reviewReplyDraftByThreadId[thread.id] = ""
             }
         }
     }
