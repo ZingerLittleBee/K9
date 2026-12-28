@@ -199,6 +199,23 @@ export function statusShortLabel(status: string): string {
   }
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  awaiting_input: "Awaiting Input",
+  ready_to_merge: "Ready to Merge",
+  took_over_and_fixed: "Fixed",
+  fix_ready_for_pr: "Fix Ready",
+  needs_decision: "Needs Decision",
+  needs_device: "Needs Device",
+  needs_info: "Needs Info",
+  needs_review: "Needs Review",
+  close_recommended: "Close Recommended",
+  security_blocked: "Security Blocked",
+};
+
+export function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? statusShortLabel(status);
+}
+
 export function kindShortLabel(kind: TaskRecord["kind"]): string {
   switch (kind) {
     case "pr":

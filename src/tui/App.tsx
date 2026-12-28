@@ -30,6 +30,7 @@ import {
   snapshotRepos,
   statusColor,
   statusGlyph,
+  statusLabel,
   statusShortLabel,
   taskBaseId,
   taskRepoEngine,
@@ -58,6 +59,15 @@ type ReaderComments =
   | { taskId: string; status: "error"; error: string };
 
 const FILTER_ORDER: FilterMode[] = ["active", "comments", "needs_decision", "running", "ready", "archived"];
+
+const FILTER_LABELS: Record<FilterMode, string> = {
+  active: "Active",
+  comments: "Comments",
+  needs_decision: "Needs Decision",
+  running: "Running",
+  ready: "Ready",
+  archived: "Archived",
+};
 
 function matchesFilter(task: TaskRecord, filter: FilterMode): boolean {
   switch (filter) {
@@ -181,7 +191,7 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
   const fixes = parseFixes(task.fixes_json);
   const header = [
     `${task.id.toUpperCase()} · ${task.title}`,
-    `Status: ${task.status} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
+    `Status: ${statusLabel(task.status)} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
     `URL: ${task.url}`,
     `Repository: ${task.repo_key || "-"}`,
     `Worktree: ${task.worktree_path || "-"}`,
@@ -666,7 +676,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       const next = FILTER_ORDER[(FILTER_ORDER.indexOf(filterMode) + 1) % FILTER_ORDER.length];
       setFilterMode(next);
       setSelectedIndex(0);
-      setNotice(`Filter: ${next}`);
+      setNotice(`Filter: ${FILTER_LABELS[next]}`);
       return;
     }
 
@@ -856,7 +866,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
           {tab !== "runtime" && tab !== "inbox" && (
             <Text dimColor wrap="truncate-end">
               {compactTabs ? "F:" : "Filter[f]: "}
-              <Text color="cyan">{filterMode}</Text>
+              <Text color="cyan">{FILTER_LABELS[filterMode]}</Text>
             </Text>
           )}
           {(searchMode || searchQuery) && (
@@ -949,7 +959,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                         ? `No matches for "${searchQuery}". Press Esc to clear.`
                         : tab === "inbox"
                           ? "All clear! No pending decisions or GitHub drafts."
-                          : `No ${filterMode} items. Press [n] to enqueue, [t] to sync, or [f] to change filter.`,
+                          : `No tasks match the ${FILTER_LABELS[filterMode]} filter. Press [n] to add one, [t] to sync, or [f] to change filter.`,
                       innerLeftWidth
                     )}
                   </Text>

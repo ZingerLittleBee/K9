@@ -12,6 +12,7 @@ import {
   renderProgressBar,
   statusColor,
   statusGlyph,
+  statusLabel,
   stripAnsi,
   truncate,
   visibleDecisionAfterRun,
@@ -54,7 +55,7 @@ export function Inspector(props: {
         </Text>
         {maxLines >= 4 && (
           <Text dimColor wrap="truncate-end">
-            {truncate("Press [n] to enqueue, [t] to sync GitHub, or [?] for help.", innerWidth)}
+            {truncate("Press [n] to add a task, [t] to sync GitHub, or [?] for help.", innerWidth)}
           </Text>
         )}
       </Box>
@@ -123,7 +124,7 @@ export function Inspector(props: {
   const showLiveLine = isActive && Boolean(task.live_activity);
 
   const headerRight = `${task.engine || "-"} · ${formatAge(task.started_at || task.updated_at)}`;
-  const headerLeft = `${statusGlyph(task.status)} ${task.id.toUpperCase()} [${kindShortLabel(task.kind)}] · ${task.status}`;
+  const headerLeft = `${statusGlyph(task.status)} ${task.id.toUpperCase()} [${kindShortLabel(task.kind)}] · ${statusLabel(task.status)}`;
 
   const metaLines: string[] = [];
   metaLines.push(`Author: ${task.author} · ${task.url}`);

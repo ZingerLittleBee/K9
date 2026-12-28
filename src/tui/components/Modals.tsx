@@ -22,7 +22,7 @@ export function EnqueueModal(props: {
       width={modalWidth}
     >
       <Text bold color="cyan" wrap="truncate-end">
-        Enqueue Task into K9
+        New Task
       </Text>
       <Box marginTop={1}>
         <Text wrap="truncate-end">
@@ -55,8 +55,8 @@ export function EnqueueModal(props: {
       <Box marginTop={1}>
         <Text dimColor wrap="truncate-end">
           {props.repos.length > 1
-            ? "[Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [←/→] Repository  [Esc] Cancel"
-            : "[Enter] Screen & Enqueue  [Tab] Toggle PR/Issue  [Esc] Cancel"}
+            ? "[Enter] Add  [Tab] Toggle PR/Issue  [←/→] Repository  [Esc] Cancel"
+            : "[Enter] Add  [Tab] Toggle PR/Issue  [Esc] Cancel"}
         </Text>
       </Box>
     </Box>
@@ -178,11 +178,11 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
     ["1 / 2 / 3 / 4 / Tab", "Switch tabs: PRs, Issues, Decisions & Inbox, Runtime & Logs"],
     ["↑ / ↓ or j / k", "Move selection (auto-scrolls long lists)"],
     ["/", "Live search filter by ID, title, author, or status (Esc to clear)"],
-    ["f", "Filter: active, comments, needs_decision, running, ready, archived"],
-    ["n", "Open modal to enqueue a PR or Issue number (←/→ picks the repository when several exist)"],
+    ["f", "Filter: Active, Comments, Needs Decision, Running, Ready, Archived"],
+    ["n", "New task from a PR or issue number (←/→ picks the repository)"],
     ["v or Enter", "Open full-screen reader (details, comments, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],
-    ["y", "Approve needs_decision / on_hold / failed task and dispatch to Rex"],
+    ["y", "Approve a held, failed or undecided task and run it in Rex"],
     ["y (parked PR)", "Approve after the run: a parked PR continues without a new run"],
     ["r", "Re-run selected task in Rex with current active engine"],
     ["K (Shift+k)", "Stop running Rex session and release simulator lock"],

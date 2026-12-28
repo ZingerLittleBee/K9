@@ -120,6 +120,10 @@ export const WEB_CONSOLE_CLIENT_JS = `
         return { label: "Failed", tone: "danger", pulse: false };
       case "on_hold":
         return { label: "On Hold", tone: "muted", pulse: false };
+      case "server_up":
+        return { label: "Running", tone: "ok", pulse: false };
+      case "paused":
+        return { label: "Paused", tone: "muted", pulse: false };
       case "queued":
         return { label: "Queued", tone: "muted", pulse: false };
       case "tracking":
@@ -807,7 +811,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     html +=
       '<div class="section-card">' +
       '<div class="section-header"><h2 class="section-title">K9 Server</h2>' +
-      renderStatusPill(snap.paused ? "on_hold" : "running") +
+      renderStatusPill(snap.paused ? "paused" : "server_up") +
       "</div>" +
       '<div class="kv-grid" style="margin-bottom:12px">' +
       '<div class="kv-item"><span class="kv-label">PID</span><span class="kv-val mono">' +
@@ -824,7 +828,9 @@ export const WEB_CONSOLE_CLIENT_JS = `
       "s</span></div>" +
       "</div>" +
       '<div class="action-bar" style="margin-bottom:0">' +
-      '<button type="button" class="btn btn-primary" data-server-action="' +
+      '<button type="button" class="btn' +
+      (snap.paused ? " btn-primary" : "") +
+      '" data-server-action="' +
       (snap.paused ? "resume" : "pause") +
       '">' +
       (snap.paused ? "Resume Polling" : "Pause Polling") +
@@ -857,7 +863,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
 
     html +=
       '<div class="section-card">' +
-      '<div class="section-header"><h2 class="section-title">Execution Engine</h2><span class="section-subtitle">Effort: ' +
+      '<div class="section-header"><h2 class="section-title">Engine</h2><span class="section-subtitle">Effort: ' +
       escapeHtml(snap.engine_effort || "default") +
       "</span></div>" +
       '<div class="pill-selector">' +
