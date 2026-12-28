@@ -10,8 +10,8 @@ extension TaskRecord {
 struct K9GitHubCommentComposer: View {
     @Bindable var store: K9Store
     let task: TaskRecord
+    var isOnPage: Bool = true
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -70,16 +70,7 @@ struct K9GitHubCommentComposer: View {
                 writingStage
             }
             if let error = draft.error {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.k9Icon(11))
-                        .foregroundStyle(K9Hue.red.symbolColor)
-                    Text(error)
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                K9InlineError(message: error)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,15 +87,19 @@ struct K9GitHubCommentComposer: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "text.bubble")
-                .font(.k9Icon(11, weight: .medium))
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.k9Icon(isOnPage ? K9IconSize.standard : K9IconSize.compact, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
+                .accessibilityHidden(true)
             Text(draft.body != nil ? String(localized: "Comment in \(languageTitle)") : String(localized: "Comment on GitHub"))
-                .font(.k9(.caption, weight: .semibold))
-                .foregroundStyle(.primary)
+                .font(.k9(isOnPage ? .body : .meta, weight: .semibold))
+                .foregroundStyle(isOnPage ? K9TextColor.primary : K9TextColor.secondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            Text(draft.body != nil ? String(localized: "Edit it before posting if you like") : String(localized: "Posted in \(languageTitle)"))
+            Text(draft.body != nil ? String(localized: "Edit it before posting if you like.") : String(localized: "Posted in \(languageTitle)"))
                 .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
@@ -136,10 +131,8 @@ struct K9GitHubCommentComposer: View {
                     Task { await store.composeGitHubComment(taskId: task.id) }
                 } label: {
                     K9ActionButtonLabel(
-                        title: draft.isComposing ? String(localized: "Translating…") : String(localized: "Translate to \(languageTitle)"),
-                        symbolName: "character.bubble",
-                        iconSize: 10.5,
-                        textStyle: .caption,
+                        title: String(localized: "Translate to \(languageTitle)"),
+                        symbolName: "translate",
                         weight: .semibold,
                         isLoading: draft.isComposing
                     )
@@ -148,8 +141,11 @@ struct K9GitHubCommentComposer: View {
                 .controlSize(.small)
                 .fixedSize()
                 .keyboardShortcut(focusedField == .notes ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                .disabled(trimmedNotes.isEmpty || isBusy || !isConnected)
-                .help(String(localized: "Translate (⌘Return)"))
+                .k9Disabled(
+                    store.offlineReason,
+                    when: trimmedNotes.isEmpty || isBusy,
+                    help: trimmedNotes.isEmpty ? String(localized: "Write something first.") : String(localized: "Translate (⌘⏎)")
+                )
             }
         }
     }
@@ -175,9 +171,9 @@ struct K9GitHubCommentComposer: View {
 
             if !trimmedNotes.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(String(localized: "Your notes"))
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.tertiary)
+                    Text(String(localized: "Your Notes"))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize()
                     Text(verbatim: trimmedNotes)
                         .font(.k9(.caption))
@@ -199,9 +195,7 @@ struct K9GitHubCommentComposer: View {
                 } label: {
                     K9ActionButtonLabel(
                         title: String(localized: "Edit Notes"),
-                        symbolName: "pencil",
-                        iconSize: 10.5,
-                        textStyle: .caption
+                        symbolName: "pencil"
                     )
                 }
                 .buttonStyle(.bordered)
@@ -209,21 +203,25 @@ struct K9GitHubCommentComposer: View {
                 .fixedSize()
                 .disabled(isBusy)
 
-                Button {
-                    Task { await store.composeGitHubComment(taskId: task.id) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: draft.isComposing ? String(localized: "Translating…") : String(localized: "Translate Again"),
-                        symbolName: "arrow.clockwise",
-                        iconSize: 10.5,
-                        textStyle: .caption,
-                        isLoading: draft.isComposing
+                if !trimmedNotes.isEmpty {
+                    Button {
+                        Task { await store.composeGitHubComment(taskId: task.id) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Translate Again"),
+                            symbolName: "translate",
+                            isLoading: draft.isComposing
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .k9Disabled(
+                        store.offlineReason,
+                        when: isBusy,
+                        help: String(localized: "Translates your notes again and replaces the text above.")
                     )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(trimmedNotes.isEmpty || isBusy || !isConnected)
 
                 Spacer(minLength: 0)
 
@@ -231,10 +229,8 @@ struct K9GitHubCommentComposer: View {
                     Task { await store.postGitHubComment(task: task) }
                 } label: {
                     K9ActionButtonLabel(
-                        title: draft.isPosting ? String(localized: "Posting…") : String(localized: "Post to GitHub"),
+                        title: String(localized: "Post to GitHub"),
                         symbolName: "paperplane.fill",
-                        iconSize: 10.5,
-                        textStyle: .caption,
                         weight: .semibold,
                         isLoading: draft.isPosting
                     )
@@ -243,8 +239,13 @@ struct K9GitHubCommentComposer: View {
                 .controlSize(.small)
                 .fixedSize()
                 .keyboardShortcut(focusedField == .body ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                .disabled(trimmedBody.isEmpty || isBusy || !isConnected)
-                .help(String(localized: "Posts publicly on GitHub as you (⌘Return). K9 can't undo it."))
+                .k9Disabled(
+                    store.offlineReason,
+                    when: trimmedBody.isEmpty || isBusy,
+                    help: trimmedBody.isEmpty
+                        ? String(localized: "Write something first.")
+                        : String(localized: "Posts publicly on GitHub as you (⌘⏎). K9 can't undo it.")
+                )
             }
         }
     }
@@ -366,7 +367,7 @@ private struct K9GrowingTextViewRepresentable: NSViewRepresentable {
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.font = .systemFont(ofSize: fontSize)
-        textView.textColor = .labelColor
+        textView.textColor = K9TextColor.primaryNSColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: Self.horizontalInset, height: Self.verticalInset)
         textView.textContainer?.lineFragmentPadding = 0
@@ -475,7 +476,6 @@ struct K9GrowingTextEditor: View {
     var isFocused = false
     var onFocusChange: (Bool) -> Void = { _ in }
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var measuredHeight: CGFloat = 0
     @State private var hasMarkedText = false
 

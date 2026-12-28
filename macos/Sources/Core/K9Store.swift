@@ -495,6 +495,7 @@ public final class K9Store {
     public var diskAuditReport: DiskAuditReport?
     public var lastDiskCleanupResult: DiskCleanupResult?
     public var agentMemory: AgentMemoryReport?
+    public var agentMemoryLoadError: String?
     public var settings: SettingsPayload?
     public var pendingOriginUpdate: OriginUpdate?
     public var isLoadingSettings: Bool = false
@@ -4172,9 +4173,7 @@ public final class K9Store {
     }
 
     public func syncNow() async {
-        if let taskId = selectedTask?.id {
-            await refreshTaskFromGitHub(taskId, force: true)
-        }
+        let taskId = selectedTask?.id
         await performIPCAction(
             label: String(localized: "Syncing with GitHub…"),
             action: .tick,
@@ -4182,6 +4181,9 @@ public final class K9Store {
             successNotice: String(localized: "Sync started"),
             failure: String(localized: "Couldn't sync with GitHub.")
         )
+        if let taskId {
+            await refreshTaskFromGitHub(taskId, force: true)
+        }
     }
 
     public func runGC() async {
@@ -4883,10 +4885,14 @@ public final class K9Store {
                     return true
                 }
                 let reason = response.data?["reason"]?.stringValue
-                let merged = shippedCount == 0
-                    ? String(localized: "No PR of the stack is merged yet.")
-                    : String(localized: "Merged \(shippedCount) PRs of the stack, then stopped.")
-                noticeMessage = K9Failure.message(merged, reason: reason)
+                guard shippedCount > 0 else {
+                    errorMessage = K9Failure.message(failure, reason: reason)
+                    return false
+                }
+                noticeMessage = K9Failure.message(
+                    String(localized: "Merged \(shippedCount) PRs of the stack, then stopped."),
+                    reason: reason
+                )
                 return true
             } else {
                 errorMessage = K9Failure.message(failure, reason: response.error)
@@ -7037,7 +7043,7 @@ public final class K9Store {
                 ? String(localized: "\(passedCount) checks passed")
                 : String(localized: "\(String(passedCount)) of \(totalText) checks passed")
         } else {
-            scopeSummary = task.kind.displayLabel
+            scopeSummary = ""
         }
 
         let filesChanged: [String]

@@ -416,6 +416,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
     public var onMouseDownFocus: (@MainActor () -> Void)?
 
     @Published public private(set) var lastError: String?
+    @Published public private(set) var retriesAutomatically: Bool = false
     @Published public private(set) var isConnected: Bool = false
     @Published public private(set) var hasExited: Bool = false
     @Published public private(set) var isSizeControlledElsewhere: Bool = false
@@ -423,7 +424,7 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
 
     public func paneState(isAwaitingInput: Bool, isRunning: Bool) -> K9TerminalPaneState {
         if lastError != nil {
-            return .failed
+            return retriesAutomatically ? .connecting : .failed
         }
         if isAwaitingInput {
             return .awaitingInput
@@ -726,6 +727,10 @@ public final class K9TerminalSession: ObservableObject, Identifiable {
         let message = status.problem.map(Self.message(for:))
         if lastError != message {
             lastError = message
+        }
+        let retries = status.problem.map { $0 == .serverUnreachable || $0 == .screenLoadFailed } ?? false
+        if retriesAutomatically != retries {
+            retriesAutomatically = retries
         }
         if hasExited != status.hasExited {
             hasExited = status.hasExited
@@ -2882,9 +2887,9 @@ public final class K9TerminalManager {
 
         if store.isLiveRexTabUnread(descriptor.id) {
             if store.isLiveRexTabManuallyUnread(descriptor.id) {
-                return String(localized: "You marked this as unread to come back to")
+                return String(localized: "You marked this tab as unread to come back to it.")
             }
-            return String(localized: "This tab has an unread response you haven’t seen.")
+            return String(localized: "This tab has an unread response you haven't seen.")
         }
 
         return nil

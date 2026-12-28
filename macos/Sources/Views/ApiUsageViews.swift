@@ -3,7 +3,7 @@ import Charts
 import SwiftUI
 
 enum ApiUsagePalette {
-    private static let hues: [K9Hue] = [.blue, .purple, .green, .amber, .cyan, .indigo, .red, .yellow]
+    private static let hues: [K9Hue] = [.blue, .purple, .green, .cyan, .indigo, .yellow, .amber, .red]
 
     static func providers(in report: ApiUsageReport) -> [String] {
         var names = report.channels.map(\.provider)
@@ -19,11 +19,17 @@ enum ApiUsagePalette {
         }
         return map
     }
+
+    static func legendTitles(for providers: [String]) -> [String] {
+        let titles = providers.map { K9HarnessMark.displayTitle(for: $0) }
+        return zip(providers, titles).map { provider, title in
+            titles.filter { $0 == title }.count > 1 ? provider : title
+        }
+    }
 }
 
 struct ApiUsageSummaryTiles: View {
     let report: ApiUsageReport
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 8) {
@@ -31,24 +37,25 @@ struct ApiUsageSummaryTiles: View {
             tile(String(localized: "This Month"), report.month)
             tile(String(localized: "All Time"), report.total)
         }
-        .padding(14)
+        .padding(K9Layout.cardInset)
     }
 
     private func tile(_ title: String, _ totals: ApiUsageTotals) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.k9(.meta, weight: .medium))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Text(verbatim: totals.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(totals.costUsd))
-                .font(.k9(.largeTitle, weight: .semibold, design: .rounded))
+                .font(.k9(.title, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(totals.calls > 0 ? Color.primary : K9TextColor.tertiary)
+                .foregroundStyle(totals.calls > 0 ? K9TextColor.primary : K9TextColor.tertiary)
                 .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(String(localized: "\(totals.calls) calls"))
-                .font(.k9(.meta, design: .monospaced))
+                .font(.k9(.meta))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
         }
@@ -61,9 +68,11 @@ struct ApiUsageSummaryTiles: View {
 
 struct ApiUsageDailyChart: View, Equatable {
     let report: ApiUsageReport
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedDate: Date?
 
     private static let dayCount = 30
+    private static let minLabelRoom: TimeInterval = 5 * 86_400
 
     @MainActor
     private static let dayFormatter: DateFormatter = {
@@ -98,6 +107,7 @@ struct ApiUsageDailyChart: View, Equatable {
         let end: Date
         let providers: [String]
         let providerColors: [Color]
+        let legendTitles: [String]
         let points: [Point]
         let summaries: [Date: DaySummary]
     }
@@ -152,6 +162,7 @@ struct ApiUsageDailyChart: View, Equatable {
             end: end,
             providers: providers,
             providerColors: providerColors,
+            legendTitles: ApiUsagePalette.legendTitles(for: providers),
             points: points,
             summaries: summaries
         )
@@ -166,7 +177,7 @@ struct ApiUsageDailyChart: View, Equatable {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Last 30 Days")
-                    .font(.k9(.meta, weight: .medium))
+                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer(minLength: 8)
                 if let selected {
@@ -183,7 +194,7 @@ struct ApiUsageDailyChart: View, Equatable {
                 }
                 if let selected {
                     RuleMark(x: .value("Date", selected, unit: .day))
-                        .foregroundStyle(Color.primary.opacity(0.16))
+                        .foregroundStyle(K9Surface.strongBorder(colorScheme))
                         .lineStyle(StrokeStyle(lineWidth: 1))
                 }
             }
@@ -193,9 +204,12 @@ struct ApiUsageDailyChart: View, Equatable {
             )
             .chartXScale(domain: data.start...data.end)
             .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                    AxisGridLine()
-                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                AxisMarks(values: .stride(by: .day, count: 7)) { value in
+                    if let day = value.as(Date.self), data.end.timeIntervalSince(day) > Self.minLabelRoom {
+                        AxisGridLine()
+                        AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                            .font(.k9(.micro))
+                    }
                 }
             }
             .chartYAxis {
@@ -204,11 +218,12 @@ struct ApiUsageDailyChart: View, Equatable {
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
                             Text(verbatim: K9Formatter.usd(amount))
+                                .font(.k9(.micro))
                         }
                     }
                 }
             }
-            .chartLegend(position: .bottom, alignment: .leading, spacing: 10)
+            .chartLegend(.hidden)
             .chartOverlay { proxy in
                 GeometryReader { geometry in
                     if let plotFrame = proxy.plotFrame {
@@ -233,19 +248,41 @@ struct ApiUsageDailyChart: View, Equatable {
                     }
                 }
             }
-            .frame(height: 170)
+            .frame(height: K9TextScale.shared.scaled(150))
+            legend(data)
         }
-        .padding(14)
+        .padding(K9Layout.cardInset)
+    }
+
+    private func legend(_ data: PreparedData) -> some View {
+        K9FlowLayout(spacing: 10, lineSpacing: 4) {
+            ForEach(data.providers.indices, id: \.self) { index in
+                HStack(alignment: .center, spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(data.providerColors[index])
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                    Text(verbatim: data.legendTitles[index])
+                        .font(.k9(.micro))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
     }
 
     private func selectionSummary(day: Date, summary: DaySummary) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(day, format: .dateTime.month(.abbreviated).day())
                 .font(.k9(.meta, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
             Text(verbatim: K9Formatter.usd(summary.cost))
-                .font(.k9(.meta, weight: .medium, design: .monospaced))
+                .font(.k9(.meta, weight: .medium))
+                .foregroundStyle(K9TextColor.primary)
+                .monospacedDigit()
             Text(String(localized: "\(summary.calls) calls"))
-                .font(.k9(.meta, design: .monospaced))
+                .font(.k9(.meta))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.tertiary)
         }
         .lineLimit(1)
@@ -419,28 +456,31 @@ struct ApiUsagePurposeList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("This Month by Purpose")
-                .font(.k9(.meta, weight: .medium))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                 ForEach(purposes) { item in
                     GridRow {
                         Text(ApiUsagePurpose.label(for: item.purpose))
                             .font(.k9(.caption))
+                            .foregroundStyle(K9TextColor.primary)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(String(localized: "\(item.calls) calls"))
-                            .font(.k9(.meta, design: .monospaced))
+                            .font(.k9(.meta))
+                            .monospacedDigit()
                             .foregroundStyle(K9TextColor.tertiary)
                             .gridColumnAlignment(.trailing)
                         Text(verbatim: item.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(item.costUsd))
-                            .font(.k9(.caption, weight: .medium, design: item.isFullySubscription ? .default : .monospaced))
+                            .font(.k9(.caption, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
                     }
                 }
             }
         }
-        .padding(14)
+        .padding(K9Layout.cardInset)
     }
 }
 
@@ -448,8 +488,14 @@ struct TaskApiUsageCardView: View {
     let usage: TaskApiUsage
     let reduceMotion: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isExpanded = false
+    @K9StoredExpansion("k9.inspector.apiUsageExpanded") private var isExpanded = false
+
+    private var amount: String {
+        if usage.totals.isFullySubscription {
+            return String(localized: "Subscription")
+        }
+        return usage.totals.isFullyUnpriced ? String(localized: "No Price") : K9Formatter.usd(usage.totals.costUsd)
+    }
 
     var body: some View {
         K9CollapsibleSectionCard(
@@ -459,30 +505,21 @@ struct TaskApiUsageCardView: View {
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
-            HStack(alignment: .center, spacing: 6) {
-                if usage.totals.isFullySubscription {
-                    Text("Subscription")
-                        .font(.k9(.meta, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                } else {
-                    Text(verbatim: usage.totals.isFullyUnpriced ? String(localized: "No Price") : K9Formatter.usd(usage.totals.costUsd))
-                        .font(.k9(.meta, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(usage.totals.isFullyUnpriced ? K9Hue.amber.textColor : Color.primary)
-                }
-                Text(verbatim: "·")
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "\(usage.totals.calls) calls"))
-                    .font(.k9(.meta, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-            }
-            .help(usage.totals.breakdownText)
+            Text(verbatim: "\(amount) · \(String(localized: "\(usage.totals.calls) calls"))")
+                .font(.k9(.meta, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .help(usage.totals.breakdownText)
         } content: {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(usage.entries.reversed()) { entry in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(usage.entries.reversed().enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 {
+                        K9RowDivider()
+                    }
                     entryRow(entry)
                 }
             }
-            .padding(12)
         }
     }
 
@@ -490,13 +527,16 @@ struct TaskApiUsageCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
                 Text(verbatim: K9Formatter.formatStamp(entry.createdAt))
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
                 Text(ApiUsagePurpose.label(for: entry.purpose))
-                    .font(.k9(.caption, weight: .semibold))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                 if !entry.ok {
-                    K9MetaTag(text: String(localized: "Call Failed"), symbolName: "exclamationmark.triangle", hue: .red)
+                    K9StatusBadge(text: String(localized: "Call Failed"), tone: .red, symbolName: "xmark.circle.fill")
                         .help(String(localized: "The response was billed, but K9 couldn't use it."))
                 }
                 Spacer(minLength: 4)
@@ -504,31 +544,30 @@ struct TaskApiUsageCardView: View {
                     K9MetaTag(text: String(localized: "Subscription"))
                 } else if let cost = entry.costUsd {
                     Text(verbatim: K9Formatter.usd(cost))
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                        .monospacedDigit()
                 } else {
-                    K9MetaTag(text: String(localized: "No Price"), hue: .amber)
+                    K9MetaTag(text: String(localized: "No Price"))
                 }
             }
-            HStack(alignment: .center, spacing: 6) {
-                Text(verbatim: "\(entry.provider) · \(entry.model)")
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 2) {
+                Text(verbatim: "\(K9HarnessMark.displayTitle(for: entry.provider)) · \(entry.model)")
                     .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer(minLength: 4)
+            } trailing: {
                 Text(String(localized: "In \(K9Formatter.compactCount(entry.inputTokens)) · Out \(K9Formatter.compactCount(entry.outputTokens)) · Cache \(K9Formatter.compactCount(entry.cacheReadTokens + entry.cacheWriteTokens))"))
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
-                    .fixedSize()
             }
         }
-        .padding(9)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
         .help(entry.totals.breakdownText)
     }
 }

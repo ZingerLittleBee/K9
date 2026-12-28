@@ -14,13 +14,13 @@ enum SubscriptionLoginCopy {
         }
         switch (account, flow.activated) {
         case (let account?, true):
-            return String(localized: "Signed in as \(account). Channel “\(channel)” is active.")
+            return String(localized: "Signed in as \(account). The provider “\(channel)” is active.")
         case (nil, true):
-            return String(localized: "Signed in. Channel “\(channel)” is active.")
+            return String(localized: "Signed in. The provider “\(channel)” is active.")
         case (let account?, false):
-            return String(localized: "Signed in as \(account). Channel “\(channel)” is ready.")
+            return String(localized: "Signed in as \(account). The provider “\(channel)” is ready.")
         case (nil, false):
-            return String(localized: "Signed in. Channel “\(channel)” is ready.")
+            return String(localized: "Signed in. The provider “\(channel)” is ready.")
         }
     }
 
@@ -34,10 +34,10 @@ struct SubscriptionLoginPanel: View {
     let subscriptionId: String
     let activate: Bool
     @Binding var flowId: String?
+    var isPrimarySurface: Bool = false
     var startsAutomatically: Bool = false
     var showsIntro: Bool = true
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isStarting = false
     @State private var isCancelling = false
@@ -81,7 +81,7 @@ struct SubscriptionLoginPanel: View {
                 return .succeeded(flow)
             }
             if flow.isFailed {
-                return .failed(flow.error ?? String(localized: "The sign-in failed."))
+                return .failed(flow.error ?? String(localized: "Couldn't sign in."))
             }
         }
         if let subscription, subscription.signedIn {
@@ -91,7 +91,7 @@ struct SubscriptionLoginPanel: View {
     }
 
     private var canStart: Bool {
-        store.connectionState.isConnected && !isStarting
+        store.offlineReason == nil && !isStarting
     }
 
     private var canSwitch: Bool {
@@ -125,10 +125,12 @@ struct SubscriptionLoginPanel: View {
 
     private var intro: some View {
         HStack(alignment: .center, spacing: 12) {
-            K9HarnessBadge(name: SubscriptionLoginCopy.markName(for: subscriptionId, providerType: subscription?.providerType), size: 30)
-            VStack(alignment: .leading, spacing: 3) {
+            K9HarnessBadge(name: SubscriptionLoginCopy.markName(for: subscriptionId, providerType: subscription?.providerType), size: 30, fallbackSymbol: "cpu")
+            VStack(alignment: .leading, spacing: 2) {
                 Text("Use Your ChatGPT Plan")
                     .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .accessibilityAddTraits(.isHeader)
                 Text("Uses your ChatGPT Plus or Pro plan. No API key and no per-call charges.")
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
@@ -142,18 +144,36 @@ struct SubscriptionLoginPanel: View {
     }
 
     private var startButton: some View {
-        Button(action: start) {
-            K9ActionButtonLabel(
-                title: String(localized: "Sign In with ChatGPT"),
-                symbolName: "person.crop.circle",
-                iconSize: 11.5,
-                weight: .semibold,
-                isLoading: isStarting
-            )
+        panelButton(
+            title: String(localized: "Sign In with ChatGPT"),
+            symbolName: "person.crop.circle",
+            isLoading: isStarting,
+            action: start
+        )
+        .k9Disabled(store.offlineReason, when: isStarting)
+    }
+
+    @ViewBuilder
+    private func panelButton(
+        title: String,
+        symbolName: String,
+        isLoading: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        if isPrimarySurface {
+            Button(action: action) {
+                K9ActionButtonLabel(title: title, symbolName: symbolName, weight: .semibold, isLoading: isLoading)
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+        } else {
+            Button(action: action) {
+                K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
         }
-        .buttonStyle(.borderedProminent)
-        .fixedSize()
-        .disabled(!canStart)
     }
 
     @ViewBuilder
@@ -161,53 +181,51 @@ struct SubscriptionLoginPanel: View {
         switch phase {
         case .idle:
             if let problem = subscription?.problem {
-                K9InlineError(message: problem)
+                K9Callout(hue: .amber, symbolName: "exclamationmark.triangle.fill", message: problem)
             }
         case .signedIn(let account):
             signedInView(account)
         case .running(let flow):
             runningView(flow)
         case .succeeded(let flow):
-            statusLine(symbolName: "checkmark.circle.fill", hue: .green, text: SubscriptionLoginCopy.successMessage(flow))
-        case .failed(let message):
-            HStack(alignment: .top, spacing: 10) {
-                K9InlineError(message: message)
-                Spacer(minLength: 8)
-                SettingsActionButton(title: String(localized: "Try Again"), symbolName: "arrow.clockwise", isEnabled: canStart) {
-                    retry()
-                }
-            }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(K9Hue.red.baseColor.opacity(0.08))
+            K9Callout(
+                hue: .green,
+                symbolName: "checkmark.circle.fill",
+                message: SubscriptionLoginCopy.successMessage(flow)
             )
+        case .failed(let message):
+            K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
+                SettingsActionButton(
+                    title: String(localized: "Retry"),
+                    symbolName: "arrow.clockwise",
+                    isEnabled: canStart,
+                    isLoading: isStarting,
+                    disabledReason: store.offlineReason,
+                    action: retry
+                )
+            }
         }
     }
 
     private func signedInView(_ account: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                statusLine(
-                    symbolName: "checkmark.circle.fill",
-                    hue: .green,
-                    text: account.map { String(localized: "Signed in as \($0)") } ?? String(localized: "Signed In")
-                )
+            K9Callout(
+                hue: .green,
+                symbolName: "checkmark.circle.fill",
+                message: account.map { String(localized: "Signed in as \($0)") } ?? String(localized: "Signed In")
+            ) {
                 if canSwitch {
-                    Spacer(minLength: 8)
-                    Button(action: useSubscription) {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Use ChatGPT"),
-                            symbolName: "checkmark.circle",
-                            iconSize: 11.5,
-                            weight: .semibold,
-                            isLoading: isSwitching
-                        )
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .fixedSize()
-                    .disabled(!store.connectionState.isConnected || isSwitching)
-                    .help(String(localized: "Make the ChatGPT channel active. The current channel moves to the fallback order."))
+                    panelButton(
+                        title: String(localized: "Use ChatGPT"),
+                        symbolName: "checkmark.circle",
+                        isLoading: isSwitching,
+                        action: useSubscription
+                    )
+                    .k9Disabled(
+                        store.offlineReason,
+                        when: isSwitching,
+                        help: String(localized: "Make the ChatGPT provider active. The current provider moves to the fallback order.")
+                    )
                 }
             }
             if canSwitch, let switchError {
@@ -216,33 +234,22 @@ struct SubscriptionLoginPanel: View {
         }
     }
 
-    private func statusLine(symbolName: String, hue: K9Hue, text: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            K9LineAlignedIcon(symbolName: symbolName, color: hue.symbolColor, iconSize: 13, boxWidth: 16, lineHeight: 17)
-            Text(text)
-                .font(.k9(.body, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-    }
-
     private func runningView(_ flow: SubscriptionLoginFlow) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.8)
-                    .frame(width: 16, height: 16)
-                Text("Finish signing in in your browser…")
-                    .font(.k9(.body, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
+                K9LoadingRow(message: String(localized: "Finish signing in in your browser…"))
+            } trailing: {
                 if let target = flow.authUrl ?? flow.deviceCode?.verificationUri, let url = K9SetupCenter.browserURL(target) {
-                    SettingsActionButton(title: String(localized: "Open Browser Again"), symbolName: "safari") {
+                    SettingsActionButton(title: String(localized: "Open Browser Again"), symbolName: "arrow.up.right.square") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                SettingsActionButton(title: String(localized: "Cancel"), isEnabled: !isCancelling) {
+                SettingsActionButton(
+                    title: String(localized: "Cancel"),
+                    isEnabled: store.offlineReason == nil && !isCancelling,
+                    isLoading: isCancelling,
+                    disabledReason: store.offlineReason
+                ) {
                     cancel(flow)
                 }
             }
@@ -259,17 +266,15 @@ struct SubscriptionLoginPanel: View {
                 promptView(prompt, flow: flow)
             }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
+        .padding(K9Layout.wellInset)
+        .k9WellSurface()
     }
 
     private func deviceCodeRow(_ device: SubscriptionLoginDeviceCode) -> some View {
         HStack(alignment: .center, spacing: 6) {
             Text(verbatim: device.userCode)
                 .font(.k9(.title, weight: .semibold, design: .monospaced))
+                .foregroundStyle(K9TextColor.primary)
                 .textSelection(.enabled)
             K9MessageCopyButton(text: device.userCode, compact: true, isCopied: $copiedCode)
         }
@@ -280,25 +285,18 @@ struct SubscriptionLoginPanel: View {
         switch prompt.type {
         case "manual_code":
             VStack(alignment: .leading, spacing: 8) {
-                Button {
+                K9DisclosureButton(
+                    title: String(localized: "Browser can't reach this Mac?"),
+                    isExpanded: showsManualEntry
+                ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         showsManualEntry.toggle()
                     }
-                } label: {
-                    HStack(alignment: .center, spacing: 4) {
-                        Image(systemName: "chevron.right")
-                            .font(.k9Icon(9, weight: .semibold))
-                            .rotationEffect(.degrees(showsManualEntry ? 90 : 0))
-                        Text("Browser can't reach this Mac?")
-                            .font(.k9(.caption, weight: .medium))
-                    }
-                    .foregroundStyle(Color.accentColor)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 if showsManualEntry {
                     answerField(
-                        title: String(localized: "Paste the final redirect URL"),
+                        title: String(localized: "Final Redirect URL"),
+                        hint: String(localized: "Copy it from the browser's address bar and paste it here."),
                         placeholder: prompt.placeholder,
                         isSecret: false,
                         prompt: prompt,
@@ -315,10 +313,14 @@ struct SubscriptionLoginPanel: View {
                 }
                 K9FlowLayout(spacing: 6, lineSpacing: 6) {
                     ForEach(prompt.options) { option in
-                        SettingsActionButton(title: option.label, isEnabled: !isAnswering) {
+                        SettingsActionButton(
+                            title: option.label,
+                            isEnabled: store.offlineReason == nil && !isAnswering,
+                            disabledReason: store.offlineReason
+                        ) {
                             submit(option.id, prompt: prompt, flow: flow)
                         }
-                        .help(option.description ?? "")
+                        .k9Help(option.description)
                     }
                 }
                 if let promptError {
@@ -336,7 +338,30 @@ struct SubscriptionLoginPanel: View {
         }
     }
 
+    @ViewBuilder
     private func answerField(
+        title: String,
+        hint: String? = nil,
+        placeholder: String?,
+        isSecret: Bool,
+        prompt: SubscriptionLoginPrompt,
+        flow: SubscriptionLoginFlow
+    ) -> some View {
+        if title.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                answerRow(title: title, placeholder: placeholder, isSecret: isSecret, prompt: prompt, flow: flow)
+                if let promptError {
+                    K9InlineError(message: promptError)
+                }
+            }
+        } else {
+            SettingsSheetField(title: title, hint: hint, error: promptError, labelsContent: false) {
+                answerRow(title: title, placeholder: placeholder, isSecret: isSecret, prompt: prompt, flow: flow)
+            }
+        }
+    }
+
+    private func answerRow(
         title: String,
         placeholder: String?,
         isSecret: Bool,
@@ -344,39 +369,28 @@ struct SubscriptionLoginPanel: View {
         flow: SubscriptionLoginFlow
     ) -> some View {
         let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 6) {
-            if !title.isEmpty {
-                Text(verbatim: title)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: .center, spacing: 8) {
+            Group {
+                if isSecret {
+                    SecureField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
+                } else {
+                    TextField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
+                }
             }
-            HStack(alignment: .center, spacing: 8) {
-                Group {
-                    if isSecret {
-                        SecureField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
-                    } else {
-                        TextField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
-                    }
-                }
-                .textFieldStyle(.roundedBorder)
-                .font(.k9(.caption, design: .monospaced))
-                .accessibilityLabel(Text(verbatim: title))
-                .onSubmit {
-                    if !trimmed.isEmpty {
-                        submit(trimmed, prompt: prompt, flow: flow)
-                    }
-                }
-                Button {
-                    submit(trimmed, prompt: prompt, flow: flow)
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Submit"), symbolName: "arrow.right", isLoading: isAnswering)
-                }
-                .fixedSize()
-                .disabled(trimmed.isEmpty || isAnswering)
+            .textFieldStyle(.roundedBorder)
+            .font(.k9(.caption, design: .monospaced))
+            .accessibilityLabel(Text(verbatim: title))
+            .onSubmit {
+                submit(trimmed, prompt: prompt, flow: flow)
             }
-            if let promptError {
-                K9InlineError(message: promptError)
+            SettingsActionButton(
+                title: String(localized: "Submit"),
+                symbolName: "arrow.right",
+                isEnabled: store.offlineReason == nil && !trimmed.isEmpty && !isAnswering,
+                isLoading: isAnswering,
+                disabledReason: store.offlineReason
+            ) {
+                submit(trimmed, prompt: prompt, flow: flow)
             }
         }
     }
@@ -400,7 +414,7 @@ struct SubscriptionLoginPanel: View {
     }
 
     private func useSubscription() {
-        guard store.connectionState.isConnected, !isSwitching else { return }
+        guard store.offlineReason == nil, !isSwitching else { return }
         switchError = nil
         isSwitching = true
         Task {
@@ -431,7 +445,7 @@ struct SubscriptionLoginPanel: View {
     }
 
     private func submit(_ value: String, prompt: SubscriptionLoginPrompt, flow: SubscriptionLoginFlow) {
-        guard !value.isEmpty, !isAnswering else { return }
+        guard store.offlineReason == nil, !value.isEmpty, !isAnswering else { return }
         promptError = nil
         isAnswering = true
         Task {
@@ -461,12 +475,10 @@ struct SubscriptionLoginSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "person.crop.circle.badge.checkmark",
-                title: String(localized: "Sign in with ChatGPT"),
+                title: String(localized: "Sign In with ChatGPT"),
                 onClose: { dismiss() }
             ) {
                 Text("Uses your ChatGPT Plus or Pro plan. No API key and no per-call charges.")
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -475,36 +487,41 @@ struct SubscriptionLoginSheet: View {
                 subscriptionId: subscriptionId,
                 activate: false,
                 flowId: $flowId,
+                isPrimarySurface: true,
                 startsAutomatically: true,
                 showsIntro: false
             )
 
             Divider()
 
-            HStack(alignment: .center, spacing: 8) {
-                Spacer()
-                if let flow, flow.isSucceeded {
-                    Button(String(localized: "Done")) {
-                        dismiss()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                } else if let flow, flow.isRunning {
-                    Button(String(localized: "Cancel")) {
-                        cancelAndDismiss(flow)
-                    }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(isCancelling)
-                } else {
-                    Button(String(localized: "Close")) {
-                        dismiss()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                }
-            }
+            footer
         }
         .k9SheetFrame(.compact)
         .k9PreventInitialAutoFocus()
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if let flow, flow.isSucceeded {
+            K9SheetFooter(
+                primaryTitle: String(localized: "Done"),
+                primarySymbol: "checkmark",
+                cancelTitle: nil,
+                onPrimary: { dismiss() }
+            )
+        } else if let flow, flow.isRunning {
+            K9SheetFooter(
+                primaryTitle: nil,
+                isCancelEnabled: !isCancelling,
+                onCancel: { cancelAndDismiss(flow) }
+            )
+        } else {
+            K9SheetFooter(
+                primaryTitle: nil,
+                cancelTitle: String(localized: "Close"),
+                onCancel: { dismiss() }
+            )
+        }
     }
 
     private func cancelAndDismiss(_ flow: SubscriptionLoginFlow) {

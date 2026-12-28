@@ -13,6 +13,7 @@ struct InspectorLiveRexPane: View {
     @State private var isAttaching = false
     @State private var isSwitching = false
     @State private var attachError: String?
+    @State private var loadedTaskId: String?
     @State private var requestGeneration = 0
     @State private var headerWidth: CGFloat = 680
 
@@ -37,6 +38,14 @@ struct InspectorLiveRexPane: View {
             return manager.descriptor(forTaskId: task.id, in: store) != nil
         }
         return conversationsResponse?.canOpenTerminal ?? task.canOpenInRex
+    }
+
+    private var offlineReason: String? {
+        K9DemoMode.isEnabled ? nil : store.offlineReason
+    }
+
+    private var activeStatus: TaskStatus {
+        task.status == .awaitingInput ? .awaitingInput : .running
     }
 
     private var activeConversation: TaskRexConversation? {
@@ -114,6 +123,10 @@ struct InspectorLiveRexPane: View {
             guard isPaneVisible else { return }
             await loadAndAttachDefault()
         }
+        .onChange(of: store.connectionState.isConnected) { _, isConnected in
+            guard isConnected, isPaneVisible, loadedTaskId != task.id else { return }
+            Task { await loadAndAttachDefault() }
+        }
         .onDisappear {
             requestGeneration += 1
             manager.clearInspectorVisibleTab(owner: ownerId)
@@ -140,22 +153,9 @@ struct InspectorLiveRexPane: View {
 
     private var headerBar: some View {
         let isCompactHeader = headerWidth < 520
-        return HStack(spacing: isCompactHeader ? 6 : 8) {
-            if let session = activeSession {
-                InspectorLiveRexStatusDot(
-                    session: session,
-                    isAwaitingInput: task.status == .awaitingInput,
-                    isRunning: task.isRunningInRex
-                )
-            } else {
-                Circle()
-                    .fill(
-                        task.status == .awaitingInput
-                            ? K9Hue.amber.symbolColor
-                            : (task.isRunningInRex ? K9Hue.green.symbolColor : K9TextColor.tertiary)
-                    )
-                    .frame(width: 7, height: 7)
-            }
+        return HStack(spacing: 8) {
+            statusMark
+                .k9IconSlot(12)
 
             conversationHeaderControl
 
@@ -166,13 +166,13 @@ struct InspectorLiveRexPane: View {
                 )
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 0)
 
             headerControls(compact: isCompactHeader)
         }
-        .padding(.horizontal, isCompactHeader ? 10 : 14)
-        .frame(height: 38)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .padding(.horizontal, K9Layout.pageGutter(for: headerWidth))
+        .frame(height: K9TextScale.shared.scaled(36))
+        .background(K9Surface.canvasBackground(colorScheme))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -183,81 +183,63 @@ struct InspectorLiveRexPane: View {
     }
 
     @ViewBuilder
+    private var statusMark: some View {
+        if let session = activeSession {
+            InspectorLiveRexStatusMark(
+                session: session,
+                isAwaitingInput: task.status == .awaitingInput,
+                isRunning: task.isRunningInRex
+            )
+        } else if isAttaching || isSwitching {
+            K9Spinner()
+                .help(K9TerminalPaneState.connecting.displayLabel)
+                .accessibilityLabel(K9TerminalPaneState.connecting.displayLabel)
+        } else if task.status == .awaitingInput || task.isRunningInRex {
+            InspectorLiveRexStatusDot(tone: activeStatus.tone, label: activeStatus.displayLabel)
+        } else {
+            InspectorLiveRexStatusDot(tone: .gray, label: String(localized: "Terminal Not Attached"))
+        }
+    }
+
+    @ViewBuilder
     private var conversationHeaderControl: some View {
         if conversations.count > 1 {
             K9PopoverMenu(width: 332) {
-                HStack(alignment: .center, spacing: 5) {
+                HStack(alignment: .center, spacing: 6) {
                     if let current = activeConversation {
-                        Image(systemName: RunKind(current.primaryRunKind).symbolName)
-                            .font(.k9Icon(10, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                        Text(RunKind(current.primaryRunKind).displayLabel)
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if current.runCount > 1 {
-                            Text("×\(String(current.runCount))")
-                                .font(.k9(.micro, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(K9TextColor.tertiary)
-                        }
+                        conversationTitle(current)
                         if !current.engine.isEmpty {
                             Text(K9HarnessMark.displayTitle(for: current.engine))
                                 .font(.k9(.meta, weight: .medium))
-                                .foregroundStyle(K9TextColor.tertiary)
+                                .foregroundStyle(K9TextColor.secondary)
                                 .lineLimit(1)
                         }
                     } else {
-                        Text(boundDescriptor?.title ?? task.rexDisplayTabLabel)
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        terminalTitle
                     }
                     if isSwitching {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .scaleEffect(0.75)
+                        K9Spinner()
                     } else {
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.k9Icon(8.5, weight: .semibold))
+                            .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                             .foregroundStyle(K9TextColor.tertiary)
+                            .accessibilityHidden(true)
                     }
                 }
             } content: { dismiss in
-                K9PopoverMenuSectionHeader(title: String(localized: "Agent Conversations"))
                 if hasActiveRun {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.k9Icon(10.5))
-                            .foregroundStyle(K9Hue.amber.symbolColor)
-                            .padding(.top, 1)
-                        Text(String(localized: "An agent run is active. Switching conversations is paused until it finishes."))
-                            .font(.k9(.meta))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    K9PopoverMenuDivider()
+                    K9Callout(
+                        hue: nil,
+                        symbolName: "info.circle",
+                        message: String(localized: "You can switch conversations once the current run finishes.")
+                    )
+                    .padding(4)
                 }
+                K9PopoverMenuSectionHeader(title: String(localized: "Agent Conversations"))
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(conversations) { conversation in
-                            let isSelected = activeConversation?.runId == conversation.runId
-                            let blockedByActive = hasActiveRun && !isSelected
-                            let disabled = !conversation.resumable || blockedByActive || isSwitching || K9DemoMode.isEnabled
-                            InspectorConversationMenuRow(
-                                conversation: conversation,
-                                isSelected: isSelected,
-                                blockedByActiveRun: blockedByActive,
-                                isDisabled: disabled
-                            ) {
-                                dismiss()
-                                guard !isSelected else { return }
-                                Task {
-                                    await attach(runId: conversation.runId, preferPrimary: false, isExplicitSwitch: true)
-                                }
-                            }
+                            conversationRow(conversation, dismiss: dismiss)
                         }
                     }
                 }
@@ -265,117 +247,186 @@ struct InspectorLiveRexPane: View {
             }
         } else if let single = conversations.first {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: RunKind(single.primaryRunKind).symbolName)
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text(RunKind(single.primaryRunKind).displayLabel)
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                if single.runCount > 1 {
-                    Text("×\(String(single.runCount))")
-                        .font(.k9(.micro, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
+                conversationTitle(single)
                 if !single.engine.isEmpty {
-                    K9MetaTag(
-                        text: K9HarnessMark.displayTitle(for: single.engine),
-                        symbolName: "cpu",
-                        monospaced: false
-                    )
+                    K9HarnessMetaTag(name: single.engine)
                 }
                 if single.isActive {
-                    K9StatusBadge(text: String(localized: "Active"), tone: task.status == .awaitingInput ? .amber : .green)
+                    K9StatusBadge(
+                        text: activeStatus.displayLabel,
+                        tone: activeStatus.tone,
+                        symbolName: activeStatus.symbolName
+                    )
                 }
             }
         } else {
-            HStack(alignment: .center, spacing: 6) {
-                Text(boundDescriptor?.title ?? task.rexDisplayTabLabel)
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                K9MetaTag(text: "Rex · k9", symbolName: "terminal", monospaced: true)
+            terminalTitle
+        }
+    }
+
+    private var terminalTitle: some View {
+        Text(verbatim: boundDescriptor?.title ?? task.displayTag)
+            .font(.k9(.caption, weight: .semibold))
+            .foregroundStyle(K9TextColor.primary)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func conversationTitle(_ conversation: TaskRexConversation) -> some View {
+        let kind = RunKind(conversation.primaryRunKind)
+        Image(systemName: kind.symbolName)
+            .font(.k9Icon(K9IconSize.compact, weight: .medium))
+            .foregroundStyle(K9TextColor.secondary)
+            .accessibilityHidden(true)
+        Text(kind.displayLabel)
+            .font(.k9(.caption, weight: .semibold))
+            .foregroundStyle(K9TextColor.primary)
+            .lineLimit(1)
+        if conversation.runCount > 1 {
+            let runs = String(localized: "\(conversation.runCount) runs")
+            K9CountBadge(count: conversation.runCount)
+                .help(runs)
+                .accessibilityLabel(runs)
+        }
+    }
+
+    private func conversationRow(
+        _ conversation: TaskRexConversation,
+        dismiss: @escaping () -> Void
+    ) -> some View {
+        let kind = RunKind(conversation.primaryRunKind)
+        let isSelected = activeConversation?.runId == conversation.runId
+        let disabledReason: String? = {
+            if K9DemoMode.isEnabled {
+                return K9DemoMode.unavailableMessage
+            }
+            if !conversation.resumable {
+                return String(localized: "Not resumable")
+            }
+            if hasActiveRun, !isSelected {
+                return String(localized: "You can switch conversations once the current run finishes.")
+            }
+            return nil
+        }()
+        return K9PopoverMenuRow(
+            title: kind.displayLabel,
+            subtitle: conversationSubtitle(conversation),
+            symbolName: kind.symbolName,
+            isSelected: isSelected
+        ) {
+            dismiss()
+            guard !isSelected else { return }
+            Task {
+                await attach(runId: conversation.runId, preferPrimary: false, isExplicitSwitch: true)
+            }
+        }
+        .k9Disabled(disabledReason, when: isSwitching)
+    }
+
+    private func conversationSubtitle(_ conversation: TaskRexConversation) -> String? {
+        var parts: [String] = []
+        if conversation.isActive {
+            parts.append(activeStatus.displayLabel)
+        } else if !conversation.resumable {
+            parts.append(String(localized: "Not resumable"))
+        } else if let status = FollowupMessageStatus(rawValue: conversation.status),
+                  status == .failed || status == .cancelled
+        {
+            parts.append(status.displayLabel)
+        }
+        if !conversation.engine.isEmpty {
+            parts.append(K9HarnessMark.displayTitle(for: conversation.engine))
+        }
+        if conversation.runCount > 1 {
+            parts.append(String(localized: "\(conversation.runCount) runs"))
+        }
+        let age = K9Formatter.formatAge(conversation.startedAt)
+        if !age.isEmpty, age != "-" {
+            parts.append(age)
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func headerControls(compact: Bool) -> some View {
+        let rexAppReason = canOpenTerminal || boundDescriptor != nil
+            ? offlineReason
+            : String(localized: "No Live Rex Terminal Yet")
+        let resyncReason = activeSession == nil ? offlineReason : nil
+        return HStack(spacing: 4) {
+            K9IconButton(
+                symbolName: "arrow.clockwise",
+                label: String(localized: "Resync Terminal"),
+                size: .compact,
+                isLoading: isAttaching || isSwitching,
+                disabledReason: resyncReason,
+                action: resyncTerminal
+            )
+            .disabled(resyncReason != nil)
+
+            K9IconButton(
+                symbolName: "terminal",
+                label: String(localized: "Open in Live Rex"),
+                size: .compact
+            ) {
+                Task {
+                    await store.expandTaskToSidebarLiveRex(descriptor: boundDescriptor, task: task)
+                }
+            }
+
+            if compact {
+                K9IconButton(
+                    symbolName: "arrow.up.forward.app",
+                    label: String(localized: "Open in Rex.app"),
+                    size: .compact,
+                    disabledReason: rexAppReason,
+                    action: openInRexApp
+                )
+                .disabled(rexAppReason != nil)
+            } else {
+                Button(action: openInRexApp) {
+                    K9ActionButtonLabel(
+                        title: String(localized: "Open in Rex.app"),
+                        symbolName: "arrow.up.forward.app"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .k9Disabled(rexAppReason)
+                .padding(.leading, 4)
             }
         }
     }
 
-    private func headerControls(compact: Bool) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                Task {
-                    if let session = activeSession, !session.hasExited {
-                        session.resync()
-                        _ = await store.fetchTaskRexConversations(for: task.id)
-                    } else {
-                        await loadAndAttachDefault()
-                    }
-                }
-            } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.k9Icon(11, weight: .medium))
-                    .frame(width: 22, height: 22)
+    private func resyncTerminal() {
+        Task {
+            if let session = activeSession, !session.hasExited {
+                session.resync()
+                _ = await store.fetchTaskRexConversations(for: task.id)
+            } else {
+                await loadAndAttachDefault()
             }
-            .buttonStyle(.borderless)
-            .disabled(isAttaching || isSwitching)
-            .accessibilityLabel(String(localized: "Refresh or Reconnect Terminal"))
-            .help(String(localized: "Refresh or Reconnect Terminal"))
+        }
+    }
 
-            Button {
-                if let descriptor = boundDescriptor,
-                   case .rex(_, let sessionId, _, let windowId, _) = descriptor.kind
-                {
-                    Task {
-                        await store.openRexWindowInExternalApp(
-                            sessionId: sessionId,
-                            windowId: windowId,
-                            label: descriptor.title
-                        )
-                    }
-                } else {
-                    store.openInRex(for: task)
-                }
-            } label: {
-                if compact {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.k9Icon(11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                } else {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Rex.app"),
-                        symbolName: "arrow.up.forward.app",
-                        iconSize: 10,
-                        textStyle: .meta
-                    )
-                }
+    private func openInRexApp() {
+        if let descriptor = boundDescriptor,
+           case .rex(_, let sessionId, _, let windowId, _) = descriptor.kind
+        {
+            Task {
+                await store.openRexWindowInExternalApp(
+                    sessionId: sessionId,
+                    windowId: windowId,
+                    label: descriptor.title
+                )
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(!canOpenTerminal && boundDescriptor == nil)
-            .help(String(localized: "Open in Rex"))
-
-            Button {
-                Task {
-                    await store.expandTaskToSidebarLiveRex(descriptor: boundDescriptor, task: task)
-                }
-            } label: {
-                Image(systemName: "macwindow.on.rectangle")
-                    .font(.k9Icon(11.5, weight: .medium))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(String(localized: "Open in Live Rex Tab"))
-            .help(String(localized: "Open in Live Rex Tab"))
+        } else {
+            store.openInRex(for: task)
         }
     }
 
     private var terminalBody: some View {
-        let emptyCanvasBg = colorScheme == .dark
-            ? Color(red: 0.078, green: 0.086, blue: 0.106)
-            : Color(red: 0.973, green: 0.976, blue: 0.984)
-
-        return ZStack {
+        ZStack {
             if let session = activeSession {
                 LiveRexCanvasBackground(viewState: session.viewState)
                 if isPaneVisible {
@@ -384,25 +435,14 @@ struct InspectorLiveRexPane: View {
                 }
                 if isSwitching {
                     ZStack {
-                        Color.black.opacity(0.28)
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(String(localized: "Switching conversation…"))
-                                .font(.k9(.caption, weight: .medium))
-                                .foregroundStyle(.primary)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
+                        K9Surface.scrim(colorScheme)
+                        K9LoadingRow(message: String(localized: "Switching conversation…"))
+                            .padding(12)
+                            .k9FloatingSurface(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
                     }
                 }
             } else {
-                emptyCanvasBg
+                K9Surface.canvasBackground(colorScheme)
                 emptyOrLoadingState
             }
         }
@@ -410,89 +450,57 @@ struct InspectorLiveRexPane: View {
         .clipped()
     }
 
+    @ViewBuilder
     private var emptyOrLoadingState: some View {
-        VStack(spacing: 12) {
-            if isAttaching || isSwitching {
-                ProgressView()
-                    .controlSize(.regular)
-                Text(isSwitching ? String(localized: "Switching conversation…") : String(localized: "Connecting to Live Rex…"))
-                    .font(.k9(.body, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-            } else if !store.connectionState.isConnected && !K9DemoMode.isEnabled {
-                Image(systemName: "bolt.slash")
-                    .font(.k9Icon(26, weight: .light))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "K9 Server Disconnected"))
-                    .font(.k9(.headline, weight: .semibold))
-                Text(String(localized: "Start the K9 server to connect to this task's Live Rex terminal."))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 320)
-            } else if let attachError {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.k9Icon(26, weight: .light))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(String(localized: "Couldn't Open Live Rex"))
-                    .font(.k9(.headline, weight: .semibold))
-                Text(attachError)
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 340)
+        if isSwitching {
+            K9LoadingRow(message: String(localized: "Switching conversation…"))
+        } else if isAttaching {
+            K9LoadingRow(message: String(localized: "Connecting to Live Rex…"))
+        } else if let offlineReason, store.connectionState != .serverStopped {
+            K9LoadingRow(message: offlineReason)
+        } else if offlineReason != nil {
+            K9EmptyState(
+                symbolName: "terminal",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "This task's terminal opens here once the K9 server is running.")
+            )
+        } else if let attachError {
+            K9EmptyState(
+                symbolName: "exclamationmark.triangle.fill",
+                title: String(localized: "Couldn't open Live Rex"),
+                message: attachError
+            ) {
                 if canOpenTerminal {
                     Button {
                         Task { await loadAndAttachDefault() }
                     } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Retry"),
-                            symbolName: "arrow.clockwise",
-                            weight: .semibold
-                        )
+                        K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
                 }
-            } else if !canOpenTerminal {
-                Image(systemName: "terminal")
-                    .font(.k9Icon(28, weight: .light))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "No Live Rex Terminal Yet"))
-                    .font(.k9(.headline, weight: .semibold))
-                Text(
-                    task.status == .archived
-                        ? String(localized: "This task's worktree and Rex tab have been cleaned up.")
-                        : String(localized: "A Rex terminal becomes available once this task has a worktree or an active agent run.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 340)
-            } else {
-                Image(systemName: "terminal")
-                    .font(.k9Icon(28, weight: .light))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "Terminal Not Attached"))
-                    .font(.k9(.headline, weight: .semibold))
-                Text(String(localized: "Open or resume this task's primary agent conversation in Live Rex."))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 340)
+            }
+        } else if loadedTaskId != task.id {
+            K9Spinner(size: .area)
+        } else if !canOpenTerminal {
+            K9EmptyState(
+                symbolName: "terminal",
+                title: String(localized: "No Live Rex Terminal Yet"),
+                message: task.status == .archived
+                    ? String(localized: "This task's worktree and Rex tab have been cleaned up.")
+                    : String(localized: "A terminal opens here once this task has a worktree or a run in progress.")
+            )
+        } else {
+            K9EmptyState(
+                symbolName: "terminal",
+                title: String(localized: "Terminal Not Attached"),
+                message: String(localized: "Open or resume this task's primary agent conversation in Live Rex.")
+            ) {
                 Button {
                     Task { await loadAndAttachDefault() }
                 } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Open Terminal"),
-                        symbolName: "terminal",
-                        weight: .semibold
-                    )
+                    K9ActionButtonLabel(title: String(localized: "Open Terminal"), symbolName: "terminal")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
             }
         }
-        .padding(24)
     }
 
     private func loadAndAttachDefault() async {
@@ -507,6 +515,9 @@ struct InspectorLiveRexPane: View {
         }
         let response = await store.fetchTaskRexConversations(for: task.id)
         guard !Task.isCancelled else { return }
+        if offlineReason == nil {
+            loadedTaskId = task.id
+        }
         if K9DemoMode.isEnabled {
             await attach(runId: nil, preferPrimary: true, isExplicitSwitch: false)
             return
@@ -612,21 +623,34 @@ struct InspectorLiveRexPane: View {
     }
 }
 
-private struct InspectorLiveRexStatusDot: View {
+private struct InspectorLiveRexStatusMark: View {
     @ObservedObject var session: K9TerminalSession
     let isAwaitingInput: Bool
     let isRunning: Bool
 
-    private var state: K9TerminalPaneState {
-        session.paneState(isAwaitingInput: isAwaitingInput, isRunning: isRunning)
+    var body: some View {
+        let state = session.paneState(isAwaitingInput: isAwaitingInput, isRunning: isRunning)
+        if state == .connecting {
+            K9Spinner()
+                .help(state.displayLabel)
+                .accessibilityLabel(state.displayLabel)
+        } else {
+            InspectorLiveRexStatusDot(tone: state.tone, label: state.displayLabel)
+        }
     }
+}
+
+private struct InspectorLiveRexStatusDot: View {
+    let tone: K9StatusTone
+    let label: String
 
     var body: some View {
         Circle()
-            .fill(state.tone.symbolColor)
+            .fill(tone.symbolColor)
             .frame(width: 7, height: 7)
-            .help(state.displayLabel)
-            .accessibilityLabel(state.displayLabel)
+            .help(label)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
     }
 }
 
@@ -637,103 +661,15 @@ private struct InspectorLiveRexSessionBadges: View {
     var body: some View {
         HStack(spacing: 6) {
             if session.hasExited {
-                K9MetaTag(text: String(localized: "Process exited"), symbolName: "stop.circle")
+                let exited = K9TerminalPaneState.exited
+                K9StatusBadge(text: exited.displayLabel, tone: exited.tone, symbolName: exited.symbolName)
             }
             if let size = viewState.surfaceSize, size.columns > 0, size.rows > 0 {
-                Text("\(String(size.columns))×\(String(size.rows))")
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
+                Text(verbatim: "\(size.columns)×\(size.rows)")
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
-    }
-}
-
-private struct InspectorConversationMenuRow: View {
-    let conversation: TaskRexConversation
-    let isSelected: Bool
-    let blockedByActiveRun: Bool
-    let isDisabled: Bool
-    let action: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-
-    private var subtitleText: String {
-        var parts: [String] = []
-        if !conversation.engine.isEmpty {
-            parts.append(K9HarnessMark.displayTitle(for: conversation.engine))
-        }
-        if conversation.runCount > 1 {
-            parts.append(String(localized: "\(String(conversation.runCount)) runs"))
-        }
-        let age = K9Formatter.formatAge(conversation.startedAt)
-        if !age.isEmpty, age != "-" {
-            parts.append(age)
-        }
-        if !conversation.resumable {
-            parts.append(String(localized: "Not resumable"))
-        } else if blockedByActiveRun {
-            parts.append(String(localized: "Active run in progress"))
-        } else if conversation.status == "failed" {
-            parts.append(String(localized: "Failed"))
-        } else if conversation.status == "cancelled" {
-            parts.append(String(localized: "Cancelled"))
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: RunKind(conversation.primaryRunKind).symbolName)
-                    .font(.k9Icon(11, weight: .medium))
-                    .foregroundStyle(isDisabled ? K9TextColor.tertiary : K9TextColor.secondary)
-                    .k9IconSlot(16, height: 16)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .center, spacing: 5) {
-                        Text(RunKind(conversation.primaryRunKind).displayLabel)
-                            .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle(isDisabled ? K9TextColor.tertiary : .primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if conversation.isActive {
-                            K9StatusBadge(text: String(localized: "Active"), tone: .green)
-                        } else if isSelected {
-                            K9StatusBadge(text: String(localized: "Current"), tone: .blue)
-                        }
-                    }
-
-                    if !subtitleText.isEmpty {
-                        Text(subtitleText)
-                            .font(.k9(.meta))
-                            .foregroundStyle(K9TextColor.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "checkmark")
-                    .font(.k9Icon(10.5, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .k9IconSlot(14, height: 14)
-                    .opacity(isSelected ? 1 : 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(!isDisabled && isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .onHover { isHovered = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

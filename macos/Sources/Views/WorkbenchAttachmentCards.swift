@@ -21,7 +21,7 @@ private struct WorkbenchAttachmentCard: View {
     @State private var isHovered = false
 
     private var title: String {
-        attachment.filename ?? String(localized: "Pasted text")
+        attachment.filename ?? String(localized: "Pasted Text")
     }
 
     var body: some View {
@@ -30,11 +30,11 @@ private struct WorkbenchAttachmentCard: View {
         } label: {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: attachment.filename == nil ? "doc.plaintext" : "doc.text")
-                    .font(.k9Icon(11, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(title)
                     .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(String(localized: "\(attachment.lineCount) lines"))
@@ -44,19 +44,13 @@ private struct WorkbenchAttachmentCard: View {
                     .fixedSize()
             }
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(minHeight: 28)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
+                RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.6) : K9Surface.hairlineBorder(colorScheme),
-                        lineWidth: isHovered ? 1 : 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .k9WellSurface()
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -64,11 +58,12 @@ private struct WorkbenchAttachmentCard: View {
                 isHovered = hovering
             }
         }
-        .help(String(localized: "Click to preview"))
+        .help(String(localized: "Click to preview."))
         .popover(isPresented: $isPreviewing, arrowEdge: .top) {
             ScrollView {
                 Text(attachment.content)
                     .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)

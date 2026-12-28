@@ -50,61 +50,29 @@ struct InspectorAutonomyMenu: View {
                 }
             }
         } label: {
-            HStack(alignment: .center, spacing: 4) {
-                Image(systemName: effectiveLevel.symbolName)
-                    .font(.k9Icon(10, weight: .semibold))
-                Text(buttonTitle)
-                    .font(.k9(.meta, weight: .medium))
-            }
-            .foregroundStyle(effectiveLevel.tone.textColor)
+            K9ActionButtonLabel(title: buttonTitle, symbolName: effectiveLevel.symbolName)
         }
         .menuStyle(.borderedButton)
         .controlSize(.small)
         .fixedSize()
-        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-        .help(String(localized: "Override autonomy policy for this task"))
+        .k9Disabled(
+            store.offlineReason,
+            when: store.isPerformingAction,
+            help: String(localized: "Set the autonomy level for this task only.")
+        )
     }
 }
 
 struct NonVisualVerificationCardView: View {
     let reason: String?
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
-            K9SheetHeaderIcon(
-                symbolName: "checkmark.seal.fill",
-                color: K9Hue.green.symbolColor,
-                size: 30
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(String(localized: "Non-Visual Change"))
-                        .font(.k9(.body, weight: .bold))
-                    K9MetaTag(
-                        text: String(localized: "Screenshots Skipped"),
-                        symbolName: "eye.slash"
-                    )
-                }
-                Text(
-                    reason
-                        ?? String(localized: "This change has no observable UI diff. Verified through non-visual build and runtime checks instead of Simulator screenshots.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.75)
+        K9Callout(
+            hue: nil,
+            symbolName: "info.circle",
+            title: String(localized: "No Screenshots Needed"),
+            message: reason
+                ?? String(localized: "This change does not touch the interface, so K9 checked it with build and runtime checks instead of screenshots.")
         )
     }
 }
@@ -112,57 +80,27 @@ struct NonVisualVerificationCardView: View {
 struct ExistingFixBannerView: View {
     let fixRef: String
     let baseBranch: String
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
-            K9SheetHeaderIcon(
-                symbolName: "checkmark.circle.fill",
-                color: K9Hue.green.symbolColor,
-                size: 30
-            )
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .center, spacing: 6) {
-                    Text(String(localized: "Existing Fix Detected on \(baseBranch)"))
-                        .font(.k9(.body, weight: .bold))
-                    K9MetaTag(text: fixRef, symbolName: "number", monospaced: true, hue: .green)
-                }
-                Text(String(localized: "K9 found an existing fix reference that may already resolve this issue. Verify against this commit or PR before writing a duplicate fix."))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemGreen).opacity(colorScheme == .dark ? 0.12 : 0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemGreen).opacity(0.30), lineWidth: 0.75)
+        K9Callout(
+            hue: nil,
+            symbolName: "info.circle",
+            title: String(localized: "Possible Fix on \(baseBranch)"),
+            message: String(localized: "\(fixRef) may already solve this. Check it before you start another fix.")
         )
     }
 }
 
 struct DecisionBriefingCardView: View {
     let briefing: DecisionBriefing
-    let defaultExpanded: Bool
     let reduceMotion: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isExpanded: Bool
+    @K9StoredExpansion("k9.inspector.decisionBriefingExpanded") private var isExpanded = true
     @State private var showsFullChange = false
+    @State private var collapsedChangeHeight: CGFloat = 0
+    @State private var fullChangeHeight: CGFloat = 0
     @State private var showsFiles = false
     @State private var showsVerified = false
     @State private var showsFixes = false
-
-    init(briefing: DecisionBriefing, defaultExpanded: Bool = true, reduceMotion: Bool = false) {
-        self.briefing = briefing
-        self.defaultExpanded = defaultExpanded
-        self.reduceMotion = reduceMotion
-        _isExpanded = State(initialValue: defaultExpanded)
-    }
 
     var body: some View {
         K9CollapsibleSectionCard(
@@ -170,33 +108,38 @@ struct DecisionBriefingCardView: View {
             symbolName: "doc.plaintext",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
-            onToggle: {
-                isExpanded.toggle()
-            }
+            onToggle: { isExpanded.toggle() }
         ) {
             HStack(alignment: .center, spacing: 6) {
-                if let risk = briefing.riskLevel, !risk.isEmpty {
-                    K9StatusBadge(
-                        text: localizedRiskLabel(risk),
-                        tone: briefing.riskTone
-                    )
-                    .help(briefing.riskReason ?? "")
+                if let risk = briefing.risk {
+                    K9StatusBadge(text: risk.displayLabel, tone: risk.tone)
+                        .k9Help(briefing.riskReason)
                 }
                 if !briefing.recommendedAction.isEmpty {
-                    K9MetaTag(
-                        text: briefing.recommendedAction,
-                        symbolName: "arrow.right.circle",
-                        hue: .blue
-                    )
+                    K9MetaTag(text: briefing.recommendedAction)
                 }
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {
                 if !briefing.hasAnalysis {
-                    notAnalyzedNote
+                    K9Callout(
+                        hue: nil,
+                        symbolName: "info.circle",
+                        message: String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches.")
+                    )
                 }
 
-                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 14) {
+                if !briefing.attention.isEmpty {
+                    K9Callout(
+                        hue: .amber,
+                        symbolName: "exclamationmark.triangle.fill",
+                        title: String(localized: "Needs Attention"),
+                        message: attentionMessage,
+                        isAgentText: true
+                    )
+                }
+
+                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 14) {
                     if !briefing.why.isEmpty {
                         briefRow(String(localized: "Why")) {
                             paragraph(briefing.why)
@@ -219,12 +162,12 @@ struct DecisionBriefingCardView: View {
                     }
                     if !briefing.tradeoffs.isEmpty {
                         briefRow(String(localized: "Tradeoffs")) {
-                            bulletList(briefing.tradeoffs, hue: .purple)
+                            bulletList(briefing.tradeoffs)
                         }
                     }
                     if !briefing.gaps.isEmpty {
                         briefRow(String(localized: "Blind Spots")) {
-                            bulletList(briefing.gaps, hue: .amber)
+                            bulletList(briefing.gaps)
                         }
                     }
                     if !briefing.signals.isEmpty || !briefing.verified.isEmpty {
@@ -233,30 +176,24 @@ struct DecisionBriefingCardView: View {
                         }
                     }
                     if !briefing.agentFixes.isEmpty {
-                        briefRow(String(localized: "K9 Fixes")) {
+                        briefRow(String(localized: "Agent Fixes")) {
                             VStack(alignment: .leading, spacing: 8) {
                                 disclosure(
                                     String(localized: "\(briefing.agentFixes.count) fixes"),
                                     isOpen: $showsFixes
                                 )
                                 if showsFixes {
-                                    bulletList(briefing.agentFixes, hue: nil)
+                                    bulletList(briefing.agentFixes)
                                         .transition(.opacity)
                                 }
                             }
                         }
                     }
                 }
-
-                if !briefing.attention.isEmpty {
-                    attentionBox
-                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(K9Layout.cardInset)
         }
         .onChange(of: briefing) { _, _ in
-            isExpanded = defaultExpanded
             showsFullChange = false
             showsFiles = false
             showsVerified = false
@@ -264,46 +201,53 @@ struct DecisionBriefingCardView: View {
         }
     }
 
-    private var notAnalyzedNote: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "hourglass")
-                .font(.k9Icon(10.5, weight: .semibold))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(String(localized: "Not analyzed yet. Once the first run finishes, this explains why the change exists, what it changes and what it touches."))
-                .font(.k9(.caption))
-                .lineSpacing(2)
-                .foregroundStyle(K9TextColor.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+    private var attentionMessage: String {
+        guard briefing.attention.count > 1 else {
+            return briefing.attention.first ?? ""
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        return briefing.attention.map { "• \($0)" }.joined(separator: "\n")
     }
 
-    private var isLongChange: Bool {
-        briefing.whatChanged.count > 220
-            || briefing.whatChanged.split(separator: "\n", omittingEmptySubsequences: false).count > 3
-    }
+    private static let collapsedChangeLineLimit = 3
 
     private var changeParagraph: some View {
         VStack(alignment: .leading, spacing: 4) {
             paragraph(briefing.whatChanged)
-                .lineLimit(showsFullChange || !isLongChange ? nil : 3)
-            if isLongChange {
-                Button(showsFullChange ? String(localized: "Show less") : String(localized: "Show all")) {
+                .lineLimit(showsFullChange ? nil : Self.collapsedChangeLineLimit)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .top) {
+                    changeMeasure(lineLimit: Self.collapsedChangeLineLimit, height: $collapsedChangeHeight)
+                }
+                .background(alignment: .top) {
+                    changeMeasure(lineLimit: nil, height: $fullChangeHeight)
+                }
+            if fullChangeHeight > collapsedChangeHeight + 1 {
+                K9TextButton(title: showsFullChange ? String(localized: "Show Less") : String(localized: "Show All")) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         showsFullChange.toggle()
                     }
                 }
-                .buttonStyle(.plain)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9Hue.blue.textColor)
+                .accessibilityValue(showsFullChange ? String(localized: "Expanded") : String(localized: "Collapsed"))
             }
         }
+    }
+
+    private func changeMeasure(lineLimit: Int?, height: Binding<CGFloat>) -> some View {
+        paragraph(briefing.whatChanged)
+            .lineLimit(lineLimit)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hidden()
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { newHeight in
+                height.wrappedValue = newHeight
+            }
     }
 
     private var scopeContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !briefing.scope.isEmpty {
-                Text(briefing.scope)
+                Text(K9MarkdownBlock.inline(briefing.scope))
                     .font(.k9(.body))
                     .lineSpacing(3)
                     .foregroundStyle(K9TextColor.secondary)
@@ -311,10 +255,10 @@ struct DecisionBriefingCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !briefing.files.isEmpty {
-                disclosure(
-                    String(localized: "Changed Files (\(String(briefing.files.count)))"),
-                    isOpen: $showsFiles
-                )
+                HStack(alignment: .center, spacing: 6) {
+                    disclosure(String(localized: "Changed Files"), isOpen: $showsFiles)
+                    K9CountBadge(count: briefing.files.count)
+                }
                 if showsFiles {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(briefing.files, id: \.self) { path in
@@ -334,55 +278,31 @@ struct DecisionBriefingCardView: View {
                     ForEach(Array(briefing.signals.enumerated()), id: \.offset) { _, signal in
                         K9StatusBadge(
                             text: signal.label,
-                            tone: tone(for: signal.tone),
-                            symbolName: symbol(for: signal.tone)
+                            tone: signal.tone.statusTone,
+                            symbolName: signal.tone.symbolName
                         )
-                        .help(signal.detail ?? "")
+                        .k9Help(signal.detail)
                     }
                 }
             }
             if !briefing.verified.isEmpty {
                 disclosure(
-                    String(localized: "\(String(briefing.verified.count)) verified"),
+                    String(localized: "\(briefing.verified.count) verified"),
                     isOpen: $showsVerified
                 )
                 if showsVerified {
-                    bulletList(briefing.verified, hue: .green)
+                    bulletList(briefing.verified, isVerified: true)
                         .transition(.opacity)
                 }
             }
         }
     }
 
-    private var attentionBox: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.k9Icon(10.5, weight: .semibold))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(String(localized: "Needs Attention"))
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(.primary)
-            }
-            bulletList(briefing.attention, hue: .amber)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.11 : 0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.26), lineWidth: 0.5)
-        )
-    }
-
     private func briefRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         GridRow {
             Text(title)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
+                .font(.k9(.meta, weight: .semibold))
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.top, 2)
@@ -393,26 +313,34 @@ struct DecisionBriefingCardView: View {
     }
 
     private func paragraph(_ text: String) -> some View {
-        Text(text)
+        Text(K9MarkdownBlock.inline(text))
             .font(.k9(.body))
-            .lineSpacing(3.5)
-            .foregroundStyle(.primary)
+            .lineSpacing(3)
+            .foregroundStyle(K9TextColor.primary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func bulletList(_ items: [String], hue: K9Hue?) -> some View {
+    private func bulletList(_ items: [String], isVerified: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Circle()
-                        .fill(hue?.symbolColor ?? K9TextColor.tertiary)
-                        .frame(width: 5, height: 5)
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    Text(item)
+                    Group {
+                        if isVerified {
+                            Image(systemName: "checkmark")
+                                .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                                .foregroundStyle(K9Hue.green.symbolColor)
+                        } else {
+                            Text(verbatim: "•")
+                                .font(.k9(.body))
+                                .foregroundStyle(K9TextColor.tertiary)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    Text(K9MarkdownBlock.inline(item))
                         .font(.k9(.body))
                         .lineSpacing(3)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(K9TextColor.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -421,23 +349,11 @@ struct DecisionBriefingCardView: View {
     }
 
     private func disclosure(_ title: String, isOpen: Binding<Bool>) -> some View {
-        Button {
+        K9DisclosureButton(title: title, isExpanded: isOpen.wrappedValue) {
             withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                 isOpen.wrappedValue.toggle()
             }
-        } label: {
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(9, weight: .bold))
-                    .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
-                    .frame(width: 10, height: 12, alignment: .center)
-                Text(title)
-                    .font(.k9(.caption, weight: .medium))
-            }
-            .foregroundStyle(K9TextColor.secondary)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 
     private func fileRow(_ path: String) -> some View {
@@ -445,48 +361,21 @@ struct DecisionBriefingCardView: View {
         let directory = url.deletingLastPathComponent().relativePath
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "doc.text")
-                .font(.k9Icon(10, weight: .medium))
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
             Text(url.lastPathComponent)
                 .font(.k9(.meta, weight: .medium, design: .monospaced))
-                .foregroundStyle(.primary)
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
             if !directory.isEmpty, directory != "." {
                 Text(directory)
-                    .font(.k9(.meta))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         }
         .help(path)
-    }
-
-    private func tone(for tone: DecisionBriefSignal.Tone) -> K9StatusTone {
-        switch tone {
-        case .pass: return .green
-        case .fail: return .red
-        case .pending: return .amber
-        case .info: return .gray
-        }
-    }
-
-    private func symbol(for tone: DecisionBriefSignal.Tone) -> String {
-        switch tone {
-        case .pass: return "checkmark.circle.fill"
-        case .fail: return "xmark.octagon.fill"
-        case .pending: return "clock.fill"
-        case .info: return "info.circle.fill"
-        }
-    }
-
-    private func localizedRiskLabel(_ risk: String) -> String {
-        switch risk.lowercased() {
-        case "high": return String(localized: "High Risk")
-        case "medium": return String(localized: "Medium Risk")
-        case "low": return String(localized: "Low Risk")
-        default: return risk.capitalized
-        }
     }
 }
 
@@ -518,81 +407,74 @@ struct StackedPRCardView: View {
     var body: some View {
         K9CollapsibleSectionCard(
             title: String(localized: "Stacked PR"),
-            symbolName: "square.stack.3d.up",
+            symbolName: "square.stack",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
             K9FlowLayout(spacing: 6, lineSpacing: 4) {
                 if let pos = task.stackPositionLabel {
-                    K9MetaTag(text: pos, symbolName: "square.stack.3d.up")
+                    K9MetaTag(text: pos)
                 }
                 if let base = task.baseBranch, !base.isEmpty {
-                    K9MetaTag(text: base, symbolName: "arrow.branch", monospaced: true)
+                    K9MetaTag(text: base, symbolName: "arrow.triangle.branch", monospaced: true)
                 }
             }
         } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(String(localized: "Base branch: \(task.effectiveBaseBranch)"))
-                            .font(.k9(.caption, weight: .semibold))
-                        if let parentTask {
-                            HStack(spacing: 5) {
-                                Text(String(localized: "Depends on"))
-                                    .font(.k9(.caption))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                Button {
-                                    store.jumpToTaskDetail(parentTask)
-                                } label: {
-                                    Text(parentTask.displayBadgeTag)
-                                        .font(.k9(.caption, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(K9Hue.blue.textColor)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        } else {
-                            Text(String(localized: "Cascade restack keeps child PRs rebased and preserves patch-id verdicts when diffs stay equivalent."))
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "Base branch: \(task.effectiveBaseBranch)"))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                    if let parentTask {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(String(localized: "Depends on"))
                                 .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            K9TextButton(title: parentTask.displayTag) {
+                                store.jumpToTaskDetail(parentTask)
+                            }
+                            .help(String(localized: "Open Task"))
                         }
-                    }
-                } trailing: {
-                    K9FlowLayout(spacing: 8, lineSpacing: 6) {
-                        Button {
-                            Task { await store.restackStack(for: task) }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Cascade Restack"),
-                                symbolName: "arrow.triangle.2.circlepath",
-                                iconSize: 11,
-                                weight: .semibold,
-                                isLoading: isRestacking
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(isRestacking || isShipping || store.isPerformingAction || !store.connectionState.isConnected)
-
-                        Button {
-                            onRequestMergeStack(MergeStackContext(task: task))
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Merge Stack…"),
-                                symbolName: "arrow.triangle.merge",
-                                isLoading: isShipping
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .k9Disabled(store.offlineReason, when: isRestacking || isShipping || store.isPerformingAction)
+                    } else {
+                        Text(String(localized: "Restacking rebases the PRs above this one. Passed checks stay valid as long as the diff does not change."))
+                            .font(.k9(.caption))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            } trailing: {
+                K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                    Button {
+                        Task { await store.restackStack(for: task) }
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Restack PRs"),
+                            symbolName: "square.stack",
+                            isLoading: isRestacking
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .k9Disabled(store.offlineReason, when: isRestacking || isShipping || store.isPerformingAction)
+
+                    Button {
+                        onRequestMergeStack(MergeStackContext(task: task))
+                    } label: {
+                        K9ActionButtonLabel(
+                            title: String(localized: "Merge Stack…"),
+                            symbolName: "arrow.triangle.merge",
+                            isLoading: isShipping
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .k9Disabled(store.offlineReason, when: isRestacking || isShipping || store.isPerformingAction)
+                }
             }
-            .padding(12)
+            .padding(K9Layout.cardInset)
         }
     }
 }
@@ -601,9 +483,9 @@ struct ReviewThreadsCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @K9StoredExpansion("k9.inspector.reviewThreadsExpanded") private var isExpanded = true
+    @State private var resolvingThreadId: String?
 
     private var unresolvedThreads: [ReviewThreadItem] {
         task.reviewThreads.filter { !$0.isResolved }
@@ -614,6 +496,7 @@ struct ReviewThreadsCardView: View {
     }
 
     var body: some View {
+        let threads = unresolvedThreads
         K9CollapsibleSectionCard(
             title: String(localized: "Review Threads"),
             symbolName: "text.bubble",
@@ -621,98 +504,66 @@ struct ReviewThreadsCardView: View {
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
-            K9FlowLayout(spacing: 6, lineSpacing: 5) {
-                if let tier = task.blockerTierEnum {
+            K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                if let decision = task.reviewDecisionEnum {
                     K9StatusBadge(
-                        text: tier.shortLabel,
-                        tone: tier.tone,
-                        symbolName: tier.symbolName
+                        text: decision.displayLabel,
+                        tone: decision.tone,
+                        symbolName: decision.symbolName
                     )
                 }
 
-                if unresolvedThreads.count > 0 {
-                    K9MetaTag(
-                        text: String(localized: "\(String(unresolvedThreads.count)) unresolved"),
-                        hue: .amber
-                    )
-                }
+                K9MetaTag(text: String(localized: "\(String(threads.count)) unresolved"))
 
                 Button {
                     Task { await store.triageReviewThreads(task) }
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "AI Triage"),
+                        title: String(localized: "Triage Threads"),
                         symbolName: "sparkles",
-                        iconSize: 10.5,
-                        textStyle: .meta,
-                        weight: .semibold,
                         isLoading: isTriaging
                     )
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(isTriaging || store.isPerformingAction || !store.connectionState.isConnected)
+                .k9Disabled(store.offlineReason, when: isTriaging || store.isPerformingAction)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                if let tier = task.blockerTierEnum {
-                    K9FlowLayout(spacing: 6, lineSpacing: 5) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: tier.symbolName)
-                                .font(.k9Icon(11, weight: .semibold))
-                                .foregroundStyle(tier.tone.symbolColor)
-                            Text(tier.displayLabel)
-                                .font(.k9(.caption, weight: .semibold))
-                                .foregroundStyle(.primary)
-                        }
-                        if let reviewDecision = task.reviewDecision, !reviewDecision.isEmpty {
-                            K9MetaTag(text: reviewDecision, monospaced: true)
-                        }
-                        if task.rebaseAttempts > 0 {
-                            K9MetaTag(
-                                text: String(localized: "Rebases: \(String(task.rebaseAttempts))"),
-                                monospaced: true
-                            )
-                        }
-                    }
-                }
-
-                if unresolvedThreads.isEmpty {
-                    Text(String(localized: "No unresolved review threads on this PR."))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(unresolvedThreads) { thread in
-                            threadRow(thread)
-                        }
-                    }
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(threads) { thread in
+                    threadRow(thread)
                 }
             }
-            .padding(12)
+            .padding(K9Layout.cardInset)
         }
     }
 
     private func threadRow(_ thread: ReviewThreadItem) -> some View {
         let isReplying = store.replyingThreadId == thread.id
+        let isResolving = isReplying && resolvingThreadId == thread.id
         let replyBinding = Binding<String>(
             get: { store.reviewReplyDraftByThreadId[thread.id] ?? "" },
             set: { store.reviewReplyDraftByThreadId[thread.id] = $0 }
         )
         let trimmedReply = (store.reviewReplyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let sendDisabledReason = store.offlineReason
+            ?? (trimmedReply.isEmpty ? String(localized: "Write a reply first.") : nil)
 
-        return VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 8) {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
                 K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                    Text("@\(thread.author)")
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(.primary)
+                    HStack(alignment: .center, spacing: 6) {
+                        K9AvatarView(login: thread.author, size: 22)
+                        Text(verbatim: thread.author)
+                            .font(.k9(.caption, weight: .semibold))
+                            .foregroundStyle(K9TextColor.primary)
+                            .lineLimit(1)
+                    }
                     if thread.isBugbot {
-                        K9StatusBadge(text: "Bugbot", tone: .amber, symbolName: "ant.fill")
+                        K9MetaTag(text: "Bugbot")
                     } else if thread.isBot {
-                        K9StatusBadge(text: "Bot", tone: .blue, symbolName: "cpu")
+                        K9MetaTag(text: String(localized: "Bot"))
                     }
                     if let loc = thread.locationLabel {
                         K9MetaTag(text: loc, symbolName: "doc.text", monospaced: true)
@@ -722,32 +573,29 @@ struct ReviewThreadsCardView: View {
                     }
                 }
             } trailing: {
-                if let urlStr = thread.url, let url = URL(string: urlStr) {
-                    Link(destination: url) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.k9Icon(11))
-                            .foregroundStyle(K9TextColor.secondary)
+                if let url = thread.url, !url.isEmpty {
+                    K9RowHoverButton(
+                        symbolName: "arrow.up.right.square",
+                        help: String(localized: "Open on GitHub"),
+                        iconSize: K9IconSize.compact
+                    ) {
+                        store.openURL(url)
                     }
-                    .help(String(localized: "Open thread on GitHub"))
                 }
             }
 
-            Text(thread.body)
-                .font(.k9(.caption))
-                .lineSpacing(2)
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            K9MarkdownBody(markdown: thread.body)
+                .equatable()
 
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 6) {
-                TextField(String(localized: "Reply to thread…"), text: replyBinding)
+            K9AdaptiveRow(alignment: .bottom, horizontalSpacing: 6, verticalSpacing: 6) {
+                TextField(String(localized: "Reply to this thread"), text: replyBinding, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.k9(.caption))
-                    .padding(.horizontal, 8)
+                    .font(.k9(.body))
+                    .lineLimit(1...6)
+                    .padding(8)
                     .frame(minWidth: 140, maxWidth: .infinity)
-                    .frame(height: 26)
-                    .k9InputSurface()
-                    .disabled(isReplying || !store.connectionState.isConnected)
+                    .k9InputSurface(isEditor: true)
+                    .k9Disabled(store.offlineReason, when: isReplying)
             } trailing: {
                 K9FlowLayout(spacing: 6, lineSpacing: 6) {
                     Button {
@@ -755,17 +603,14 @@ struct ReviewThreadsCardView: View {
                     } label: {
                         K9ActionButtonLabel(
                             title: String(localized: "Reply"),
-                            symbolName: "arrowshape.turn.up.left",
-                            iconSize: 10,
-                            textStyle: .meta,
-                            weight: .medium,
-                            isLoading: isReplying
+                            symbolName: "paperplane.fill",
+                            isLoading: isReplying && !isResolving
                         )
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
+                    .k9Disabled(sendDisabledReason, when: isReplying || store.isPerformingAction)
 
                     Button {
                         sendReply(thread: thread, resolve: true)
@@ -773,26 +618,24 @@ struct ReviewThreadsCardView: View {
                         K9ActionButtonLabel(
                             title: String(localized: "Reply & Resolve"),
                             symbolName: "checkmark.circle",
-                            iconSize: 10,
-                            textStyle: .meta,
-                            weight: .semibold,
-                            isLoading: isReplying
+                            isLoading: isResolving
                         )
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .disabled(trimmedReply.isEmpty || isReplying || store.isPerformingAction || !store.connectionState.isConnected)
+                    .k9Disabled(sendDisabledReason, when: isReplying || store.isPerformingAction)
                 }
             }
         }
-        .padding(10)
+        .padding(K9Layout.wellInset)
         .k9WellSurface()
     }
 
     private func sendReply(thread: ReviewThreadItem, resolve: Bool) {
         let text = (store.reviewReplyDraftByThreadId[thread.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        resolvingThreadId = resolve ? thread.id : nil
         Task {
             let ok = await store.replyReviewThread(task: task, thread: thread, body: text, resolve: resolve)
             if ok {
@@ -806,13 +649,17 @@ struct QualityGatesCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @K9StoredExpansion("k9.inspector.qualityGatesExpanded") private var isExpanded = true
+    @State private var concernExpansion: Bool?
     @State private var isSlopExpanded = false
-    @State private var isVerifierExpanded = false
+    @State private var verifierExpansion: Bool?
     @State private var isInterrogateExpanded = false
-    @State private var hoveredGateId: String?
+    @State private var requestedFix: Gate?
+
+    private var isCardOpen: Bool {
+        task.qualityGateConcern == nil ? isExpanded : (concernExpansion ?? true)
+    }
 
     private var effectiveLevel: AutonomyLevel {
         task.autonomyLevelEnum ?? store.inheritedAutonomy(for: task).level
@@ -840,9 +687,19 @@ struct QualityGatesCardView: View {
         store.scanningSlopTaskId == task.id
     }
 
+    private enum Gate {
+        case comments
+        case verification
+        case review
+    }
+
     private enum GateRunState {
         case running
         case queued
+
+        var tone: K9StatusTone {
+            self == .running ? .blue : .gray
+        }
     }
 
     private func gateRunState(_ kind: String) -> GateRunState? {
@@ -853,6 +710,14 @@ struct QualityGatesCardView: View {
         return runs.isEmpty ? nil : .queued
     }
 
+    private var isAnyGateRunning: Bool {
+        isScanningSlop
+            || isVerifying
+            || isInterrogating
+            || gateRunState("verify") == .running
+            || gateRunState("interrogate") == .running
+    }
+
     private var hasOpenAuthoringRun: Bool {
         store.openRuns(for: task.id).contains { ["default", "followup", "threads"].contains($0.kind) }
     }
@@ -861,23 +726,28 @@ struct QualityGatesCardView: View {
         store.sendingFollowupTaskId == task.id
     }
 
-    private var isFixUnavailable: Bool {
-        isRequestingFix
-            || store.isPerformingAction
-            || !store.connectionState.isConnected
-            || !store.openRuns(for: task.id).isEmpty
+    private var fixDisabledReason: String? {
+        if let reason = store.offlineReason {
+            return reason
+        }
+        let isAgentBusy = !store.openRuns(for: task.id).isEmpty
             || task.status == .running
             || task.status == .awaitingInput
+        return isAgentBusy ? String(localized: "The agent hasn't finished yet.") : nil
     }
 
-    private func requestFix(_ request: String) {
-        Task { await store.followupTask(task, message: request, screenshots: []) }
+    private func requestFix(_ gate: Gate, _ request: String) {
+        requestedFix = gate
+        Task {
+            await store.followupTask(task, message: request, screenshots: [])
+            requestedFix = nil
+        }
     }
 
     private func commentCleanupRequest(_ slop: CommentSlopReport) -> String {
         let limit = 40
         var lines = [
-            String(localized: "Clean up the \(String(slop.totalFindings)) items flagged by the comment hygiene scan so it passes: remove the added comments, lint suppressions and TODO markers listed below without changing behavior. If removing a suppression needs a code fix, make that fix. Commit locally when done."),
+            String(localized: "Clean up the \(slop.totalFindings) items flagged by the comment hygiene scan so it passes: remove the added comments, lint suppressions and TODO markers listed below without changing behavior. If removing a suppression needs a code fix, make that fix. Commit locally when done."),
             ""
         ]
         lines += slop.findings.prefix(limit).map { "- \($0.file):\(String($0.line)) [\($0.rule)] \($0.snippet)" }
@@ -897,7 +767,7 @@ struct QualityGatesCardView: View {
 
     private func interrogateFixRequest(_ report: InterrogateReport) -> String {
         var lines = [
-            String(localized: "Fix the \(String(report.findings.count)) findings from the adversarial review below with the smallest change that resolves each, then commit locally. If a finding is wrong, say why instead of changing code."),
+            String(localized: "Fix the \(report.findings.count) findings from the adversarial review below with the smallest change that resolves each, then commit locally. If a finding is wrong, say why instead of changing code."),
             ""
         ]
         for finding in report.findings {
@@ -917,173 +787,135 @@ struct QualityGatesCardView: View {
         return lines.joined(separator: "\n")
     }
 
-    private var headerSummaryBadge: (text: String, tone: K9StatusTone, symbol: String) {
-        let slop = task.commentSlopReport
-        let verdict = task.verifierVerdictEnum
-
+    private var summaryBadge: K9StatusBadge {
         if let concern = task.qualityGateConcern {
-            return (String(localized: "Needs Attention"), concern.tone, concern.symbolName)
+            return K9StatusBadge(
+                text: String(localized: "Needs Attention"),
+                tone: concern.tone,
+                symbolName: concern.symbolName
+            )
         }
+        if isAnyGateRunning {
+            return K9StatusBadge(text: String(localized: "Checking"), tone: .blue)
+        }
+        let verdict = task.verifierVerdictEnum
         let verifierPassed = verdict == .pass || verdict == .passNotes
-        let commentsPassed = !store.autonomyConfig.commentGate || slop?.passed == true
+        let commentsPassed = !store.autonomyConfig.commentGate || task.commentSlopReport?.passed == true
         if commentsPassed && verifierPassed {
-            return (String(localized: "All Passed"), .green, "checkmark.seal.fill")
+            return K9StatusBadge(
+                text: String(localized: "All Passed"),
+                tone: .green,
+                symbolName: "checkmark.circle.fill"
+            )
         }
-        return (String(localized: "Auto Gates"), .gray, "sparkles")
+        return K9StatusBadge(text: String(localized: "Not Checked Yet"), tone: .gray)
     }
 
     var body: some View {
-        let summary = headerSummaryBadge
-        return K9CollapsibleSectionCard(
+        K9CollapsibleSectionCard(
             title: String(localized: "Quality Gates"),
             symbolName: "checkmark.shield",
-            isExpanded: isExpanded,
+            isExpanded: isCardOpen,
             reduceMotion: reduceMotion,
-            onToggle: { isExpanded.toggle() }
+            onToggle: {
+                if task.qualityGateConcern == nil {
+                    isExpanded.toggle()
+                } else {
+                    concernExpansion = !isCardOpen
+                }
+            }
         ) {
-            K9StatusBadge(
-                text: summary.text,
-                tone: summary.tone,
-                symbolName: summary.symbol
-            )
+            summaryBadge
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 if store.autonomyConfig.commentGate {
                     commentHygieneRow
-                    Divider().padding(.leading, 38)
+                    K9RowDivider(followsIcon: true)
                 }
                 independentVerifyRow
-                Divider().padding(.leading, 38)
+                K9RowDivider(followsIcon: true)
                 interrogateRow
             }
         }
         .onChange(of: task.id) { _, _ in
+            concernExpansion = nil
             isSlopExpanded = false
-            isVerifierExpanded = false
+            verifierExpansion = nil
             isInterrogateExpanded = false
-            hoveredGateId = nil
+            requestedFix = nil
         }
+    }
+
+    private func toggle(_ change: () -> Void) {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion), change)
     }
 
     private var commentHygieneRow: some View {
         let slop = task.commentSlopReport
-        let hasExpandableFindings = slop != nil && !(slop?.findings.isEmpty ?? true)
-        let iconColor: Color = {
-            guard let slop else { return K9TextColor.secondary }
-            if slop.passed { return K9Hue.green.symbolColor }
-            return slop.mustKillCount > 0 ? K9Hue.red.symbolColor : K9Hue.amber.symbolColor
-        }()
+        let findings = slop?.findings ?? []
 
-        return VStack(alignment: .leading, spacing: 0) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
-                Button {
-                    if hasExpandableFindings {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            isSlopExpanded.toggle()
-                        }
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        Image(systemName: "text.magnifyingglass")
-                            .font(.k9Icon(12.5, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                            .k9IconSlot(18, height: 18)
+        return QualityGateRow(
+            title: String(localized: "Comment Hygiene"),
+            symbolName: "text.magnifyingglass",
+            isExpandable: !findings.isEmpty,
+            isExpanded: isSlopExpanded,
+            onToggle: { toggle { isSlopExpanded.toggle() } }
+        ) {
+            if let slop {
+                K9StatusBadge(
+                    text: slop.passed
+                        ? String(localized: "Passed · \(slop.scannedFiles) files")
+                        : String(localized: "\(String(slop.totalFindings)) to clean"),
+                    tone: slop.tone
+                )
+            } else {
+                K9MetaTag(text: String(localized: "Auto Scan"))
+            }
+        } actions: {
+            gateButton(
+                title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
+                symbolName: slop != nil ? "arrow.clockwise" : "play.fill",
+                isLoading: isScanningSlop,
+                disabledReason: store.offlineReason
+            ) {
+                Task { await store.scanCommentSlop(task) }
+            }
 
-                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                            Text(String(localized: "Comment Hygiene"))
-                                .font(.k9(.caption, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            if let slop {
-                                if slop.passed {
-                                    K9StatusBadge(
-                                        text: String(localized: "Passed · \(String(slop.scannedFiles)) files"),
-                                        tone: .green
-                                    )
-                                } else {
-                                    K9StatusBadge(
-                                        text: String(localized: "\(String(slop.totalFindings)) to clean"),
-                                        tone: slop.mustKillCount > 0 ? .red : .amber
-                                    )
-                                }
-                            } else {
-                                K9MetaTag(text: String(localized: "Auto Scan"))
-                            }
-
-                            if hasExpandableFindings {
-                                Image(systemName: "chevron.right")
-                                    .font(.k9Icon(9.5, weight: .semibold))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                    .rotationEffect(.degrees(isSlopExpanded ? 90 : 0))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } trailing: {
-                HStack(spacing: 6) {
-                    gateMicroButton(
-                        id: "slop",
-                        title: slop != nil ? String(localized: "Rescan") : String(localized: "Scan"),
-                        symbolName: "arrow.clockwise",
-                        isLoading: isScanningSlop,
-                        disabled: isScanningSlop || store.isPerformingAction || !store.connectionState.isConnected
-                    ) {
-                        Task { await store.scanCommentSlop(task) }
-                    }
-
-                    if let slop, !slop.passed {
-                        gateMicroButton(
-                            id: "slop-fix",
-                            title: String(localized: "Clean Up"),
-                            symbolName: "wand.and.stars",
-                            isLoading: isRequestingFix,
-                            disabled: isFixUnavailable
-                        ) {
-                            requestFix(commentCleanupRequest(slop))
-                        }
-                        .help(String(localized: "Ask the agent to remove the flagged items in a follow-up run"))
-                    }
+            if let slop, !slop.passed {
+                fixButton(
+                    .comments,
+                    title: String(localized: "Clean Up Comments"),
+                    help: String(localized: "Ask the agent to remove the flagged items in a follow-up run.")
+                ) {
+                    commentCleanupRequest(slop)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 38)
-
-            if isSlopExpanded, let slop, !slop.findings.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(slop.findings) { item in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(alignment: .center, spacing: 6) {
-                                K9StatusBadge(
-                                    text: item.isMustKill ? String(localized: "Must Kill") : String(localized: "Warn"),
-                                    tone: item.isMustKill ? .red : .amber
-                                )
-                                K9MetaTag(text: item.rule, monospaced: true)
-                                Text("\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
-                                    .font(.k9(.meta, design: .monospaced))
-                                    .foregroundStyle(K9TextColor.secondary)
-                            }
-                            Text(item.snippet)
-                                .font(.k9(.meta, design: .monospaced))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .textSelection(.enabled)
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(K9Surface.subtleFill(colorScheme))
+        } details: {
+            ForEach(findings) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                        K9StatusBadge(
+                            text: item.isMustKill ? String(localized: "Must Remove") : String(localized: "Warning"),
+                            tone: item.isMustKill ? .red : .amber
                         )
+                        K9MetaTag(text: item.ruleLabel)
+                            .help(item.rule)
+                        Text(verbatim: "\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
+                            .font(.k9(.meta, design: .monospaced))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(item.file)
                     }
+                    Text(item.snippet)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.primary)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
                 }
-                .padding(.leading, 38)
-                .padding(.trailing, 12)
-                .padding(.bottom, 10)
+                .padding(K9Layout.wellInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .k9WellSurface()
             }
         }
     }
@@ -1094,333 +926,285 @@ struct QualityGatesCardView: View {
         let hasSummary = !summaryText.isEmpty
         let verifyRun = gateRunState("verify")
         let isAutoAfterQA = effectiveLevel != .manual && store.autonomyConfig.autoVerifyAfterQA && hasOpenAuthoringRun
-        let iconColor: Color = {
-            if verifyRun != nil {
-                return K9Hue.blue.symbolColor
-            }
-            guard let verdict else {
-                return isAutoAfterQA ? K9Hue.blue.symbolColor : K9TextColor.secondary
-            }
-            return verdict.tone.symbolColor
-        }()
+        let isOpen = verifierExpansion ?? (verdict == .fail)
 
-        return VStack(alignment: .leading, spacing: 0) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
-                Button {
-                    if hasSummary {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            isVerifierExpanded.toggle()
-                        }
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        Image(systemName: "checkmark.shield")
-                            .font(.k9Icon(12.5, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                            .k9IconSlot(18, height: 18)
-
-                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                            Text(String(localized: "Independent Verify"))
-                                .font(.k9(.caption, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            if let verifyRun {
-                                K9StatusBadge(
-                                    text: verifyRun == .running ? String(localized: "Verifying") : String(localized: "Queued"),
-                                    tone: .blue
-                                )
-                            } else if let verdict {
-                                if verdict == .fail {
-                                    K9StatusBadge(text: String(localized: "Failed"), tone: .red)
-                                } else if let engine = task.verifierEngine, !engine.isEmpty {
-                                    K9StatusBadge(
-                                        text: String(localized: "Passed · \(K9HarnessMark.displayTitle(for: engine))"),
-                                        tone: verdict.tone
-                                    )
-                                } else {
-                                    K9StatusBadge(text: String(localized: "Passed"), tone: verdict.tone)
-                                }
-
-                                if task.isVerdictRetainedViaPatchId {
-                                    K9MetaTag(
-                                        text: String(localized: "Patch-ID Retained"),
-                                        symbolName: "link.badge.plus",
-                                        hue: .green
-                                    )
-                                }
-                            } else if isAutoAfterQA {
-                                K9MetaTag(text: String(localized: "Auto after QA"), hue: .blue)
-                            } else {
-                                K9MetaTag(text: String(localized: "On Demand"))
-                            }
-
-                            if hasSummary {
-                                Image(systemName: "chevron.right")
-                                    .font(.k9Icon(9.5, weight: .semibold))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                    .rotationEffect(.degrees(isVerifierExpanded ? 90 : 0))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } trailing: {
-                HStack(spacing: 6) {
-                    gateMicroButton(
-                        id: "verify",
-                        title: verdict != nil ? String(localized: "Re-verify") : String(localized: "Verify"),
-                        symbolName: "checkmark.shield",
-                        isLoading: isVerifying || verifyRun != nil,
-                        disabled: isVerifying || verifyRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                    ) {
-                        Task { await store.runIndependentVerify(task) }
-                    }
-
-                    if verdict == .fail, hasSummary, verifyRun == nil {
-                        gateMicroButton(
-                            id: "verify-fix",
-                            title: String(localized: "Fix"),
-                            symbolName: "wand.and.stars",
-                            isLoading: isRequestingFix,
-                            disabled: isFixUnavailable
-                        ) {
-                            requestFix(verifierFixRequest(summaryText))
-                        }
-                        .help(String(localized: "Ask the agent to fix what the verifier reported in a follow-up run"))
-                    }
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 38)
-
-            if (isVerifierExpanded || verdict == .fail), hasSummary {
-                VStack(alignment: .leading, spacing: 5) {
-                    if let patchId = task.verifiedPatchId, !patchId.isEmpty {
-                        K9MetaTag(text: "patch \(String(patchId.prefix(8)))", monospaced: true)
-                    }
-                    Text(summaryText)
-                        .font(.k9(.caption))
-                        .lineSpacing(2)
-                        .foregroundStyle(K9TextColor.secondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
+        return QualityGateRow(
+            title: String(localized: "Independent Verification"),
+            symbolName: "checkmark.seal",
+            isExpandable: hasSummary,
+            isExpanded: isOpen,
+            onToggle: { toggle { verifierExpansion = !isOpen } }
+        ) {
+            if let verifyRun {
+                K9StatusBadge(
+                    text: verifyRun == .running ? String(localized: "Verifying") : String(localized: "Queued"),
+                    tone: verifyRun.tone
                 )
-                .padding(.leading, 38)
-                .padding(.trailing, 12)
-                .padding(.bottom, 10)
+            } else if let verdict {
+                K9StatusBadge(text: verdict.displayLabel, tone: verdict.tone, symbolName: verdict.symbolName)
+
+                if let engine = task.verifierEngine, !engine.isEmpty {
+                    K9HarnessMetaTag(name: engine)
+                }
+
+                if task.isVerdictRetainedViaPatchId {
+                    K9MetaTag(text: String(localized: "Still Valid After Rebase"))
+                        .k9Help(verifiedPatchHelp)
+                }
+            } else if isAutoAfterQA {
+                K9MetaTag(text: String(localized: "Auto after QA"))
+            } else {
+                K9MetaTag(text: String(localized: "On Demand"))
             }
+        } actions: {
+            gateButton(
+                title: verdict != nil ? String(localized: "Rerun") : String(localized: "Verify"),
+                symbolName: verdict != nil ? "arrow.clockwise" : "play.fill",
+                isLoading: isVerifying || verifyRun != nil,
+                disabledReason: store.offlineReason
+            ) {
+                Task { await store.runIndependentVerify(task) }
+            }
+
+            if verdict == .fail, hasSummary, verifyRun == nil {
+                fixButton(
+                    .verification,
+                    title: String(localized: "Fix Findings"),
+                    help: String(localized: "Ask the agent to fix what the verifier reported in a follow-up run.")
+                ) {
+                    verifierFixRequest(summaryText)
+                }
+            }
+        } details: {
+            K9MarkdownBody(markdown: summaryText)
+                .equatable()
+                .padding(K9Layout.wellInset)
+                .k9WellSurface()
         }
+    }
+
+    private var verifiedPatchHelp: String? {
+        guard let patchId = task.verifiedPatchId, !patchId.isEmpty else { return nil }
+        return String(localized: "The diff is the same as when it was verified (patch \(String(patchId.prefix(8)))).")
     }
 
     private var interrogateRow: some View {
         let report = task.interrogateReport
-        let hasExpandable = report != nil && (!(report?.findings.isEmpty ?? true) || !(report?.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true))
+        let reportSummary = (report?.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let findings = report?.findings ?? []
         let interrogateRun = gateRunState("interrogate")
         let isAutoRiskGated = effectiveLevel != .manual
             && store.autonomyConfig.autoInterrogateHighRisk
             && isMediumOrHighRisk
             && (hasOpenAuthoringRun || gateRunState("verify") != nil)
-        let iconColor: Color = {
-            if interrogateRun != nil {
-                return K9Hue.blue.symbolColor
-            }
-            if let report {
-                return report.findings.isEmpty ? K9Hue.green.symbolColor : K9Hue.amber.symbolColor
-            }
-            return isAutoRiskGated ? K9Hue.blue.symbolColor : K9TextColor.secondary
-        }()
 
-        return VStack(alignment: .leading, spacing: 0) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
-                Button {
-                    if hasExpandable {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            isInterrogateExpanded.toggle()
-                        }
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: 8) {
-                        Image(systemName: "magnifyingglass.circle")
-                            .font(.k9Icon(12.5, weight: .semibold))
-                            .foregroundStyle(iconColor)
-                            .k9IconSlot(18, height: 18)
-
-                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                            Text(String(localized: "Interrogate"))
-                                .font(.k9(.caption, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-
-                            if let interrogateRun {
-                                K9StatusBadge(
-                                    text: interrogateRun == .running ? String(localized: "Interrogating") : String(localized: "Queued"),
-                                    tone: .blue
-                                )
-                            } else if let report {
-                                if report.findings.isEmpty {
-                                    K9StatusBadge(text: String(localized: "No Issues"), tone: .green)
-                                } else {
-                                    K9StatusBadge(
-                                        text: String(localized: "\(String(report.findings.count)) findings"),
-                                        tone: .amber
-                                    )
-                                }
-                                if let engine = report.engine, !engine.isEmpty {
-                                    K9HarnessMetaTag(name: engine)
-                                }
-                            } else if isAutoRiskGated {
-                                K9MetaTag(text: String(localized: "Auto on Med/High"), hue: .blue)
-                            } else if riskLevelNormalized == "low" {
-                                K9MetaTag(text: String(localized: "Low Risk · On Demand"))
-                            } else {
-                                K9MetaTag(text: String(localized: "On Demand"))
-                            }
-
-                            if hasExpandable {
-                                Image(systemName: "chevron.right")
-                                    .font(.k9Icon(9.5, weight: .semibold))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                    .rotationEffect(.degrees(isInterrogateExpanded ? 90 : 0))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+        return QualityGateRow(
+            title: String(localized: "Adversarial Review"),
+            symbolName: "person.fill.questionmark",
+            isExpandable: !findings.isEmpty || !reportSummary.isEmpty,
+            isExpanded: isInterrogateExpanded,
+            onToggle: { toggle { isInterrogateExpanded.toggle() } }
+        ) {
+            if let interrogateRun {
+                K9StatusBadge(
+                    text: interrogateRun == .running ? String(localized: "Reviewing") : String(localized: "Queued"),
+                    tone: interrogateRun.tone
+                )
+            } else if let report {
+                K9StatusBadge(
+                    text: findings.isEmpty
+                        ? String(localized: "No Findings")
+                        : String(localized: "\(findings.count) findings"),
+                    tone: findings.isEmpty ? .green : .amber
+                )
+                if let engine = report.engine, !engine.isEmpty {
+                    K9HarnessMetaTag(name: engine)
                 }
-                .buttonStyle(.plain)
+            } else if isAutoRiskGated {
+                K9MetaTag(text: String(localized: "Runs at Medium and High Risk"))
+            } else if riskLevelNormalized == "low" {
+                K9MetaTag(text: String(localized: "Low Risk · On Demand"))
+            } else {
+                K9MetaTag(text: String(localized: "On Demand"))
+            }
+        } actions: {
+            gateButton(
+                title: report != nil ? String(localized: "Rerun") : String(localized: "Run Review"),
+                symbolName: report != nil ? "arrow.clockwise" : "play.fill",
+                isLoading: isInterrogating || interrogateRun != nil,
+                disabledReason: store.offlineReason
+            ) {
+                Task { await store.runInterrogate(task) }
+            }
+
+            if let report, !findings.isEmpty, interrogateRun == nil {
+                fixButton(
+                    .review,
+                    title: String(localized: "Fix Findings"),
+                    help: String(localized: "Ask the agent to fix these findings in a follow-up run.")
+                ) {
+                    interrogateFixRequest(report)
+                }
+            }
+        } details: {
+            if !reportSummary.isEmpty {
+                K9MarkdownBody(markdown: reportSummary)
+                    .equatable()
+            }
+            ForEach(findings) { finding in
+                interrogateFindingRow(finding)
+            }
+        }
+    }
+
+    private func interrogateFindingRow(_ finding: InterrogateFinding) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
+                if let severity = finding.severityLabel {
+                    K9StatusBadge(text: severity, tone: finding.severityTone)
+                }
+                Text(K9MarkdownBlock.inline(finding.title))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
+                    .fixedSize(horizontal: false, vertical: true)
             } trailing: {
-                HStack(spacing: 6) {
-                    gateMicroButton(
-                        id: "interrogate",
-                        title: report != nil ? String(localized: "Re-audit") : String(localized: "Audit"),
-                        symbolName: "magnifyingglass",
-                        isLoading: isInterrogating || interrogateRun != nil,
-                        disabled: isInterrogating || interrogateRun != nil || store.isPerformingAction || !store.connectionState.isConnected
-                    ) {
-                        Task { await store.runInterrogate(task) }
-                    }
-
-                    if let report, !report.findings.isEmpty, interrogateRun == nil {
-                        gateMicroButton(
-                            id: "interrogate-fix",
-                            title: String(localized: "Fix"),
-                            symbolName: "wand.and.stars",
-                            isLoading: isRequestingFix,
-                            disabled: isFixUnavailable
-                        ) {
-                            requestFix(interrogateFixRequest(report))
-                        }
-                        .help(String(localized: "Ask the agent to fix these findings in a follow-up run"))
-                    }
+                if let file = finding.file, !file.isEmpty {
+                    let name = URL(fileURLWithPath: file).lastPathComponent
+                    K9MetaTag(
+                        text: finding.line.map { "\(name):\(String($0))" } ?? name,
+                        monospaced: true
+                    )
+                    .help(file)
                 }
             }
-            .padding(.horizontal, 12)
+            if !finding.command.isEmpty {
+                Text(finding.command)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+            }
+            if let recommendation = finding.recommendation, !recommendation.isEmpty {
+                Text(K9MarkdownBlock.inline(recommendation))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(K9Layout.wellInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .k9WellSurface()
+    }
+
+    private func gateButton(
+        title: String,
+        symbolName: String,
+        isLoading: Bool,
+        disabledReason: String?,
+        isDisabled: Bool = false,
+        help: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .k9Disabled(disabledReason, when: isLoading || isDisabled || store.isPerformingAction, help: help)
+    }
+
+    private func fixButton(_ gate: Gate, title: String, help: String, request: @escaping () -> String) -> some View {
+        gateButton(
+            title: title,
+            symbolName: "sparkles",
+            isLoading: isRequestingFix && requestedFix == gate,
+            disabledReason: fixDisabledReason,
+            isDisabled: isRequestingFix,
+            help: help
+        ) {
+            requestFix(gate, request())
+        }
+    }
+}
+
+private struct QualityGateRow<Tags: View, Actions: View, Details: View>: View {
+    let title: String
+    let symbolName: String
+    let isExpandable: Bool
+    let isExpanded: Bool
+    let onToggle: () -> Void
+    @ViewBuilder let tags: () -> Tags
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let details: () -> Details
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
+                if isExpandable {
+                    Button(action: onToggle) {
+                        label
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isHovered = $0 }
+                    .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                } else {
+                    label
+                }
+            } trailing: {
+                HStack(alignment: .center, spacing: 6) {
+                    actions()
+                }
+            }
+            .padding(.horizontal, K9Layout.cardInset)
             .padding(.vertical, 8)
             .frame(minHeight: 38)
+            .background {
+                K9RowBackground(
+                    kind: .place,
+                    isSelected: false,
+                    isHovered: isHovered && isExpandable,
+                    colorScheme: colorScheme
+                )
+                .padding(4)
+            }
 
-            if isInterrogateExpanded, let report, hasExpandable {
-                VStack(alignment: .leading, spacing: 6) {
-                    if !report.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(report.summary)
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(report.findings) { finding in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .center, spacing: 6) {
-                                if let sev = finding.severity, !sev.isEmpty {
-                                    K9StatusBadge(text: sev.uppercased(), tone: finding.severityTone)
-                                }
-                                Text(finding.title)
-                                    .font(.k9(.caption, weight: .semibold))
-                                Spacer(minLength: 4)
-                                if let file = finding.file, !file.isEmpty {
-                                    let loc = finding.line.map { "\(URL(fileURLWithPath: file).lastPathComponent):\(String($0))" } ?? URL(fileURLWithPath: file).lastPathComponent
-                                    K9MetaTag(text: loc, monospaced: true)
-                                }
-                            }
-                            if !finding.command.isEmpty {
-                                Text(finding.command)
-                                    .font(.k9(.meta, design: .monospaced))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                    .textSelection(.enabled)
-                            }
-                            if let rec = finding.recommendation, !rec.isEmpty {
-                                Text(rec)
-                                    .font(.k9(.meta))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(K9Surface.subtleFill(colorScheme))
-                        )
-                    }
+            if isExpandable && isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    details()
                 }
-                .padding(.leading, 38)
-                .padding(.trailing, 12)
+                .padding(.leading, K9Layout.rowTextInset)
+                .padding(.trailing, K9Layout.cardInset)
                 .padding(.bottom, 10)
             }
         }
     }
 
-    private func gateMicroButton(
-        id: String,
-        title: String,
-        symbolName: String,
-        isLoading: Bool,
-        disabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isHovered = hoveredGateId == id && !disabled
-        return Button(action: action) {
-            K9ActionButtonLabel(
-                title: title,
-                symbolName: symbolName,
-                iconSize: 10,
-                textStyle: .meta,
-                weight: .medium,
-                isLoading: isLoading
-            )
-            .foregroundStyle(disabled ? K9TextColor.secondary.opacity(0.45) : (isHovered ? Color.primary : K9TextColor.secondary))
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(
-                        isHovered ? K9Surface.strongBorder(colorScheme) : K9Surface.hairlineBorder(colorScheme),
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
-        .disabled(disabled)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                hoveredGateId = hovering ? id : (hoveredGateId == id ? nil : hoveredGateId)
+    private var label: some View {
+        HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
+            Image(systemName: symbolName)
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .k9IconSlot(18, height: 18)
+                .accessibilityHidden(true)
+
+            K9FlowLayout(spacing: 6, lineSpacing: 4) {
+                Text(title)
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+
+                tags()
+
+                if isExpandable {
+                    K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
@@ -1429,8 +1213,7 @@ struct DecisionTrailCardView: View {
     let taskId: String
     let reduceMotion: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isExpanded = false
+    @K9StoredExpansion("k9.inspector.decisionTrailExpanded") private var isExpanded = false
 
     private var entries: [DecisionLogEntry] {
         store.decisionLogByTaskId[taskId] ?? []
@@ -1440,106 +1223,123 @@ struct DecisionTrailCardView: View {
         store.loadingDecisionLogTaskId == taskId
     }
 
+    private var loadError: String? {
+        store.decisionLogLoadErrors[taskId]
+    }
+
+    private var isReadyToLoad: Bool {
+        isExpanded && store.connectionState.isConnected
+    }
+
     var body: some View {
         K9CollapsibleSectionCard(
             title: String(localized: "Decision Trail"),
             symbolName: "list.bullet.rectangle.portrait",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
-            onToggle: {
-                isExpanded.toggle()
-                if isExpanded {
-                    Task { await store.fetchDecisionLog(for: taskId) }
-                }
-            }
+            onToggle: { isExpanded.toggle() }
         ) {
             HStack(alignment: .center, spacing: 6) {
                 if !entries.isEmpty {
-                    Text(String(entries.count))
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
-                        .foregroundStyle(K9TextColor.secondary)
+                    K9CountBadge(count: entries.count)
                 }
                 if isExpanded {
-                    Button {
-                        Task { await store.fetchDecisionLog(for: taskId) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Refresh"),
-                            symbolName: "arrow.clockwise",
-                            iconSize: 10,
-                            textStyle: .meta,
-                            weight: .medium,
-                            isLoading: isLoading
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(isLoading || !store.connectionState.isConnected)
+                    reloadButton(String(localized: "Refresh"))
                 }
             }
         } content: {
-            VStack(alignment: .leading, spacing: 6) {
-                if isLoading && entries.isEmpty {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(String(localized: "Loading decisions.tsv…"))
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
+            content
+        }
+        .task(id: isReadyToLoad ? taskId : nil) {
+            guard isReadyToLoad else { return }
+            await store.fetchDecisionLog(for: taskId)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if let loadError {
+                    loadErrorCallout(loadError)
+                }
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(entries.reversed()) { entry in
+                        entryRow(entry)
                     }
-                    .padding(12)
-                } else if entries.isEmpty {
-                    Text(String(localized: "No decision trail entries recorded for this task yet."))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .padding(12)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(entries.reversed()) { entry in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(alignment: .center, spacing: 6) {
-                                    Text(K9Formatter.formatShortTime(entry.ts))
-                                        .font(.k9(.meta, design: .monospaced))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                    K9MetaTag(text: entry.phase, monospaced: true)
-                                    Text(entry.decision)
-                                        .font(.k9(.caption, weight: .semibold))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if !entry.result.isEmpty {
-                                        K9MetaTag(text: entry.result)
-                                    }
-                                }
-                                if !entry.why.isEmpty {
-                                    Text(entry.why)
-                                        .font(.k9(.meta))
-                                        .foregroundStyle(K9TextColor.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if !entry.evidence.isEmpty {
-                                    Text(entry.evidence)
-                                        .font(.k9(.meta, design: .monospaced))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                        .lineLimit(2)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .padding(9)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(K9Surface.subtleFill(colorScheme))
-                            )
-                        }
-                    }
-                    .padding(12)
                 }
             }
+            .padding(K9Layout.cardInset)
+        } else if store.connectionState == .serverStopped {
+            K9EmptyRow(String(localized: "K9's decisions about this task show up here once the K9 server is running."))
+        } else if store.connectionState.isConnected, !isLoading, let loadError {
+            loadErrorCallout(loadError)
+                .padding(K9Layout.cardInset)
+        } else if store.connectionState.isConnected, !isLoading, store.decisionLogByTaskId[taskId] != nil {
+            K9EmptyRow(String(localized: "K9's decisions about this task show up here."))
+        } else {
+            K9LoadingRow(message: String(localized: "Loading decisions…"))
+                .padding(K9Layout.cardInset)
         }
-        .onChange(of: taskId) { _, _ in
-            isExpanded = false
+    }
+
+    private func loadErrorCallout(_ message: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
+            reloadButton(String(localized: "Retry"))
         }
+    }
+
+    private func reloadButton(_ title: String) -> some View {
+        Button {
+            Task { await store.fetchDecisionLog(for: taskId) }
+        } label: {
+            K9ActionButtonLabel(title: title, symbolName: "arrow.clockwise", isLoading: isLoading)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .k9Disabled(store.offlineReason, when: isLoading)
+    }
+
+    private func entryRow(_ entry: DecisionLogEntry) -> some View {
+        let title = entry.why.isEmpty ? entry.decision : entry.why
+        let facts = [
+            entry.why.isEmpty ? "" : entry.decision,
+            entry.result == entry.decision ? "" : entry.result,
+            entry.evidence
+        ]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+
+        return VStack(alignment: .leading, spacing: 4) {
+            K9AdaptiveRow(alignment: .top, horizontalSpacing: 8, verticalSpacing: 4) {
+                Text(title)
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            } trailing: {
+                HStack(alignment: .center, spacing: 6) {
+                    K9MetaTag(text: entry.phaseLabel)
+                    Text(K9Formatter.formatStamp(entry.ts))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            if !facts.isEmpty {
+                Text(facts)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+                    .help(facts)
+            }
+        }
+        .padding(K9Layout.wellInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .k9WellSurface()
     }
 }
 
@@ -1555,14 +1355,12 @@ struct FollowupThreadListView: View {
     let messages: [FollowupMessage]
     let liveActivity: String?
     let progressStep: String?
-    let compact: Bool
-    var maxContentWidth: CGFloat? = nil
+    let gutter: CGFloat
     var scrollToBottomTrigger: Int = 0
     var onSelectScreenshot: ((String) -> Void)?
     var onRetryFailed: ((FollowupFailedTurn) -> Void)? = nil
     var onEditFailedDraft: ((FollowupFailedTurn) -> Void)? = nil
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFollowing = true
     @State private var isAtBottom = true
@@ -1642,7 +1440,7 @@ struct FollowupThreadListView: View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView(.vertical, showsIndicators: true) {
-                    LazyVStack(alignment: .leading, spacing: compact ? 4 : 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             let turn = failedTurn(for: index)
                             FollowupMessageBubbleView(
@@ -1651,7 +1449,6 @@ struct FollowupThreadListView: View {
                                 message: message,
                                 liveActivity: message.status == .running ? liveActivity : nil,
                                 progressStep: message.status == .running ? progressStep : nil,
-                                compact: compact,
                                 failedTurn: turn,
                                 onSelectScreenshot: onSelectScreenshot,
                                 onRetryFailed: turn == nil ? nil : onRetryFailed,
@@ -1660,12 +1457,12 @@ struct FollowupThreadListView: View {
                             .id(message.id)
                         }
                         Color.clear
-                            .frame(height: compact ? 4 : 14)
+                            .frame(height: 20)
                             .id(Self.bottomAnchorId)
                     }
-                    .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
-                    .padding(.top, compact ? 4 : 14)
-                    .padding(.horizontal, compact ? 2 : 20)
+                    .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
+                    .padding(.top, 12)
+                    .padding(.horizontal, gutter)
                     .frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -1755,34 +1552,14 @@ struct FollowupThreadListView: View {
                 }
 
                 if showsJumpToBottom {
-                    Button {
+                    K9FloatingButton(title: String(localized: "Jump to Latest"), symbolName: "arrow.down") {
                         jumpToBottom(proxy: proxy, animated: !reduceMotion)
-                    } label: {
-                        HStack(alignment: .center, spacing: 5) {
-                            Image(systemName: "arrow.down")
-                                .font(.k9Icon(10, weight: .bold))
-                            Text(String(localized: "Jump to bottom"))
-                                .font(.k9(.caption, weight: .semibold))
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(
-                            Capsule()
-                                .fill(.regularMaterial)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                        )
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.14), radius: 8, x: 0, y: 3)
                     }
-                    .buttonStyle(K9PressableStyle(pressedScale: 0.96))
-                    .padding(.bottom, compact ? 8 : 12)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .padding(.bottom, 12)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsJumpToBottom)
+            .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: showsJumpToBottom)
         }
     }
 
@@ -1792,14 +1569,14 @@ struct FollowupThreadListView: View {
         isAtBottom = true
         scrollToBottom(proxy: proxy, animated: animated)
         Task {
-            try? await Task.sleep(for: .milliseconds(animated ? 220 : 50))
+            try? await Task.sleep(for: .milliseconds(animated ? 320 : 50))
             bottomSettleRequest &+= 1
         }
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         if animated {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                 proxy.scrollTo(Self.bottomAnchorId, anchor: .bottom)
             }
         } else {
@@ -1818,7 +1595,7 @@ private struct FollowupEngineGlyph: View {
 
     var body: some View {
         let side = K9TextScale.shared.scaled(size)
-        K9HarnessIcon(name: engine, size: size * 0.56, fallbackSymbol: "sparkles")
+        K9HarnessIcon(name: engine, size: size * 0.56, fallbackSymbol: "engine.combustion")
             .symbolEffect(.pulse, options: .repeating, isActive: isActive && !reduceMotion)
             .frame(width: side, height: side)
             .background(
@@ -1859,23 +1636,23 @@ private struct FollowupAuthorLabel: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .center, spacing: 5) {
+        HStack(alignment: .center, spacing: 6) {
             switch author {
             case .k9Agent:
                 WorkbenchAgentGlyph(size: 16)
                 Text(String(localized: "K9 Agent"))
             case .automation:
-                Image(systemName: "gearshape.2.fill")
-                    .font(.k9Icon(8.5, weight: .semibold))
-                    .foregroundStyle(K9Hue.blue.symbolColor)
+                Image(systemName: "bolt")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
                     .k9IconSlot(16, height: 16)
                     .background(
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                            .fill(K9Hue.blue.softFillColor)
+                        RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
+                            .fill(K9Surface.subtleFill(colorScheme))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                            .strokeBorder(K9Hue.blue.symbolColor.opacity(colorScheme == .dark ? 0.32 : 0.22), lineWidth: 0.5)
+                        RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
+                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
                     )
                     .accessibilityHidden(true)
                 Text(String(localized: "K9 Automation"))
@@ -1887,39 +1664,12 @@ private struct FollowupAuthorLabel: View {
     }
 }
 
-struct FollowupRunKindLabel: View {
-    let kind: String
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 4) {
-            Image(systemName: RunKind(kind).symbolName)
-                .font(.k9Icon(8.5, weight: .semibold))
-                .foregroundStyle(K9TextColor.tertiary)
-                .accessibilityHidden(true)
-            Text(RunKind(kind).displayLabel)
-                .font(.k9(.micro, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 6.5)
-        .frame(height: 18)
-        .background(
-            Capsule()
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .fixedSize()
-    }
-}
-
 struct FollowupMessageBubbleView: View {
     let store: K9Store
     let taskId: String
     let message: FollowupMessage
     let liveActivity: String?
     let progressStep: String?
-    let compact: Bool
     var failedTurn: FollowupFailedTurn? = nil
     var onSelectScreenshot: ((String) -> Void)?
     var onRetryFailed: ((FollowupFailedTurn) -> Void)? = nil
@@ -1938,9 +1688,9 @@ struct FollowupMessageBubbleView: View {
         message.role == .user
     }
 
-    private var runKind: String? {
+    private var runKind: RunKind? {
         guard message.runId != nil, let kind = message.runKind, !kind.isEmpty, kind != "followup" else { return nil }
-        return kind
+        return RunKind(kind)
     }
 
     private var isLongContent: Bool {
@@ -1950,14 +1700,19 @@ struct FollowupMessageBubbleView: View {
 
     private func userBodyText(lineLimit: Int?) -> some View {
         Text(message.content)
-            .font(.k9(compact ? .caption : .body))
-            .lineSpacing(compact ? 2.5 : 3)
+            .font(.k9(.body))
+            .foregroundStyle(K9TextColor.primary)
+            .lineSpacing(3)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var hasCopyableContent: Bool {
         !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canCopyResponse: Bool {
+        hasCopyableContent && message.status != .running && message.status != .queued
     }
 
     private var showsCopyAction: Bool {
@@ -1967,20 +1722,31 @@ struct FollowupMessageBubbleView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if isUser {
-                Spacer(minLength: compact ? 48 : 96)
-                K9MaxWidthContainer(maxWidth: compact ? 456 : 560, alignment: .trailing) {
+                Spacer(minLength: 96)
+                K9MaxWidthContainer(maxWidth: 560, alignment: .trailing) {
                     userColumn
                 }
             } else {
                 assistantBubble
                     .contentShape(Rectangle())
+                    .contextMenu {
+                        if canCopyResponse {
+                            copyMenuItem(String(localized: "Copy Response"))
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityActions {
+                        if canCopyResponse {
+                            Button(String(localized: "Copy Response"), action: copyContent)
+                        }
+                    }
                     .onHover { hovering in
                         isHovered = hovering
                     }
                     .task(id: FollowupRunActivityView.loadKey(for: message)) {
                         await FollowupRunActivityView.load(store: store, taskId: taskId, message: message)
                     }
-                Spacer(minLength: compact ? 12 : 28)
+                Spacer(minLength: 28)
             }
         }
         .onChange(of: message.id) { _, _ in
@@ -2001,17 +1767,15 @@ struct FollowupMessageBubbleView: View {
                         FollowupAuthorLabel(author: author)
                     }
                     if let runKind {
-                        FollowupRunKindLabel(kind: runKind)
+                        K9MetaTag(text: runKind.displayLabel, symbolName: runKind.symbolName)
                     }
                 }
                 .padding(.trailing, 4)
-                .padding(.bottom, 1)
             }
             if !message.attachments.isEmpty {
                 attachmentImageGrid(
                     filenames: message.attachments,
                     symbolName: "photo",
-                    tint: Color.accentColor,
                     alignment: .trailing
                 )
                 .padding(.bottom, !message.content.isEmpty ? 4 : 0)
@@ -2022,6 +1786,11 @@ struct FollowupMessageBubbleView: View {
             userFooterRow
         }
         .contentShape(Rectangle())
+        .contextMenu {
+            if hasCopyableContent {
+                copyMenuItem(String(localized: "Copy Message"))
+            }
+        }
         .onHover { hovering in
             isHovered = hovering
         }
@@ -2029,30 +1798,24 @@ struct FollowupMessageBubbleView: View {
 
     @ViewBuilder
     private var userStatusBadge: some View {
-        switch message.status {
-        case .queued:
-            Label(String(localized: "Queued"), systemImage: "clock.fill")
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9Hue.blue.textColor)
-                .labelStyle(.titleAndIcon)
-        case .running:
-            Label(String(localized: "Sending"), systemImage: "arrow.up.circle")
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .labelStyle(.titleAndIcon)
-        case .failed:
-            Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9Hue.red.textColor)
-                .labelStyle(.titleAndIcon)
-        case .cancelled:
-            Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-                .labelStyle(.titleAndIcon)
-        case .done, .none:
-            EmptyView()
+        if let status = message.status, status != .done {
+            statusBadge(status)
         }
+    }
+
+    private func statusBadge(_ status: FollowupMessageStatus) -> some View {
+        K9StatusBadge(text: status.displayLabel, tone: status.tone, symbolName: status.symbolName)
+    }
+
+    private func copyMenuItem(_ title: String) -> some View {
+        Button(action: copyContent) {
+            Label(title, systemImage: "doc.on.doc")
+        }
+    }
+
+    private func copyContent() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(message.content, forType: .string)
     }
 
     private var userFooterRow: some View {
@@ -2067,8 +1830,7 @@ struct FollowupMessageBubbleView: View {
                 if hasCopyableContent {
                     K9MessageCopyButton(
                         text: message.content,
-                        compact: compact,
-                        helpText: String(localized: "Copy message"),
+                        helpText: String(localized: "Copy Message"),
                         isCopied: $copiedFeedback
                     )
                 }
@@ -2079,38 +1841,32 @@ struct FollowupMessageBubbleView: View {
             .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
         }
         .padding(.trailing, 4)
-        .frame(height: compact ? 22 : 24)
+        .frame(minHeight: 24)
     }
 
     private var userBubble: some View {
         VStack(alignment: .leading, spacing: 6) {
             userBodyText(lineLimit: isExpanded || !isLongContent ? nil : Self.collapsedLineLimit)
-                .foregroundStyle(.primary)
+                .foregroundStyle(K9TextColor.primary)
                 .textSelection(.enabled)
+                .accessibilityAction(named: Text(String(localized: "Copy Message")), copyContent)
 
             if isLongContent {
-                Button {
+                K9TextButton(
+                    title: isExpanded ? String(localized: "Show Less") : String(localized: "Show More"),
+                    style: .caption
+                ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         isExpanded.toggle()
                     }
-                } label: {
-                    HStack(alignment: .center, spacing: 4) {
-                        Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
-                        Image(systemName: "chevron.down")
-                            .font(.k9Icon(compact ? 8.5 : 9, weight: .semibold))
-                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    }
-                    .font(.k9(compact ? .meta : .caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
             }
         }
-        .padding(.horizontal, compact ? 12 : 16)
-        .padding(.vertical, compact ? 8 : 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: compact ? 16 : 18, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
                 .fill(K9Surface.userMessageBubbleFill(colorScheme))
         )
     }
@@ -2121,53 +1877,35 @@ struct FollowupMessageBubbleView: View {
         let isFailed = message.status == .failed
         let runningFallback = (liveActivity?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? liveActivity : nil)
             ?? (progressStep?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? progressStep : nil)
-            ?? String(localized: "Agent is inspecting and working in Rex…")
-        let glyphSize: CGFloat = compact ? 20 : 26
+            ?? String(localized: "The agent is working in Rex…")
+        let glyphSize: CGFloat = 26
         let engineTitle = message.engine.flatMap { $0.isEmpty ? nil : K9HarnessMark.displayTitle(for: $0) }
             ?? String(localized: "Agent")
 
-        return HStack(alignment: .top, spacing: compact ? 8 : 11) {
+        return HStack(alignment: .top, spacing: 10) {
             FollowupEngineGlyph(engine: message.engine, size: glyphSize, isActive: isRunning)
-            VStack(alignment: .leading, spacing: compact ? 6 : 8) {
-                HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                K9FlowLayout(spacing: 6, lineSpacing: 4) {
                     Text(engineTitle)
                         .font(.k9(.caption, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
                     Text(K9Formatter.formatShortTime(message.createdAt))
                         .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                     if let runKind {
-                        FollowupRunKindLabel(kind: runKind)
+                        K9MetaTag(text: runKind.displayLabel, symbolName: runKind.symbolName)
                     }
-                    if isQueued {
-                        Label(String(localized: "Queued"), systemImage: "clock.fill")
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(K9Hue.blue.textColor)
-                            .labelStyle(.titleAndIcon)
-                    }
-                    if isFailed {
-                        Label(String(localized: "Failed"), systemImage: "exclamationmark.triangle.fill")
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .labelStyle(.titleAndIcon)
-                    }
-                    if message.status == .cancelled {
-                        Label(String(localized: "Cancelled"), systemImage: "xmark.circle")
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(K9TextColor.tertiary)
-                            .labelStyle(.titleAndIcon)
+                    if let status = message.status, status != .done, !isRunning {
+                        statusBadge(status)
                     }
                     if let sha = message.shortCommitSha {
-                        Label(sha, systemImage: "point.topleft.down.curvedto.point.bottomright.up")
-                            .font(.k9(.meta, design: .monospaced))
-                            .foregroundStyle(K9TextColor.tertiary)
-                            .labelStyle(.titleAndIcon)
+                        K9MetaTag(text: sha, monospaced: true)
                             .textSelection(.enabled)
                     }
-                    Spacer(minLength: 4)
                 }
-                .frame(height: K9TextScale.shared.scaled(glyphSize))
-                .padding(.bottom, compact ? -4 : -6)
+                .frame(minHeight: K9TextScale.shared.scaled(glyphSize))
+                .padding(.bottom, -6)
 
                 if isQueued {
                     Text(String(localized: "Queued. Will start automatically when the current run finishes."))
@@ -2179,7 +1917,6 @@ struct FollowupMessageBubbleView: View {
                         store: store,
                         taskId: taskId,
                         message: message,
-                        compact: compact,
                         runningFallback: runningFallback
                     )
                 }
@@ -2187,17 +1924,12 @@ struct FollowupMessageBubbleView: View {
                 if !isRunning && !isQueued || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     if message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         if message.status == .done {
-                            Text(String(localized: "Finished. See the transcript."))
+                            Text(String(localized: "Finished. See the log of this run."))
                                 .font(.k9(.caption))
                                 .foregroundStyle(K9TextColor.secondary)
                         }
                     } else if isFailed {
-                        Text(message.content)
-                            .font(.k9(.caption))
-                            .lineSpacing(2.5)
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        K9InlineError(message: message.content)
                     } else {
                         K9MarkdownBody(markdown: message.content)
                             .equatable()
@@ -2205,35 +1937,23 @@ struct FollowupMessageBubbleView: View {
                 }
 
                 if isFailed, let failedTurn, (onRetryFailed != nil || onEditFailedDraft != nil) {
-                    HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .center, spacing: 8) {
                         if let onRetryFailed {
                             Button {
                                 onRetryFailed(failedTurn)
                             } label: {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "Retry"),
-                                    symbolName: "arrow.clockwise",
-                                    iconSize: 10,
-                                    textStyle: .meta,
-                                    weight: .semibold
-                                )
+                                K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .disabled(store.sendingFollowupTaskId == taskId || !store.connectionState.isConnected)
+                            .k9Disabled(store.offlineReason, when: store.sendingFollowupTaskId == taskId)
                         }
 
                         if let onEditFailedDraft {
                             Button {
                                 onEditFailedDraft(failedTurn)
                             } label: {
-                                K9ActionButtonLabel(
-                                    title: String(localized: "Edit Draft"),
-                                    symbolName: "pencil.line",
-                                    iconSize: 10,
-                                    textStyle: .meta,
-                                    weight: .medium
-                                )
+                                K9ActionButtonLabel(title: String(localized: "Edit Draft"), symbolName: "pencil")
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -2245,28 +1965,26 @@ struct FollowupMessageBubbleView: View {
                 if !message.newScreenshots.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(String(localized: "New Screenshots"))
-                            .font(.k9(.micro, weight: .semibold))
+                            .font(.k9(.meta, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         attachmentImageGrid(
                             filenames: message.newScreenshots,
-                            symbolName: "photo.badge.checkmark",
-                            tint: K9Hue.green.symbolColor
+                            symbolName: "photo.badge.checkmark"
                         )
                     }
                     .padding(.top, 2)
                 }
 
-                if hasCopyableContent && !isRunning && !isQueued {
+                if canCopyResponse {
                     HStack(alignment: .center, spacing: 6) {
                         K9MessageCopyButton(
                             text: message.content,
-                            compact: compact,
-                            helpText: String(localized: "Copy response"),
+                            helpText: String(localized: "Copy Response"),
                             isCopied: $copiedFeedback
                         )
                         Spacer(minLength: 0)
                     }
-                    .frame(height: compact ? 22 : 24)
+                    .frame(minHeight: 24)
                     .padding(.leading, -4)
                     .padding(.top, 6)
                     .opacity(showsCopyAction ? 1 : 0)
@@ -2283,7 +2001,6 @@ struct FollowupMessageBubbleView: View {
     private func attachmentImageGrid(
         filenames: [String],
         symbolName: String,
-        tint: Color,
         alignment: HorizontalAlignment = .leading
     ) -> some View {
         let resolved: [(filename: String, url: URL)] = filenames.compactMap { filename in
@@ -2302,8 +2019,8 @@ struct FollowupMessageBubbleView: View {
                 K9LocalImageThumbnail(
                     url: single.url,
                     title: displayName,
-                    height: compact ? 140 : 240,
-                    maxWidth: compact ? 240 : 420
+                    height: 240,
+                    maxWidth: 420
                 ) { _ in
                     handleImageSelection(filename: single.filename, allURLs: allURLs, index: 0)
                 }
@@ -2314,8 +2031,8 @@ struct FollowupMessageBubbleView: View {
                         K9LocalImageThumbnail(
                             url: item.url,
                             title: displayName,
-                            height: compact ? 120 : 200,
-                            maxWidth: compact ? 200 : 320
+                            height: 200,
+                            maxWidth: 320
                         ) { _ in
                             handleImageSelection(filename: item.filename, allURLs: allURLs, index: idx)
                         }
@@ -2324,20 +2041,12 @@ struct FollowupMessageBubbleView: View {
             }
 
             if !unresolved.isEmpty {
-                screenshotPillStrip(filenames: unresolved, symbolName: symbolName, tint: tint)
+                missingAttachmentTags(filenames: unresolved, symbolName: symbolName)
             }
         }
     }
 
     private func handleImageSelection(filename: String, allURLs: [URL], index: Int) {
-        if compact,
-           !filename.hasPrefix("attachments/"),
-           let onSelectScreenshot,
-           store.artifacts(for: taskId).screenshots.index(matchingReference: filename) != nil
-        {
-            onSelectScreenshot(filename)
-            return
-        }
         lightboxItem = K9ImageLightboxItem(
             urls: allURLs,
             initialIndex: index,
@@ -2345,36 +2054,21 @@ struct FollowupMessageBubbleView: View {
         )
     }
 
-    private func screenshotPillStrip(filenames: [String], symbolName: String, tint: Color) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(filenames, id: \.self) { filename in
-                    let displayName = URL(fileURLWithPath: filename).lastPathComponent
+    private func missingAttachmentTags(filenames: [String], symbolName: String) -> some View {
+        K9FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(filenames, id: \.self) { filename in
+                let tag = K9MetaTag(text: URL(fileURLWithPath: filename).lastPathComponent, symbolName: symbolName)
+                if let onSelectScreenshot, !filename.hasPrefix("attachments/") {
                     Button {
-                        onSelectScreenshot?(filename)
+                        onSelectScreenshot(filename)
                     } label: {
-                        HStack(alignment: .center, spacing: 4) {
-                            Image(systemName: symbolName)
-                                .font(.k9Icon(9.5, weight: .semibold))
-                                .foregroundStyle(tint)
-                            Text(displayName)
-                                .font(.k9(.micro, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(K9Surface.cardFill(colorScheme))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
+                        tag
                     }
-                    .buttonStyle(.plain)
-                    .disabled(onSelectScreenshot == nil || filename.hasPrefix("attachments/"))
+                    .buttonStyle(K9TagButtonStyle())
+                    .help(String(localized: "Open Screenshot"))
+                } else {
+                    tag
+                        .help(String(localized: "This file is no longer on this Mac."))
                 }
             }
         }
@@ -2389,15 +2083,9 @@ struct AskK9AgentButton: View {
         Button {
             store.openInWorkbench(task)
         } label: {
-            K9ActionButtonLabel(
-                title: String(localized: "Ask K9 Agent"),
-                symbolName: "sparkles",
-                iconSize: 11,
-                weight: .semibold
-            )
+            K9ActionButtonLabel(title: String(localized: "Ask K9 Agent"), symbolName: "sparkles")
         }
         .buttonStyle(.bordered)
-        .controlSize(.small)
         .fixedSize(horizontal: true, vertical: false)
         .help(String(localized: "Open a new K9 Agent conversation with this task attached"))
     }
@@ -2407,12 +2095,16 @@ struct FollowupConversationPane: View {
     @Bindable var store: K9Store
     let task: TaskRecord
     var workbenchSessionId: String? = nil
-    var maxContentWidth: CGFloat? = nil
     var onOpenScreenshotFilename: ((String) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var composerController = K9RichComposerController()
     @State private var scrollToBottomTrigger = 0
+    @State private var gutter = K9Layout.pageGutter(for: .infinity)
+
+    private var isOnTaskPage: Bool {
+        workbenchSessionId == nil
+    }
 
     private var messages: [FollowupMessage] {
         store.followupMessages(for: task)
@@ -2531,14 +2223,17 @@ struct FollowupConversationPane: View {
         let messages = self.messages
         VStack(spacing: 0) {
             if !messages.isEmpty {
+                if let loadError = store.conversationLoadErrors[task.id] {
+                    inColumn(loadErrorCallout(loadError))
+                        .padding(.top, 12)
+                }
                 FollowupThreadListView(
                     store: store,
                     taskId: task.id,
                     messages: messages,
                     liveActivity: task.liveActivity,
                     progressStep: task.progressStep,
-                    compact: false,
-                    maxContentWidth: maxContentWidth,
+                    gutter: gutter,
                     scrollToBottomTrigger: scrollToBottomTrigger,
                     onSelectScreenshot: onOpenScreenshotFilename,
                     onRetryFailed: { turn in
@@ -2549,63 +2244,33 @@ struct FollowupConversationPane: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let loadError = store.conversationLoadErrors[task.id] {
-                loadFailure(loadError)
-            } else if store.taskConversationByTaskId[task.id] == nil && store.connectionState.isConnected {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                emptyState
+                noMessagesView
             }
 
             if needsPermissionOrInput {
-                permissionCalloutBanner
-                    .frame(maxWidth: maxContentWidth ?? .infinity)
-                    .padding(.horizontal, 20)
+                inColumn(permissionCallout)
                     .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity)
             } else if task.isRunningInRex || task.canOpenInRex || (task.isFeatureEval && task.status != .archived) {
-                quickStatusActionBar
-                    .frame(maxWidth: maxContentWidth ?? .infinity)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 6)
-                    .frame(maxWidth: .infinity)
+                inColumn(quickStatusActionBar)
+                    .padding(.bottom, 8)
             }
 
             if task.runNeedsApproval {
-                runApprovalNotice
-                    .frame(maxWidth: maxContentWidth ?? .infinity)
-                    .padding(.horizontal, 20)
+                inColumn(runApprovalNotice)
                     .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
             } else if task.status != .archived {
                 Rectangle()
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(height: 0.5)
-                K9RichChatComposer(
-                    text: draftTextBinding,
-                    attachments: draftAttachmentsBinding,
-                    isRunning: task.isRunningInRex,
-                    isSending: isSending,
-                    isDisabled: !store.connectionState.isConnected,
-                    selectedEngine: engineBinding,
-                    availableEngines: availableEngines,
-                    defaultEngine: store.defaultEngine(for: task),
-                    openInRex: openInRexBinding,
-                    controller: composerController,
-                    onSubmit: {
-                        sendFromInspector()
-                    },
-                    onStop: {
-                        Task { await store.killTask(task.id) }
-                    }
-                )
-                .frame(maxWidth: maxContentWidth ?? .infinity)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity)
+                inColumn(composer)
+                    .padding(.vertical, 12)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            K9Layout.pageGutter(for: proxy.size.width)
+        } action: { newGutter in
+            gutter = newGutter
         }
         .task(id: refreshKey) {
             await store.fetchTaskConversation(for: task.id)
@@ -2619,236 +2284,209 @@ struct FollowupConversationPane: View {
         }
     }
 
-    private func loadFailure(_ message: String) -> some View {
-        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message, actions: {
+    private func inColumn(_ content: some View) -> some View {
+        content
+            .frame(maxWidth: K9Layout.readingWidth)
+            .padding(.horizontal, gutter)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var composer: some View {
+        K9RichChatComposer(
+            text: draftTextBinding,
+            attachments: draftAttachmentsBinding,
+            isRunning: task.isRunningInRex,
+            isSending: isSending,
+            disabledReason: store.offlineReason,
+            selectedEngine: engineBinding,
+            availableEngines: availableEngines,
+            defaultEngine: store.defaultEngine(for: task),
+            openInRex: openInRexBinding,
+            controller: composerController,
+            onSubmit: {
+                sendFromInspector()
+            },
+            onStop: {
+                Task { await store.killTask(task.id) }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var noMessagesView: some View {
+        if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "ellipsis.bubble",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "The conversation with this task's agent shows up here once the K9 server is running.")
+            )
+        } else if store.connectionState.isConnected, let loadError = store.conversationLoadErrors[task.id] {
+            inColumn(loadErrorCallout(loadError))
+                .padding(.top, 12)
+                .frame(maxHeight: .infinity, alignment: .top)
+        } else if store.connectionState.isConnected, store.taskConversationByTaskId[task.id] != nil {
+            emptyState
+        } else {
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func loadErrorCallout(_ message: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
             Button {
                 Task { await store.fetchTaskConversation(for: task.id) }
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
             .buttonStyle(.bordered)
-            .controlSize(.small)
             .k9Disabled(store.offlineReason)
-        })
-        .frame(maxWidth: maxContentWidth ?? .infinity)
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
     }
 
     private var emptyState: some View {
         let isEvalDiscussion = task.isFeatureEval && task.evalStageEnum != .implementing
-        return VStack(spacing: 8) {
-            Image(systemName: isEvalDiscussion ? "lightbulb.max" : "ellipsis.bubble")
-                .font(.k9Icon(26, weight: .regular))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(isEvalDiscussion ? String(localized: "Discuss this Requirement") : String(localized: "No follow-up yet"))
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(.primary)
-            if !task.runNeedsApproval {
-                Text(
-                    isEvalDiscussion
-                        ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
-                        : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        let message = isEvalDiscussion
+            ? String(localized: "Discuss scope, trade-offs, or questions with the Agent to refine this evaluation before approving or rejecting.")
+            : String(localized: "Ask the Agent a question or request a change. It keeps working in this task's worktree.")
+        return K9EmptyState(
+            symbolName: isEvalDiscussion ? "lightbulb.max" : "ellipsis.bubble",
+            title: isEvalDiscussion ? String(localized: "Discuss This Evaluation") : String(localized: "No Follow-ups Yet"),
+            message: task.runNeedsApproval ? "" : message
+        )
     }
 
     private var runApprovalNotice: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(String(localized: "Follow-ups start after you approve this PR"))
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text(String(localized: "Coding agents don't run on this commit until you accept it. The K9 Agent can read the PR and answer questions now."))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 4)
+        K9Callout(
+            hue: .amber,
+            symbolName: "exclamationmark.triangle.fill",
+            title: String(localized: "Follow-ups start after you approve this PR"),
+            message: String(localized: "Coding agents don't run on this commit until you approve it. The K9 Agent can read the PR and answer questions now.")
+        ) {
             AskK9AgentButton(store: store, task: task)
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+    }
+
+    private var permissionCallout: some View {
+        let offersLiveRex = task.canOpenInRex && !(isOnTaskPage && task.status == .awaitingInput)
+        let offersStop = !isOnTaskPage || !task.isRunningInRex
+        return K9Callout(
+            hue: .amber,
+            symbolName: "exclamationmark.triangle.fill",
+            title: String(localized: "Permission or Input Required"),
+            message: trimmedLiveActivity
+                ?? String(localized: "The agent paused in Rex and waits for your permission or an answer."),
+            content: {
+                if task.canOpenInRex || offersStop {
+                    K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                        if task.canOpenInRex {
+                            openInRexButton
+                        }
+                        if offersLiveRex {
+                            Button {
+                                if isOnTaskPage {
+                                    store.inspectorTab = .liveRex
+                                } else {
+                                    Task { await store.openTaskInLiveRex(task) }
+                                }
+                            } label: {
+                                K9ActionButtonLabel(title: String(localized: "Open in Live Rex"), symbolName: "terminal")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        if offersStop {
+                            stopRunButton
+                        }
+                    }
+                }
+            }
         )
     }
 
-    private var permissionCalloutBanner: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.k9Icon(14, weight: .semibold))
-                .foregroundStyle(K9Hue.amber.symbolColor)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(String(localized: "Permission or Input Required"))
-                    .font(.k9(.caption, weight: .bold))
-                    .foregroundStyle(.primary)
-                Text(
-                    trimmedLiveActivity
-                        ?? String(localized: "The active Rex session is paused waiting for interactive permission or confirmation.")
-                )
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-                HStack(alignment: .center, spacing: 7) {
-                    if task.canOpenInRex {
-                        Button {
-                            store.openInRex(for: task)
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Open in Rex"),
-                                symbolName: "arrow.up.right.square",
-                                iconSize: 10.5,
-                                textStyle: .meta,
-                                weight: .semibold
-                            )
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(K9Hue.amber.solidFillColor)
-                        .controlSize(.small)
-
-                        Button {
-                            if workbenchSessionId == nil {
-                                store.inspectorTab = .liveRex
-                            } else {
-                                Task { await store.openTaskInLiveRex(task) }
-                            }
-                        } label: {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Live Rex"),
-                                symbolName: "terminal",
-                                iconSize: 10.5,
-                                textStyle: .meta,
-                                weight: .medium
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Button(role: .destructive) {
-                        Task { await store.killTask(task.id) }
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Stop"),
-                            symbolName: "stop.fill",
-                            iconSize: 10,
-                            textStyle: .meta,
-                            weight: .semibold
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(store.isPerformingAction || !store.connectionState.isConnected)
-                }
-                .padding(.top, 2)
-            }
-            Spacer(minLength: 4)
+    private var openInRexButton: some View {
+        Button {
+            store.openInRex(for: task)
+        } label: {
+            K9ActionButtonLabel(title: String(localized: "Open in Rex.app"), symbolName: "arrow.up.forward.app")
         }
-        .padding(11)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .systemOrange).opacity(colorScheme == .dark ? 0.16 : 0.11))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color(nsColor: .systemOrange).opacity(0.35), lineWidth: 0.75)
-        )
+        .buttonStyle(.bordered)
+        .k9Disabled(store.offlineReason)
+    }
+
+    private var stopRunButton: some View {
+        let isStopping = store.isPerforming(.killTask, on: task.id)
+        return Button(role: .destructive) {
+            Task { await store.killTask(task.id) }
+        } label: {
+            K9ActionButtonLabel(
+                title: String(localized: "Stop Run"),
+                symbolName: "stop.fill",
+                isLoading: isStopping
+            )
+        }
+        .buttonStyle(.bordered)
+        .k9Disabled(store.offlineReason, when: store.isPerformingAction)
     }
 
     private var quickStatusActionBar: some View {
-        let isActiveRun = task.isRunningInRex || task.status == .queued || task.status == .triaging
-        return HStack(alignment: .center, spacing: 8) {
-            if isActiveRun {
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(width: 12, height: 12)
-                Text(
-                    trimmedLiveActivity
-                        ?? trimmedProgressStep
-                        ?? (task.status == .queued ? String(localized: "Queued…") : String(localized: "Running in Rex…"))
-                )
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            } else if task.canOpenInRex {
-                Image(systemName: "terminal")
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 12, height: 12)
-                Text(task.rexDisplayTabLabel)
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            } else if task.isFeatureEval {
-                Image(systemName: "lightbulb.max")
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .frame(width: 12, height: 12)
-                Text(String(localized: "Lightweight read-only evaluation mode"))
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+        let isWorking = task.isRunningInRex || task.status == .triaging
+        return K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
+            Group {
+                if isWorking {
+                    K9Spinner()
+                } else if task.status == .queued {
+                    quickStatusIcon("clock")
+                } else if task.canOpenInRex {
+                    quickStatusIcon("terminal")
+                } else if task.isFeatureEval {
+                    quickStatusIcon("lightbulb.max")
+                }
             }
-
-            Spacer(minLength: 8)
-
+            .k9IconSlot(14, height: 14)
+            if let label = quickStatusLabel(isWorking: isWorking) {
+                Text(label)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(isWorking || task.status == .queued ? .tail : .middle)
+            }
+        } trailing: {
             if task.canOpenInRex {
-                Button {
-                    store.openInRex(for: task)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Open in Rex"),
-                        symbolName: "arrow.up.right.square",
-                        iconSize: 10,
-                        textStyle: .meta,
-                        weight: .medium
-                    )
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                openInRexButton
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
-            if task.isRunningInRex {
-                Button(role: .destructive) {
-                    Task { await store.killTask(task.id) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Stop"),
-                        symbolName: "stop.fill",
-                        iconSize: 9.5,
-                        textStyle: .meta,
-                        weight: .semibold
-                    )
-                }
-                .buttonStyle(.bordered)
-                .tint(K9Hue.red.solidFillColor)
-                .controlSize(.mini)
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            if task.isRunningInRex, !isOnTaskPage {
+                stopRunButton
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
+        .padding(.horizontal, K9Layout.wellInset)
+        .padding(.vertical, 6)
+        .frame(minHeight: 30)
         .k9WellSurface()
         .animation(nil, value: task.status)
+    }
+
+    private func quickStatusIcon(_ symbolName: String) -> some View {
+        Image(systemName: symbolName)
+            .font(.k9Icon(K9IconSize.compact, weight: .medium))
+            .foregroundStyle(K9TextColor.secondary)
+            .accessibilityHidden(true)
+    }
+
+    private func quickStatusLabel(isWorking: Bool) -> String? {
+        if isWorking || task.status == .queued {
+            return trimmedLiveActivity
+                ?? trimmedProgressStep
+                ?? (isWorking ? String(localized: "Running in Rex…") : String(localized: "Queued"))
+        }
+        if task.canOpenInRex {
+            return task.rexDisplayTabLabel
+        }
+        return task.isFeatureEval ? String(localized: "This evaluation only reads code") : nil
     }
 
     private func sendFromInspector() {

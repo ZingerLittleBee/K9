@@ -90,8 +90,12 @@ struct SetupGuideView: View {
         store.setupGuideStep
     }
 
-    private var isConnected: Bool {
-        store.connectionState.isConnected
+    private var railWidth: CGFloat {
+        K9TextScale.shared.scaled(200)
+    }
+
+    private var showsFormCancel: Bool {
+        step == .addRepository && !store.allRepos.isEmpty && model.showsRepositoryForm
     }
 
     private var showsRepositoryForm: Bool {
@@ -103,7 +107,7 @@ struct SetupGuideView: View {
     }
 
     private var canAddRepository: Bool {
-        isConnected
+        store.offlineReason == nil
             && !model.isAddingRepository
             && !model.repoPath.isEmpty
             && model.resolvedProjectId(in: knownProjects) != nil
@@ -111,17 +115,22 @@ struct SetupGuideView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            SetupGuideRail(store: store, model: model, onSelect: go(to:), onSkip: { store.finishSetupGuide() })
-                .frame(width: 200)
+            SetupGuideRail(
+                store: store,
+                model: model,
+                skipsOnEscape: !showsFormCancel,
+                onSelect: go(to:),
+                onSkip: { store.finishSetupGuide() }
+            )
+            .frame(width: railWidth)
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
                 .frame(width: 0.5)
             VStack(spacing: 0) {
-                if isConnected, let outdated = store.outdatedServer {
+                if store.connectionState == .serverStopped {
+                    ServerStoppedBanner(store: store)
+                } else if store.connectionState.isConnected, let outdated = store.outdatedServer {
                     OutdatedServerBanner(store: store, outdated: outdated)
-                    Rectangle()
-                        .fill(K9Surface.columnSeam(colorScheme))
-                        .frame(height: 0.5)
                 }
                 ZStack(alignment: .topLeading) {
                     stepContent
@@ -133,7 +142,7 @@ struct SetupGuideView: View {
                 footer
             }
         }
-        .frame(width: 760, height: 560)
+        .frame(width: 560 + railWidth, height: max(560, K9TextScale.shared.scaled(500)))
         .background(K9Surface.canvasBackground(colorScheme))
         .interactiveDismissDisabled()
         .k9PreventInitialAutoFocus()
@@ -178,25 +187,16 @@ struct SetupGuideView: View {
                 .frame(height: 0.5)
             HStack(alignment: .center, spacing: 8) {
                 if let previous = SetupGuideStep(rawValue: step.rawValue - 1) {
-                    Button {
+                    secondaryButton(String(localized: "Back"), symbolName: "chevron.left") {
                         go(to: previous)
-                    } label: {
-                        HStack(alignment: .center, spacing: 4) {
-                            Image(systemName: "chevron.left")
-                                .font(.k9Icon(10.5, weight: .semibold))
-                            Text("Back")
-                                .font(.k9(.body, weight: .medium))
-                        }
-                        .foregroundStyle(K9TextColor.secondary)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
                 }
                 Spacer(minLength: 8)
                 footerActions
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, K9Layout.sheetPadding)
+            .padding(.top, 14)
+            .padding(.bottom, K9Layout.sheetPadding)
         }
     }
 
@@ -209,10 +209,12 @@ struct SetupGuideView: View {
             }
         case .checkMac:
             let checking = store.setupCenter.isCheckingEnvironment
-            Button(checking ? String(localized: "Checking…") : String(localized: "Check Again")) {
-                Task { await model.runEnvironmentCheck(store) }
+            if model.checkError == nil || checking || store.offlineReason != nil {
+                secondaryButton(String(localized: "Check Again"), symbolName: "arrow.clockwise", isLoading: checking) {
+                    Task { await model.runEnvironmentCheck(store) }
+                }
+                .k9Disabled(store.offlineReason, when: checking)
             }
-            .disabled(checking || !isConnected)
             primaryButton(
                 store.setupEnvironment?.hasMissingRequired == true
                     ? String(localized: "Continue Anyway")
@@ -223,24 +225,30 @@ struct SetupGuideView: View {
             }
         case .connectModel:
             if !store.setupHasReadyChannel {
-                Button(String(localized: "Skip for Now")) {
+                secondaryButton(String(localized: "Skip for Now")) {
                     go(to: .addRepository)
                 }
             }
-            primaryButton(String(localized: "Continue"), symbolName: "arrow.right", isEnabled: store.setupHasReadyChannel) {
+            primaryButton(
+                String(localized: "Continue"),
+                symbolName: "arrow.right",
+                isEnabled: store.setupHasReadyChannel,
+                disabledReason: store.offlineReason ?? String(localized: "Connect a model first, or skip this step.")
+            ) {
                 go(to: .addRepository)
             }
         case .addRepository:
             if showsRepositoryForm {
                 if store.allRepos.isEmpty {
-                    Button(String(localized: "Skip for Now")) {
+                    secondaryButton(String(localized: "Skip for Now")) {
                         go(to: .ready)
                     }
                     .disabled(model.isAddingRepository)
                 } else {
-                    Button(String(localized: "Cancel")) {
+                    secondaryButton(String(localized: "Cancel")) {
                         model.resetRepositoryForm()
                     }
+                    .keyboardShortcut(.cancelAction)
                     .disabled(model.isAddingRepository)
                 }
                 primaryButton(
@@ -248,6 +256,8 @@ struct SetupGuideView: View {
                     symbolName: "plus",
                     isEnabled: canAddRepository,
                     isLoading: model.isAddingRepository,
+                    disabledReason: store.offlineReason
+                        ?? String(localized: "Choose a local clone and enter a project name first."),
                     action: addRepository
                 )
             } else {
@@ -263,27 +273,35 @@ struct SetupGuideView: View {
         }
     }
 
+    private func secondaryButton(
+        _ title: String,
+        symbolName: String? = nil,
+        isLoading: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
+    }
+
     private func primaryButton(
         _ title: String,
         symbolName: String,
         isEnabled: Bool = true,
         isLoading: Bool = false,
+        disabledReason: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            K9ActionButtonLabel(
-                title: title,
-                symbolName: symbolName,
-                iconSize: 11.5,
-                textStyle: .body,
-                weight: .semibold,
-                isLoading: isLoading
-            )
+            K9ActionButtonLabel(title: title, symbolName: symbolName, weight: .semibold, isLoading: isLoading)
         }
         .buttonStyle(.borderedProminent)
         .fixedSize()
         .keyboardShortcut(.defaultAction)
         .disabled(!isEnabled || isLoading)
+        .help(isEnabled || isLoading ? "" : disabledReason ?? "")
     }
 
     private func go(to target: SetupGuideStep) {
@@ -364,6 +382,7 @@ struct SetupGuideView: View {
 private struct SetupGuideRail: View {
     let store: K9Store
     let model: SetupGuideModel
+    let skipsOnEscape: Bool
     let onSelect: (SetupGuideStep) -> Void
     let onSkip: () -> Void
 
@@ -372,14 +391,16 @@ private struct SetupGuideRail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
                 K9BrandGlyph(size: 28)
                 Text("Setup")
                     .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
+            .padding(.horizontal, 18)
+            .padding(.top, K9Layout.sheetPadding)
+            .padding(.bottom, 14)
 
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(SetupGuideStep.allCases) { step in
@@ -391,15 +412,10 @@ private struct SetupGuideRail: View {
             Spacer(minLength: 0)
 
             if store.setupGuideStep != .ready {
-                Button(action: onSkip) {
-                    Text("Skip Setup")
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 18)
-                .padding(.bottom, 18)
+                K9TextButton(title: String(localized: "Skip Setup"), isQuiet: true, action: onSkip)
+                    .keyboardShortcut(skipsOnEscape ? .cancelAction : nil)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, K9Layout.sheetPadding)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -427,17 +443,17 @@ private struct SetupGuideRail: View {
         return Button {
             onSelect(step)
         } label: {
-            HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
                 indicator(step, isCurrent: isCurrent)
-                    .frame(width: 18, height: 18)
+                    .k9IconSlot(18, height: 18)
                 Text(step.title)
                     .font(.k9(.body, weight: .medium))
-                    .foregroundStyle(isCurrent ? Color.primary : Color.primary.opacity(0.84))
+                    .foregroundStyle(isCurrent ? K9TextColor.primary : K9TextColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .frame(height: 30)
+            .frame(height: K9TextScale.shared.scaled(30))
             .background(
                 K9RowBackground(kind: .place, isSelected: isCurrent, isHovered: isHovered, colorScheme: colorScheme)
             )
@@ -445,6 +461,7 @@ private struct SetupGuideRail: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .accessibilityValue(isDone(step) ? String(localized: "Done") : "")
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hovered = hovering ? step : (hovered == step ? nil : hovered)
@@ -456,21 +473,22 @@ private struct SetupGuideRail: View {
     private func indicator(_ step: SetupGuideStep, isCurrent: Bool) -> some View {
         if isDone(step) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.k9Icon(15, weight: .medium))
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
                 .foregroundStyle(K9Hue.green.symbolColor)
+                .help(String(localized: "Done"))
         } else {
             ZStack {
                 Circle()
                     .strokeBorder(
-                        isCurrent ? Color.primary.opacity(0.55) : K9Surface.strongBorder(colorScheme),
+                        isCurrent ? K9TextColor.secondary : K9Surface.strongBorder(colorScheme),
                         lineWidth: 1
                     )
                 Text(verbatim: String(step.rawValue + 1))
                     .font(.k9(.micro, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(isCurrent ? Color.primary : K9TextColor.tertiary)
+                    .foregroundStyle(isCurrent ? K9TextColor.primary : K9TextColor.tertiary)
             }
-            .frame(width: 16, height: 16)
+            .k9IconSlot(16, height: 16)
         }
     }
 }

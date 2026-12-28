@@ -5,7 +5,6 @@ struct SettingsSubscriptionsCard: View {
     let settings: SettingsPayload
     let filter: SettingsFilter
     @Binding var rowErrors: [String: String]
-    let canWrite: Bool
     let onSignIn: (String) -> Void
 
     @State private var signingOut: Set<String> = []
@@ -32,32 +31,33 @@ struct SettingsSubscriptionsCard: View {
         if !subscription.localizedPlan.isEmpty {
             parts.append(subscription.localizedPlan)
         }
-        if subscription.signedIn {
-            if let account = subscription.account, !account.isEmpty {
-                parts.append(String(localized: "Signed in as \(account)"))
-            }
-        } else if subscription.problem == nil {
-            parts.append(String(localized: "Not signed in"))
+        if subscription.signedIn, let account = subscription.account, !account.isEmpty {
+            parts.append(String(localized: "Signed in as \(account)"))
         }
         return parts.joined(separator: " · ")
     }
 
     private func row(_ subscription: SettingsSubscription) -> some View {
         let rowID = Self.rowID(subscription.id)
-        return HStack(alignment: .center, spacing: 10) {
+        let detailText = detail(subscription)
+        let canWrite = store.offlineReason == nil
+        return K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
             K9HarnessBadge(
                 name: SubscriptionLoginCopy.markName(for: subscription.id, providerType: subscription.providerType),
-                size: 24
+                size: 24,
+                fallbackSymbol: "cpu"
             )
             VStack(alignment: .leading, spacing: 2) {
                 SettingsHighlightedText(text: subscription.localizedLabel)
-                    .font(.k9(.body, weight: .semibold))
+                    .font(.k9(.body, weight: .medium))
                     .lineLimit(1)
-                Text(verbatim: detail(subscription))
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if !detailText.isEmpty {
+                    Text(verbatim: detailText)
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 if let problem = subscription.problem {
                     Text(problem)
                         .font(.k9(.meta, weight: .medium))
@@ -72,7 +72,7 @@ struct SettingsSubscriptionsCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
+        } trailing: {
             K9StatusBadge(
                 text: subscription.signedIn ? String(localized: "Signed In") : String(localized: "Not Signed In"),
                 tone: subscription.signedIn ? .green : (subscription.problem == nil ? .gray : .red)
@@ -81,28 +81,38 @@ struct SettingsSubscriptionsCard: View {
             if settings.canUseSubscription(subscription) {
                 SettingsActionButton(
                     title: String(localized: "Use ChatGPT"),
-                    isEnabled: canWrite && !switching.contains(subscription.id)
+                    isEnabled: canWrite,
+                    isLoading: switching.contains(subscription.id)
                 ) {
                     use(subscription)
                 }
-                .help(String(localized: "Make the ChatGPT channel active. The current channel moves to the fallback order."))
+                .help(
+                    store.offlineReason
+                        ?? String(localized: "Make ChatGPT the active provider. The current one moves to the fallback order.")
+                )
             }
             if subscription.signedIn {
                 SettingsActionButton(
                     title: String(localized: "Sign Out"),
-                    isEnabled: canWrite && !signingOut.contains(subscription.id)
+                    isEnabled: canWrite,
+                    isLoading: signingOut.contains(subscription.id),
+                    disabledReason: store.offlineReason
                 ) {
                     signOut(subscription)
                 }
             } else {
-                SettingsActionButton(title: String(localized: "Sign In…"), isEnabled: canWrite) {
+                SettingsActionButton(
+                    title: String(localized: "Sign In…"),
+                    isEnabled: canWrite,
+                    disabledReason: store.offlineReason
+                ) {
                     rowErrors[rowID] = nil
                     onSignIn(subscription.id)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
     }
 

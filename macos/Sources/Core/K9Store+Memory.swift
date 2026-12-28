@@ -21,13 +21,24 @@ extension K9Store {
 
     func loadAgentMemory() async {
         guard connectionState.isConnected else { return }
-        let response = try? await client.send(
-            action: .memoryList,
-            timeoutSeconds: 15.0,
-            decoding: AgentMemoryResponse.self
-        )
-        if let report = response?.data?.report, report != agentMemory {
-            agentMemory = report
+        let failure = String(localized: "Couldn't load agent memory.")
+        do {
+            let response = try await client.send(
+                action: .memoryList,
+                timeoutSeconds: 15.0,
+                decoding: AgentMemoryResponse.self
+            )
+            guard let report = response.data?.report else {
+                agentMemoryLoadError = K9Failure.message(failure, reason: response.error)
+                return
+            }
+            agentMemoryLoadError = nil
+            if report != agentMemory {
+                agentMemory = report
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            agentMemoryLoadError = K9Failure.message(failure, reason: error.localizedDescription)
         }
     }
 }

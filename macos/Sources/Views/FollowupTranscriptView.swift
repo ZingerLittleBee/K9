@@ -5,7 +5,6 @@ struct FollowupRunActivityView: View {
     let store: K9Store
     let taskId: String
     let message: FollowupMessage
-    let compact: Bool
     let runningFallback: String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,8 +22,10 @@ struct FollowupRunActivityView: View {
         message.status == .running
     }
 
-    private var titleFont: Font {
-        .k9(compact ? .meta : .caption)
+    private var isLoading: Bool {
+        transcript == nil
+            && store.connectionState.isConnected
+            && (message.runId != nil || message.content.allSatisfy(\.isWhitespace))
     }
 
     var body: some View {
@@ -35,7 +36,7 @@ struct FollowupRunActivityView: View {
                         Text(String(localized: "Working for \(Self.clock(context.date.timeIntervalSince(start)))"))
                             .monospacedDigit()
                     }
-                    .font(titleFont)
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                 }
                 if rows.isEmpty {
@@ -45,39 +46,51 @@ struct FollowupRunActivityView: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    TranscriptRowsView(rows: rows, compact: compact)
+                    TranscriptRowsView(rows: rows)
+                }
+            }
+        } else if let loadError = store.followupTranscriptErrors[message.id] {
+            VStack(alignment: .leading, spacing: 8) {
+                loadFailure(loadError)
+                if !rows.isEmpty {
+                    finishedRun
                 }
             }
         } else if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Button {
-                    isOpen.toggle()
-                } label: {
-                    HStack(alignment: .center, spacing: 4) {
-                        Text(workedTitle)
-                        Image(systemName: "chevron.right")
-                            .font(.k9Icon(8.5, weight: .semibold))
-                            .rotationEffect(.degrees(isOpen ? 90 : 0))
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isOpen)
-                        Spacer(minLength: 0)
-                    }
-                    .font(titleFont)
-                    .foregroundStyle(K9TextColor.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isOpen ? String(localized: "Expanded") : String(localized: "Collapsed"))
+            finishedRun
+        } else if isLoading {
+            K9LoadingRow(message: String(localized: "Loading the log of this run…"))
+        }
+    }
 
-                if isOpen {
-                    TranscriptRowsView(rows: rows, compact: compact)
-                        .padding(.bottom, 2)
-                }
+    private var finishedRun: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            K9DisclosureButton(title: workedTitle, isExpanded: isOpen) {
+                isOpen.toggle()
             }
-            .onChange(of: message.id) { _, _ in
-                isOpen = false
+            .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isOpen)
+
+            if isOpen {
+                TranscriptRowsView(rows: rows)
+                    .padding(.bottom, 2)
             }
         }
+        .onChange(of: message.id) { _, _ in
+            isOpen = false
+        }
+    }
+
+    private func loadFailure(_ reason: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: reason, actions: {
+            Button {
+                Task { await store.fetchFollowupTranscript(taskId: taskId, messageId: message.id) }
+            } label: {
+                K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .k9Disabled(store.offlineReason)
+        })
     }
 
     private var workedTitle: String {
@@ -101,6 +114,10 @@ struct FollowupRunActivityView: View {
            cached.run?.status != "running", cached.run?.status != "pending"
         {
             return
+        }
+        while !store.connectionState.isConnected {
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
         }
         await store.fetchFollowupTranscript(taskId: taskId, messageId: message.id)
         guard isRunning else { return }
@@ -163,12 +180,11 @@ private enum TranscriptItem: Identifiable {
 
 struct TranscriptRowsView: View {
     let rows: [TranscriptRow]
-    let compact: Bool
 
     @State private var expanded: Set<String> = []
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: compact ? 3 : 4) {
+        LazyVStack(alignment: .leading, spacing: 4) {
             ForEach(TranscriptItem.items(from: rows)) { item in
                 switch item {
                 case .row(let row):
@@ -176,12 +192,11 @@ struct TranscriptRowsView: View {
                 case .group(let id, let tools):
                     TranscriptToolGroupRow(
                         tools: tools,
-                        compact: compact,
                         isOpen: expanded.contains(id),
                         toggle: { toggle(id) }
                     )
                     if expanded.contains(id) {
-                        LazyVStack(alignment: .leading, spacing: compact ? 3 : 4) {
+                        LazyVStack(alignment: .leading, spacing: 4) {
                             ForEach(tools) { tool in
                                 toolRow(tool)
                             }
@@ -202,14 +217,11 @@ struct TranscriptRowsView: View {
                 .equatable()
                 .padding(.vertical, 2)
         case .user:
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "person.fill")
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .k9IconSlot(14)
+            HStack(alignment: .firstTextBaseline, spacing: TranscriptRowIcon.gap) {
+                TranscriptRowIcon(symbolName: "person")
                 Text(row.text)
-                    .font(.k9(.caption))
-                    .foregroundStyle(.primary)
+                    .font(.k9(.body))
+                    .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -217,7 +229,6 @@ struct TranscriptRowsView: View {
         case .thinking:
             TranscriptReasoningRow(
                 text: row.text,
-                compact: compact,
                 isOpen: expanded.contains(row.id),
                 toggle: { toggle(row.id) }
             )
@@ -229,7 +240,6 @@ struct TranscriptRowsView: View {
     private func toolRow(_ tool: TranscriptRow) -> some View {
         TranscriptToolRow(
             tool: tool,
-            compact: compact,
             isOpen: expanded.contains(tool.id),
             toggle: { toggle(tool.id) }
         )
@@ -244,63 +254,88 @@ struct TranscriptRowsView: View {
     }
 }
 
-private struct TranscriptDisclosureChevron: View {
-    let isOpen: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.k9Icon(8.5, weight: .semibold))
-            .foregroundStyle(K9TextColor.tertiary)
-            .rotationEffect(.degrees(isOpen ? 90 : 0))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isOpen)
-    }
-}
-
 private struct TranscriptRowIcon: View {
+    static let slot: CGFloat = 14
+    static let gap: CGFloat = 6
+
+    static var textInset: CGFloat {
+        K9TextScale.shared.scaled(slot) + gap
+    }
+
     let symbolName: String
 
     var body: some View {
         Image(systemName: symbolName)
-            .font(.k9Icon(10.5, weight: .medium))
+            .font(.k9Icon(K9IconSize.compact, weight: .medium))
             .foregroundStyle(K9TextColor.secondary)
-            .k9IconSlot(14)
+            .k9IconSlot(Self.slot)
             .accessibilityHidden(true)
+    }
+}
+
+private struct TranscriptRowButton<Content: View>: View {
+    let symbolName: String
+    var canExpand: Bool = true
+    let isOpen: Bool
+    let toggle: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    var body: some View {
+        if canExpand {
+            Button(action: toggle) {
+                row
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(K9Motion.hoverEase) {
+                    isHovered = hovering
+                }
+            }
+            .accessibilityValue(isOpen ? String(localized: "Expanded") : String(localized: "Collapsed"))
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
+        HStack(alignment: .firstTextBaseline, spacing: TranscriptRowIcon.gap) {
+            TranscriptRowIcon(symbolName: symbolName)
+            content()
+            if canExpand {
+                K9DisclosureChevron(isExpanded: isOpen, isHighlighted: isHovered)
+                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isOpen)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.k9(.caption))
+        .foregroundStyle(canExpand && isHovered ? K9TextColor.primary : K9TextColor.secondary)
+        .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 
 private struct TranscriptReasoningRow: View {
     let text: String
-    let compact: Bool
     let isOpen: Bool
     let toggle: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button(action: toggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    TranscriptRowIcon(symbolName: "brain")
-                    Text(String(localized: "Reasoning"))
-                    TranscriptDisclosureChevron(isOpen: isOpen)
-                    Spacer(minLength: 0)
-                }
-                .font(.k9(compact ? .meta : .caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                .contentShape(Rectangle())
+            TranscriptRowButton(symbolName: "text.quote", isOpen: isOpen, toggle: toggle) {
+                Text(String(localized: "Reasoning"))
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? String(localized: "Expanded") : String(localized: "Collapsed"))
 
             if isOpen {
                 Text(text)
-                    .font(.k9(compact ? .meta : .caption))
+                    .font(.k9(.caption))
                     .lineSpacing(2)
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 20)
+                    .padding(.leading, TranscriptRowIcon.textInset)
             }
         }
     }
@@ -308,9 +343,10 @@ private struct TranscriptReasoningRow: View {
 
 private struct TranscriptToolGroupRow: View {
     let tools: [TranscriptRow]
-    let compact: Bool
     let isOpen: Bool
     let toggle: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
 
     private var isRunning: Bool {
         tools.contains { $0.status == .running }
@@ -321,31 +357,26 @@ private struct TranscriptToolGroupRow: View {
     }
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                TranscriptRowIcon(symbolName: TranscriptToolRow.symbolName(for: tools[0].kind))
-                Text(Self.summary(of: tools))
-                    .lineLimit(2)
-                if isRunning {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if failedCount > 0 {
-                    Label(String(localized: "\(failedCount) failed"), systemImage: "xmark.circle")
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9Hue.red.textColor)
-                        .labelStyle(.titleAndIcon)
-                        .fixedSize()
-                }
-                TranscriptDisclosureChevron(isOpen: isOpen)
-                Spacer(minLength: 0)
+        TranscriptRowButton(
+            symbolName: TranscriptToolRow.symbolName(for: tools[0].kind),
+            isOpen: isOpen,
+            toggle: toggle
+        ) {
+            Text(Self.summary(of: tools))
+                .lineLimit(2)
+            if isRunning {
+                K9Spinner()
+                    .accessibilityLabel(String(localized: "Running"))
+            } else if failedCount > 0 {
+                K9MiniTag(
+                    text: String(localized: "\(failedCount) Failed"),
+                    symbolName: "xmark.circle.fill",
+                    hue: .red,
+                    inverted: false,
+                    colorScheme: colorScheme
+                )
             }
-            .font(.k9(compact ? .meta : .caption))
-            .foregroundStyle(K9TextColor.secondary)
-            .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityValue(isOpen ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 
     static func summary(of tools: [TranscriptRow]) -> String {
@@ -357,36 +388,34 @@ private struct TranscriptToolGroupRow: View {
         }
         var parts: [String] = []
         if case let n = count(.command), n > 0 {
-            parts.append(n == 1 ? String(localized: "Ran \(n) command") : String(localized: "Ran \(n) commands"))
+            parts.append(String(localized: "Ran \(n) commands"))
         }
         if case let n = files(.edit), n > 0 {
-            parts.append(n == 1 ? String(localized: "Edited \(n) file") : String(localized: "Edited \(n) files"))
+            parts.append(String(localized: "Edited \(n) files"))
         }
         if case let n = files(.write), n > 0 {
-            parts.append(n == 1 ? String(localized: "Wrote \(n) file") : String(localized: "Wrote \(n) files"))
+            parts.append(String(localized: "Wrote \(n) files"))
         }
         if case let n = files(.read), n > 0 {
-            parts.append(n == 1 ? String(localized: "Read \(n) file") : String(localized: "Read \(n) files"))
+            parts.append(String(localized: "Read \(n) files"))
         }
         if case let n = count(.search), n > 0 {
-            parts.append(n == 1 ? String(localized: "Ran \(n) search") : String(localized: "Ran \(n) searches"))
+            parts.append(String(localized: "Ran \(n) searches"))
         }
         if case let n = count(.listing), n > 0 {
-            parts.append(n == 1 ? String(localized: "Listed \(n) folder") : String(localized: "Listed \(n) folders"))
+            parts.append(String(localized: "Listed \(n) folders"))
         }
         if case let n = count(.web), n > 0 {
-            parts.append(n == 1 ? String(localized: "Used the web once") : String(localized: "Used the web \(n) times"))
+            parts.append(String(localized: "Used the web \(n) times"))
         }
         if case let n = count(.mcp), n > 0 {
-            parts.append(n == 1 ? String(localized: "Called \(n) tool") : String(localized: "Called \(n) tools"))
+            parts.append(String(localized: "Called \(n) tools"))
         }
         if count(.todo) > 0 {
             parts.append(String(localized: "Updated the to-do list"))
         }
         if case let n = count(.other), n > 0 {
-            parts.append(parts.isEmpty
-                ? (n == 1 ? String(localized: "Used \(n) tool") : String(localized: "Used \(n) tools"))
-                : (n == 1 ? String(localized: "\(n) other tool") : String(localized: "\(n) other tools")))
+            parts.append(parts.isEmpty ? String(localized: "Used \(n) tools") : String(localized: "\(n) other tools"))
         }
         return parts.joined(separator: String(localized: "transcript.summary.separator", defaultValue: ", "))
     }
@@ -394,7 +423,6 @@ private struct TranscriptToolGroupRow: View {
 
 private struct TranscriptToolRow: View {
     let tool: TranscriptRow
-    let compact: Bool
     let isOpen: Bool
     let toggle: () -> Void
 
@@ -415,31 +443,23 @@ private struct TranscriptToolRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button(action: toggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    TranscriptRowIcon(symbolName: Self.symbolName(for: tool.kind))
-                    Text(tool.title)
-                        .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(compact ? .meta : .caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(isOpen ? nil : 1)
-                        .truncationMode(.middle)
-                    statusBadge
-                    if canExpand {
-                        TranscriptDisclosureChevron(isOpen: isOpen)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                .contentShape(Rectangle())
+            TranscriptRowButton(
+                symbolName: Self.symbolName(for: tool.kind),
+                canExpand: canExpand,
+                isOpen: isOpen,
+                toggle: toggle
+            ) {
+                Text(tool.title)
+                    .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(.caption))
+                    .lineLimit(isOpen ? nil : 1)
+                    .truncationMode(.middle)
+                statusBadge
             }
-            .buttonStyle(.plain)
-            .disabled(!canExpand)
             .help(tool.title)
-            .accessibilityValue(canExpand ? (isOpen ? String(localized: "Expanded") : String(localized: "Collapsed")) : "")
 
             if isOpen, canExpand {
                 details
-                    .padding(.leading, 20)
+                    .padding(.leading, TranscriptRowIcon.textInset)
             }
         }
     }
@@ -448,29 +468,29 @@ private struct TranscriptToolRow: View {
     private var statusBadge: some View {
         switch tool.status {
         case .running:
-            ProgressView()
-                .controlSize(.mini)
+            K9Spinner()
                 .accessibilityLabel(String(localized: "Running"))
         case .done:
             Image(systemName: "checkmark")
-                .font(.k9Icon(9, weight: .semibold))
+                .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                 .foregroundStyle(K9TextColor.tertiary)
                 .accessibilityLabel(String(localized: "Done"))
         case .failed:
-            Label(
-                tool.exitCode.map { String(localized: "Exit \($0)") } ?? String(localized: "Failed"),
-                systemImage: "xmark.circle"
+            K9MiniTag(
+                text: tool.exitCode.map { String(localized: "Exit \($0)") } ?? String(localized: "Failed"),
+                symbolName: "xmark.circle.fill",
+                hue: .red,
+                inverted: false,
+                colorScheme: colorScheme
             )
-            .font(.k9(.meta))
-            .foregroundStyle(K9Hue.red.textColor)
-            .labelStyle(.titleAndIcon)
-            .fixedSize()
         case .noResult:
-            Label(String(localized: "No result"), systemImage: "minus.circle")
-                .font(.k9(.meta))
-                .foregroundStyle(K9TextColor.tertiary)
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
+            K9MiniTag(
+                text: String(localized: "No Result"),
+                symbolName: "minus.circle",
+                hue: nil,
+                inverted: false,
+                colorScheme: colorScheme
+            )
         }
     }
 
@@ -489,32 +509,27 @@ private struct TranscriptToolRow: View {
                     ScrollView(.vertical) {
                         Text(output)
                             .font(.k9(.meta, design: .monospaced))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(K9TextColor.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 7)
+                            .padding(.leading, 8)
                             .padding(.trailing, 28)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
                     }
                     .frame(maxHeight: 180)
                     .fixedSize(horizontal: false, vertical: true)
 
-                    Button {
-                        copyOutput(output)
-                    } label: {
-                        Image(systemName: copiedOutput ? "checkmark" : "doc.on.doc")
-                            .font(.k9Icon(9.5, weight: .semibold))
-                            .foregroundStyle(copiedOutput ? K9Hue.green.symbolColor : K9TextColor.secondary)
-                            .frame(width: 22, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(K9Surface.cardFill(colorScheme).opacity(0.92))
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    K9MessageCopyButton(
+                        text: output,
+                        compact: true,
+                        helpText: String(localized: "Copy Output"),
+                        isCopied: $copiedOutput
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+                            .fill(K9Surface.canvasBackground(colorScheme))
+                    )
                     .padding(4)
-                    .help(String(localized: "Copy output"))
                 }
                 .k9InputSurface()
                 if tool.outputTruncated {
@@ -530,32 +545,19 @@ private struct TranscriptToolRow: View {
         }
     }
 
-    private func copyOutput(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        withAnimation(K9Motion.hoverEase) {
-            copiedOutput = true
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(K9Motion.hoverEase) {
-                copiedOutput = false
-            }
-        }
-    }
-
     static func symbolName(for kind: TranscriptToolKind) -> String {
         switch kind {
-        case .command: "terminal"
+        case .command: "apple.terminal"
         case .edit: "pencil"
         case .write: "doc.badge.plus"
         case .read: "doc.text"
-        case .search, .listing: "magnifyingglass"
-        case .web: "globe"
+        case .search: "magnifyingglass"
+        case .listing: "folder"
+        case .web: "network"
         case .agent: "person.2"
         case .todo: "checklist"
-        case .mcp: "puzzlepiece.extension"
-        case .other: "wrench.and.screwdriver"
+        case .mcp: "powerplug"
+        case .other: "ellipsis.curlybraces"
         }
     }
 }

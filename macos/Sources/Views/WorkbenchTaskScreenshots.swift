@@ -12,6 +12,7 @@ struct WorkbenchTaskScreenshotsView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
     let artifacts: TaskArtifacts
+    let gutter: CGFloat
     var onOpenLightbox: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -21,8 +22,7 @@ struct WorkbenchTaskScreenshotsView: View {
 
     private static let pairGap: CGFloat = 14
     private static let slideGap: CGFloat = 28
-    private static let labelHeight: CGFloat = 24
-    private static let thumbnailHeight: CGFloat = 92
+    private static var labelHeight: CGFloat { K9TextScale.shared.scaled(24) }
 
     private var slides: [WorkbenchScreenshotSlide] {
         let model = ScreenshotGalleryModel(
@@ -43,10 +43,11 @@ struct WorkbenchTaskScreenshotsView: View {
         let slides = self.slides
         let index = slides.firstIndex(where: { $0.id == selection }) ?? 0
         if slides.isEmpty {
-            Text(String(localized: "This task has no screenshots"))
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            K9EmptyState(
+                symbolName: "photo",
+                title: String(localized: "No Screenshots"),
+                message: String(localized: "Screenshots the agent takes of this task show up here.")
+            )
         } else {
             VStack(spacing: 0) {
                 caption(slides, index: index)
@@ -82,44 +83,52 @@ struct WorkbenchTaskScreenshotsView: View {
         let slide = slides[index]
         let group = slides.filter { $0.isPair == slide.isPair }
         let position = (group.firstIndex(where: { $0.id == slide.id }) ?? 0) + 1
-        return HStack(alignment: .center, spacing: 10) {
+        return HStack(alignment: .center, spacing: 8) {
             Text(slide.title)
                 .font(.k9(.body, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(2)
                 .textSelection(.enabled)
                 .layoutPriority(1)
-            Text("\(groupTitle(isPair: slide.isPair, hasPairs: slides.contains(where: \.isPair))) \(position) / \(group.count)")
+            Text(verbatim: "\(groupTitle(isPair: slide.isPair, hasPairs: slides.contains(where: \.isPair))) \(position) / \(group.count)")
                 .font(.k9(.caption))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: 4)
-            WorkbenchPaneIconButton(
-                symbolName: "chevron.left",
-                help: String(localized: "Previous screenshot"),
-                isEnabled: index > 0
-            ) {
-                _ = step(-1, in: slides, from: index)
-            }
-            WorkbenchPaneIconButton(
-                symbolName: "chevron.right",
-                help: String(localized: "Next screenshot"),
-                isEnabled: index < slides.count - 1
-            ) {
-                _ = step(1, in: slides, from: index)
+            HStack(spacing: 2) {
+                K9IconButton(
+                    symbolName: "chevron.left",
+                    label: String(localized: "Previous Screenshot"),
+                    shortcut: "←",
+                    size: .compact,
+                    disabledReason: String(localized: "This is the first screenshot.")
+                ) {
+                    _ = step(-1, in: slides, from: index)
+                }
+                .disabled(index <= 0)
+                K9IconButton(
+                    symbolName: "chevron.right",
+                    label: String(localized: "Next Screenshot"),
+                    shortcut: "→",
+                    size: .compact,
+                    disabledReason: String(localized: "This is the last screenshot.")
+                ) {
+                    _ = step(1, in: slides, from: index)
+                }
+                .disabled(index >= slides.count - 1)
             }
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 14)
-        .frame(minHeight: 30)
+        .padding(.horizontal, gutter)
+        .frame(minHeight: K9TextScale.shared.scaled(30))
     }
 
     private func groupTitle(isPair: Bool, hasPairs: Bool) -> String {
         if isPair {
-            return String(localized: "Before and after")
+            return String(localized: "Before and After")
         }
-        return hasPairs ? String(localized: "New screens") : String(localized: "Screenshots")
+        return hasPairs ? String(localized: "New Screens") : String(localized: "Screenshots")
     }
 
     private func stage(_ slides: [WorkbenchScreenshotSlide], index: Int) -> some View {
@@ -173,7 +182,7 @@ struct WorkbenchTaskScreenshotsView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .help(isCurrent ? String(localized: "Open large") : slide.title)
+                .help(isCurrent ? String(localized: "Open Screenshot Details") : slide.title)
                 .accessibilityLabel(slide.isPair ? "\(slide.title), \(entry.style.label)" : slide.title)
             }
         }
@@ -181,7 +190,7 @@ struct WorkbenchTaskScreenshotsView: View {
     }
 
     private func image(_ entry: ScreenshotGalleryEntry, height: CGFloat) -> some View {
-        let radius: CGFloat = entry.layout.frame == .browser ? 6 : max(6, height * 0.03)
+        let radius: CGFloat = entry.layout.frame == .browser ? K9Radius.control : max(K9Radius.control, height * 0.03)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return K9AsyncThumbnailImage(url: entry.shot.url, contentMode: .fit, maxPixelSize: 1600, cacheVersion: task.updatedAt)
             .frame(width: height * entry.aspectRatio, height: height)
@@ -202,7 +211,7 @@ struct WorkbenchTaskScreenshotsView: View {
         let singles = slides.filter { !$0.isPair }
         return ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 28) {
+                HStack(alignment: .top, spacing: 20) {
                     if !pairs.isEmpty {
                         filmGroup(groupTitle(isPair: true, hasPairs: true), slides: pairs, current: slides[index].id)
                     }
@@ -210,9 +219,8 @@ struct WorkbenchTaskScreenshotsView: View {
                         filmGroup(groupTitle(isPair: false, hasPairs: !pairs.isEmpty), slides: singles, current: slides[index].id)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 14)
+                .padding(.horizontal, gutter)
+                .padding(.vertical, 12)
             }
             .scrollIndicators(.never)
             .onChange(of: slides[index].id) { _, id in
@@ -226,40 +234,19 @@ struct WorkbenchTaskScreenshotsView: View {
     private func filmGroup(_ title: String, slides: [WorkbenchScreenshotSlide], current: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.k9(.meta))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize()
-            HStack(spacing: 9) {
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
                 ForEach(slides) { slide in
-                    filmFrame(slide, isSelected: slide.id == current)
-                        .id(slide.id)
+                    WorkbenchFilmFrame(slide: slide, isSelected: slide.id == current, cacheVersion: task.updatedAt) {
+                        select(slide)
+                    }
+                    .id(slide.id)
                 }
             }
         }
-    }
-
-    private func filmFrame(_ slide: WorkbenchScreenshotSlide, isSelected: Bool) -> some View {
-        Button {
-            select(slide)
-        } label: {
-            HStack(spacing: 3) {
-                ForEach(slide.entries) { entry in
-                    K9AsyncThumbnailImage(url: entry.shot.url, contentMode: .fill, maxPixelSize: 260, cacheVersion: task.updatedAt)
-                        .frame(width: min(150, Self.thumbnailHeight * entry.aspectRatio), height: Self.thumbnailHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                }
-            }
-            .padding(3)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(slide.title)
-        .accessibilityLabel(slide.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func select(_ slide: WorkbenchScreenshotSlide) {
@@ -273,5 +260,43 @@ struct WorkbenchTaskScreenshotsView: View {
         guard slides.indices.contains(next) else { return .ignored }
         select(slides[next])
         return .handled
+    }
+}
+
+private struct WorkbenchFilmFrame: View {
+    let slide: WorkbenchScreenshotSlide
+    let isSelected: Bool
+    let cacheVersion: String
+    let onSelect: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    private static let height: CGFloat = 92
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
+        Button(action: onSelect) {
+            HStack(spacing: 4) {
+                ForEach(slide.entries) { entry in
+                    K9AsyncThumbnailImage(url: entry.shot.url, contentMode: .fill, maxPixelSize: 260, cacheVersion: cacheVersion)
+                        .frame(width: min(150, Self.height * entry.aspectRatio), height: Self.height)
+                        .clipShape(RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous))
+                }
+            }
+            .padding(4)
+            .background(shape.fill(isHovered && !isSelected ? K9Surface.hoverFill(colorScheme) : Color.clear))
+            .overlay(shape.strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .help(slide.title)
+        .accessibilityLabel(slide.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

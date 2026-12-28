@@ -46,14 +46,14 @@ struct TaskListView: View {
     private func listHeader(overviewItems: [K9OverviewItem]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             K9SearchField(
-                prompt: String(localized: "Filter by #number, title, author…"),
+                prompt: String(localized: "Search tasks, authors, or #number"),
                 text: $store.searchQuery,
                 isFocused: $isSearchFocused
             )
 
             if store.selectedTab == .overview {
                 let counts = overviewOwnerCounts(overviewItems)
-                HStack(spacing: 3) {
+                pillStrip {
                     ForEach(K9TurnOwner.allCases, id: \.self) { owner in
                         FilterPillView(
                             title: owner.title,
@@ -69,46 +69,40 @@ struct TaskListView: View {
                         )
                     }
                 }
-                .padding(.vertical, 1)
-                .frame(height: 26, alignment: .leading)
             } else if store.selectedTab.isBrowseTab {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 3) {
-                        ForEach(K9FilterMode.allCases) { mode in
-                            FilterPillView(
-                                title: mode.title,
-                                isActive: store.filterMode == mode,
-                                count: store.filterCount(for: store.selectedTab, mode: mode),
-                                namespace: filterPillNamespace,
-                                colorScheme: colorScheme,
-                                onSelect: {
-                                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                        store.filterMode = mode
-                                    }
+                pillStrip {
+                    ForEach(K9FilterMode.allCases) { mode in
+                        FilterPillView(
+                            title: mode.title,
+                            isActive: store.filterMode == mode,
+                            count: store.filterCount(for: store.selectedTab, mode: mode),
+                            namespace: filterPillNamespace,
+                            colorScheme: colorScheme,
+                            onSelect: {
+                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                    store.filterMode = mode
                                 }
-                            )
-                        }
-                    }
-                    .padding(.vertical, 1)
-                    .padding(.trailing, 8)
-                }
-                .mask(
-                    HStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(
-                            colors: [.black, .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                            }
                         )
-                        .frame(width: 16)
                     }
-                )
-                .frame(height: 26, alignment: .leading)
+                }
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 10)
+    }
+
+    private func pillStrip<Pills: View>(@ViewBuilder pills: () -> Pills) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                pills()
+            }
+            .padding(.vertical, 1)
+            .padding(.trailing, 14)
+        }
+        .mask(K9TrailingFadeMask(isActive: true, fadeWidth: 16, clearWidth: 0))
+        .frame(height: K9TextScale.shared.scaled(26), alignment: .leading)
     }
 
     @ViewBuilder
@@ -127,21 +121,17 @@ struct TaskListView: View {
         } else {
             let tasks = currentTasks
             if tasks.isEmpty {
-                emptyStateView(
-                    symbolName: store.selectedTab.symbolName,
-                    title: store.searchQuery.isEmpty
-                        ? String(localized: "No Tasks in \(store.filterMode.title)")
-                        : String(localized: "No Matching Tasks"),
-                    subtitle: store.searchQuery.isEmpty
-                        ? (store.scopeHasGitHubRepo
-                            ? String(localized: "Try switching filter pills or dispatch a new task, PR, or issue.")
-                            : String(localized: "Try switching filter pills or dispatch a new task."))
-                        : String(localized: "Clear the search query or switch filters to see more items.")
-                )
+                if store.snapshot == nil {
+                    notLoadedView
+                } else if hasActiveFilter {
+                    noMatchingTasksView
+                } else {
+                    emptyBrowseTabView
+                }
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 3) {
+                        LazyVStack(spacing: 2) {
                             ForEach(tasks) { task in
                                 TaskRowContainer(
                                     store: store,
@@ -162,7 +152,8 @@ struct TaskListView: View {
                                 .id(task.id)
                             }
                         }
-                        .padding(6)
+                        .padding([.horizontal, .top], 6)
+                        .padding(.bottom, listBottomInset)
                     }
                     .onChange(of: store.selectedTaskId) { _, newId in
                         let wasClicked = lastClickedTaskId != nil && lastClickedTaskId == newId
@@ -189,33 +180,31 @@ struct TaskListView: View {
         let handledId = handledRow?.handled.id
         let items = Self.inserting(handledRow, into: overviewItems.filter { $0.group.owner == owner })
         if items.isEmpty {
-            if store.searchQuery.isEmpty {
+            if store.snapshot == nil {
+                notLoadedView
+            } else if hasActiveFilter {
+                noMatchingTasksView
+            } else {
                 switch owner {
                 case .you:
-                    emptyStateView(
+                    K9EmptyState(
                         symbolName: "checkmark.circle",
                         title: String(localized: "All Caught Up"),
-                        subtitle: String(localized: "Nothing needs you right now.")
+                        message: String(localized: "Tasks that need a decision or an answer from you show up here.")
                     )
                 case .k9:
-                    emptyStateView(
+                    K9EmptyState(
                         symbolName: "bolt",
                         title: String(localized: "K9 Is Idle"),
-                        subtitle: String(localized: "Running, queued and auto-merging tasks show up here.")
+                        message: String(localized: "Running, queued and auto-merging tasks show up here.")
                     )
                 case .others:
-                    emptyStateView(
+                    K9EmptyState(
                         symbolName: "hourglass",
                         title: String(localized: "Nothing Waiting on Others"),
-                        subtitle: String(localized: "Tasks waiting for an author or contributor show up here.")
+                        message: String(localized: "Tasks waiting for an author or contributor show up here.")
                     )
                 }
-            } else {
-                emptyStateView(
-                    symbolName: "magnifyingglass",
-                    title: String(localized: "No Matching Tasks"),
-                    subtitle: String(localized: "Clear the search query to see more items.")
-                )
             }
         } else {
             let sections = overviewSections(items)
@@ -244,7 +233,7 @@ struct TaskListView: View {
                                         isCollapsed: collapsed.contains(section),
                                         colorScheme: scheme,
                                         onToggle: { togglesAll in
-                                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                                                 if togglesAll {
                                                     store.setOverviewSections(
                                                         sections.map(\.section),
@@ -265,8 +254,8 @@ struct TaskListView: View {
                         }
                     }
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 6)
-                    .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: handledId)
+                    .padding(.bottom, listBottomInset)
+                    .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: handledId)
                 }
                 .onChange(of: store.selectedTaskId) { _, newId in
                     let wasClicked = lastClickedTaskId != nil && lastClickedTaskId == newId
@@ -336,6 +325,8 @@ struct TaskListView: View {
             isWindowKey: windowKey,
             repoTag: store.repoTag(for: item.task),
             colorScheme: scheme,
+            store: store,
+            onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
             onSelect: {
                 isSearchFocused = false
                 lastClickedTaskId = item.task.id
@@ -346,17 +337,64 @@ struct TaskListView: View {
         .equatable()
     }
 
-    private func emptyStateView(symbolName: String, title: String, subtitle: String) -> some View {
-        K9EmptyState(symbolName: symbolName, title: title, message: subtitle) {
-            if !store.searchQuery.isEmpty || (store.selectedTab.isBrowseTab && store.filterMode != .active) {
-                Button("Reset Filters") {
-                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                        store.searchQuery = ""
-                        store.filterMode = .active
-                    }
+    private var listBottomInset: CGFloat {
+        onOpenDetail == nil ? 6 : K9Layout.pageBottomInset
+    }
+
+    private var hasActiveFilter: Bool {
+        !store.searchQuery.isEmpty || (store.selectedTab.isBrowseTab && store.filterMode != .active)
+    }
+
+    @ViewBuilder
+    private var notLoadedView: some View {
+        if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: store.selectedTab.symbolName,
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Tasks load once the K9 server is running.")
+            )
+        } else {
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var noMatchingTasksView: some View {
+        K9EmptyState(
+            symbolName: "magnifyingglass",
+            title: String(localized: "No Matching Tasks"),
+            message: String(localized: "Try another word or number, or reset the filters.")
+        ) {
+            Button("Reset Filters") {
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    store.searchQuery = ""
+                    store.filterMode = .active
                 }
             }
         }
+    }
+
+    private var emptyBrowseTabView: some View {
+        let title: String
+        let message: String
+        switch store.selectedTab {
+        case let tab where store.filterCount(for: tab, mode: .onHold) + store.filterCount(for: tab, mode: .archived) > 0:
+            title = String(localized: "No Active Tasks")
+            message = String(localized: "Choose On Hold or Archived above to see the other tasks.")
+        case .prs:
+            title = String(localized: "No Pull Requests")
+            message = String(localized: "Pull requests K9 tracks show up here.")
+        case .issues:
+            title = String(localized: "No Tracked Issues")
+            message = String(localized: "Issues K9 tracks show up here.")
+        case .evaluations:
+            title = String(localized: "No Evaluations")
+            message = String(localized: "Feature ideas K9 evaluates show up here.")
+        case .local, .overview, .comments, .workbench, .liveRex, .runtime, .settings:
+            title = String(localized: "No Local Branches")
+            message = String(localized: "Local branches K9 works on show up here.")
+        }
+        return K9EmptyState(symbolName: store.selectedTab.symbolName, title: title, message: message)
     }
 
     private var currentTasks: [TaskRecord] {
@@ -497,6 +535,8 @@ struct FilterPillView: View {
                     Text(title)
                         .font(.k9(.meta, weight: isActive ? .semibold : .medium))
                 }
+                .lineLimit(1)
+                .fixedSize()
                 if count > 0 {
                     Text(String(count))
                         .font(.k9(.micro, weight: .semibold))
@@ -505,7 +545,7 @@ struct FilterPillView: View {
                 }
             }
             .frame(minHeight: 16)
-            .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : K9TextColor.secondary))
+            .foregroundStyle(isActive ? K9TextColor.primary : (isHovered ? K9TextColor.primary : K9TextColor.secondary))
             .padding(.horizontal, 6.5)
             .padding(.vertical, 3.5)
             .background {
@@ -548,25 +588,26 @@ private struct OverviewSectionHeader: View {
         Button {
             onToggle(NSEvent.modifierFlags.contains(.option))
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 K9DisclosureChevron(isExpanded: !isCollapsed, isHighlighted: isHovered)
                 K9Octicon(name: section.octiconName, size: 16)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                 Text(section.title)
                     .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                 K9CountBadge(count: count)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
                     .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardFill(colorScheme))
+                    .animation(K9Motion.hoverEase, value: isHovered)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
                     .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
             )
             .contentShape(Rectangle())
@@ -580,7 +621,7 @@ private struct OverviewSectionHeader: View {
             }
         }
         .help(String(localized: "Option-click to collapse or expand every group."))
-        .accessibilityLabel("\(section.title), \(String(count))")
+        .accessibilityLabel(Text(verbatim: "\(section.title), \(String(count))"))
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
     }
@@ -654,6 +695,10 @@ private struct TaskRowView: View, Equatable {
             && lhs.colorScheme == rhs.colorScheme
     }
 
+    private static var autoPRText: String {
+        String(localized: "Approved · Opens a PR when done")
+    }
+
     private var rowSubtitleText: String? {
         if task.status == .archived,
            let reason = task.resolvedArchiveReasonText {
@@ -674,7 +719,7 @@ private struct TaskRowView: View, Equatable {
         }
         if task.isFeatureEval && task.status != .archived {
             if task.evalAutoPr {
-                return String(localized: "Approved · Auto-PR armed")
+                return Self.autoPRText
             }
             if task.evalNeedsHandsOnTest && task.evalTestedAt == nil {
                 return String(localized: "Hands-on test recommended")
@@ -715,16 +760,10 @@ private struct TaskRowView: View, Equatable {
     }
 
     var body: some View {
-        let isEmphasized = false
+        let isEmphasized = isSelected && isWindowKey
         let conflictState = task.isPR ? task.mergeConflictState() : .unknown
         let effectiveTone = task.effectiveStatusTone(hasAheadCommits: hasAheadCommits)
         let effectiveSymbol = task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits)
-        let statusLabel: String = {
-            if task.status == .awaitingInput {
-                return task.status.shortLabel
-            }
-            return task.effectiveStatusShortLabel(hasAheadCommits: hasAheadCommits)
-        }()
 
         let showsBlockerTier: Bool = {
             guard let tier = task.blockerTierEnum, tier.isBlocked else { return false }
@@ -776,16 +815,16 @@ private struct TaskRowView: View, Equatable {
             || showsDraft
 
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 6) {
-                    HStack(alignment: .center, spacing: 5) {
+                    HStack(alignment: .center, spacing: 6) {
                         Image(systemName: effectiveSymbol)
                             .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(isEmphasized ? Color.white : effectiveTone.symbolColor)
                             .k9IconSlot(14, height: 14)
-                        Text((task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))")
-                            .font(.k9(.meta, weight: .medium, design: .monospaced))
-                            .foregroundStyle(isEmphasized ? Color.white.opacity(0.92) : K9TextColor.secondary)
+                        Text(numberText)
+                            .font(.k9(.meta, weight: .medium, design: task.isLocal ? .monospaced : .default))
+                            .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -797,7 +836,7 @@ private struct TaskRowView: View, Equatable {
                     }
 
                     K9StatusBadge(
-                        text: statusLabel,
+                        text: task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
                         tone: effectiveTone,
                         inverted: isEmphasized
                     )
@@ -807,53 +846,50 @@ private struct TaskRowView: View, Equatable {
                 }
 
                 Text(task.title)
-                    .font(.k9(.body, weight: .medium))
-                    .foregroundStyle(isEmphasized ? Color.white : Color.primary)
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(isEmphasized ? Color.white : K9TextColor.primary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
                 if let subtitle = rowSubtitleText {
                     Text(subtitle)
                         .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(isEmphasized ? Color.white.opacity(0.84) : K9TextColor.secondary)
+                        .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .frame(height: 15, alignment: .leading)
+                        .frame(height: subtitleHeight, alignment: .leading)
                 } else if task.isFeatureEval {
-                    Text(" ")
+                    Text(verbatim: " ")
                         .font(.k9(.meta, weight: .medium))
-                        .frame(height: 15, alignment: .leading)
+                        .frame(height: subtitleHeight, alignment: .leading)
                         .opacity(0)
                         .accessibilityHidden(true)
                 }
 
                 HStack(alignment: .center, spacing: 6) {
-                    HStack(alignment: .center, spacing: 3) {
-                        Text("@\(task.author)")
+                    HStack(alignment: .center, spacing: 4) {
+                        Text(verbatim: "@\(task.author)")
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        Text("· \(task.relativeUpdatedAge)")
+                        Text(verbatim: "· \(task.relativeUpdatedAge)")
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(isEmphasized ? Color.white.opacity(0.8) : K9TextColor.secondary)
+                    .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary)
                     .layoutPriority(1)
 
                     Spacer(minLength: 6)
 
-                    HStack(alignment: .center, spacing: 7) {
+                    HStack(alignment: .center, spacing: 8) {
                         if task.hasUnreadComments {
                             UnreadCommentsPill(task: task, inverted: isEmphasized, colorScheme: colorScheme)
                         }
 
                         if !task.isPR, let prNumber = task.linkedPrNumber {
-                            rowQuietCounter(
-                                text: "#\(String(prNumber))",
-                                symbol: "arrow.triangle.pull",
-                                hue: task.hasCompetingPR ? .amber : nil,
-                                inverted: isEmphasized
-                            )
+                            rowQuietCounter(text: "#\(String(prNumber))", inverted: isEmphasized) {
+                                K9Octicon(name: TaskKind.pr.octiconName, size: 12)
+                            }
                             .help(String(localized: "Linked PR #\(String(prNumber))"))
                         }
 
@@ -863,44 +899,36 @@ private struct TaskRowView: View, Equatable {
                                 ? "\(firstTag)+\(String(linkedIssues.count - 1))"
                                 : firstTag
                             let tooltip: String = linkedIssues.count > 1
-                                ? String(localized: "Linked issues: \(linkedIssues.map { $0.hasGitHubItem ? "#\(String($0.number))" : $0.displayBadgeTag }.joined(separator: ", "))")
+                                ? String(localized: "Linked issues: \(linkedIssues.map { $0.hasGitHubItem ? "#\(String($0.number))" : $0.displayTag }.joined(separator: ", "))")
                                 : (firstIssue.hasGitHubItem
                                     ? String(localized: "Linked issue #\(String(firstIssue.number))")
                                     : firstIssue.isLocal
-                                    ? "\(firstIssue.displayBadgeTag) · \(firstIssue.title)"
+                                    ? "\(firstIssue.displayTag) · \(firstIssue.title)"
                                     : String(localized: "Linked evaluation: \(firstIssue.title)"))
-                            let hasCompeting = linkedIssues.contains(where: \.hasCompetingPR)
-                            rowQuietCounter(
-                                text: label,
-                                symbol: firstIssue.isIssue ? "exclamationmark.circle" : firstIssue.kind.symbolName,
-                                hue: hasCompeting ? .amber : nil,
-                                inverted: isEmphasized
-                            )
+                            rowQuietCounter(text: label, inverted: isEmphasized) {
+                                K9Octicon(name: firstIssue.kind.octiconName, size: 12)
+                            }
                             .help(tooltip)
                         }
 
                         if !task.fixes.isEmpty {
-                            rowQuietCounter(
-                                text: "\(task.fixes.count)",
-                                symbol: "wrench.and.screwdriver",
-                                inverted: isEmphasized
-                            )
-                            .help(String(localized: "\(String(task.fixes.count)) agent fix(es)"))
+                            rowQuietCounter(text: String(task.fixes.count), inverted: isEmphasized) {
+                                Image(systemName: "hammer.fill")
+                            }
+                            .help(String(localized: "\(task.fixes.count) agent fixes"))
                         }
 
                         if task.screenshotCount > 0 {
-                            rowQuietCounter(
-                                text: "\(task.screenshotCount)",
-                                symbol: "photo",
-                                inverted: isEmphasized
-                            )
-                            .help(String(localized: "\(String(task.screenshotCount)) screenshot(s)"))
+                            rowQuietCounter(text: String(task.screenshotCount), inverted: isEmphasized) {
+                                Image(systemName: "photo")
+                            }
+                            .help(String(localized: "\(task.screenshotCount) screenshots"))
                         }
                     }
                 }
 
                 if hasStatusPills {
-                    K9FlowLayout(spacing: 5, lineSpacing: 4) {
+                    K9FlowLayout(spacing: 4, lineSpacing: 4) {
                         if showsConflictPill {
                             rowMiniPill(
                                 text: conflictState.shortLabel,
@@ -923,12 +951,12 @@ private struct TaskRowView: View, Equatable {
 
                         if let verdict = task.verifierVerdictEnum {
                             rowMiniPill(
-                                text: verdict.shortLabel,
+                                text: verdict.displayLabel,
                                 symbol: verdict.symbolName,
                                 hue: verdict.tone.hue,
                                 inverted: isEmphasized
                             )
-                            .help(String(localized: "Independent verifier verdict: \(verdict.displayLabel)"))
+                            .help(String(localized: "Verification: \(verdict.displayLabel)"))
                         }
 
                         if showsCIFixAttempt {
@@ -938,7 +966,7 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: "\(String(round))/\(String(maxRounds))",
                                 symbol: isConflictFix ? "arrow.triangle.branch" : "wrench.and.screwdriver.fill",
-                                hue: .amber,
+                                hue: task.isCIFixLoopActive ? .blue : nil,
                                 inverted: isEmphasized
                             )
                             .help(
@@ -956,14 +984,10 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: String(localized: "automerge.pill", defaultValue: "Auto-Merge"),
                                 symbol: "clock.badge.checkmark",
-                                hue: .blue,
+                                hue: nil,
                                 inverted: isEmphasized
                             )
-                            .help(
-                                String(
-                                    localized: "Auto-merge armed (\(task.autoMergeMethodEnum?.title ?? "Merge"))"
-                                )
-                            )
+                            .help(String(localized: "Auto-merge is on (\((task.autoMergeMethodEnum ?? .merge).title))"))
                         }
 
                         if showsBlockerTier, let tier = task.blockerTierEnum {
@@ -983,21 +1007,23 @@ private struct TaskRowView: View, Equatable {
                                 hue: nil,
                                 inverted: isEmphasized
                             )
+                            .help(repliesToSendText(pendingDraftCount))
                         }
 
                         if showsNeedsDevice {
                             rowMiniPill(
-                                text: String(localized: "Dev"),
+                                text: String(localized: "Device"),
                                 symbol: "iphone",
-                                hue: .amber,
+                                hue: task.status == .needsDevice ? .amber : nil,
                                 inverted: isEmphasized
                             )
+                            .help(String(localized: "Needs a test on a device."))
                         }
 
                         if let stackLabel = task.stackPositionLabel {
                             rowMiniPill(
                                 text: stackLabel,
-                                symbol: "square.stack.3d.up",
+                                symbol: "square.stack",
                                 hue: nil,
                                 inverted: isEmphasized
                             )
@@ -1008,7 +1034,7 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: String(localized: "Existing Fix"),
                                 symbol: "checkmark.circle",
-                                hue: .green,
+                                hue: nil,
                                 inverted: isEmphasized
                             )
                             .help(String(localized: "Existing fix detected: \(fixRef)"))
@@ -1016,7 +1042,7 @@ private struct TaskRowView: View, Equatable {
 
                         if showsOnHold {
                             rowMiniPill(
-                                text: task.isAIHeld ? String(localized: "AI Held") : String(localized: "Manual"),
+                                text: task.isAIHeld ? String(localized: "On Hold by K9") : String(localized: "On Hold by You"),
                                 symbol: task.isAIHeld ? "sparkles" : "pause.circle",
                                 hue: nil,
                                 inverted: isEmphasized
@@ -1051,23 +1077,24 @@ private struct TaskRowView: View, Equatable {
                             rowMiniPill(
                                 text: String(localized: "Auto-PR"),
                                 symbol: "arrow.up.doc.fill",
-                                hue: .blue,
+                                hue: nil,
                                 inverted: isEmphasized
                             )
+                            .help(Self.autoPRText)
                         }
 
                         if showsEvalTested {
                             rowMiniPill(
                                 text: String(localized: "Tested"),
-                                symbol: "checkmark.seal",
+                                symbol: "hand.tap",
                                 hue: .green,
                                 inverted: isEmphasized
                             )
                         } else if showsEvalNeedsTest {
                             rowMiniPill(
                                 text: String(localized: "Hands-on Test"),
-                                symbol: "wrench.and.screwdriver",
-                                hue: .amber,
+                                symbol: "hand.tap",
+                                hue: nil,
                                 inverted: isEmphasized
                             )
                         }
@@ -1079,56 +1106,40 @@ private struct TaskRowView: View, Equatable {
                                 hue: task.repoConfigured ? nil : .amber,
                                 inverted: isEmphasized
                             )
+                            .help(task.repoConfigured ? repoTag : String(localized: "This repository isn't configured."))
                         }
                     }
-                    .padding(.top, 1)
+                    .padding(.top, 2)
                 }
 
                 if task.isRunningInRex || (task.isFeatureEval && task.status != .archived) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(isEmphasized ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
-                            Capsule()
-                                .fill(
-                                    isEmphasized
-                                        ? Color.white
-                                        : (task.status == .awaitingInput ? K9Hue.amber.symbolColor : Color.accentColor)
-                                )
-                                .frame(width: max(6, geo.size.width * CGFloat(task.clampedProgress) / 100.0))
-                        }
-                    }
-                    .frame(height: 3.5)
-                    .padding(.top, 1)
+                    K9ProgressBar(
+                        percent: task.clampedProgress,
+                        tone: task.status == .awaitingInput ? .amber : .blue,
+                        inverted: isEmphasized
+                    )
+                    .padding(.top, 2)
                     .opacity(task.isRunningInRex ? 1 : 0)
-                    .accessibilityHidden(!task.isRunningInRex)
                 }
             }
             .animation(nil, value: task.status)
             .animation(nil, value: task.progressPercent)
             .animation(nil, value: task.evalStage)
             .padding(.horizontal, 10)
-            .padding(.vertical, 9)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? (isWindowKey ? K9Surface.sidebarSelectedFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                            : (isHovered ? K9Surface.sidebarHoverFill(colorScheme) : Color.clear)
-                    )
-                    .animation(K9Motion.hoverEase, value: isHovered)
+                K9RowBackground(
+                    kind: .content(isWindowKey: isWindowKey),
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(
-                        isSelected && isWindowKey ? K9Surface.strongBorder(colorScheme) : Color.clear,
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -1143,16 +1154,27 @@ private struct TaskRowView: View, Equatable {
         }
     }
 
-    private func rowQuietCounter(text: String, symbol: String, hue: K9Hue? = nil, inverted: Bool) -> some View {
-        HStack(alignment: .center, spacing: 2.5) {
-            Image(systemName: symbol)
-                .font(.k9Icon(9.5, weight: .medium))
+    private var numberText: String {
+        if task.isLocal {
+            return task.displayNumber
+        }
+        return task.isFeatureEval ? task.displayTag : "\(task.kind.shortLabel) #\(String(task.number))"
+    }
+
+    private var subtitleHeight: CGFloat {
+        K9TextScale.shared.scaled(16)
+    }
+
+    private func rowQuietCounter<Icon: View>(text: String, inverted: Bool, @ViewBuilder icon: () -> Icon) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            icon()
+                .font(.k9Icon(K9IconSize.mini, weight: .medium))
             Text(text)
-                .font(.k9(.meta, weight: .medium, design: .rounded))
+                .font(.k9(.meta, weight: .medium))
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .foregroundStyle(inverted ? Color.white.opacity(0.76) : (hue?.textColor ?? K9TextColor.tertiary))
+        .foregroundStyle(inverted ? K9TextColor.onSelection : K9TextColor.secondary)
         .fixedSize(horizontal: true, vertical: false)
     }
 
@@ -1164,11 +1186,11 @@ private struct TaskRowView: View, Equatable {
         switch state {
         case .conflicting:
             if !task.conflictFiles.isEmpty {
-                return String(localized: "Merge conflict with \(task.baseRef) (\(String(task.conflictFiles.count)) files)")
+                return String(localized: "Merge conflict with \(task.baseRef) in \(task.conflictFiles.count) files")
             }
             return String(localized: "Merge conflict with \(task.baseRef)")
         case .resolvedLocally:
-            return String(localized: "Remote conflict resolved cleanly in local worktree")
+            return String(localized: "The conflict is resolved in the local worktree, not on GitHub yet.")
         case .clean:
             return String(localized: "No merge conflicts")
         case .unknown:
@@ -1189,7 +1211,7 @@ private struct TaskRowView: View, Equatable {
         case .actionRequired:
             let awaiting = task.ciActionRequiredCount
             if awaiting > 0 {
-                return String(localized: "GitHub CI: Awaiting approval (\(String(awaiting)) workflow(s))")
+                return String(localized: "GitHub CI: \(awaiting) workflows awaiting approval")
             }
             return String(localized: "GitHub CI: Awaiting workflow approval")
         case .failing:
@@ -1212,6 +1234,15 @@ private struct TaskRowContextMenuContent: View {
     let task: TaskRecord
     let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
+    private var approveEvaluationTitle: String {
+        switch (task.repoGitHubSync, task.hasBlockingRelatedPR) {
+        case (true, true): String(localized: "Approve & Create PR…")
+        case (true, false): String(localized: "Approve & Create PR")
+        case (false, true): String(localized: "Approve & Implement…")
+        case (false, false): String(localized: "Approve & Implement")
+        }
+    }
+
     var body: some View {
         let isConflicting = task.mergeConflictState() == .conflicting
         if task.isPR
@@ -1226,11 +1257,11 @@ private struct TaskRowContextMenuContent: View {
                 Label(
                     isConflicting
                         ? String(localized: "Resolve Conflicts")
-                        : String(localized: "Fix CI in Rex"),
+                        : String(localized: "Fix CI"),
                     systemImage: isConflicting ? "arrow.triangle.branch" : "wrench.and.screwdriver.fill"
                 )
             }
-            .disabled(store.isPerformingAction || store.fixingCITaskId != nil || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction || store.fixingCITaskId != nil)
 
             Divider()
         }
@@ -1239,16 +1270,16 @@ private struct TaskRowContextMenuContent: View {
             Button {
                 Task { await store.approveAndRunTask(task.id) }
             } label: {
-                Label("Run K9 QA", systemImage: "play.fill")
+                Label("Run Task", systemImage: "play.fill")
             }
-            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
 
             Divider()
         } else if !task.isPR, let prNumber = task.linkedPrNumber {
             Button {
                 store.openLinkedPR(for: task)
             } label: {
-                Label(String(localized: "Open PR #\(String(prNumber))"), systemImage: "arrow.triangle.pull")
+                Label(String(localized: "Open PR #\(String(prNumber))"), systemImage: "arrow.right.circle")
             }
 
             Divider()
@@ -1266,20 +1297,18 @@ private struct TaskRowContextMenuContent: View {
                 }
             } label: {
                 Label(
-                    task.repoGitHubSync
-                        ? String(localized: "Approve & Create PR")
-                        : String(localized: "Approve & Implement"),
+                    approveEvaluationTitle,
                     systemImage: "checkmark.circle.fill"
                 )
             }
-            .disabled(store.isPerformingAction || store.approvingEvaluationTaskId != nil || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction || store.approvingEvaluationTaskId != nil)
 
             Button {
                 Task { await store.testEvaluation(task) }
             } label: {
-                Label(String(localized: "Run Hands-on Test"), systemImage: "wrench.and.screwdriver")
+                Label(String(localized: "Run Hands-on Test"), systemImage: "hand.tap")
             }
-            .disabled(store.isPerformingAction || store.testingEvaluationTaskId != nil || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction || store.testingEvaluationTaskId != nil)
 
             Divider()
         } else if !task.isPR
@@ -1294,10 +1323,10 @@ private struct TaskRowContextMenuContent: View {
                     task.kind == .issueFeature
                         ? String(localized: "Implement & Prepare PR")
                         : String(localized: "Fix & Prepare PR"),
-                    systemImage: task.kind == .issueFeature ? "hammer.fill" : "wrench.and.screwdriver.fill"
+                    systemImage: "hammer.fill"
                 )
             }
-            .disabled(store.isPerformingAction || store.implementingTaskId != nil || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction || store.implementingTaskId != nil)
 
             Divider()
         }
@@ -1306,24 +1335,24 @@ private struct TaskRowContextMenuContent: View {
             Button {
                 Task { await store.unarchiveTask(task) }
             } label: {
-                Label("Restore from Archive", systemImage: "arrow.uturn.backward.circle")
+                Label("Restore", systemImage: "arrow.uturn.backward.circle")
             }
-            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
         } else {
             if task.status == .onHold {
                 Button {
                     Task { await store.unholdTask(task) }
                 } label: {
-                    Label("Resume Processing", systemImage: "play.circle")
+                    Label("Resume Task", systemImage: "play.circle")
                 }
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                .k9Disabled(store.offlineReason, when: store.isPerformingAction)
             } else {
                 Button {
                     Task { await store.holdTask(task) }
                 } label: {
                     Label("Put on Hold", systemImage: "pause.circle")
                 }
-                .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+                .k9Disabled(store.offlineReason, when: store.isPerformingAction)
             }
 
             Button {
@@ -1331,7 +1360,7 @@ private struct TaskRowContextMenuContent: View {
             } label: {
                 Label("Archive", systemImage: "archivebox")
             }
-            .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
         }
 
         Divider()
@@ -1342,14 +1371,14 @@ private struct TaskRowContextMenuContent: View {
             } label: {
                 Label(String(localized: "Mark Comments as Read"), systemImage: "checkmark.bubble")
             }
-            .disabled(!store.connectionState.isConnected)
+            .k9Disabled(store.offlineReason)
         }
 
         if task.hasGitHubItem {
             Button {
                 store.openGitHubURL(for: task)
             } label: {
-                Label("Open on GitHub", systemImage: "safari")
+                Label("Open on GitHub", systemImage: "arrow.up.right.square")
             }
         }
 
@@ -1358,8 +1387,12 @@ private struct TaskRowContextMenuContent: View {
         } label: {
             Label("Rerun", systemImage: "arrow.clockwise")
         }
-        .disabled(store.isPerformingAction || !store.connectionState.isConnected)
+        .k9Disabled(store.offlineReason, when: store.isPerformingAction)
     }
+}
+
+private func repliesToSendText(_ count: Int) -> String {
+    String(localized: "\(count) replies to send")
 }
 
 private extension K9OverviewItem {
@@ -1376,6 +1409,8 @@ private struct OverviewRowView: View, Equatable {
     let isWindowKey: Bool
     let repoTag: String?
     let colorScheme: ColorScheme
+    let store: K9Store
+    let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
     let onSelect: () -> Void
 
     @State private var isHovered = false
@@ -1392,10 +1427,10 @@ private struct OverviewRowView: View, Equatable {
 
     var body: some View {
         let isEmphasized = isSelected && isWindowKey
-        let primary: Color = isEmphasized ? .white : .primary
-        let tertiary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary
+        let primary: Color = isEmphasized ? .white : K9TextColor.primary
+        let secondary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary
         let title = item.task.kind == .pr ? Self.splitTitle(item.task.title) : (scope: nil, text: item.task.title)
-        let contentOpacity: Double = handledOutcome == nil ? 1 : 0.5
+        let contentOpacity: Double = handledOutcome == nil ? 1 : K9Layout.disabledOpacity
 
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
@@ -1403,15 +1438,15 @@ private struct OverviewRowView: View, Equatable {
                     .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
                     .frame(width: tileSize, height: tileSize)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
                             .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
                     )
                     .opacity(contentOpacity)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .center, spacing: 6) {
                         Text(title.text)
-                            .font(.k9(.caption, weight: .medium))
+                            .font(.k9(.body, weight: .medium))
                             .foregroundStyle(primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -1424,7 +1459,7 @@ private struct OverviewRowView: View, Equatable {
                     HStack(alignment: .center, spacing: 6) {
                         Text(metaText(scope: title.scope))
                             .font(.k9(.meta))
-                            .foregroundStyle(tertiary)
+                            .foregroundStyle(secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                             .opacity(contentOpacity)
@@ -1432,11 +1467,16 @@ private struct OverviewRowView: View, Equatable {
                         if let handledOutcome {
                             handledTag(handledOutcome)
                         } else {
-                            badges(isEmphasized: isEmphasized, tertiary: tertiary)
+                            badges(isEmphasized: isEmphasized)
                         }
                     }
                     if item.task.isRunningInRex, handledOutcome == nil {
-                        progressBar(isEmphasized: isEmphasized)
+                        K9ProgressBar(
+                            percent: item.task.clampedProgress,
+                            tone: item.task.status == .awaitingInput ? .amber : .blue,
+                            inverted: isEmphasized
+                        )
+                        .padding(.top, 2)
                     }
                 }
             }
@@ -1454,7 +1494,15 @@ private struct OverviewRowView: View, Equatable {
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            TaskRowContextMenuContent(
+                store: store,
+                task: item.task,
+                onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
+            )
+        }
         .allowsHitTesting(handledOutcome == nil)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -1465,76 +1513,48 @@ private struct OverviewRowView: View, Equatable {
         )
     }
 
-    private func progressBar(isEmphasized: Bool) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(isEmphasized ? Color.white.opacity(0.24) : Color.primary.opacity(0.08))
-                Capsule()
-                    .fill(
-                        isEmphasized
-                            ? Color.white
-                            : (item.task.status == .awaitingInput ? K9Hue.amber.symbolColor : Color.accentColor)
-                    )
-                    .frame(width: max(6, geo.size.width * CGFloat(item.task.clampedProgress) / 100.0))
-            }
-        }
-        .frame(height: 3.5)
-        .padding(.top, 3)
-        .accessibilityHidden(true)
-    }
-
     private func handledTag(_ outcome: String) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: "checkmark")
-                .font(.k9Icon(9, weight: .bold))
-            Text(outcome)
-                .font(.k9(.micro, weight: .semibold))
-        }
-        .foregroundStyle(K9Hue.green.textColor)
-        .padding(.horizontal, 6)
-        .frame(height: 18)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(K9Hue.green.softFillColor)
+        K9MiniTag(
+            text: outcome,
+            symbolName: "checkmark",
+            hue: .green,
+            inverted: isSelected && isWindowKey,
+            colorScheme: colorScheme
         )
-        .fixedSize()
     }
 
     @ViewBuilder
-    private func badges(isEmphasized: Bool, tertiary: Color) -> some View {
+    private func badges(isEmphasized: Bool) -> some View {
         if let recommendation {
-            Text(recommendation.shortLabel)
-                .font(.k9(.micro, weight: .medium))
-                .foregroundStyle(isEmphasized ? Color.white : K9TextColor.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: 18)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isEmphasized ? Color.white.opacity(0.18) : K9Surface.subtleFill(colorScheme))
-                )
-                .fixedSize()
+            K9MiniTag(
+                text: recommendation.shortLabel,
+                symbolName: recommendation.symbolName,
+                hue: recommendation.tone.hue,
+                inverted: isEmphasized,
+                colorScheme: colorScheme
+            )
+            .help(recommendation.displayLabel)
         }
         if item.task.ciStatus == .failing {
-            K9Octicon(name: "Octicon/x", size: 14)
-                .foregroundStyle(isEmphasized ? Color.white : Color(nsColor: .systemRed))
-                .help(String(localized: "CI Failing"))
+            K9MiniTag(
+                text: "CI",
+                symbolName: CIStatus.failing.symbolName,
+                hue: CIStatus.failing.tone.hue,
+                inverted: isEmphasized,
+                colorScheme: colorScheme
+            )
+            .help(CIStatus.failing.displayLabel)
         }
         if item.draftCount > 0 {
-            HStack(spacing: 3) {
-                K9Octicon(name: "Octicon/comment", size: 14)
-                Text(String(item.draftCount))
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(tertiary)
-            .fixedSize()
-            .help(repliesText)
+            K9MiniTag(
+                text: String(item.draftCount),
+                symbolName: "doc.text",
+                hue: nil,
+                inverted: isEmphasized,
+                colorScheme: colorScheme
+            )
+            .help(repliesToSendText(item.draftCount))
         }
-    }
-
-    private var repliesText: String {
-        item.draftCount == 1 ? String(localized: "1 reply to send") : String(localized: "\(String(item.draftCount)) replies to send")
     }
 
     private var tileSize: CGFloat {
@@ -1567,7 +1587,7 @@ private struct OverviewRowView: View, Equatable {
         case .autoMerge, .ciFix:
             parts.append(item.group.title)
             if let ci = task.ciStatus, ci != .none {
-                parts.append(ci.shortLabel)
+                parts.append(ci.displayLabel)
             }
         case .failed:
             parts.append(Self.firstLine(task.lastError) ?? item.group.title)
@@ -1593,13 +1613,13 @@ private struct OverviewRowView: View, Equatable {
             parts.append(K9AgentIndicatorView.label(agentIndicator))
         }
         if let recommendation {
-            parts.append(recommendation.shortLabel)
+            parts.append(recommendation.displayLabel)
         }
         if item.task.ciStatus == .failing {
-            parts.append(String(localized: "CI Failing"))
+            parts.append(CIStatus.failing.displayLabel)
         }
         if item.draftCount > 0 {
-            parts.append(repliesText)
+            parts.append(repliesToSendText(item.draftCount))
         }
         return parts.joined(separator: ", ")
     }
@@ -1638,7 +1658,7 @@ private struct UnreadCommentsPill: View {
     var body: some View {
         K9MiniTag(
             text: String(task.unreadCommentCount),
-            symbolName: "bubble.left.fill",
+            symbolName: "bubble.left.and.bubble.right",
             hue: .blue,
             inverted: inverted,
             colorScheme: colorScheme
@@ -1650,8 +1670,6 @@ private struct UnreadCommentsPill: View {
 
     private var summary: String {
         let author = task.latestCommentAuthor ?? ""
-        return task.unreadCommentCount == 1
-            ? String(localized: "1 new comment from @\(author)")
-            : String(localized: "\(String(task.unreadCommentCount)) new comments, latest from @\(author)")
+        return String(localized: "\(task.unreadCommentCount) new comments, latest from @\(author)")
     }
 }

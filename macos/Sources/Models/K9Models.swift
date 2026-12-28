@@ -82,15 +82,6 @@ public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable 
     case testing = "testing"
     case implementing = "implementing"
 
-    public var shortLabel: String {
-        switch self {
-        case .evaluating: return String(localized: "evaluating")
-        case .reviewed: return String(localized: "evaluated")
-        case .testing: return String(localized: "testing")
-        case .implementing: return String(localized: "implementing")
-        }
-    }
-
     public var displayLabel: String {
         switch self {
         case .evaluating: return String(localized: "Evaluating")
@@ -183,13 +174,6 @@ public enum AutonomyLevel: String, Codable, CaseIterable, Identifiable, Hashable
         case .manual: return "hand.raised"
         case .babysit: return "eyes"
         case .autopilot: return "bolt.badge.automatic"
-        }
-    }
-
-    public var tone: K9StatusTone {
-        switch self {
-        case .manual: return .gray
-        case .babysit, .autopilot: return .blue
         }
     }
 }
@@ -338,7 +322,7 @@ public enum BlockerTier: String, Codable, Hashable, Sendable {
         case .reviewThreads: return String(localized: "Unresolved Review Threads")
         case .failingChecks: return String(localized: "Failing CI Checks")
         case .mergeGate: return String(localized: "Waiting on Merge Gate")
-        case .ready: return String(localized: "Ready to Land")
+        case .ready: return String(localized: "Ready to Merge")
         }
     }
 
@@ -367,14 +351,6 @@ public enum VerifierVerdict: String, Codable, Hashable, Sendable {
     case pass = "PASS"
     case passNotes = "PASS+NOTES"
     case fail = "FAIL"
-
-    public var shortLabel: String {
-        switch self {
-        case .pass: return String(localized: "PASS")
-        case .passNotes: return String(localized: "PASS*")
-        case .fail: return String(localized: "FAIL")
-        }
-    }
 
     public var displayLabel: String {
         switch self {
@@ -690,9 +666,6 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         DecisionRiskLevel(rawValue: (riskLevel ?? "").lowercased())
     }
 
-    public var riskTone: K9StatusTone {
-        risk?.tone ?? .gray
-    }
 }
 
 public struct CommentSlopFinding: Codable, Identifiable, Hashable, Sendable {
@@ -1010,16 +983,6 @@ public enum WorktreeSafetyBucket: String, Codable, CaseIterable, Hashable, Senda
         case .review: return String(localized: "Needs Review")
         }
     }
-
-    public var tone: K9StatusTone {
-        switch self {
-        case .activeTask: return .blue
-        case .holdWip: return .amber
-        case .holdOpenPr: return .gray
-        case .safe: return .green
-        case .review: return .gray
-        }
-    }
 }
 
 public struct WorktreeAuditItem: Codable, Identifiable, Hashable, Sendable {
@@ -1157,30 +1120,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var shortLabel: String {
-        switch self {
-        case .queued: return String(localized: "queued")
-        case .triaging: return String(localized: "triaging")
-        case .tracking: return String(localized: "tracking")
-        case .running: return String(localized: "running")
-        case .awaitingInput: return String(localized: "INPUT!")
-        case .needsDecision: return String(localized: "decision")
-        case .readyToMerge: return String(localized: "Ready to Review")
-        case .tookOverAndFixed: return String(localized: "fixed+ready")
-        case .needsDevice: return String(localized: "needs-dev")
-        case .reproduced: return String(localized: "reproduced")
-        case .fixReadyForPr: return String(localized: "pr-ready")
-        case .needsInfo: return String(localized: "needs-info")
-        case .needsReview: return String(localized: "review")
-        case .closeRecommended: return String(localized: "close-rec")
-        case .securityBlocked: return String(localized: "sec-block")
-        case .stalled: return String(localized: "stalled")
-        case .failed: return String(localized: "failed")
-        case .onHold: return String(localized: "on-hold")
-        case .archived: return String(localized: "archived")
-        }
-    }
-
     public var displayLabel: String {
         switch self {
         case .queued: return String(localized: "Queued")
@@ -1273,16 +1212,6 @@ public enum CIStatus: String, Codable, CaseIterable, Hashable, Sendable {
     case actionRequired = "action_required"
     case failing = "failing"
     case none = "none"
-
-    public var shortLabel: String {
-        switch self {
-        case .passing: return String(localized: "CI Passing")
-        case .pending: return String(localized: "CI Running")
-        case .actionRequired: return String(localized: "Awaiting Approval")
-        case .failing: return String(localized: "CI Failing")
-        case .none: return String(localized: "No CI")
-        }
-    }
 
     public var displayLabel: String {
         switch self {
@@ -2416,45 +2345,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             && status != .stalled
     }
 
-    public var effectiveStatusShortLabel: String {
-        effectiveStatusShortLabel(hasAheadCommits: false)
-    }
-
-    public func effectiveStatusShortLabel(hasAheadCommits: Bool) -> String {
-        if isRejected {
-            return String(localized: "rejected")
-        }
-        if isMergedLocally {
-            return String(localized: "merged")
-        }
-        if isFeatureEval, let stage = evalStageEnum {
-            if status == .running {
-                return stage.shortLabel
-            }
-            if status == .needsReview && stage == .reviewed {
-                return stage.shortLabel
-            }
-        }
-        if status.isRunningLike {
-            return status.shortLabel
-        }
-        if isWaitingForAutoMerge {
-            return String(localized: "Auto-Merge")
-        }
-        if isWaitingOnCIFixLoopChecks {
-            return mergeConflictState() == .conflicting
-                ? String(localized: "Conflict Fix")
-                : String(localized: "CI Auto-Fix")
-        }
-        if isPR && status == .tookOverAndFixed {
-            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
-                return String(localized: "Push Ready")
-            }
-            return TaskStatus.readyToMerge.shortLabel
-        }
-        return status.shortLabel
-    }
-
     public var effectiveStatusDisplayLabel: String {
         effectiveStatusDisplayLabel(hasAheadCommits: false)
     }
@@ -2614,7 +2504,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         if let rexSessionLabel, !rexSessionLabel.isEmpty {
             return rexSessionLabel
         }
-        return displayBadgeTag
+        return displayTag
     }
 
     public var isHandedToPR: Bool {
@@ -2778,16 +2668,19 @@ public struct SimulatorLease: Codable, Identifiable, Hashable, Sendable {
         if isBusy {
             return String(localized: "simulator.inUse", defaultValue: "In Use")
         }
-        return booted == false
-            ? String(localized: "simulator.off", defaultValue: "Off")
-            : String(localized: "Booted")
+        guard let booted else {
+            return String(localized: "Unknown")
+        }
+        return booted
+            ? String(localized: "Booted")
+            : String(localized: "simulator.off", defaultValue: "Off")
     }
 
     public var tone: K9StatusTone {
         if isBusy {
             return .blue
         }
-        return booted == false ? .gray : .green
+        return booted == true ? .green : .gray
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3136,7 +3029,7 @@ public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .merge: return "checkmark.seal.fill"
-        case .mergeAfterDeviceCheck: return "iphone.radiowaves.left.and.right"
+        case .mergeAfterDeviceCheck: return "iphone"
         case .needsReview: return "diamond.fill"
         case .close: return "xmark.octagon.fill"
         }
@@ -3681,8 +3574,8 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
 
     public var tone: K9StatusTone {
         switch self {
-        case .failed: return .red
-        case .stepLimit, .empty, .refused: return .amber
+        case .failed, .empty, .refused: return .red
+        case .stepLimit: return .amber
         case .stopped, .truncated: return .gray
         }
     }
@@ -3690,11 +3583,9 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .stopped: return "stop.fill"
-        case .failed: return "exclamationmark.triangle.fill"
-        case .stepLimit: return "pause.circle"
+        case .failed, .empty, .refused: return "exclamationmark.triangle.fill"
+        case .stepLimit: return "pause.fill"
         case .truncated: return "info.circle"
-        case .empty: return "questionmark.bubble"
-        case .refused: return "hand.raised"
         }
     }
 }
@@ -6648,7 +6539,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .issueDirection: return String(localized: "Issue Direction")
         case .resolveConflicts: return String(localized: "Resolve Conflicts")
         case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
-        case .openPR: return String(localized: "Open a PR")
+        case .openPR: return String(localized: "Create PR")
         case .review: return String(localized: "Review Results")
         case .evaluation: return String(localized: "Evaluation")
         case .failed: return String(localized: "Handle Failures")
@@ -6670,7 +6561,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .issueDirection: return String(localized: "Choose a direction for this issue.")
         case .resolveConflicts: return String(localized: "Merge conflicts block this PR. Resolve them before merging.")
         case .merge: return String(localized: "Ready to merge.")
-        case .openPR: return String(localized: "The change is ready. Open a PR or merge it locally.")
+        case .openPR: return String(localized: "The change is ready. Create a PR or merge it locally.")
         case .review: return String(localized: "Review the result.")
         case .evaluation: return String(localized: "Review the evaluation.")
         case .failed: return String(localized: "The run stopped. Rerun it or close it.")
@@ -6965,12 +6856,18 @@ public enum K9Formatter {
         return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
     }
 
+    private static let clockLocale: Locale = {
+        var components = Locale.Components(locale: .autoupdatingCurrent)
+        components.hourCycle = .zeroToTwentyThree
+        return Locale(components: components)
+    }()
+
     public static func formatStamp(_ iso: String?) -> String {
         guard let date = parseISO(iso) else { return "-" }
         if Calendar.current.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
+            return formatTime(date)
         }
-        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(clockLocale))
     }
 
     public static func formatTime(_ iso: String?) -> String {
@@ -6979,7 +6876,8 @@ public enum K9Formatter {
 
     public static func formatTime(_ date: Date?) -> String {
         guard let date else { return "" }
-        return date.formatted(date: .omitted, time: .shortened)
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
     public static func formatListStamp(_ iso: String?) -> String {
@@ -7131,7 +7029,7 @@ public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
         case .thinking: return String(localized: "Thinking…")
         case .tool(let name): return name
         case .writing: return String(localized: "Replying…")
-        case .watching(let count): return String(localized: "Watching \(count)")
+        case .watching(let count): return String(localized: "Monitoring \(count) Tasks")
         case .error: return String(localized: "Error")
         }
     }

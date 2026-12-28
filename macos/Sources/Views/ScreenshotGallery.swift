@@ -16,23 +16,7 @@ struct ScreenshotPhaseStyle {
     }
 
     var hue: K9Hue? {
-        switch phase {
-        case .before: return .amber
-        case .after: return .green
-        case nil: return nil
-        }
-    }
-
-    var dotColor: Color {
-        hue?.symbolColor ?? K9TextColor.tertiary
-    }
-
-    var textColor: Color {
-        hue?.textColor ?? K9TextColor.secondary
-    }
-
-    var pillFill: Color {
-        hue?.baseColor.opacity(0.16) ?? Color.primary.opacity(0.08)
+        phase?.tone.hue
     }
 
     var tagFill: Color {
@@ -40,7 +24,7 @@ struct ScreenshotPhaseStyle {
     }
 
     func ringColor(emphasized: Bool) -> Color {
-        (hue?.baseColor ?? Color.primary).opacity(emphasized ? 0.4 : 0.26)
+        (hue?.baseColor ?? K9TextColor.primary).opacity(emphasized ? 0.4 : 0.26)
     }
 }
 
@@ -199,11 +183,9 @@ struct ScreenshotGalleryModel {
     }
 
     var countText: String {
-        let shots = String(entries.count)
-        if pairs.isEmpty {
-            return String(localized: "\(shots) shots")
-        }
-        return String(localized: "\(String(pairs.count)) pairs · \(shots) shots")
+        let screenshots = String(localized: "\(entries.count) screenshots")
+        guard !pairs.isEmpty else { return screenshots }
+        return [String(localized: "\(pairs.count) pairs"), screenshots].joined(separator: " · ")
     }
 
     var cardImageHeight: CGFloat {
@@ -308,7 +290,6 @@ struct ScreenshotFrameContainer<Content: View>: View {
     let metrics: ScreenshotFrameMetrics
     let imageSize: CGSize
     let ringColor: Color
-    var showsShadow: Bool = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -326,7 +307,6 @@ struct ScreenshotFrameContainer<Content: View>: View {
         .background(outer.fill(metrics.background))
         .clipShape(outer)
         .overlay(outer.strokeBorder(ringColor, lineWidth: 1))
-        .shadow(color: Color.black.opacity(showsShadow ? 0.35 : 0), radius: showsShadow ? 15 : 0, y: showsShadow ? 10 : 0)
     }
 }
 
@@ -335,11 +315,10 @@ struct ScreenshotFramedImage: View {
     let metrics: ScreenshotFrameMetrics
     let imageSize: CGSize
     let ringColor: Color
-    var showsShadow: Bool = false
     var cacheVersion: String? = nil
 
     var body: some View {
-        ScreenshotFrameContainer(metrics: metrics, imageSize: imageSize, ringColor: ringColor, showsShadow: showsShadow) {
+        ScreenshotFrameContainer(metrics: metrics, imageSize: imageSize, ringColor: ringColor) {
             K9AsyncThumbnailImage(
                 url: url,
                 contentMode: .fill,
@@ -352,51 +331,53 @@ struct ScreenshotFramedImage: View {
 
 struct ScreenshotNumberBadge: View {
     let number: Int
-    var size: CGFloat = 18
+    var isOnAccent: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(String(number))
-            .font(.system(size: size * 0.58, weight: .semibold, design: .monospaced))
-            .foregroundStyle(K9TextColor.secondary)
-            .frame(width: size, height: size)
+            .font(.k9(.micro, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(isOnAccent ? K9TextColor.onSelection : K9TextColor.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
             .background(
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                    .fill(Color.primary.opacity(0.07))
+                RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
+                    .fill(isOnAccent ? Color.white.opacity(0.2) : K9Surface.subtleFill(colorScheme))
             )
+            .fixedSize()
     }
 }
 
 struct ScreenshotDraftChip: View {
     let isInDraft: Bool
-    var isLarge: Bool = false
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
+    static func symbolName(isInDraft: Bool) -> String {
+        isInDraft ? "checkmark" : "plus.bubble"
+    }
+
+    static func tooltip(isInDraft: Bool) -> String {
+        isInDraft
+            ? String(localized: "Attached to your next message. Click to remove.")
+            : String(localized: "Add to Chat")
+    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: isLarge ? 6 : 5, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: isInDraft ? "checkmark" : "plus.bubble")
-                    .font(.k9Icon(isLarge ? 10.5 : 9.5, weight: .bold))
-                Text(isInDraft ? String(localized: "Added") : String(localized: "Chat"))
-                    .font(.k9(.meta, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isInDraft ? K9Hue.blue.textColor : Color.primary.opacity(0.86))
-            .padding(.horizontal, isLarge ? 8 : 6)
-            .frame(height: isLarge ? 24 : 20)
-            .background(shape.fill(isInDraft ? K9Hue.blue.baseColor.opacity(0.18) : K9Surface.subtleFill(colorScheme)))
-            .overlay(shape.strokeBorder(isInDraft ? Color.clear : K9Surface.strongBorder(colorScheme), lineWidth: 0.5))
-            .contentShape(shape)
+            K9ActionButtonLabel(
+                title: isInDraft ? String(localized: "Added") : String(localized: "Chat"),
+                symbolName: Self.symbolName(isInDraft: isInDraft),
+                iconSize: K9IconSize.mini,
+                textStyle: .meta
+            )
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.95))
+        .buttonStyle(.bordered)
+        .controlSize(.small)
         .fixedSize()
-        .help(
-            isInDraft
-                ? String(localized: "In the Agent chat draft. Click to remove.")
-                : String(localized: "Add to Agent chat")
-        )
+        .help(Self.tooltip(isInDraft: isInDraft))
+        .accessibilityAddTraits(isInDraft ? .isSelected : [])
     }
 }
 
@@ -408,28 +389,48 @@ private struct ScreenshotShotLabelRow: View {
     let onToggleDraft: () -> Void
 
     var body: some View {
-        let style = entry.style
-        HStack(spacing: 5) {
-            Circle()
-                .fill(style.dotColor)
-                .frame(width: 6, height: 6)
-            Text(style.label)
-                .font(.k9(.meta, weight: .semibold))
-                .foregroundStyle(style.textColor)
-                .lineLimit(1)
-                .fixedSize()
-            Text(entry.numberText)
-                .font(.k9(.meta, design: .monospaced))
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if allowsChat {
+        ViewThatFits(in: .horizontal) {
+            row {
                 ScreenshotDraftChip(isInDraft: isInDraft, action: onToggleDraft)
-                    .opacity(isInDraft || revealsAddButton ? 1 : 0)
-                    .allowsHitTesting(isInDraft || revealsAddButton)
+            }
+            row {
+                compactChip
+            }
+            row(showsNumber: false) {
+                compactChip
             }
         }
-        .frame(height: 20)
+        .frame(minHeight: K9TextScale.shared.scaled(24))
+    }
+
+    private var compactChip: some View {
+        K9RowHoverButton(
+            symbolName: ScreenshotDraftChip.symbolName(isInDraft: isInDraft),
+            help: ScreenshotDraftChip.tooltip(isInDraft: isInDraft),
+            action: onToggleDraft
+        )
+        .accessibilityAddTraits(isInDraft ? .isSelected : [])
+    }
+
+    private func row<Chip: View>(showsNumber: Bool = true, @ViewBuilder chip: () -> Chip) -> some View {
+        let showsChip = isInDraft || revealsAddButton
+        return HStack(spacing: 6) {
+            K9MetaTag(text: entry.style.label, hue: entry.style.hue)
+                .fixedSize()
+            if showsNumber {
+                Text(entry.numberText)
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if allowsChat {
+                chip()
+                    .opacity(showsChip ? 1 : 0)
+                    .allowsHitTesting(showsChip)
+            }
+        }
     }
 }
 
@@ -469,7 +470,7 @@ private struct ScreenshotGalleryShotColumn: View {
                     url: entry.shot.url,
                     metrics: metrics,
                     imageSize: size,
-                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false),
+                    ringColor: isHovered ? K9TextColor.secondary : entry.style.ringColor(emphasized: false),
                     cacheVersion: cacheVersion
                 )
                 .offset(y: isHovered && !reduceMotion ? -2 : 0)
@@ -477,7 +478,7 @@ private struct ScreenshotGalleryShotColumn: View {
             .buttonStyle(.plain)
             .help(entry.shot.filename)
             .accessibilityLabel(Text(verbatim: "\(entry.style.label) · \(entry.numberText) · \(entry.shot.filename)"))
-            .accessibilityAction(named: isInDraft ? String(localized: "Remove from Agent chat") : String(localized: "Add to Agent chat")) {
+            .accessibilityAction(named: isInDraft ? String(localized: "Remove from Chat") : String(localized: "Add to Chat")) {
                 if allowsChat {
                     onToggleDraft()
                 }
@@ -492,17 +493,6 @@ private struct ScreenshotGalleryShotColumn: View {
     }
 }
 
-private struct ScreenshotGalleryCardBackground: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        content
-            .background(shape.fill(K9Surface.cardFill(colorScheme)))
-            .overlay(shape.strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
-    }
-}
-
 private struct ScreenshotGalleryPairCard: View {
     let pair: ScreenshotGalleryPair
     let imageHeight: CGFloat
@@ -514,19 +504,18 @@ private struct ScreenshotGalleryPairCard: View {
 
     var body: some View {
         let columns = [pair.before, pair.after]
-        let width = 24 + 12 + columns.reduce(CGFloat(0)) { total, entry in
+        let width = K9Layout.wellInset * 2 + 12 + columns.reduce(CGFloat(0)) { total, entry in
             total + ScreenshotGalleryShotColumn.width(for: entry, imageHeight: imageHeight)
         }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ScreenshotNumberBadge(number: pair.number)
-                    .padding(.top, -1)
                 Text(pair.title)
                     .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineSpacing(2)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .help(pair.title)
             }
             HStack(alignment: .bottom, spacing: 12) {
@@ -543,9 +532,9 @@ private struct ScreenshotGalleryPairCard: View {
                 }
             }
         }
-        .padding(12)
+        .padding(K9Layout.wellInset)
         .frame(width: width, alignment: .leading)
-        .modifier(ScreenshotGalleryCardBackground())
+        .k9WellSurface()
     }
 }
 
@@ -578,7 +567,7 @@ private struct ScreenshotGallerySingleCard: View {
                     url: entry.shot.url,
                     metrics: metrics,
                     imageSize: size,
-                    ringColor: isHovered ? Color.primary.opacity(0.4) : entry.style.ringColor(emphasized: false),
+                    ringColor: isHovered ? K9TextColor.secondary : entry.style.ringColor(emphasized: false),
                     cacheVersion: cacheVersion
                 )
                 .offset(y: isHovered && !reduceMotion ? -2 : 0)
@@ -586,7 +575,7 @@ private struct ScreenshotGallerySingleCard: View {
             .buttonStyle(.plain)
             .help(entry.shot.filename)
             .accessibilityLabel(Text(verbatim: "\(entry.style.label) · \(entry.numberText) · \(entry.shot.filename)"))
-            .accessibilityAction(named: isInDraft ? String(localized: "Remove from Agent chat") : String(localized: "Add to Agent chat")) {
+            .accessibilityAction(named: isInDraft ? String(localized: "Remove from Chat") : String(localized: "Add to Chat")) {
                 if allowsChat {
                     onToggleDraft()
                 }
@@ -595,7 +584,7 @@ private struct ScreenshotGallerySingleCard: View {
                 if let caption = entry.caption {
                     Text(caption)
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.8))
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineSpacing(2)
                         .lineLimit(2)
                         .help(caption)
@@ -608,12 +597,12 @@ private struct ScreenshotGallerySingleCard: View {
                         .help(entry.shot.path)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: K9TextScale.shared.scaled(34), alignment: .topLeading)
             .padding(.top, 2)
         }
-        .padding(12)
-        .frame(width: 24 + frameWidth, alignment: .leading)
-        .modifier(ScreenshotGalleryCardBackground())
+        .padding(K9Layout.wellInset)
+        .frame(width: K9Layout.wellInset * 2 + frameWidth, alignment: .leading)
+        .k9WellSurface()
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -631,11 +620,10 @@ private struct ScreenshotGalleryGroupHeader: View {
             Text(title)
                 .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
-            Text(String(count))
-                .font(.k9(.meta, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.tertiary)
+                .accessibilityAddTraits(.isHeader)
+            K9CountBadge(count: count)
         }
-        .frame(height: 20)
+        .frame(minHeight: K9TextScale.shared.scaled(20))
     }
 }
 
@@ -648,7 +636,6 @@ struct ScreenshotGallerySection: View {
     let allowsChat: Bool
     let onOpenLightbox: (ScreenshotLightboxContext) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @K9StoredExpansion("k9.inspector.screenshotsExpanded") private var isExpanded = true
     @State private var showsAll = false
@@ -672,9 +659,7 @@ struct ScreenshotGallerySection: View {
         let draftEntries = draftPaths.compactMap { model.entry(forPath: $0) }
 
         K9CollapsibleSectionCard(
-            title: task.isWebRepo
-                ? String(localized: "Browser Screenshot Gallery")
-                : String(localized: "Simulator Screenshot Gallery"),
+            title: String(localized: "Screenshots"),
             symbolName: model.symbolName,
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
@@ -683,11 +668,19 @@ struct ScreenshotGallerySection: View {
             headerAccessory(model: model)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                ScreenshotBaselineNotice(artifacts: artifacts)
+                if let baselineNotice {
+                    K9Callout(hue: nil, symbolName: "info.circle", message: baselineNotice)
+                        .padding(.horizontal, K9Layout.cardInset)
+                        .padding(.top, 12)
+                }
                 strip(model: model, draftPaths: Set(draftPaths), cacheVersion: dimensionLoadKey)
                 if allowsChat && !draftEntries.isEmpty {
                     draftFooter(entries: draftEntries)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(
+                            reduceMotion
+                                ? AnyTransition.opacity
+                                : AnyTransition.opacity.combined(with: .move(edge: .bottom))
+                        )
                 }
             }
             .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: draftEntries.isEmpty)
@@ -744,8 +737,24 @@ struct ScreenshotGallerySection: View {
         }
     }
 
+    private var baselineNotice: String? {
+        guard let reason = artifacts.baselineSkipReason else {
+            return artifacts.missingBaseline
+                ? String(localized: "No before screenshot was captured to compare against.")
+                : nil
+        }
+        guard artifacts.screenshots.contains(where: { $0.phase == .before }) else {
+            return String(localized: "No before screenshot: \(reason)")
+        }
+        let pairedAfterIds = Set(artifacts.screenshotPairs.map(\.after.id))
+        let hasUnpairedAfter = artifacts.screenshots.contains { $0.phase == .after && !pairedAfterIds.contains($0.id) }
+        return hasUnpairedAfter
+            ? String(localized: "Some screenshots have no before version: \(reason)")
+            : nil
+    }
+
     private func headerAccessory(model: ScreenshotGalleryModel) -> some View {
-        HStack(spacing: 8) {
+        K9FlowLayout(spacing: 8, lineSpacing: 4) {
             Text(model.countText)
                 .font(.k9(.meta, weight: .medium))
                 .monospacedDigit()
@@ -765,26 +774,17 @@ struct ScreenshotGallerySection: View {
                     }
                 }
             }
-            Button {
+            K9IconButton(
+                symbolName: "arrow.up.left.and.arrow.down.right",
+                label: String(localized: "Open Screenshot Details"),
+                size: .compact
+            ) {
                 if let first = model.pairs.first {
                     open(shotIndex: first.before.index, compare: true)
                 } else {
                     open(shotIndex: 0, compare: false)
                 }
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.k9Icon(10.5, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.8))
-                    .frame(width: 28, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.94))
-            .help(String(localized: "Open in Screenshot Viewer"))
-            .accessibilityLabel(String(localized: "Open in Screenshot Viewer"))
         }
     }
 
@@ -793,14 +793,11 @@ struct ScreenshotGallerySection: View {
         let showsPairs = !showsAll && !model.pairs.isEmpty
         let groups = model.pairs.isEmpty || showsAll ? model.phaseGroups : model.unpairedGroups
         let hidesOnlyHeader = model.pairs.isEmpty && groups.count == 1 && groups.first?.phase == nil
-        let fadeColor = colorScheme == .dark
-            ? Color(red: 32 / 255, green: 32 / 255, blue: 33 / 255)
-            : Color(red: 248 / 255, green: 248 / 255, blue: 250 / 255)
         return ScrollView(.horizontal, showsIndicators: true) {
-            LazyHStack(alignment: .top, spacing: 22) {
+            LazyHStack(alignment: .top, spacing: 20) {
                 if showsPairs {
                     VStack(alignment: .leading, spacing: 8) {
-                        ScreenshotGalleryGroupHeader(title: String(localized: "Before / After Compare"), count: model.pairs.count)
+                        ScreenshotGalleryGroupHeader(title: String(localized: "Before and After"), count: model.pairs.count)
                         LazyHStack(alignment: .top, spacing: 14) {
                             ForEach(model.pairs) { pair in
                                 ScreenshotGalleryPairCard(
@@ -838,86 +835,54 @@ struct ScreenshotGallerySection: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, K9Layout.cardInset)
             .padding(.top, 12)
-            .padding(.bottom, 14)
+            .padding(.bottom, K9Layout.cardInset)
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentSize.width - (geometry.contentOffset.x + geometry.containerSize.width) > 4
         } action: { _, overflows in
             showsTrailingFade = overflows
         }
-        .overlay(alignment: .trailing) {
-            if showsTrailingFade {
-                LinearGradient(colors: [fadeColor.opacity(0), fadeColor], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 56)
-                    .allowsHitTesting(false)
-            }
-        }
+        .mask(K9TrailingFadeMask(isActive: showsTrailingFade, fadeWidth: 56, clearWidth: 0))
     }
 
     private func draftFooter(entries: [ScreenshotGalleryEntry]) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return HStack(spacing: 10) {
-            Image(systemName: "bubble.left")
-                .font(.k9Icon(12, weight: .semibold))
-                .foregroundStyle(K9Hue.blue.symbolColor)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    draftSummaryText(count: entries.count)
+        K9AdaptiveRow {
+            HStack(alignment: .top, spacing: 10) {
+                K9LineAlignedIcon(symbolName: "ellipsis.bubble", color: K9TextColor.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "\(entries.count) screenshots attached to your next message"))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(entries.map(\.numberText).joined(separator: " · "))
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
-                        .fixedSize()
                 }
-                draftSummaryText(count: entries.count)
-                Text(String(entries.count))
-                    .font(.k9(.caption, weight: .semibold, design: .monospaced))
             }
-            Spacer(minLength: 6)
-            Button(String(localized: "Clear")) {
-                store.clearFollowupDraftScreenshots(taskId: task.id)
-            }
-            .buttonStyle(.plain)
-            .font(.k9(.caption, weight: .medium))
-            .foregroundStyle(K9TextColor.secondary)
-            .padding(.horizontal, 6)
-            .fixedSize()
-            Button {
-                store.requestFollowupComposer(taskId: task.id, workbenchSessionId: nil)
-            } label: {
-                HStack(spacing: 5) {
-                    Text(String(localized: "Go to Agent Chat"))
-                        .lineLimit(1)
-                    Image(systemName: "arrow.right")
-                        .font(.k9Icon(10, weight: .bold))
+        } trailing: {
+            HStack(spacing: 8) {
+                K9TextButton(title: String(localized: "Clear")) {
+                    store.clearFollowupDraftScreenshots(taskId: task.id)
                 }
-                .font(.k9(.caption, weight: .semibold))
-                .foregroundStyle(K9Hue.blue.textColor)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(K9Hue.blue.baseColor.opacity(0.16)))
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Button {
+                    store.requestFollowupComposer(taskId: task.id, workbenchSessionId: nil)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Go to Agent Chat"), symbolName: "arrow.right.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "Switch to Agent Follow-up and focus the input."))
             }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.96))
             .fixedSize()
-            .help(String(localized: "Switch to the Agent tab and focus the input"))
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: 40)
-        .background(shape.fill(K9Hue.blue.baseColor.opacity(0.08)))
-        .overlay(shape.strokeBorder(K9Hue.blue.baseColor.opacity(0.3), lineWidth: 0.5))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 14)
-    }
-
-    private func draftSummaryText(count: Int) -> some View {
-        Text(String(localized: "\(String(count)) screenshots added to the Agent chat draft"))
-            .font(.k9(.caption, weight: .semibold))
-            .lineLimit(1)
-            .fixedSize()
+        .padding(K9Layout.wellInset)
+        .k9WellSurface()
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.bottom, K9Layout.cardInset)
     }
 
     private func toggleDraft(_ entry: ScreenshotGalleryEntry, isInDraft: Bool) {
@@ -941,56 +906,5 @@ struct ScreenshotGallerySection: View {
                 allowsChat: allowsChat
             )
         )
-    }
-}
-
-struct ScreenshotBaselineNotice: View {
-    let artifacts: TaskArtifacts
-
-    var body: some View {
-        let hasBefore = artifacts.screenshots.contains { $0.phase == .before }
-        let pairedAfterIds = Set(artifacts.screenshotPairs.map(\.after.id))
-        let hasUnpairedAfter = artifacts.screenshots.contains { $0.phase == .after && !pairedAfterIds.contains($0.id) }
-        if let reason = artifacts.baselineSkipReason {
-            if !hasBefore {
-                row(
-                    symbolName: "info.circle",
-                    tint: K9TextColor.secondary,
-                    text: String(localized: "No before screenshot: \(reason)")
-                )
-            } else if hasUnpairedAfter {
-                row(
-                    symbolName: "info.circle",
-                    tint: K9TextColor.secondary,
-                    text: String(localized: "Some after shots have no before shot: \(reason)")
-                )
-            }
-        } else if artifacts.missingBaseline {
-            row(
-                symbolName: "exclamationmark.triangle.fill",
-                tint: K9Hue.amber.symbolColor,
-                text: String(localized: "No before screenshot was captured to compare against")
-            )
-        }
-    }
-
-    private func row(symbolName: String, tint: Color, text: String) -> some View {
-        HStack(alignment: .top, spacing: 7) {
-            K9LineAlignedIcon(
-                symbolName: symbolName,
-                color: tint,
-                iconSize: 11.5,
-                boxWidth: 14,
-                lineHeight: 16
-            )
-            Text(text)
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 13)
-        .padding(.top, 11)
     }
 }

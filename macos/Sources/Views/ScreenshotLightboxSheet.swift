@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private enum ScreenshotLightboxItem: Identifiable {
+private enum ScreenshotLightboxItem: Identifiable, Equatable {
     case pair(ScreenshotGalleryPair)
     case single(ScreenshotGalleryEntry, position: Int)
 
@@ -58,16 +58,6 @@ private enum ScreenshotStageArrangement {
     case slider(before: ScreenshotGalleryEntry, after: ScreenshotGalleryEntry, imageSize: CGSize)
 }
 
-private enum ScreenshotLightboxPalette {
-    static let sheet = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x1E1E20), light: .k9RGB(0xF6F6F7)))
-    static let rail = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x1A1A1B), light: .k9RGB(0xEFEFF1)))
-    static let tray = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x171718), light: .k9RGB(0xE9E9EC)))
-    static let stage = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x111112), light: .k9RGB(0xE2E2E5)))
-    static let footer = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x19191A), light: .k9RGB(0xF1F1F3)))
-    static let accent = Color(nsColor: .k9RGB(0x0A84FF))
-    static let removeBadge = Color(nsColor: .k9Dynamic(dark: .k9RGB(0x48484C), light: .k9RGB(0x8E8E93)))
-}
-
 struct ScreenshotLightboxSheet: View {
     @Bindable var store: K9Store
     let context: ScreenshotLightboxContext
@@ -75,6 +65,7 @@ struct ScreenshotLightboxSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let model: ScreenshotGalleryModel
@@ -94,6 +85,9 @@ struct ScreenshotLightboxSheet: View {
     private static let zoomSteps: [CGFloat] = [0.5, 0.75, 1, 1.5, 2, 3, 4]
     private static let railWidth: CGFloat = 212
     private static let detailWidth: CGFloat = 360
+    private static let slotSpacing: CGFloat = 8
+    private static var slotHeaderHeight: CGFloat { K9TextScale.shared.scaled(26) }
+    private static var slotCaptionHeight: CGFloat { K9TextScale.shared.scaled(38) }
 
     init(store: K9Store, context: ScreenshotLightboxContext, availableSize: CGSize) {
         self.store = store
@@ -192,9 +186,8 @@ struct ScreenshotLightboxSheet: View {
         store.followupDraftScreenshotPaths(for: context.task.id)
     }
 
-    private var taskTag: String {
-        let task = context.task
-        return (task.isLocal || task.isFeatureEval) ? task.displayBadgeTag : "\(task.kind.shortLabel) #\(String(task.number))"
+    private var isWindowKey: Bool {
+        controlActiveState == .key || controlActiveState == .active
     }
 
     private var eyebrowText: String {
@@ -238,13 +231,17 @@ struct ScreenshotLightboxSheet: View {
                     seam(horizontal: false)
                     detailPanel
                         .frame(width: Self.detailWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .transition(
+                            reduceMotion
+                                ? AnyTransition.opacity
+                                : AnyTransition.move(edge: .trailing).combined(with: .opacity)
+                        )
                 }
             }
             .frame(maxHeight: .infinity)
         }
         .frame(width: size.width, height: size.height)
-        .background(ScreenshotLightboxPalette.sheet)
+        .background(K9Surface.canvasBackground(colorScheme))
         .onChange(of: selection) { _, _ in
             customCompare = nil
             zoom = 1
@@ -266,23 +263,20 @@ struct ScreenshotLightboxSheet: View {
             guard let entry = shownEntry else { return "" }
             return String(localized: "Shot \(String(entry.index + 1)) / \(String(model.entries.count))")
         }()
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: model.symbolName)
-                .font(.k9Icon(14, weight: .medium))
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .k9IconSlot(18)
-            Text(verbatim: "\(taskTag) · \(isShowingCompare ? String(localized: "Before / After Compare") : String(localized: "Screenshot Details"))")
-                .font(.k9(.headline, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(verbatim: "\(context.task.displayTag) · \(isShowingCompare ? String(localized: "Before and After") : String(localized: "Screenshot Details"))")
+                .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
             if width >= 640 {
-                Text(counter)
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                K9MetaTag(text: counter)
+                    .monospacedDigit()
                     .fixedSize()
             }
             Spacer(minLength: 8)
@@ -293,7 +287,7 @@ struct ScreenshotLightboxSheet: View {
                         id: "compare",
                         title: String(localized: "Compare"),
                         isEnabled: currentPair != nil || customCompare != nil,
-                        help: currentPair != nil ? String(localized: "Before / After Compare") : unpairedHint
+                        help: currentPair != nil ? String(localized: "Before and After") : unpairedHint
                     ),
                 ],
                 selection: isShowingCompare ? "compare" : "single"
@@ -301,15 +295,12 @@ struct ScreenshotLightboxSheet: View {
                 setCompare(id == "compare")
             }
             if width >= 700 {
-                ScreenshotToolbarGroup {
-                    ScreenshotToolbarIconButton(symbolName: "folder", help: String(localized: "Reveal in Finder")) {
-                        NSWorkspace.shared.activateFileViewerSelecting(visibleEntries.map(\.shot.url))
+                HStack(spacing: 2) {
+                    K9IconButton(symbolName: "folder", label: String(localized: "Reveal in Finder")) {
+                        reveal(visibleEntries)
                     }
-                    ScreenshotToolbarGroupDivider()
-                    ScreenshotToolbarIconButton(symbolName: "arrow.up.forward.square", help: String(localized: "Open in Preview")) {
-                        for entry in visibleEntries {
-                            NSWorkspace.shared.open(entry.shot.url)
-                        }
+                    K9IconButton(symbolName: "arrow.up.forward.app", label: String(localized: "Open in Preview")) {
+                        openInPreview(visibleEntries)
                     }
                 }
             }
@@ -317,71 +308,52 @@ struct ScreenshotLightboxSheet: View {
                 zoomGroup
             }
             if canShowDetail {
-                Button {
+                K9IconButton(
+                    symbolName: "sidebar.right",
+                    label: showsDetail ? String(localized: "Hide Details") : String(localized: "Show Details"),
+                    shortcut: "⌥⌘I",
+                    isOn: showsDetail
+                ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         prefersDetail.toggle()
                     }
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.k9Icon(13, weight: .medium))
-                        .foregroundStyle(showsDetail ? Color.primary : K9TextColor.secondary)
-                        .frame(width: 32, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(showsDetail ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.1) : K9Surface.subtleFill(colorScheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .buttonStyle(K9PressableStyle(pressedScale: 0.95))
                 .keyboardShortcut("i", modifiers: [.command, .option])
-                .help(String(localized: "Show or Hide Details (⌥⌘I)"))
-                .accessibilityLabel(String(localized: "Details"))
-                .accessibilityAddTraits(showsDetail ? .isSelected : [])
             }
             K9SheetCloseButton {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
-            .padding(.leading, 4)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(height: 52)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
     private var zoomGroup: some View {
         let index = Self.zoomSteps.firstIndex(of: zoom) ?? 2
-        return ScreenshotToolbarGroup {
-            ScreenshotToolbarIconButton(symbolName: "minus.magnifyingglass", help: String(localized: "Zoom Out (⌘-)")) {
+        let zoomText = "\(String(Int((zoom * 100).rounded())))%"
+        return HStack(spacing: 2) {
+            K9IconButton(symbolName: "minus.magnifyingglass", label: String(localized: "Zoom Out"), shortcut: "⌘-") {
                 setZoom(Self.zoomSteps[max(0, index - 1)])
             }
             .disabled(index == 0)
             .keyboardShortcut("-", modifiers: .command)
-            ScreenshotToolbarGroupDivider()
-            Button {
+            K9TextButton(title: zoom == 1 ? String(localized: "Fit") : zoomText, isQuiet: true) {
                 setZoom(1)
-            } label: {
-                Text(zoom == 1 ? String(localized: "Fit") : "\(String(Int((zoom * 100).rounded())))%")
-                    .font(.k9(.caption, weight: .medium))
-                    .monospacedDigit()
-                    .frame(width: 52, height: 28)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .monospacedDigit()
+            .frame(minWidth: K9TextScale.shared.scaled(44))
             .keyboardShortcut("0", modifiers: .command)
-            .help(String(localized: "Fit to Window (⌘0)"))
-            .accessibilityLabel(String(localized: "Reset Zoom"))
-            ScreenshotToolbarGroupDivider()
-            ScreenshotToolbarIconButton(symbolName: "plus.magnifyingglass", help: String(localized: "Zoom In (⌘=)")) {
+            .help(Text(verbatim: "\(String(localized: "Fit to Window")) (⌘0)"))
+            .accessibilityLabel(String(localized: "Fit to Window"))
+            .accessibilityValue(Text(verbatim: zoomText))
+            K9IconButton(symbolName: "plus.magnifyingglass", label: String(localized: "Zoom In"), shortcut: "⌘=") {
                 setZoom(Self.zoomSteps[min(Self.zoomSteps.count - 1, index + 1)])
             }
             .disabled(index == Self.zoomSteps.count - 1)
             .keyboardShortcut("=", modifiers: .command)
         }
+        .fixedSize()
     }
 
     private var rail: some View {
@@ -392,10 +364,11 @@ struct ScreenshotLightboxSheet: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
-                .frame(height: 36)
+                .frame(minHeight: K9TextScale.shared.scaled(36))
                 .overlay(alignment: .bottom) {
                     seam(horizontal: true)
                 }
+            let draft = Set(draftPaths)
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -406,18 +379,25 @@ struct ScreenshotLightboxSheet: View {
                                     .foregroundStyle(K9TextColor.tertiary)
                                     .padding(.horizontal, 4)
                                     .padding(.top, 8)
+                                    .accessibilityAddTraits(.isHeader)
                             }
                             ScreenshotLightboxRailRow(
                                 item: item,
                                 isSelected: index == selection,
-                                draftPaths: Set(draftPaths)
+                                isWindowKey: isWindowKey,
+                                draftPaths: draft.intersection(item.entries.map(\.shot.path)),
+                                colorScheme: colorScheme
                             ) {
                                 select(index)
+                            }
+                            .equatable()
+                            .contextMenu {
+                                railMenu(item.entries)
                             }
                             .id(item.id)
                         }
                     }
-                    .padding(10)
+                    .padding(8)
                 }
                 .onChange(of: selection) { _, newValue in
                     guard items.indices.contains(newValue) else { return }
@@ -435,9 +415,35 @@ struct ScreenshotLightboxSheet: View {
                 draftTray
             }
         }
-        .background(ScreenshotLightboxPalette.rail)
+        .background(K9Surface.listBackground(colorScheme))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Screenshot List"))
+    }
+
+    @ViewBuilder
+    private func railMenu(_ entries: [ScreenshotGalleryEntry]) -> some View {
+        if context.allowsChat {
+            Button(isEveryEntryInDraft(entries) ? String(localized: "Remove from Chat") : chatTitle(for: entries)) {
+                toggleChat(entries)
+            }
+            Divider()
+        }
+        Button(String(localized: "Reveal in Finder")) {
+            reveal(entries)
+        }
+        Button(String(localized: "Open in Preview")) {
+            openInPreview(entries)
+        }
+    }
+
+    private func reveal(_ entries: [ScreenshotGalleryEntry]) {
+        NSWorkspace.shared.activateFileViewerSelecting(entries.map(\.shot.url))
+    }
+
+    private func openInPreview(_ entries: [ScreenshotGalleryEntry]) {
+        for entry in entries {
+            NSWorkspace.shared.open(entry.shot.url)
+        }
     }
 
     private func railSectionHeader(at index: Int) -> String? {
@@ -460,47 +466,35 @@ struct ScreenshotLightboxSheet: View {
 
     private var draftTray: some View {
         let entries = draftPaths.compactMap { model.entry(forPath: $0) }
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "bubble.left")
-                    .font(.k9Icon(12, weight: .semibold))
-                    .foregroundStyle(K9Hue.blue.symbolColor)
-                Text(String(localized: "Chat Draft"))
-                    .font(.k9(.caption, weight: .semibold))
-                Text(String(entries.count))
-                    .font(.k9(.meta, weight: .semibold, design: .monospaced))
+                Image(systemName: "ellipsis.bubble")
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    .k9IconSlot(18)
+                    .accessibilityHidden(true)
+                Text(String(localized: "Attached Screenshots"))
+                    .font(.k9(.meta, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if !entries.isEmpty {
-                    Button(String(localized: "Clear")) {
-                        store.clearFollowupDraftScreenshots(taskId: context.task.id)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .padding(.horizontal, 6)
-                }
+                K9CountBadge(count: entries.count)
             }
-            .frame(height: 22)
+            .frame(minHeight: K9TextScale.shared.scaled(22))
 
             if entries.isEmpty {
-                Text(String(localized: "Click “Add to Chat” to put shots into the Agent input, then write your question there and send."))
+                Text(String(localized: "Screenshots you add to the conversation show up here and go out with your next message."))
                     .font(.k9(.caption))
                     .lineSpacing(3)
                     .foregroundStyle(K9TextColor.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: .infinity, minHeight: 76, maxHeight: 76, alignment: .topLeading)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(K9Layout.wellInset)
+                    .frame(maxWidth: .infinity, minHeight: K9TextScale.shared.scaled(76), alignment: .topLeading)
+                    .k9WellSurface()
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 8) {
                         ForEach(entries) { entry in
                             draftTrayThumb(entry)
                         }
@@ -508,36 +502,29 @@ struct ScreenshotLightboxSheet: View {
                     .padding(.top, 6)
                     .padding(.trailing, 6)
                 }
-                .frame(height: 76, alignment: .top)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: K9TextScale.shared.scaled(76), alignment: .top)
             }
 
-            Button {
-                goToAgentChat()
-            } label: {
-                HStack(spacing: 6) {
-                    Text(String(localized: "Go to Agent Chat"))
-                        .lineLimit(1)
-                    Image(systemName: "arrow.right")
-                        .font(.k9Icon(10.5, weight: .bold))
+            K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                if !entries.isEmpty {
+                    K9TextButton(title: String(localized: "Clear")) {
+                        store.clearFollowupDraftScreenshots(taskId: context.task.id)
+                    }
                 }
-                .font(.k9(.caption, weight: .semibold))
-                .foregroundStyle(K9Hue.blue.textColor)
-                .frame(maxWidth: .infinity)
-                .frame(height: 30)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(K9Hue.blue.baseColor.opacity(0.16)))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(K9Hue.blue.baseColor.opacity(0.35), lineWidth: 0.5)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Button {
+                    goToAgentChat()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Go to Agent Chat"), symbolName: "arrow.right.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(goToAgentChatHelp)
             }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.97))
-            .help(goToAgentChatHelp)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
-        .background(ScreenshotLightboxPalette.tray)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(12)
+        .background(K9Surface.sidebarBackground(colorScheme))
         .overlay(alignment: .top) {
             seam(horizontal: true)
         }
@@ -545,46 +532,49 @@ struct ScreenshotLightboxSheet: View {
 
     private var goToAgentChatHelp: String {
         context.workbenchSessionId == nil
-            ? String(localized: "Close this window, switch to the Agent tab, and focus the input")
-            : String(localized: "Close this window and focus the chat input")
+            ? String(localized: "Close this window, switch to Agent Follow-up, and focus the input.")
+            : String(localized: "Close this window and focus the chat input.")
     }
 
     private func draftTrayThumb(_ entry: ScreenshotGalleryEntry) -> some View {
         let width = max(24, (52 * entry.aspectRatio).rounded())
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+        let isShown = visibleEntries.contains { $0.id == entry.id }
         return VStack(spacing: 4) {
             Button {
                 jump(to: entry)
             } label: {
                 K9AsyncThumbnailImage(url: entry.shot.url, contentMode: .fill)
                     .frame(width: width, height: 52, alignment: .top)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(shape)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(entry.style.ringColor(emphasized: true), lineWidth: 1.5)
+                        shape.strokeBorder(
+                            isShown ? Color.accentColor : entry.style.ringColor(emphasized: true),
+                            lineWidth: isShown ? 1 : 0.5
+                        )
                     )
+                    .contentShape(shape)
             }
             .buttonStyle(.plain)
             .help(entry.draftTitle)
+            .accessibilityLabel(entry.draftTitle)
+            .accessibilityAddTraits(isShown ? .isSelected : [])
             Text(entry.numberText)
-                .font(.k9(.micro, design: .monospaced))
+                .font(.k9(.micro))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
+                .accessibilityHidden(true)
         }
         .overlay(alignment: .topTrailing) {
-            Button {
+            K9RowHoverButton(
+                symbolName: "xmark",
+                help: String(localized: "Remove \(entry.numberText) from Your Message"),
+                isOnImage: true
+            ) {
                 store.removeScreenshotsFromFollowupDraft(paths: [entry.shot.path], taskId: context.task.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.k9Icon(7, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .k9IconSlot(18, height: 18)
-                    .background(Circle().fill(ScreenshotLightboxPalette.removeBadge))
-                    .overlay(Circle().strokeBorder(ScreenshotLightboxPalette.tray, lineWidth: 1.5))
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
             .offset(x: 6, y: -6)
-            .accessibilityLabel(String(localized: "Remove \(entry.numberText) from the chat draft"))
         }
     }
 
@@ -594,16 +584,21 @@ struct ScreenshotLightboxSheet: View {
             if !showsDetail {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(eyebrowText)
-                        .font(.k9(.meta, design: .monospaced))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                     Text(itemTitle)
-                        .font(.k9(.headline, weight: .semibold))
+                        .font(.k9(.title, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
                         .lineSpacing(2.5)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .help(itemTitle)
+                        .accessibilityAddTraits(.isHeader)
                 }
-                .frame(maxWidth: .infinity, minHeight: 62, maxHeight: 62, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.bottom, 14)
             }
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -616,10 +611,9 @@ struct ScreenshotLightboxSheet: View {
                     stageSize = newSize
                 }
         }
-        .padding(.vertical, compact ? 16 : 28)
-        .padding(.horizontal, compact ? 18 : 40)
+        .padding(compact ? 14 : 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ScreenshotLightboxPalette.stage)
+        .background(K9Surface.sidebarBackground(colorScheme))
     }
 
     @ViewBuilder
@@ -649,11 +643,11 @@ struct ScreenshotLightboxSheet: View {
                 ForEach(slots) { slot in
                     if slot.position == 1 {
                         Image(systemName: "arrow.right")
-                            .font(.k9Icon(11, weight: .bold))
+                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                             .frame(width: 28, height: 28)
-                            .background(Circle().fill(Color.primary.opacity(0.06)))
-                            .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+                            .background(Circle().fill(K9Surface.subtleFill(colorScheme)))
+                            .overlay(Circle().strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
                             .rotationEffect(.degrees(axis == .horizontal ? 0 : 90))
                             .accessibilityHidden(true)
                     }
@@ -667,8 +661,8 @@ struct ScreenshotLightboxSheet: View {
 
     private func arrangement(in size: CGSize, showsText: Bool) -> ScreenshotStageArrangement? {
         guard size.width > 1, size.height > 1 else { return nil }
-        let header: CGFloat = 36
-        let caption: CGFloat = showsText ? 44 : 0
+        let header = Self.slotHeaderHeight + Self.slotSpacing
+        let caption = showsText ? Self.slotCaptionHeight + Self.slotSpacing : 0
         func extraWidth(_ entry: ScreenshotGalleryEntry) -> CGFloat {
             ScreenshotFrameMetrics.stagePadding(entry.layout.frame) * 2 + 2
         }
@@ -724,41 +718,44 @@ struct ScreenshotLightboxSheet: View {
         let metrics = ScreenshotFrameMetrics.stage(entry.layout.frame, imageSize: slot.imageSize)
         let outer = metrics.outerSize(for: slot.imageSize)
         let isInDraft = draftPaths.contains(entry.shot.path)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                ScreenshotPhasePill(style: entry.style)
+        let availableWidth = isShowingCompare ? (stageSize.width - 56) / 2 : stageSize.width
+        let minimumWidth = min(K9TextScale.shared.scaled(220), max(220, availableWidth))
+        return VStack(alignment: .leading, spacing: Self.slotSpacing) {
+            HStack(spacing: 8) {
+                K9MetaTag(text: entry.style.label, hue: entry.style.hue)
+                    .fixedSize()
                 shotPicker(for: slot)
                 Spacer(minLength: 0)
                 if context.allowsChat {
-                    ScreenshotDraftChip(isInDraft: isInDraft, isLarge: true) {
+                    ScreenshotDraftChip(isInDraft: isInDraft) {
                         toggleDraft([entry])
                     }
                 }
             }
-            .frame(height: 26)
+            .frame(height: Self.slotHeaderHeight)
             ScreenshotFramedImage(
                 url: entry.shot.url,
                 metrics: metrics,
                 imageSize: slot.imageSize,
-                ringColor: entry.style.ringColor(emphasized: true),
-                showsShadow: true
+                ringColor: entry.style.ringColor(emphasized: true)
             )
             .help(entry.shot.filename)
             if !showsDetail {
                 stageCaption(entry.caption ?? matchingCheck(for: entry)?.name, alignment: .leading)
             }
         }
-        .frame(width: max(outer.width, 220), alignment: .leading)
+        .frame(width: max(outer.width, minimumWidth), alignment: .leading)
     }
 
     private func stageCaption(_ text: String?, alignment: TextAlignment) -> some View {
         Text(text ?? "")
             .font(.k9(.caption))
             .lineSpacing(3)
-            .foregroundStyle(Color.primary.opacity(0.72))
+            .foregroundStyle(K9TextColor.secondary)
             .multilineTextAlignment(alignment)
             .lineLimit(2)
-            .frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: alignment == .leading ? .topLeading : .topTrailing)
+            .frame(maxWidth: .infinity, alignment: alignment == .leading ? .topLeading : .topTrailing)
+            .frame(height: Self.slotCaptionHeight, alignment: .top)
             .help(text ?? "")
     }
 
@@ -780,36 +777,43 @@ struct ScreenshotLightboxSheet: View {
         .menuStyle(.borderlessButton)
         .foregroundStyle(K9TextColor.secondary)
         .fixedSize(horizontal: false, vertical: true)
-        .help(String(localized: "Pick another shot"))
+        .help(String(localized: "Choose Another Screenshot"))
     }
 
     private func sliderView(before: ScreenshotGalleryEntry, after: ScreenshotGalleryEntry, imageSize: CGSize) -> some View {
         let metrics = ScreenshotFrameMetrics.stage(after.layout.frame, imageSize: imageSize)
         let outer = metrics.outerSize(for: imageSize)
         let position = sliderPosition
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                ScreenshotPhasePill(style: before.style)
+        let minimumWidth = min(K9TextScale.shared.scaled(320), max(320, stageSize.width))
+        return VStack(alignment: .leading, spacing: Self.slotSpacing) {
+            HStack(spacing: 8) {
+                K9MetaTag(text: before.style.label, hue: before.style.hue)
+                    .fixedSize()
                 Text(before.numberText)
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize()
                 Spacer(minLength: 6)
-                Text(String(localized: "Drag the handle to compare"))
+                Text(String(localized: "Drag to compare"))
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
+                    .accessibilityHidden(true)
                 Spacer(minLength: 6)
                 Text(after.numberText)
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
-                ScreenshotPhasePill(style: after.style)
+                    .fixedSize()
+                K9MetaTag(text: after.style.label, hue: after.style.hue)
+                    .fixedSize()
             }
-            .frame(height: 26)
+            .frame(height: Self.slotHeaderHeight)
             ScreenshotFrameContainer(
                 metrics: metrics,
                 imageSize: imageSize,
-                ringColor: Color.primary.opacity(0.16),
-                showsShadow: true
+                ringColor: K9Surface.strongBorder(colorScheme)
             ) {
                 ZStack(alignment: .topLeading) {
                     K9AsyncThumbnailImage(url: before.shot.url, contentMode: .fill)
@@ -825,14 +829,13 @@ struct ScreenshotLightboxSheet: View {
                     Rectangle()
                         .fill(Color.white)
                         .frame(width: 2, height: imageSize.height)
-                        .shadow(color: .black.opacity(0.25), radius: 1)
                         .offset(x: imageSize.width * position - 1)
                     Image(systemName: "arrow.left.and.right")
-                        .font(.k9Icon(12, weight: .bold))
+                        .font(.k9Icon(12, weight: .semibold))
                         .foregroundStyle(Color(nsColor: .k9RGB(0x111111)))
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.white))
-                        .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                        .k9Elevation(.floating)
                         .offset(x: imageSize.width * position - 15, y: imageSize.height / 2 - 15)
                 }
                 .frame(width: imageSize.width, height: imageSize.height, alignment: .topLeading)
@@ -856,27 +859,27 @@ struct ScreenshotLightboxSheet: View {
                 }
             }
             if !showsDetail {
-                HStack(alignment: .top, spacing: 24) {
+                HStack(alignment: .top, spacing: 20) {
                     stageCaption(before.caption, alignment: .leading)
                     stageCaption(after.caption, alignment: .trailing)
                 }
             }
         }
-        .frame(width: max(outer.width, 320), alignment: .leading)
+        .frame(width: max(outer.width, minimumWidth), alignment: .leading)
     }
 
     private var unpairedHint: String {
         switch shownEntry?.shot.phase {
-        case .after: return String(localized: "This shot has no before shot")
-        case .before: return String(localized: "This shot has no after shot")
-        case nil: return String(localized: "This shot has no pair")
+        case .after: return String(localized: "This screenshot has no before version.")
+        case .before: return String(localized: "This screenshot has no after version.")
+        case nil: return String(localized: "This screenshot has no pair.")
         }
     }
 
     private var footer: some View {
         let wide = mainWidth >= 760
         return ZStack {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 pager
                 Spacer(minLength: 8)
                 if !wide {
@@ -889,9 +892,9 @@ struct ScreenshotLightboxSheet: View {
                 centerControls(showsHint: true)
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 56)
-        .background(ScreenshotLightboxPalette.footer)
+        .padding(.horizontal, 20)
+        .frame(minHeight: K9TextScale.shared.scaled(56))
+        .background(K9Surface.canvasBackground(colorScheme))
         .overlay(alignment: .top) {
             seam(horizontal: true)
         }
@@ -916,24 +919,33 @@ struct ScreenshotLightboxSheet: View {
 
     private var pager: some View {
         HStack(spacing: 2) {
-            ScreenshotPagerButton(symbolName: "chevron.left", help: String(localized: "Previous (←)")) {
+            K9IconButton(
+                symbolName: "chevron.left",
+                label: String(localized: "Previous Screenshot"),
+                shortcut: "←",
+                disabledReason: String(localized: "This is the first screenshot.")
+            ) {
                 step(-1)
             }
             .disabled(selection <= 0 && customCompare == nil)
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .accessibilityLabel(String(localized: "Previous Screenshot"))
             Text(pagerText)
-                .font(.k9(.caption, weight: .medium, design: .monospaced))
+                .font(.k9(.caption, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
-                .frame(minWidth: 96)
+                .frame(minWidth: K9TextScale.shared.scaled(96))
                 .fixedSize()
-            ScreenshotPagerButton(symbolName: "chevron.right", help: String(localized: "Next (→)")) {
+            K9IconButton(
+                symbolName: "chevron.right",
+                label: String(localized: "Next Screenshot"),
+                shortcut: "→",
+                disabledReason: String(localized: "This is the last screenshot.")
+            ) {
                 step(1)
             }
             .disabled(selection >= items.count - 1 && customCompare == nil)
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .accessibilityLabel(String(localized: "Next Screenshot"))
         }
     }
 
@@ -945,12 +957,12 @@ struct ScreenshotLightboxSheet: View {
                     K9SegmentOption(
                         id: ScreenshotCompareLayout.split.rawValue,
                         title: String(localized: "Split"),
-                        help: String(localized: "Show both shots, side by side or stacked to fit")
+                        help: String(localized: "Show both screenshots, side by side or stacked to fit.")
                     ),
                     K9SegmentOption(
                         id: ScreenshotCompareLayout.slider.rawValue,
                         title: String(localized: "Slider"),
-                        help: String(localized: "Overlay both shots and drag the handle to compare")
+                        help: String(localized: "Overlay both screenshots and drag the handle to compare.")
                     ),
                 ],
                 selection: compareLayout.rawValue
@@ -960,7 +972,7 @@ struct ScreenshotLightboxSheet: View {
                 }
             }
         } else if let pair = currentPair {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 K9SegmentedControl(
                     options: [
                         K9SegmentOption(id: ScreenshotPhase.before.rawValue, title: pair.before.style.label),
@@ -971,7 +983,7 @@ struct ScreenshotLightboxSheet: View {
                     side = ScreenshotPhase(rawValue: id) ?? .after
                 }
                 if showsHint {
-                    Text(String(localized: "Space to switch"))
+                    Text(String(localized: "Press Space to switch"))
                         .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
@@ -997,72 +1009,68 @@ struct ScreenshotLightboxSheet: View {
     }
 
     private var footerActions: some View {
-        let entries = visibleEntries
-        let inDraft = entries.filter { draftPaths.contains($0.shot.path) }
-        let allAdded = !entries.isEmpty && inDraft.count == entries.count
-        let label: String = {
-            if entries.count < 2 {
-                return allAdded ? String(localized: "In Chat") : String(localized: "Add to Chat")
-            }
-            if allAdded {
-                return String(localized: "Both in Chat")
-            }
-            return inDraft.count == 1 ? String(localized: "Add the Other to Chat") : String(localized: "Add Both to Chat")
-        }()
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             if isShowingCompare && compareLayout == .split {
-                Button {
+                K9IconButton(symbolName: "arrow.left.arrow.right", label: String(localized: "Swap Sides"), size: .large) {
                     withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                         isSwapped.toggle()
                     }
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                        .font(.k9Icon(12, weight: .semibold))
-                        .frame(width: 32, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(K9Surface.subtleFill(colorScheme)))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
-                .buttonStyle(K9PressableStyle(pressedScale: 0.95))
-                .help(String(localized: "Swap"))
-                .accessibilityLabel(String(localized: "Swap"))
             }
             if context.allowsChat {
-                Button {
-                    if allAdded {
-                        store.removeScreenshotsFromFollowupDraft(paths: Set(entries.map(\.shot.path)), taskId: context.task.id)
-                    } else {
-                        toggleDraft(entries.filter { !draftPaths.contains($0.shot.path) })
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: allAdded ? "checkmark" : "plus.bubble")
-                            .font(.k9Icon(12, weight: .semibold))
-                        Text(label)
-                            .lineLimit(1)
-                    }
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(allAdded ? K9Hue.blue.textColor : Color.white)
-                    .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(allAdded ? K9Hue.blue.baseColor.opacity(0.16) : ScreenshotLightboxPalette.accent)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(allAdded ? K9Hue.blue.baseColor.opacity(0.35) : Color.white.opacity(0.2), lineWidth: 0.5)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-                .buttonStyle(K9PressableStyle(pressedScale: 0.97))
-                .fixedSize()
-                .disabled(entries.isEmpty)
-                .help(allAdded ? String(localized: "In the Agent chat draft. Click to remove.") : String(localized: "Add to Agent chat"))
+                chatButton
             }
+        }
+    }
+
+    @ViewBuilder
+    private var chatButton: some View {
+        let entries = visibleEntries
+        let isAdded = isEveryEntryInDraft(entries)
+        let button = Button {
+            toggleChat(entries)
+        } label: {
+            K9ActionButtonLabel(
+                title: chatTitle(for: entries),
+                symbolName: ScreenshotDraftChip.symbolName(isInDraft: isAdded),
+                weight: isAdded ? .medium : .semibold
+            )
+        }
+        .fixedSize()
+        .disabled(entries.isEmpty)
+        .help(ScreenshotDraftChip.tooltip(isInDraft: isAdded))
+        if isAdded {
+            button.buttonStyle(.bordered)
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func isEveryEntryInDraft(_ entries: [ScreenshotGalleryEntry]) -> Bool {
+        let paths = Set(draftPaths)
+        return !entries.isEmpty && entries.allSatisfy { paths.contains($0.shot.path) }
+    }
+
+    private func chatTitle(for entries: [ScreenshotGalleryEntry]) -> String {
+        let isAdded = isEveryEntryInDraft(entries)
+        if entries.count < 2 {
+            return isAdded ? String(localized: "In Chat") : String(localized: "Add to Chat")
+        }
+        if isAdded {
+            return String(localized: "Both in Chat")
+        }
+        let paths = Set(draftPaths)
+        return entries.contains { paths.contains($0.shot.path) }
+            ? String(localized: "Add the Other to Chat")
+            : String(localized: "Add Both to Chat")
+    }
+
+    private func toggleChat(_ entries: [ScreenshotGalleryEntry]) {
+        if isEveryEntryInDraft(entries) {
+            toggleDraft(entries)
+        } else {
+            let paths = Set(draftPaths)
+            toggleDraft(entries.filter { !paths.contains($0.shot.path) })
         }
     }
 
@@ -1078,24 +1086,26 @@ struct ScreenshotLightboxSheet: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(eyebrowText)
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                     Text(itemTitle)
-                        .font(.k9(.headline, weight: .semibold))
+                        .font(.k9(.title, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(entries) { entry in
                     detailBlock(entry)
-                        .opacity(shownId == nil || shownId == entry.id ? 1 : 0.45)
+                        .opacity(shownId == nil || shownId == entry.id ? 1 : K9Layout.disabledOpacity)
                 }
             }
             .textSelection(.enabled)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
+            .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(ScreenshotLightboxPalette.sheet)
+        .background(K9Surface.canvasBackground(colorScheme))
     }
 
     private func detailBlock(_ entry: ScreenshotGalleryEntry) -> some View {
@@ -1107,25 +1117,22 @@ struct ScreenshotLightboxSheet: View {
             return "\(entry.shot.filename) · \(String(Int(size.width))) × \(String(Int(size.height)))"
         }()
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 7) {
-                ScreenshotPhasePill(style: entry.style, compact: true)
+            HStack(spacing: 8) {
+                K9MetaTag(text: entry.style.label, hue: entry.style.hue)
+                    .fixedSize()
                 Text(entry.numberText)
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer(minLength: 0)
                 if let check {
-                    HStack(spacing: 4) {
-                        Image(systemName: check.symbolName)
-                            .font(.k9Icon(10.5))
-                        Text(check.displayLabel)
-                            .font(.k9(.meta, weight: .medium))
-                    }
-                    .foregroundStyle(check.tone.textColor)
-                    .help(check.name)
+                    K9StatusBadge(text: check.displayLabel, tone: check.tone, symbolName: check.symbolName)
+                        .help(check.name)
                 }
             }
             Text(title)
                 .font(.k9(.body, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             if let notes {
@@ -1235,121 +1242,41 @@ struct ScreenshotLightboxSheet: View {
     }
 }
 
-private struct ScreenshotPhasePill: View {
-    let style: ScreenshotPhaseStyle
-    var compact: Bool = false
-
-    var body: some View {
-        Text(style.label)
-            .font(.k9(compact ? .meta : .caption, weight: .bold))
-            .foregroundStyle(style.textColor)
-            .lineLimit(1)
-            .padding(.horizontal, compact ? 7 : 8)
-            .padding(.vertical, compact ? 2 : 3)
-            .background(RoundedRectangle(cornerRadius: compact ? 5 : 6, style: .continuous).fill(style.pillFill))
-            .fixedSize()
-    }
-}
-
-private struct ScreenshotToolbarGroup<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        HStack(spacing: 0) {
-            content()
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .fixedSize()
-    }
-}
-
-private struct ScreenshotToolbarGroupDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.12))
-            .frame(width: 0.5, height: 16)
-    }
-}
-
-private struct ScreenshotToolbarIconButton: View {
-    let symbolName: String
-    let help: String
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(13, weight: .medium))
-                .foregroundStyle(isHovered && isEnabled ? Color.primary : Color.primary.opacity(0.82))
-                .frame(width: 30, height: 28)
-                .background(isHovered && isEnabled ? Color.primary.opacity(0.06) : Color.clear)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.4)
-        .help(help)
-        .accessibilityLabel(help)
-        .onHover { hovering in
-            isHovered = hovering
-        }
-    }
-}
-
-private struct ScreenshotPagerButton: View {
-    let symbolName: String
-    let help: String
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(11, weight: .bold))
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.94))
-        .opacity(isEnabled ? 1 : 0.35)
-        .help(help)
-    }
-}
-
-private struct ScreenshotLightboxRailRow: View {
+private struct ScreenshotLightboxRailRow: View, Equatable {
     let item: ScreenshotLightboxItem
     let isSelected: Bool
+    let isWindowKey: Bool
     let draftPaths: Set<String>
+    let colorScheme: ColorScheme
     let action: () -> Void
 
     @State private var isHovered = false
 
+    static func == (lhs: ScreenshotLightboxRailRow, rhs: ScreenshotLightboxRailRow) -> Bool {
+        lhs.item == rhs.item
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isWindowKey == rhs.isWindowKey
+            && lhs.draftPaths == rhs.draftPaths
+            && lhs.colorScheme == rhs.colorScheme
+    }
+
+    private var isEmphasized: Bool {
+        isSelected && isWindowKey
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if let pair = item.pair {
-                        ScreenshotNumberBadge(number: pair.number, size: 16)
+                        ScreenshotNumberBadge(number: pair.number, isOnAccent: isEmphasized)
                     }
                     Text(item.title)
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.7))
+                        .foregroundStyle(isEmphasized ? Color.white : K9TextColor.primary)
                         .lineSpacing(1.5)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .topLeading)
+                        .lineLimit(2, reservesSpace: true)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 HStack(alignment: .bottom, spacing: 6) {
                     ForEach(item.entries) { entry in
@@ -1359,17 +1286,21 @@ private struct ScreenshotLightboxRailRow: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(isSelected ? Color.primary.opacity(0.08) : (isHovered ? Color.primary.opacity(0.04) : Color.clear)))
-            .overlay(shape.strokeBorder(isSelected ? Color.primary.opacity(0.18) : Color.clear, lineWidth: 1))
-            .contentShape(shape)
+            .background(
+                K9RowBackground(
+                    kind: .content(isWindowKey: isWindowKey),
+                    isSelected: isSelected,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(item.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
+            isHovered = hovering
         }
     }
 
@@ -1377,18 +1308,17 @@ private struct ScreenshotLightboxRailRow: View {
         let ratio = entry.aspectRatio
         let height = floor(min(ratio < 1 ? 122 : 64, 84 / ratio))
         let width = (height * ratio).rounded()
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
         return ZStack(alignment: .bottomLeading) {
             K9AsyncThumbnailImage(url: entry.shot.url, contentMode: .fill)
                 .frame(width: width, height: height, alignment: .top)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                )
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5))
             Text(entry.style.label)
-                .font(.k9(.micro, weight: .bold))
+                .font(.k9(.micro, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(Capsule().fill(entry.style.tagFill))
@@ -1398,13 +1328,14 @@ private struct ScreenshotLightboxRailRow: View {
         .overlay(alignment: .topTrailing) {
             if draftPaths.contains(entry.shot.path) {
                 Image(systemName: "checkmark")
-                    .font(.k9Icon(8, weight: .heavy))
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                     .foregroundStyle(.white)
                     .k9IconSlot(16, height: 16)
-                    .background(Circle().fill(ScreenshotLightboxPalette.accent))
-                    .overlay(Circle().strokeBorder(ScreenshotLightboxPalette.rail, lineWidth: 1.5))
+                    .background(Circle().fill(Color.accentColor))
+                    .overlay(Circle().strokeBorder(K9Surface.listBackground(colorScheme), lineWidth: 1))
                     .offset(x: 4, y: -4)
-                    .help(String(localized: "In the chat draft"))
+                    .help(String(localized: "Attached to your next message"))
+                    .accessibilityLabel(String(localized: "Attached to your next message"))
             }
         }
     }

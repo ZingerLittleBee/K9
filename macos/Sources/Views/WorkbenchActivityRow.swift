@@ -4,8 +4,6 @@ struct WorkbenchActivityRow: View {
     let activity: WorkbenchActivity?
     var isStreamingResponse: Bool = false
 
-    @Environment(\.colorScheme) private var colorScheme
-
     private var isWriting: Bool {
         activity?.phase == "writing"
     }
@@ -19,10 +17,10 @@ struct WorkbenchActivityRow: View {
             return WorkbenchFormat.activityLabel(activity)
         }
         if isWriting {
-            return String(localized: "Writing the document")
+            return String(localized: "Writing the document…")
         }
         if isStreamingResponse {
-            return String(localized: "Responding")
+            return String(localized: "Responding…")
         }
         return WorkbenchFormat.activityLabel(activity)
     }
@@ -37,54 +35,66 @@ struct WorkbenchActivityRow: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(alignment: .center, spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.8)
-                    .frame(width: 16, height: 16)
-                if let activity, activity.phase == "tool", let name = activity.toolName {
-                    Image(systemName: WorkbenchFormat.toolSymbol(name))
-                        .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                } else if isWriting {
-                    Image(systemName: "square.and.pencil")
-                        .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                } else if isStreamingResponse {
-                    Image(systemName: "text.bubble")
-                        .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                }
-                Text(label)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
+            Group {
                 if let detail = detailText {
-                    Text(verbatim: detail)
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 6)
-                if let activity {
-                    Text(String(localized: "Step \(activity.step)"))
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    Text(WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: context.date))
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
+                    ViewThatFits(in: .horizontal) {
+                        row(detail: detail, now: context.date)
+                        row(detail: nil, now: context.date)
+                    }
+                } else {
+                    row(detail: nil, now: context.date)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
+            .padding(K9Layout.wellInset)
+            .k9WellSurface()
+        }
+    }
+
+    private func row(detail: String?, now: Date) -> some View {
+        let detailWidth = K9TextScale.shared.scaled(72)
+        return HStack(alignment: .center, spacing: 8) {
+            K9Spinner()
+            if let activity, activity.phase == "tool", let name = activity.toolName {
+                Image(systemName: WorkbenchFormat.toolSymbol(name))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+            } else if isWriting {
+                Image(systemName: "pencil")
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+            } else if isStreamingResponse {
+                Image(systemName: "text.bubble")
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+            }
+            Text(label)
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if let detail {
+                Text(verbatim: detail)
+                    .font(.k9(.meta, design: isTool ? .monospaced : .default))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(minWidth: detailWidth, idealWidth: detailWidth, maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer(minLength: 6)
+            }
+            if let activity {
+                Text(String(localized: "Step \(activity.step)"))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .fixedSize()
+                Text(WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: now))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .fixedSize()
+            }
         }
     }
 }

@@ -4,17 +4,23 @@ struct WorkbenchQuestionCard: View {
     @Bindable var store: K9Store
     let question: WorkbenchQuestion
     let sessionId: String
-    let canAnswer: Bool
+    let disabledReason: String?
+    let isSending: Bool
+    let isPrimaryAsk: Bool
     var compact: Bool = false
     var onOpenView: ((String, WorkbenchTaskView) -> Void)?
     var onWriteOwn: (() -> Void)?
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var isEditing = false
+    @State private var submittingOption: Int?
 
     private static let viewLinkScheme = "k9view"
+
+    private var canAnswer: Bool {
+        disabledReason == nil && !isSending
+    }
 
     private var draft: [Int: String] {
         store.workbenchQuestionDrafts[question.id] ?? [:]
@@ -29,23 +35,20 @@ struct WorkbenchQuestionCard: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        K9Card(padding: compact ? 12 : K9Layout.cardInset) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(question.isOpen ? String(localized: "Waiting for you") : String(localized: "Changing your answer"))
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(question.isOpen ? K9Hue.amber.textColor : K9TextColor.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(question.isOpen ? K9Hue.amber.softFillColor : K9Surface.subtleFill(colorScheme))
-                    )
-                    .fixedSize()
+                K9StatusBadge(
+                    text: question.isOpen ? String(localized: "Waiting for You") : String(localized: "Changing Your Answer"),
+                    tone: question.isOpen ? .amber : .gray,
+                    symbolName: question.isOpen ? TaskStatus.awaitingInput.symbolName : "pencil"
+                )
+                .fixedSize()
                 Text(question.title)
                     .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 dismissButton
             }
@@ -64,42 +67,31 @@ struct WorkbenchQuestionCard: View {
                         itemRow(item, index: index)
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 14)
             }
             if let guidance {
                 Text(guidance)
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
+                    .padding(.top, 14)
             }
             K9FlowLayout(spacing: 8, lineSpacing: 8) {
+                if let onWriteOwn {
+                    K9TextButton(
+                        title: String(localized: "Write My Own"),
+                        disabledReason: disabledReason,
+                        action: onWriteOwn
+                    )
+                    .disabled(!canAnswer)
+                    .padding(.trailing, 4)
+                }
                 ForEach(orderedOptions, id: \.offset) { index, option in
                     optionButton(option, index: index)
                 }
-                if let onWriteOwn {
-                    Button(String(localized: "Write my own…"), action: onWriteOwn)
-                        .buttonStyle(.plain)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 5)
-                        .disabled(!canAnswer)
-                }
             }
-            .padding(.top, 12)
+            .padding(.top, 14)
         }
-        .padding(.horizontal, compact ? 12 : 14)
-        .padding(.vertical, compact ? 11 : 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == Self.viewLinkScheme,
                   let view = WorkbenchTaskView(rawValue: String(url.absoluteString.dropFirst(Self.viewLinkScheme.count + 1))),
@@ -113,36 +105,37 @@ struct WorkbenchQuestionCard: View {
         })
     }
 
+    private var recommendedOption: Int? {
+        question.options.firstIndex(where: \.isRecommended)
+    }
+
     private var orderedOptions: [(offset: Int, element: WorkbenchQuestionOption)] {
         let options = Array(question.options.enumerated())
-        return options.filter(\.element.isRecommended) + options.filter { !$0.element.isRecommended }
+        return options.filter { $0.offset != recommendedOption } + options.filter { $0.offset == recommendedOption }
     }
 
     private var guidance: String? {
-        let rule = question.items.isEmpty ? nil : String(localized: "Points you don't mark count as accepted.")
-        guard let rule, let reason = question.reason else { return rule ?? question.reason }
-        return rule.hasSuffix("。") ? rule + reason : "\(rule) \(reason)"
+        guard !question.items.isEmpty else { return question.reason }
+        guard let reason = question.reason else {
+            return String(localized: "Points you don't mark count as accepted.")
+        }
+        return String(localized: "Points you don't mark count as accepted. \(reason)")
     }
 
     private var dismissButton: some View {
-        let help = question.isOpen ? String(localized: "This no longer needs an answer") : String(localized: "Keep my answer")
-        return Button {
+        K9IconButton(
+            symbolName: "xmark",
+            label: question.isOpen ? String(localized: "Close Question") : String(localized: "Keep My Answer"),
+            size: .compact,
+            disabledReason: disabledReason
+        ) {
             if question.isOpen {
                 Task { await store.closeWorkbenchQuestion(question.id, in: sessionId) }
             } else {
                 stopEditing()
             }
-        } label: {
-            Image(systemName: "xmark")
-                .font(.k9Icon(10, weight: .semibold))
-                .foregroundStyle(K9TextColor.tertiary)
-                .frame(width: 20, height: 20)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!canAnswer)
-        .help(help)
-        .accessibilityLabel(help)
+        .disabled(question.isOpen && !canAnswer)
     }
 
     private func itemRow(_ item: WorkbenchQuestionItem, index: Int) -> some View {
@@ -156,17 +149,18 @@ struct WorkbenchQuestionCard: View {
                     .frame(minWidth: 12, alignment: .trailing)
                 Text(itemText(item))
                     .font(.k9(compact ? .caption : .body))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
+                    .tint(K9Hue.blue.textColor)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle(isOn: marking(index)) {
-                    Text(String(localized: "Change it"))
+                    Text(String(localized: "workbench.question.change", defaultValue: "Change"))
                         .font(.k9(.caption, weight: .medium))
                 }
                 .toggleStyle(.button)
                 .controlSize(.small)
-                .disabled(!canAnswer)
+                .k9Disabled(disabledReason, when: isSending)
                 .fixedSize()
                 .accessibilityLabel(String(localized: "Change point \(String(index + 1))"))
             }
@@ -180,7 +174,7 @@ struct WorkbenchQuestionCard: View {
                     .textFieldStyle(.plain)
                     .font(.k9(.caption))
                     .lineLimit(1...4)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .k9InputSurface(isEditor: true)
                     .padding(.leading, 22)
@@ -207,25 +201,28 @@ struct WorkbenchQuestionCard: View {
 
     private static func linkTitle(for view: WorkbenchTaskView) -> String {
         switch view {
-        case .result: return String(localized: "See the report")
-        case .screenshots: return String(localized: "See the screenshot")
-        case .changes: return String(localized: "See the changes")
-        case .chat: return String(localized: "See the chat")
+        case .result: return String(localized: "See the Report")
+        case .screenshots: return String(localized: "See the Screenshot")
+        case .changes: return String(localized: "See the Changes")
+        case .chat: return String(localized: "See the Conversation")
         }
     }
 
     @ViewBuilder
     private func optionButton(_ option: WorkbenchQuestionOption, index: Int) -> some View {
+        let isFilled = isPrimaryAsk && index == recommendedOption
         let button = Button {
             answer(index)
         } label: {
-            Text(option.label)
-                .font(.k9(.caption, weight: .medium))
-                .lineLimit(1)
+            K9ActionButtonLabel(
+                title: option.label,
+                weight: isFilled ? .semibold : .medium,
+                isLoading: isSending && submittingOption == index
+            )
         }
-        .controlSize(.regular)
-        .disabled(!canAnswer)
-        if option.isRecommended {
+        .controlSize(.small)
+        .k9Disabled(disabledReason, when: isSending)
+        if isFilled {
             button.buttonStyle(.borderedProminent)
         } else {
             button.buttonStyle(.bordered)
@@ -233,22 +230,26 @@ struct WorkbenchQuestionCard: View {
     }
 
     private var resolvedRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: question.state == "answered" ? "checkmark" : "minus")
-                .font(.k9Icon(10, weight: .semibold))
-                .foregroundStyle(K9TextColor.tertiary)
+        let isAnswered = question.state == "answered"
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: isAnswered ? "checkmark.circle.fill" : "minus.circle")
+                .font(.k9Icon(K9IconSize.compact, weight: .semibold))
+                .foregroundStyle(isAnswered ? K9Hue.green.symbolColor : K9TextColor.secondary)
                 .k9IconSlot(14)
+                .accessibilityHidden(true)
             Text(resolvedText)
                 .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            if question.state == "answered" {
-                Button(String(localized: "Change answer"), action: startEditing)
-                    .buttonStyle(.link)
-                    .font(.k9(.caption, weight: .medium))
-                    .disabled(!canAnswer)
-                    .fixedSize()
+            if isAnswered {
+                K9TextButton(
+                    title: String(localized: "Change Answer"),
+                    disabledReason: disabledReason,
+                    action: startEditing
+                )
+                .disabled(!canAnswer)
+                .fixedSize()
             }
             Spacer(minLength: 0)
         }
@@ -312,10 +313,12 @@ struct WorkbenchQuestionCard: View {
             taskIds: [],
             reply: WorkbenchReply(questionId: question.id, option: index, changes: changes)
         )
+        submittingOption = index
         Task {
             if await store.sendWorkbenchMessage(outgoing, to: sessionId) {
                 isEditing = false
             }
+            submittingOption = nil
         }
     }
 }

@@ -216,14 +216,12 @@ private struct LiveRexSplitSessionPane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
-    private static let focusFadeAnimation: Animation = .easeOut(duration: 0.15)
-
     var body: some View {
         let isDimmed = showsSplitChrome && !isFocusedPane
         let isDarkSurface = K9TerminalHex.luminance(viewState.backgroundColor) < 128
         let contentFadeOpacity: Double = isDimmed ? (isDarkSurface ? 0.24 : 0.28) : 0
         let surfaceRecessOpacity: Double = isDimmed ? (isDarkSurface ? 0.14 : 0.03) : 0
-        let fadeAnimation: Animation? = reduceMotion ? nil : Self.focusFadeAnimation
+        let fadeAnimation = K9Motion.selectionSpring(reduceMotion: reduceMotion)
 
         ZStack {
             LiveRexCanvasBackground(viewState: viewState)
@@ -345,108 +343,40 @@ private struct LiveRexSplitDivider: View {
     let seamColor: Color
     let onResize: (Double, Bool) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-    @State private var isDragging = false
-    @State private var cursorPushed = false
     @State private var dragStartRatio: Double?
-    @State private var dragSpan: CGFloat?
     @State private var lastRatio: Double?
 
     private static let minRatio: Double = 0.15
     private static let maxRatio: Double = 0.85
-    private static let hitThickness: CGFloat = 7
 
-    private var resizeCursor: NSCursor {
-        divider.direction == .horizontal ? .resizeLeftRight : .resizeUpDown
-    }
-
-    private func syncCursor() {
-        let shouldShow = isHovered || isDragging
-        if shouldShow && !cursorPushed {
-            resizeCursor.push()
-            cursorPushed = true
-        } else if !shouldShow && cursorPushed {
-            NSCursor.pop()
-            cursorPushed = false
-        }
-    }
-
-    private var lineColor: Color {
-        if isDragging {
-            return Color.accentColor.opacity(0.75)
-        }
-        if isHovered {
-            return Color.primary.opacity(colorScheme == .dark ? 0.24 : 0.22)
-        }
-        return seamColor
-    }
-
-    private var lineThickness: CGFloat {
-        (isDragging || isHovered) ? 1.5 : 1
+    private var span: CGFloat {
+        let length = divider.direction == .horizontal ? divider.parentRect.width : divider.parentRect.height
+        return max(1, length - 1)
     }
 
     var body: some View {
-        let isHorizontal = divider.direction == .horizontal
-        let hitWidth = isHorizontal ? Self.hitThickness : max(0, divider.dividerRect.width)
-        let hitHeight = isHorizontal ? max(0, divider.dividerRect.height) : Self.hitThickness
-        let offsetX = isHorizontal ? divider.dividerRect.midX - Self.hitThickness / 2 : divider.dividerRect.minX
-        let offsetY = isHorizontal ? divider.dividerRect.minY : divider.dividerRect.midY - Self.hitThickness / 2
-
-        ZStack {
-            Rectangle()
-                .fill(lineColor)
-                .frame(
-                    width: isHorizontal ? lineThickness : nil,
-                    height: isHorizontal ? nil : lineThickness
-                )
-        }
-        .frame(width: hitWidth, height: hitHeight)
-        .contentShape(Rectangle())
-        .offset(x: offsetX, y: offsetY)
-        .onHover { hovering in
-            isHovered = hovering
-            syncCursor()
-        }
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    if !isDragging {
-                        isDragging = true
-                        dragStartRatio = divider.ratio
-                        let rawSpan = isHorizontal ? divider.parentRect.width : divider.parentRect.height
-                        dragSpan = max(1, rawSpan - 1)
-                        syncCursor()
-                    }
-                    let baseRatio = dragStartRatio ?? divider.ratio
-                    let span = dragSpan ?? max(1, (isHorizontal ? divider.parentRect.width : divider.parentRect.height) - 1)
-                    let delta = isHorizontal ? value.translation.width : value.translation.height
-                    let nextRatio = min(max(baseRatio + Double(delta / span), Self.minRatio), Self.maxRatio)
-                    lastRatio = nextRatio
-                    onResize(nextRatio, false)
-                }
-                .onEnded { _ in
-                    if isDragging {
-                        let finalRatio = lastRatio ?? divider.ratio
-                        isDragging = false
-                        dragStartRatio = nil
-                        dragSpan = nil
-                        lastRatio = nil
-                        syncCursor()
-                        onResize(finalRatio, true)
-                    }
-                }
+        K9ColumnResizeDivider(
+            axis: divider.direction == .horizontal ? .horizontal : .vertical,
+            seamColor: seamColor,
+            onDragBegan: {
+                dragStartRatio = divider.ratio
+            },
+            onDragChanged: { translation in
+                let baseRatio = dragStartRatio ?? divider.ratio
+                let ratio = min(max(baseRatio + Double(translation / span), Self.minRatio), Self.maxRatio)
+                lastRatio = ratio
+                onResize(ratio, false)
+            },
+            onDragEnded: {
+                onResize(lastRatio ?? divider.ratio, true)
+                dragStartRatio = nil
+                lastRatio = nil
+            },
+            onReset: {
+                onResize(0.5, true)
+            }
         )
-        .onTapGesture(count: 2) {
-            onResize(0.5, true)
-        }
-        .onDisappear {
-            isHovered = false
-            isDragging = false
-            dragStartRatio = nil
-            dragSpan = nil
-            lastRatio = nil
-            syncCursor()
-        }
+        .frame(width: divider.dividerRect.width, height: divider.dividerRect.height)
+        .offset(x: divider.dividerRect.minX, y: divider.dividerRect.minY)
     }
 }

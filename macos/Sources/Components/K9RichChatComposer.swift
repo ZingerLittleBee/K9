@@ -375,7 +375,7 @@ private struct K9ComposerTextEditor: NSViewRepresentable {
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.font = .systemFont(ofSize: fontSize)
-        textView.textColor = .labelColor
+        textView.textColor = K9TextColor.primaryNSColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: 0, height: Self.verticalInset)
         textView.textContainer?.lineFragmentPadding = 0
@@ -547,6 +547,7 @@ public struct K9RichChatComposer: View {
     public var isRunning: Bool
     public var isSending: Bool
     public var isDisabled: Bool
+    public var disabledReason: String?
     public var selectedEngine: Binding<String?>?
     public var availableEngines: [String]
     public var defaultEngine: String?
@@ -562,7 +563,6 @@ public struct K9RichChatComposer: View {
     @State private var editorHeight: CGFloat = K9ComposerTextEditor.minHeight
     @State private var isDropTargeted: Bool = false
     @State private var hasMarkedText: Bool = false
-    @State private var isEnginePopoverOpen: Bool = false
     @State private var fallbackController = K9RichComposerController()
     @State private var preparationTasks: [UUID: Task<Void, Never>] = [:]
 
@@ -573,6 +573,7 @@ public struct K9RichChatComposer: View {
         isRunning: Bool = false,
         isSending: Bool = false,
         isDisabled: Bool = false,
+        disabledReason: String? = nil,
         selectedEngine: Binding<String?>? = nil,
         availableEngines: [String] = [],
         defaultEngine: String? = nil,
@@ -588,7 +589,8 @@ public struct K9RichChatComposer: View {
         self.placeholder = placeholder
         self.isRunning = isRunning
         self.isSending = isSending
-        self.isDisabled = isDisabled
+        self.isDisabled = isDisabled || disabledReason != nil
+        self.disabledReason = disabledReason
         self.selectedEngine = selectedEngine
         self.availableEngines = availableEngines
         self.defaultEngine = defaultEngine
@@ -605,9 +607,9 @@ public struct K9RichChatComposer: View {
             return placeholder
         }
         if isRunning {
-            return String(localized: "Agent is running. Write a follow-up to queue it…")
+            return String(localized: "Write a follow-up to queue it")
         }
-        return String(localized: "Ask the Agent a question or request a follow-up change…")
+        return String(localized: "Ask the agent a question, or request a change")
     }
 
     private var activeController: K9RichComposerController {
@@ -663,7 +665,7 @@ public struct K9RichChatComposer: View {
 
             editorSection
                 .padding(.horizontal, 12)
-                .padding(.top, attachments.isEmpty ? 9 : 6)
+                .padding(.top, attachments.isEmpty ? 8 : 6)
                 .padding(.bottom, 6)
 
             toolbarSection
@@ -671,18 +673,11 @@ public struct K9RichChatComposer: View {
                 .padding(.bottom, 8)
         }
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06), radius: 10, y: 3)
-                if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.08))
-                }
-            }
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
+                .fill(K9Surface.inputFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
                 .strokeBorder(cardBorderColor, lineWidth: cardBorderWidth)
         )
         .dropDestination(for: K9ComposerDropTransfer.self) { items, _ in
@@ -762,227 +757,133 @@ public struct K9RichChatComposer: View {
     }
 
     private var toolbarSection: some View {
-        HStack(alignment: .center, spacing: 6) {
+        ViewThatFits(in: .horizontal) {
+            toolbarRow(includesRexToggle: true)
+            VStack(alignment: .leading, spacing: 6) {
+                if let openInRex {
+                    openInRexToggle(binding: openInRex)
+                }
+                toolbarRow(includesRexToggle: false)
+            }
+        }
+    }
+
+    private func toolbarRow(includesRexToggle: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
             attachImageButton
 
             if let selectedEngine, !availableEngines.isEmpty {
                 enginePicker(selection: selectedEngine)
             }
 
-            if let openInRex {
+            if includesRexToggle, let openInRex {
                 openInRexToggle(binding: openInRex)
             }
 
-            Spacer(minLength: 6)
-
-            Text(String(localized: "Enter to send · Shift+Enter for new line · ⌘V to paste image"))
-                .font(.k9(.meta))
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .offset(y: metaOpticalYOffset)
-                .frame(height: 28, alignment: .center)
-                .layoutPriority(-1)
+            ViewThatFits(in: .horizontal) {
+                keyHint(String(localized: "⏎ to send · ⇧⏎ for a new line · ⌘V to paste an image"))
+                keyHint(String(localized: "⏎ to send · ⇧⏎ for a new line"))
+                Color.clear.frame(width: 0, height: 28)
+            }
+            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            .layoutPriority(-1)
 
             primaryActionButton
         }
     }
 
+    private func keyHint(_ text: String) -> some View {
+        Text(text)
+            .font(.k9(.meta))
+            .foregroundStyle(K9TextColor.tertiary)
+            .lineLimit(1)
+            .offset(y: metaOpticalYOffset)
+            .frame(minHeight: 28, alignment: .center)
+    }
+
     private var attachImageButton: some View {
-        Button {
-            presentImagePicker()
-        } label: {
-            Image(systemName: "photo.badge.plus")
-                .font(.k9Icon(12, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        K9IconButton(
+            symbolName: "paperclip",
+            label: String(localized: "Attach Images…"),
+            size: .large,
+            disabledReason: disabledReason,
+            action: presentImagePicker
+        )
         .disabled(isDisabled)
-        .help(String(localized: "Attach images"))
-        .accessibilityLabel(String(localized: "Attach images"))
     }
 
     private func enginePicker(selection: Binding<String?>) -> some View {
-        let currentValue = selection.wrappedValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isUsingDefault = currentValue == nil || currentValue?.isEmpty == true
-        let effectiveEngine = isUsingDefault ? defaultEngine : currentValue
-        let titleText: String = {
-            if let currentValue, !currentValue.isEmpty {
-                return K9HarnessMark.displayTitle(for: currentValue)
-            }
-            if let defaultEngine, !defaultEngine.isEmpty {
-                return K9HarnessMark.displayTitle(for: defaultEngine)
-            }
-            return String(localized: "Default")
-        }()
+        let trimmed = selection.wrappedValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let current = trimmed.isEmpty ? nil : trimmed
+        let engines = current.map { availableEngines.contains($0) ? availableEngines : availableEngines + [$0] } ?? availableEngines
+        let defaultTitle = defaultEngine.flatMap { engine in
+            engine.isEmpty ? nil : String(localized: "Default (\(K9HarnessMark.displayTitle(for: engine)))")
+        } ?? String(localized: "Default")
 
-        return Button {
-            isEnginePopoverOpen.toggle()
-        } label: {
-            HStack(spacing: 4.5) {
-                K9HarnessIcon(name: effectiveEngine, size: 12)
-                Text(titleText)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.k9Icon(8.5, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isEnginePopoverOpen ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+        return Picker(
+            String(localized: "Engine"),
+            selection: Binding<String?>(
+                get: { current },
+                set: { selection.wrappedValue = $0 }
             )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .disabled(isDisabled)
-        .help(String(localized: "Choose engine for this follow-up"))
-        .popover(isPresented: $isEnginePopoverOpen, arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                engineOptionRow(
-                    iconName: defaultEngine,
-                    title: defaultEngine.flatMap { $0.isEmpty ? nil : String(localized: "Default (\(K9HarnessMark.displayTitle(for: $0)))") } ?? String(localized: "Default"),
-                    isSelected: isUsingDefault
-                ) {
-                    selection.wrappedValue = nil
-                    isEnginePopoverOpen = false
-                }
-                Divider()
-                    .padding(.vertical, 3)
-                ForEach(availableEngines, id: \.self) { engine in
-                    engineOptionRow(
-                        iconName: engine,
-                        title: K9HarnessMark.displayTitle(for: engine),
-                        isSelected: currentValue == engine
-                    ) {
-                        selection.wrappedValue = engine
-                        isEnginePopoverOpen = false
-                    }
-                }
+        ) {
+            engineLabel(defaultTitle, engine: defaultEngine)
+                .tag(String?.none)
+            Divider()
+            ForEach(engines, id: \.self) { engine in
+                engineLabel(K9HarnessMark.displayTitle(for: engine), engine: engine)
+                    .tag(String?.some(engine))
             }
-            .padding(6)
-            .frame(minWidth: 180)
-            .focusEffectDisabled()
         }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        .k9Disabled(disabledReason, when: isDisabled, help: String(localized: "Choose the engine for this follow-up."))
     }
 
-    private func engineOptionRow(
-        iconName: String?,
-        title: String,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                K9HarnessIcon(name: iconName, size: 13)
+    @ViewBuilder
+    private func engineLabel(_ title: String, engine: String?) -> some View {
+        if let image = K9HarnessMark.menuNSImage(for: engine, pointSize: 14) {
+            Label {
                 Text(title)
-                    .font(.k9(.caption, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 10)
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
+            } icon: {
+                Image(nsImage: image)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.12) : Color.clear)
-            )
-            .contentShape(Rectangle())
+        } else {
+            Text(title)
         }
-        .buttonStyle(.plain)
     }
 
     private func openInRexToggle(binding: Binding<Bool>) -> some View {
-        let isOn = binding.wrappedValue
-        return Button {
-            binding.wrappedValue.toggle()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "terminal")
-                    .font(.k9Icon(10, weight: .semibold))
-                Text(String(localized: "Open in Rex"))
-                    .font(.k9(.meta, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isOn ? Color.accentColor : K9TextColor.secondary)
-            .padding(.horizontal, 7)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isOn ? Color.accentColor.opacity(0.14) : K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(isOn ? Color.accentColor.opacity(0.4) : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .help(String(localized: "Open Rex terminal after sending"))
+        K9CheckboxRow(title: String(localized: "Open in Rex.app"), isOn: binding)
+            .fixedSize()
+            .k9Disabled(disabledReason, when: isDisabled, help: String(localized: "Opens Rex.app after you send."))
     }
 
     @ViewBuilder
     private var primaryActionButton: some View {
         if showsStopAction {
-            Button {
+            K9ComposerActionButton(
+                role: .stop,
+                symbolName: "stop.fill",
+                label: String(localized: "Stop Run"),
+                disabledReason: disabledReason
+            ) {
                 onStop?()
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.k9Icon(9.5, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(K9Hue.red.solidFillColor))
             }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.92))
-            .help(String(localized: "Stop the agent"))
-            .accessibilityLabel(String(localized: "Stop"))
+            .disabled(isDisabled)
         } else {
-            let queues = isRunning
-            Button {
-                if canSubmit {
-                    onSubmit()
-                }
-            } label: {
-                Group {
-                    if isSending || hasPreparingAttachments {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.68)
-                    } else {
-                        Image(systemName: queues ? "text.append" : "arrow.up")
-                            .font(.k9Icon(queues ? 11 : 12, weight: .bold))
-                            .foregroundStyle(canSubmit ? Color.white : K9TextColor.tertiary)
-                    }
-                }
-                .frame(width: 28, height: 28)
-                .background(
-                    Circle().fill(
-                        canSubmit
-                            ? (queues ? K9Hue.purple.solidFillColor : Color.accentColor)
-                            : K9Surface.subtleFill(colorScheme)
-                    )
-                )
-            }
-            .buttonStyle(K9PressableStyle(pressedScale: 0.92))
+            K9ComposerActionButton(
+                role: .submit,
+                symbolName: isRunning ? "text.append" : "arrow.up",
+                label: isRunning ? String(localized: "Queue") : String(localized: "Send"),
+                shortcut: "⏎",
+                isLoading: isSending || hasPreparingAttachments,
+                disabledReason: disabledReason,
+                action: onSubmit
+            )
             .disabled(!canSubmit)
-            .help(queues ? String(localized: "Queue follow-up (⏎)") : String(localized: "Send (⏎)"))
-            .accessibilityLabel(queues ? String(localized: "Queue") : String(localized: "Send"))
         }
     }
 

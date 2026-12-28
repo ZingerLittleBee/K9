@@ -65,7 +65,7 @@ private struct WorkbenchImageTile: View {
     var body: some View {
         Button(action: onOpen) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
                     .fill(K9Surface.subtleFill(colorScheme))
                 if let thumbnail {
                     Image(nsImage: thumbnail)
@@ -75,9 +75,9 @@ private struct WorkbenchImageTile: View {
                         .frame(width: size.width, height: size.height)
                 } else if failed {
                     VStack(spacing: 4) {
-                        Image(systemName: "photo.badge.exclamationmark")
-                            .font(.k9Icon(16, weight: .medium))
-                        Text(String(localized: "Image unavailable"))
+                        Image(systemName: "photo")
+                            .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                        Text(String(localized: "Couldn't load the image."))
                             .font(.k9(.micro))
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
@@ -85,20 +85,19 @@ private struct WorkbenchImageTile: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .padding(8)
                 } else {
-                    ProgressView()
-                        .controlSize(.small)
+                    K9Spinner(size: .area)
                 }
             }
             .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
                     .strokeBorder(
-                        isHovered ? Color.accentColor.opacity(0.6) : K9Surface.hairlineBorder(colorScheme),
-                        lineWidth: isHovered ? 1 : 0.5
+                        isHovered ? K9Surface.strongBorder(colorScheme) : K9Surface.hairlineBorder(colorScheme),
+                        lineWidth: 0.5
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in

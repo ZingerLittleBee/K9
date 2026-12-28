@@ -20,16 +20,14 @@ struct WorkbenchContextPanel: View {
         VStack(spacing: 0) {
             header
             seam
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let session {
-                        conversationContent(session)
-                    } else {
-                        nowContent
-                    }
+            Group {
+                if let session {
+                    conversationContent(session)
+                } else {
+                    nowContent
                 }
-                .padding(.bottom, 16)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let session {
                 seam
                 footer(session)
@@ -48,57 +46,33 @@ struct WorkbenchContextPanel: View {
         HStack(alignment: .center, spacing: 8) {
             Text(session == nil ? String(localized: "K9 Now") : String(localized: "This Conversation"))
                 .font(.k9(.body, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             WorkbenchPanelToggle(store: store, isPanelVisible: true)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
+        .padding(.horizontal, 12)
         .frame(height: WorkbenchPanelToggle.headerHeight)
     }
 
-    @ViewBuilder
     private func conversationContent(_ session: WorkbenchSessionSummary) -> some View {
         let overview = store.workbenchThreadOverview(for: session)
-        Group {
-            if overview.steps.isEmpty && overview.mentioned.isEmpty {
-                Text(String(localized: "Tasks the agent reads or starts in this conversation show up here."))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(16)
-            }
-            if !overview.steps.isEmpty {
-                collapsibleSection(String(localized: "Progress"), isExpanded: showsProgress) {
-                    showsProgress.toggle()
-                } content: {
-                    ForEach(overview.steps) { step in
-                        WorkbenchProgressStepRow(step: step) {
-                            if let task = step.task {
-                                store.openWorkbenchTask(task.id)
-                            }
-                        }
+        return Group {
+            if store.workbenchMessagesBySessionId[session.id] == nil && session.messageCount > 0 {
+                missingMessages(session)
+            } else if overview.steps.isEmpty && overview.mentioned.isEmpty {
+                K9EmptyState(
+                    symbolName: "checklist",
+                    title: String(localized: "No Tasks Yet"),
+                    message: String(localized: "Tasks K9 Agent reads or starts in this conversation show up here.")
+                )
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        conversationSections(overview)
                     }
-                }
-            }
-            if !overview.outputs.isEmpty {
-                if !overview.steps.isEmpty {
-                    divider
-                }
-                collapsibleSection(String(localized: "Outputs"), isExpanded: showsOutputs) {
-                    showsOutputs.toggle()
-                } content: {
-                    outputs(overview.outputs)
-                }
-            }
-            if !overview.mentioned.isEmpty {
-                if !overview.steps.isEmpty || !overview.outputs.isEmpty {
-                    divider
-                }
-                collapsibleSection(String(localized: "Mentioned tasks"), isExpanded: showsMentioned) {
-                    showsMentioned.toggle()
-                } content: {
-                    mentionedTasks(overview.mentioned)
+                    .padding(.bottom, 20)
                 }
             }
         }
@@ -107,6 +81,67 @@ struct WorkbenchContextPanel: View {
         }
         .task(id: overview.trackedTaskIds) {
             store.loadWorkbenchArtifacts(for: overview.trackedTaskIds)
+        }
+    }
+
+    @ViewBuilder
+    private func missingMessages(_ session: WorkbenchSessionSummary) -> some View {
+        if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "server.rack",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Tasks load once the K9 server is running.")
+            )
+        } else if store.connectionState.isConnected, store.workbenchSessionLoadErrors[session.id] != nil {
+            K9EmptyState(
+                symbolName: "checklist",
+                title: String(localized: "Tasks Not Loaded"),
+                message: String(localized: "Tasks show up here once the conversation loads.")
+            )
+        } else {
+            K9Spinner(size: .area)
+        }
+    }
+
+    @ViewBuilder
+    private func conversationSections(_ overview: WorkbenchThreadOverview) -> some View {
+        if !overview.steps.isEmpty {
+            collapsibleSection(String(localized: "Progress"), isExpanded: showsProgress) {
+                showsProgress.toggle()
+            } content: {
+                ForEach(overview.steps) { step in
+                    WorkbenchProgressStepRow(step: step) {
+                        if let task = step.task {
+                            store.openWorkbenchTask(task.id)
+                        }
+                    }
+                    .contextMenu {
+                        if let task = step.task {
+                            WorkbenchTaskMenuItems(store: store, task: task)
+                        }
+                    }
+                }
+            }
+        }
+        if !overview.outputs.isEmpty {
+            if !overview.steps.isEmpty {
+                divider
+            }
+            collapsibleSection(String(localized: "Outputs"), isExpanded: showsOutputs) {
+                showsOutputs.toggle()
+            } content: {
+                outputs(overview.outputs)
+            }
+        }
+        if !overview.mentioned.isEmpty {
+            if !overview.steps.isEmpty || !overview.outputs.isEmpty {
+                divider
+            }
+            collapsibleSection(String(localized: "Mentioned Tasks"), isExpanded: showsMentioned) {
+                showsMentioned.toggle()
+            } content: {
+                mentionedTasks(overview.mentioned)
+            }
         }
     }
 
@@ -124,14 +159,18 @@ struct WorkbenchContextPanel: View {
                     store.openWorkbenchTask(output.task.id)
                 }
             }
+            .contextMenu {
+                WorkbenchTaskMenuItems(store: store, task: output.task)
+            }
         }
     }
 
     private func footer(_ session: WorkbenchSessionSummary) -> some View {
         HStack(alignment: .center, spacing: 0) {
-            Text(String(localized: "\(session.messageCount) messages, started \(WorkbenchFormat.clock(session.createdAt))"))
+            Text(String(localized: "\(session.messageCount) messages, started \(K9Formatter.formatStamp(session.createdAt))"))
                 .monospacedDigit()
-                .lineLimit(1)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let usage = session.usage, usage.calls > 0, !usage.isFullySubscription {
                 Text(verbatim: usage.costLabel)
@@ -142,14 +181,14 @@ struct WorkbenchContextPanel: View {
         }
         .font(.k9(.meta))
         .foregroundStyle(K9TextColor.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .help(footerHelp(session))
     }
 
     private func footerHelp(_ session: WorkbenchSessionSummary) -> String {
         [
-            store.workbench.provider ?? store.agentModelMissingText,
+            store.workbench.provider.map(K9HarnessMark.modelTitle(for:)) ?? store.agentModelMissingText,
             session.usage.flatMap { $0.calls > 0 ? $0.costLabel : nil },
             projectName(session.projectId) ?? String(localized: "Not bound to a project")
         ]
@@ -163,8 +202,8 @@ struct WorkbenchContextPanel: View {
             involvedTaskRow(item)
         }
         if items.count > Self.collapsedMentionedCount {
-            Button(
-                showsAllMentioned
+            K9TextButton(
+                title: showsAllMentioned
                     ? String(localized: "Show Less")
                     : String(localized: "Show All (\(String(items.count)))")
             ) {
@@ -172,9 +211,6 @@ struct WorkbenchContextPanel: View {
                     showsAllMentioned.toggle()
                 }
             }
-            .buttonStyle(.plain)
-            .font(.k9(.caption, weight: .medium))
-            .foregroundStyle(K9Hue.blue.textColor)
             .padding(.horizontal, 8)
             .padding(.top, 6)
         }
@@ -187,100 +223,124 @@ struct WorkbenchContextPanel: View {
         ) {
             store.openWorkbenchTask(item.task.id)
         }
+        .contextMenu {
+            WorkbenchTaskMenuItems(store: store, task: item.task)
+        }
     }
 
     @ViewBuilder
     private var nowContent: some View {
-        let tasks = store.tasks
-        let running = tasks.filter { $0.status == .running || $0.status == .awaitingInput }
-        let queued = tasks.filter { $0.status == .queued || $0.status == .triaging }.count
-        let failed = tasks.filter { $0.status == .failed || $0.status == .stalled }.count
-        let waiting = store.waitingOnYouCount
-
-        section(String(localized: "Waiting on You"), count: nil) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(String(waiting))
-                        .font(.k9(.display, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(waiting > 0 ? K9Hue.amber.textColor : K9TextColor.tertiary)
-                    Text(waiting == 1 ? String(localized: "task needs you") : String(localized: "tasks need you"))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
+        if store.snapshot != nil {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    waitingSection
+                    divider
+                    runningSection
                 }
-                if waiting > 0 {
+                .padding(.bottom, 20)
+            }
+        } else if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "server.rack",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "What K9 works on shows up here once the K9 server is running.")
+            )
+        } else {
+            K9Spinner(size: .area)
+        }
+    }
+
+    private var waitingSection: some View {
+        let waiting = store.waitingOnYouCount
+        return section(String(localized: "Your Turn")) {
+            if waiting > 0 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(String(localized: "\(waiting) tasks need you"))
+                        .font(.k9(.body, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(K9Hue.amber.textColor)
                     Button {
                         store.selectTab(.overview)
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(String(localized: "Open Overview"))
-                            Image(systemName: "chevron.right")
-                                .font(.k9Icon(9, weight: .semibold))
-                        }
+                        K9ActionButtonLabel(title: String(localized: "Open Overview"), symbolName: "arrow.right.circle")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+            } else {
+                K9EmptyRow(String(localized: "Nothing needs you right now."))
+                    .padding(.horizontal, 12 - K9Layout.cardInset)
             }
-            .padding(.horizontal, 4)
         }
-        divider
-        section(String(localized: "Running"), count: running.count) {
-            VStack(alignment: .leading, spacing: 2) {
-                if running.isEmpty {
-                    Text(String(localized: "Nothing is running."))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .padding(.horizontal, 4)
-                } else {
+    }
+
+    private var runningSection: some View {
+        let running = store.tasks.filter { $0.status == .running || $0.status == .awaitingInput }
+        let queued = store.tasks.filter { $0.status == .queued || $0.status == .triaging }.count
+        let failed = store.tasks.filter { $0.status == .failed || $0.status == .stalled }.count
+        return section(String(localized: "Running"), count: running.count) {
+            if running.isEmpty {
+                K9EmptyRow(String(localized: "Nothing is running."))
+                    .padding(.horizontal, 12 - K9Layout.cardInset)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(running.prefix(8)) { task in
                         involvedTaskRow(WorkbenchInvolvedTask(task: task, pendingAction: nil, isWatched: false))
                     }
                 }
-                HStack(spacing: 14) {
-                    countLabel(String(localized: "Queued"), value: String(queued))
-                    countLabel(String(localized: "Failed"), value: String(failed))
-                    if store.scopeHasIOSRepo, !store.simulators.isEmpty {
-                        countLabel(
-                            String(localized: "Simulators"),
-                            value: "\(String(store.busySimulatorCount))/\(String(store.simulatorLimit ?? store.simulators.count))"
-                        )
-                    }
-                }
                 .padding(.horizontal, 4)
-                .padding(.top, 8)
             }
+            K9FlowLayout(spacing: 14, lineSpacing: 4) {
+                countLabel(String(localized: "Queued"), value: String(queued))
+                countLabel(String(localized: "Failed"), value: String(failed))
+                if store.scopeHasIOSRepo, !store.simulators.isEmpty {
+                    countLabel(
+                        String(localized: "Simulators"),
+                        value: "\(String(store.busySimulatorCount))/\(String(store.simulatorLimit ?? store.simulators.count))"
+                    )
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
         }
     }
 
     private func countLabel(_ title: String, value: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .center, spacing: 6) {
             Text(title)
-                .foregroundStyle(K9TextColor.tertiary)
+                .foregroundStyle(K9TextColor.secondary)
             Text(value)
                 .fontWeight(.semibold)
                 .monospacedDigit()
-                .foregroundStyle(K9TextColor.secondary)
+                .foregroundStyle(K9TextColor.primary)
         }
         .font(.k9(.meta))
+        .fixedSize()
+        .accessibilityElement(children: .combine)
     }
 
-    private func section<Content: View>(_ title: String, count: Int?, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
+    private func section<Content: View>(
+        _ title: String,
+        count: Int = 0,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
                 Text(title)
-                if let count {
-                    Text(verbatim: "· \(String(count))")
-                        .monospacedDigit()
+                    .font(.k9(.meta, weight: .semibold))
+                    .foregroundStyle(K9TextColor.secondary)
+                if count > 0 {
+                    K9CountBadge(count: count)
                 }
             }
-            .font(.k9(.meta, weight: .semibold))
-            .foregroundStyle(K9TextColor.tertiary)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 12)
+            .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             content()
         }
-        .padding(.horizontal, 12)
         .padding(.top, 14)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,34 +353,18 @@ struct WorkbenchContextPanel: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
+            WorkbenchPanelSectionHeader(title: title, isExpanded: isExpanded) {
                 withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                     onToggle()
                 }
-            } label: {
-                HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: "chevron.right")
-                        .font(.k9Icon(9.5, weight: .semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 12)
-                    Text(title)
-                        .font(.k9(.caption, weight: .semibold))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(K9TextColor.secondary)
-                .padding(.horizontal, 6)
-                .frame(height: 26)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
             if isExpanded {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     content()
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 4)
         .padding(.top, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -333,8 +377,39 @@ struct WorkbenchContextPanel: View {
     }
 
     private func projectName(_ id: String?) -> String? {
-        guard let id else { return nil }
-        return store.projects.first(where: { $0.id == id })?.name ?? id
+        id.flatMap { id in store.projects.first(where: { $0.id == id })?.name }
+    }
+}
+
+private struct WorkbenchPanelSectionHeader: View {
+    let title: String
+    let isExpanded: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 6) {
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+                Text(title)
+                    .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: K9TextScale.shared.scaled(26))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHovered = hovering
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }
 
@@ -348,25 +423,30 @@ private struct WorkbenchPanelRow<Content: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            content
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(isHovered && isEnabled ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .allowsHitTesting(isEnabled)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
+        if isEnabled {
+            Button(action: action) {
+                row
+                    .background(
+                        K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
                 isHovered = hovering
             }
+            .help(help)
+        } else {
+            row
+                .help(help)
         }
-        .help(help)
+    }
+
+    private var row: some View {
+        content
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -382,11 +462,13 @@ private struct WorkbenchProgressStepRow: View {
         ) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 indicator
-                    .frame(width: 14)
+                    .k9IconSlot(14)
+                    .help(stateText)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(step.title)
-                        .font(.k9(.caption, weight: isEmphasized ? .semibold : .regular))
-                        .foregroundStyle(step.state == .next ? K9TextColor.secondary : Color.primary)
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(step.state == .next ? K9TextColor.secondary : K9TextColor.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -413,17 +495,13 @@ private struct WorkbenchProgressStepRow: View {
         .accessibilityValue(stateText)
     }
 
-    private var isEmphasized: Bool {
-        step.state == .waiting || step.state == .running
-    }
-
     private var stateText: String {
         switch step.state {
         case .done: return String(localized: "Done")
-        case .waiting: return String(localized: "Waiting for you")
+        case .waiting: return String(localized: "Waiting for You")
         case .running: return String(localized: "Running")
-        case .current: return String(localized: "Current step")
-        case .next: return String(localized: "Not started")
+        case .current: return String(localized: "Current Step")
+        case .next: return String(localized: "Not Started")
         }
     }
 
@@ -431,24 +509,27 @@ private struct WorkbenchProgressStepRow: View {
     private var indicator: some View {
         switch step.state {
         case .done:
-            Image(systemName: "checkmark")
-                .font(.k9Icon(10.5, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
+            Image(systemName: "checkmark.circle.fill")
+                .font(.k9Icon(K9IconSize.compact, weight: .semibold))
+                .foregroundStyle(K9Hue.green.symbolColor)
         case .waiting:
-            symbol("circle.fill", K9Hue.amber.symbolColor)
+            dot(K9Hue.amber.symbolColor)
         case .running:
-            symbol("circle.fill", Color.accentColor)
+            dot(K9Hue.blue.symbolColor)
         case .current:
-            symbol("circle.fill", K9TextColor.secondary)
+            dot(step.task?.workbenchStatusTone.symbolColor ?? K9TextColor.secondary)
         case .next:
-            symbol("circle", K9TextColor.secondary)
+            Circle()
+                .strokeBorder(K9TextColor.secondary, lineWidth: 1)
+                .frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
         }
     }
 
-    private func symbol(_ name: String, _ color: Color) -> some View {
-        Image(systemName: name)
-            .font(.k9Icon(7.5, weight: .bold))
-            .foregroundStyle(color)
+    private func dot(_ color: Color) -> some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
     }
 }
@@ -466,7 +547,7 @@ private struct WorkbenchOutputRow: View {
             switch output {
             case .screenshots(_, let shots, let pairs) where showsThumbnails:
                 HStack(alignment: .center, spacing: 10) {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         ForEach(shots.suffix(3)) { shot in
                             thumbnail(shot)
                         }
@@ -482,51 +563,49 @@ private struct WorkbenchOutputRow: View {
                     }
                     .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(verbatim: String(shots.count))
-                        .font(.k9(.meta))
-                        .monospacedDigit()
-                        .foregroundStyle(K9TextColor.secondary)
+                    K9CountBadge(count: shots.count)
                         .fixedSize()
                     chevron
                 }
             case .screenshots(_, let shots, _):
-                row(
-                    icon: Image(systemName: "photo"),
-                    title: String(localized: "Screenshots of \(task.workbenchReferenceLabel)"),
-                    trailing: String(shots.count)
-                )
+                row(title: String(localized: "Screenshots of \(task.workbenchReferenceLabel)")) {
+                    Image(systemName: "photo")
+                        .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                } trailing: {
+                    K9CountBadge(count: shots.count)
+                }
             case .pullRequest(let task):
-                row(icon: Image(task.kind.octiconName), title: task.workbenchReferenceLabel, trailing: task.workbenchStatusText, isOcticon: true)
+                row(title: task.workbenchReferenceLabel) {
+                    K9Octicon(name: task.kind.octiconName, size: 13)
+                } trailing: {
+                    K9MiniTag(
+                        text: task.workbenchStatusText,
+                        symbolName: task.workbenchStatusSymbolName,
+                        hue: task.workbenchStatusTone.hue,
+                        inverted: false,
+                        colorScheme: colorScheme
+                    )
+                }
             }
         }
     }
 
-    private func row(icon: Image, title: String, trailing: String, isOcticon: Bool = false) -> some View {
-        let glyph = K9TextScale.shared.scaled(13)
-        return HStack(alignment: .center, spacing: 8) {
-            Group {
-                if isOcticon {
-                    icon
-                        .renderingMode(.template)
-                        .resizable()
-                        .frame(width: glyph, height: glyph)
-                } else {
-                    icon
-                        .font(.k9Icon(12))
-                }
-            }
-            .foregroundStyle(K9TextColor.secondary)
-            .k9IconSlot(14)
+    private func row<Icon: View, Trailing: View>(
+        title: String,
+        @ViewBuilder icon: () -> Icon,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            icon()
+                .foregroundStyle(K9TextColor.secondary)
+                .k9IconSlot(14)
             Text(title)
-                .font(.k9(.caption))
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 6)
-            Text(trailing)
-                .font(.k9(.meta))
-                .monospacedDigit()
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
+            trailing()
                 .fixedSize()
             chevron
         }
@@ -534,12 +613,12 @@ private struct WorkbenchOutputRow: View {
 
     private var chevron: some View {
         Image(systemName: "chevron.right")
-            .font(.k9Icon(9, weight: .semibold))
+            .font(.k9Icon(K9IconSize.mini, weight: .semibold))
             .foregroundStyle(K9TextColor.tertiary)
     }
 
     private func thumbnail(_ shot: TaskScreenshot) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
         return K9AsyncThumbnailImage(url: shot.url, contentMode: .fill, maxPixelSize: 160, cacheVersion: output.task.updatedAt)
             .frame(width: 34, height: 48)
             .clipShape(shape)
@@ -557,82 +636,74 @@ private struct WorkbenchInvolvedTaskRowView: View {
 
     var body: some View {
         let task = item.task
-        let isHighlighted = item.pendingAction != nil
-        let isRunning = task.status == .running && task.clampedProgress > 0
+        let isRunning = task.status == .running
 
         Button(action: onSelect) {
-            HStack(alignment: .top, spacing: 10) {
-                WorkbenchTaskKindTile(kind: task.kind)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(task.workbenchReferenceLabel)
-                            .font(.k9(.meta, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .lineLimit(1)
-                        if let engine = task.engine, isRunning || task.status == .running {
-                            Text(engine)
-                                .font(.k9(.meta))
-                                .foregroundStyle(K9TextColor.tertiary)
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    WorkbenchTaskKindTile(kind: task.kind)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(task.workbenchReferenceLabel)
+                                .font(.k9(.meta, weight: .semibold))
+                                .foregroundStyle(K9TextColor.secondary)
                                 .lineLimit(1)
+                            if let engine = task.engine, isRunning {
+                                K9HarnessMetaTag(name: engine)
+                            }
+                        }
+                        Text(task.title)
+                            .font(.k9(.caption, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        statusLine
+                        if isRunning, task.clampedProgress > 0 {
+                            K9ProgressBar(percent: task.clampedProgress)
+                                .padding(.top, 4)
                         }
                     }
-                    Text(task.title)
-                        .font(.k9(.caption))
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    statusLine
-                    if isRunning {
-                        ProgressView(value: Double(task.clampedProgress), total: 100)
-                            .progressViewStyle(.linear)
-                            .controlSize(.mini)
-                            .tint(Color.accentColor)
-                            .padding(.top, 2)
-                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .fill(isHighlighted ? K9Surface.cardFill(colorScheme) : (isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear))
+                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                    .strokeBorder(isHighlighted ? K9Surface.hairlineBorder(colorScheme) : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
+            isHovered = hovering
         }
-        .help(String(localized: "Show \(task.id)"))
+        .help(String(localized: "Show \(task.workbenchReferenceLabel)"))
     }
 
     @ViewBuilder
     private var statusLine: some View {
         let task = item.task
         if let action = item.pendingAction {
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 Circle()
                     .fill(K9Hue.amber.symbolColor)
                     .frame(width: 6, height: 6)
-                Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(WorkbenchFormat.clock(action.expiresAt))"))
+                Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(K9Formatter.formatStamp(action.expiresAt))"))
                     .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9Hue.amber.textColor)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             let step = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            HStack(alignment: .center, spacing: 5) {
-                Image(systemName: item.isWatched ? "eye" : task.status.symbolName)
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
+            HStack(alignment: .center, spacing: 6) {
+                Image(systemName: task.workbenchStatusSymbolName)
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(task.workbenchStatusTone.symbolColor)
                 Text(
                     [
                         task.workbenchStatusText,
@@ -663,7 +734,7 @@ struct WorkbenchTaskKindTile: View {
             .foregroundStyle(K9TextColor.secondary)
             .frame(width: side, height: side)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: (side * 0.28).rounded(), style: .continuous)
                     .fill(K9Surface.subtleFill(colorScheme))
             )
             .accessibilityHidden(true)
@@ -674,15 +745,18 @@ struct WorkbenchPanelToggle: View {
     @Bindable var store: K9Store
     let isPanelVisible: Bool
 
-    static let headerHeight: CGFloat = 54
+    static var headerHeight: CGFloat {
+        K9TextScale.shared.scaled(54)
+    }
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
 
     var body: some View {
-        let help = isPanelVisible ? String(localized: "Hide Task Panel (⌘B)") : String(localized: "Show Task Panel (⌘B)")
-        Button {
+        K9IconButton(
+            symbolName: "sidebar.right",
+            label: isPanelVisible ? String(localized: "Hide Task Panel") : String(localized: "Show Task Panel"),
+            shortcut: "⌘B"
+        ) {
             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                 if isPanelVisible {
                     store.hideWorkbenchSidePane()
@@ -690,24 +764,6 @@ struct WorkbenchPanelToggle: View {
                     store.isWorkbenchPanelCollapsed = false
                 }
             }
-        } label: {
-            Image(systemName: "sidebar.right")
-                .font(.k9Icon(13, weight: .regular))
-                .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .help(help)
-        .accessibilityLabel(isPanelVisible ? String(localized: "Hide Task Panel") : String(localized: "Show Task Panel"))
     }
 }

@@ -80,7 +80,7 @@ public struct K9ComposerAttachment: Identifiable, Hashable {
                 parts.append("\(pixelWidth)×\(pixelHeight)")
             }
             if let byteSize, byteSize > 0 {
-                parts.append(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file))
+                parts.append(K9Formatter.formatFileSize(byteSize))
             }
             return parts.isEmpty ? String(localized: "Ready") : parts.joined(separator: " · ")
         }
@@ -184,17 +184,17 @@ public actor K9ChatImagePreparer {
         public var errorDescription: String? {
             switch self {
             case .emptyInput:
-                return String(localized: "Empty image data")
+                return String(localized: "Couldn't read the image. It is empty.")
             case .unreadableFile:
                 return String(localized: "Couldn't read the image file.")
             case .invalidImage:
-                return String(localized: "Unsupported or corrupted image")
+                return String(localized: "Couldn't read the image. Its format isn't supported, or the file is damaged.")
             case .sourceTooLarge:
-                return String(localized: "Image dimensions exceed safety limit")
+                return String(localized: "Couldn't attach the image. Its dimensions are too large.")
             case .unableToEncodeWithinLimit:
-                return String(localized: "Image exceeds 16 MB limit")
+                return String(localized: "Couldn't attach the image. It is larger than 16 MB.")
             case .storageFailed:
-                return String(localized: "Couldn't save the prepared image.")
+                return String(localized: "Couldn't save a copy of the image.")
             }
         }
     }
@@ -705,7 +705,7 @@ public struct K9ComposerImageStrip: View {
     public var onRemove: (UUID) -> Void
     public var onPreview: ((K9ComposerAttachment) -> Void)?
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var internalLightboxItem: K9ImageLightboxItem?
 
     private static let trailingAnchorId = "k9.composer.image-strip.trailing"
@@ -720,65 +720,41 @@ public struct K9ComposerImageStrip: View {
         self.onPreview = onPreview
     }
 
-    private var latestFailureMessage: String? {
-        for attachment in attachments.reversed() {
-            if case .failed(let message) = attachment.state {
-                return message
-            }
-        }
-        return nil
-    }
-
     public var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(attachments) { attachment in
-                            K9ComposerImagePill(
-                                attachment: attachment,
-                                onPreview: {
-                                    guard attachment.isReady else { return }
-                                    if let onPreview {
-                                        onPreview(attachment)
-                                    } else {
-                                        internalLightboxItem = K9ImageLightboxItem(
-                                            url: attachment.url,
-                                            title: attachment.filename
-                                        )
-                                    }
-                                },
-                                onRemove: {
-                                    onRemove(attachment.id)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(attachments) { attachment in
+                        K9ComposerImagePill(
+                            attachment: attachment,
+                            onPreview: {
+                                guard attachment.isReady else { return }
+                                if let onPreview {
+                                    onPreview(attachment)
+                                } else {
+                                    internalLightboxItem = K9ImageLightboxItem(
+                                        url: attachment.url,
+                                        title: attachment.filename
+                                    )
                                 }
-                            )
-                            .id(attachment.id)
-                        }
-                        Color.clear
-                            .frame(width: 1, height: 1)
-                            .id(Self.trailingAnchorId)
+                            },
+                            onRemove: {
+                                onRemove(attachment.id)
+                            }
+                        )
+                        .id(attachment.id)
                     }
-                    .padding(.vertical, 1)
-                }
-                .onChange(of: attachments.count) { oldCount, newCount in
-                    if newCount > oldCount {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo(Self.trailingAnchorId, anchor: .trailing)
-                        }
-                    }
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .id(Self.trailingAnchorId)
                 }
             }
-
-            if let latestFailureMessage {
-                HStack(spacing: 5) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.k9Icon(10, weight: .semibold))
-                    Text(latestFailureMessage)
-                        .font(.k9(.meta, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+            .onChange(of: attachments.count) { oldCount, newCount in
+                if newCount > oldCount {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(Self.trailingAnchorId, anchor: .trailing)
+                    }
                 }
-                .foregroundStyle(K9Hue.red.textColor)
             }
         }
         .sheet(item: $internalLightboxItem) { item in
@@ -798,6 +774,7 @@ private struct K9ComposerImagePill: View {
 
     private static let pillHeight: CGFloat = 42
     private static let pillWidth: CGFloat = 196
+    private static let failedPillWidth: CGFloat = 280
     private static let thumbnailSize: CGFloat = 34
 
     private var isFailed: Bool {
@@ -811,22 +788,30 @@ private struct K9ComposerImagePill: View {
         return attachment.formattedMetadata
     }
 
+    private var fill: Color {
+        if isFailed {
+            return K9Hue.red.softFillColor
+        }
+        return isHovered && attachment.isReady ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme)
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
         HStack(spacing: 8) {
             Button(action: onPreview) {
                 HStack(spacing: 8) {
                     thumbnailView
-                    VStack(alignment: .leading, spacing: 1.5) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(attachment.displayTitle ?? attachment.filename)
                             .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle(isFailed ? K9Hue.red.textColor : Color.primary)
+                            .foregroundStyle(K9TextColor.primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(subtitle)
                             .font(.k9(.micro))
                             .monospacedDigit()
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : K9TextColor.tertiary)
-                            .lineLimit(1)
+                            .lineLimit(isFailed ? 3 : 1)
                             .truncationMode(.tail)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -835,42 +820,29 @@ private struct K9ComposerImagePill: View {
             }
             .buttonStyle(.plain)
             .disabled(!attachment.isReady)
-            .help(attachment.isReady ? String(localized: "Click to preview image") : attachment.formattedMetadata)
-
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.k9Icon(8.5, weight: .bold))
-                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
-                    .contentShape(Circle())
+            .onHover { hovering in
+                withAnimation(K9Motion.hoverEase) {
+                    isHovered = hovering
+                }
             }
-            .buttonStyle(.plain)
-            .help(String(localized: "Remove image"))
-            .accessibilityLabel(String(localized: "Remove image"))
+            .help(attachment.isReady ? String(localized: "Click to preview.") : attachment.formattedMetadata)
+
+            K9RowHoverButton(symbolName: "xmark", help: String(localized: "Remove Image"), action: onRemove)
         }
         .padding(.leading, 4)
         .padding(.trailing, 6)
-        .frame(width: Self.pillWidth, height: Self.pillHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isFailed ? K9Hue.red.softFillColor : K9Surface.subtleFill(colorScheme))
-        )
+        .padding(.vertical, 4)
+        .frame(width: K9TextScale.shared.scaled(isFailed ? Self.failedPillWidth : Self.pillWidth))
+        .frame(minHeight: Self.pillHeight)
+        .background(shape.fill(fill))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    isFailed ? K9Hue.red.borderColor : K9Surface.hairlineBorder(colorScheme),
-                    lineWidth: isFailed ? 0.75 : 0.5
-                )
+            shape.strokeBorder(isFailed ? K9Hue.red.borderColor : K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
-        .onHover { hovering in
-            isHovered = hovering
-        }
     }
 
     private var thumbnailView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                 .fill(K9Surface.cardFill(colorScheme))
             if let thumbnail = attachment.thumbnail {
                 Image(nsImage: thumbnail)
@@ -878,23 +850,22 @@ private struct K9ComposerImagePill: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
             } else if attachment.isPreparing {
-                ProgressView()
-                    .controlSize(.mini)
+                K9Spinner()
             } else if isFailed {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.k9Icon(12, weight: .semibold))
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9Hue.red.symbolColor)
             } else {
                 Image(systemName: "photo")
-                    .font(.k9Icon(12, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
             }
         }
         .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
@@ -968,6 +939,7 @@ public struct K9LocalImageThumbnail: View {
     }
 
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous)
         ZStack(alignment: .leading) {
             switch phase {
             case .loaded(let image):
@@ -979,20 +951,19 @@ public struct K9LocalImageThumbnail: View {
                         .resizable()
                         .interpolation(.high)
                         .frame(width: size.width, height: size.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .clipShape(shape)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(
-                                    isHovered ? Color.accentColor.opacity(0.6) : K9Surface.hairlineBorder(colorScheme),
-                                    lineWidth: isHovered ? 1 : 0.5
-                                )
+                            shape.strokeBorder(
+                                isHovered ? K9Surface.strongBorder(colorScheme) : K9Surface.hairlineBorder(colorScheme),
+                                lineWidth: isHovered ? 1 : 0.5
+                            )
                         )
                         .overlay(alignment: .bottomTrailing) {
                             if isHovered {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.k9Icon(10, weight: .semibold))
+                                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                                     .foregroundStyle(Color.white)
-                                    .padding(5)
+                                    .padding(6)
                                     .background(Circle().fill(Color.black.opacity(0.55)))
                                     .padding(6)
                             }
@@ -1007,48 +978,19 @@ public struct K9LocalImageThumbnail: View {
                 .help(String(localized: "Click to inspect \(displayTitle)"))
                 .accessibilityLabel(displayTitle)
             case .loading:
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-                    .frame(width: min(220, maxWidth), height: height)
-                    .overlay {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
-            case .failed:
-                Button {
-                    reloadToken &+= 1
-                } label: {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
-                        .frame(width: min(220, maxWidth), height: height)
-                        .overlay {
-                            VStack(spacing: 6) {
-                                Image(systemName: "photo.badge.exclamationmark")
-                                    .font(.k9Icon(18, weight: .medium))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                Text(displayTitle)
-                                    .font(.k9(.meta, weight: .medium))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text(String(localized: "Image unavailable · Click to retry"))
-                                    .font(.k9(.micro))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .padding(12)
-                        }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                        )
+                placeholderTile {
+                    K9Spinner(size: .area)
                 }
-                .buttonStyle(.plain)
+            case .failed:
+                placeholderTile {
+                    ViewThatFits(in: .vertical) {
+                        failureContent(showsSymbol: true, showsTitle: true)
+                        failureContent(showsSymbol: true, showsTitle: false)
+                        failureContent(showsSymbol: false, showsTitle: false)
+                    }
+                    .padding(8)
+                }
+                .help(displayTitle)
             }
         }
         .frame(maxWidth: maxWidth, alignment: .leading)
@@ -1059,6 +1001,43 @@ public struct K9LocalImageThumbnail: View {
         .sheet(item: $internalLightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
                 .focusEffectDisabled()
+        }
+    }
+
+    private func placeholderTile(@ViewBuilder content: () -> some View) -> some View {
+        content()
+            .frame(width: min(220, maxWidth), height: height)
+            .k9WellSurface()
+    }
+
+    private func failureContent(showsSymbol: Bool, showsTitle: Bool) -> some View {
+        VStack(spacing: 8) {
+            if showsSymbol {
+                Image(systemName: "photo.badge.exclamationmark")
+                    .font(.k9Icon(K9IconSize.empty, weight: .light))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
+            }
+            VStack(spacing: 2) {
+                Text(String(localized: "Couldn't load the image"))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .multilineTextAlignment(.center)
+                if showsTitle {
+                    Text(displayTitle)
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Button {
+                reloadToken &+= 1
+            } label: {
+                K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 
@@ -1107,6 +1086,7 @@ public struct K9ImageLightboxSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentIndex: Int
     @State private var loadedImage: NSImage?
     @State private var loadFailed: Bool = false
@@ -1164,7 +1144,7 @@ public struct K9ImageLightboxSheet: View {
             parts.append("\(pixelDimensions.0)×\(pixelDimensions.1)")
         }
         if let byteSize, byteSize > 0 {
-            parts.append(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file))
+            parts.append(K9Formatter.formatFileSize(byteSize))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -1190,12 +1170,14 @@ public struct K9ImageLightboxSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            K9SheetHeaderIcon(symbolName: "photo", color: .accentColor)
+            K9SheetHeaderIcon(symbolName: "photo", color: K9TextColor.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headerTitle)
-                    .font(.k9(.body, weight: .semibold))
+                    .font(.k9(.title, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader)
                 if let metadataLabel {
                     Text(metadataLabel)
                         .font(.k9(.meta))
@@ -1207,44 +1189,30 @@ public struct K9ImageLightboxSheet: View {
             Spacer(minLength: 12)
             if urls.count > 1 {
                 HStack(spacing: 4) {
-                    Button {
+                    K9IconButton(symbolName: "chevron.left", label: String(localized: "Previous Image"), shortcut: "←") {
                         stepIndex(-1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.k9Icon(11, weight: .semibold))
-                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(currentIndex <= 0)
                     .keyboardShortcut(.leftArrow, modifiers: [])
-                    .help(String(localized: "Previous image"))
 
-                    Button {
+                    K9IconButton(symbolName: "chevron.right", label: String(localized: "Next Image"), shortcut: "→") {
                         stepIndex(1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.k9Icon(11, weight: .semibold))
-                            .frame(width: 24, height: 24)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(currentIndex >= urls.count - 1)
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                    .help(String(localized: "Next image"))
                 }
             }
             K9SheetCloseButton(action: { dismiss() })
                 .keyboardShortcut(.cancelAction)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, K9Layout.sheetPadding)
         .padding(.vertical, 12)
     }
 
     private var viewport: some View {
         GeometryReader { proxy in
             ZStack {
-                (colorScheme == .dark ? Color.black.opacity(0.45) : Color.black.opacity(0.05))
+                K9Surface.subtleFill(colorScheme)
 
                 if let loadedImage {
                     Image(nsImage: loadedImage)
@@ -1267,7 +1235,7 @@ public struct K9ImageLightboxSheet: View {
                                     zoomScale = next
                                     activeMagnification = 1.0
                                     if next <= 1.01 {
-                                        withAnimation(.easeOut(duration: 0.16)) {
+                                        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                                             offset = .zero
                                         }
                                     }
@@ -1291,7 +1259,7 @@ public struct K9ImageLightboxSheet: View {
                                 }
                         )
                         .onTapGesture(count: 2) {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                                 if zoomScale > 1.05 {
                                     zoomScale = 1.0
                                     offset = .zero
@@ -1301,26 +1269,19 @@ public struct K9ImageLightboxSheet: View {
                             }
                         }
                 } else if loadFailed {
-                    VStack(spacing: 8) {
-                        Image(systemName: "photo.badge.exclamationmark")
-                            .font(.k9Icon(28, weight: .regular))
-                            .foregroundStyle(K9TextColor.tertiary)
-                        Text(String(localized: "Couldn't load the image."))
-                            .font(.k9(.body, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                        if let currentURL {
-                            Text(currentURL.path)
-                                .font(.k9(.micro, weight: .medium, design: .monospaced))
-                                .foregroundStyle(K9TextColor.tertiary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 460)
+                    K9EmptyState(
+                        symbolName: "photo.badge.exclamationmark",
+                        title: String(localized: "Couldn't load the image"),
+                        message: currentURL?.path ?? ""
+                    ) {
+                        Button {
+                            Task { await loadCurrentImage() }
+                        } label: {
+                            K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                         }
                     }
-                    .padding(24)
                 } else {
-                    ProgressView()
-                        .controlSize(.regular)
+                    K9Spinner(size: .area)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1331,41 +1292,33 @@ public struct K9ImageLightboxSheet: View {
     private var footerBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
-                Button {
+                K9IconButton(symbolName: "minus.magnifyingglass", label: String(localized: "Zoom Out"), shortcut: "⌘-") {
                     adjustZoom(by: 1 / 1.35)
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
                 .disabled(effectiveZoom <= Self.minZoom + 0.01)
                 .keyboardShortcut("-", modifiers: .command)
-                .help(String(localized: "Zoom out"))
 
-                Text("\(Int((effectiveZoom * 100).rounded()))%")
+                Text(verbatim: "\(Int((effectiveZoom * 100).rounded()))%")
                     .font(.k9(.meta, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.secondary)
-                    .frame(width: 46)
+                    .frame(width: K9TextScale.shared.scaled(46))
 
-                Button {
+                K9IconButton(symbolName: "plus.magnifyingglass", label: String(localized: "Zoom In"), shortcut: "⌘+") {
                     adjustZoom(by: 1.35)
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
                 .disabled(effectiveZoom >= Self.maxZoom - 0.01)
                 .keyboardShortcut("+", modifiers: .command)
-                .help(String(localized: "Zoom in"))
 
-                Button(String(localized: "Reset")) {
+                Button {
                     resetZoom()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Reset Zoom"))
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
                 .disabled(effectiveZoom <= Self.minZoom + 0.01 && offset == .zero)
                 .keyboardShortcut("0", modifiers: .command)
+                .help(String(localized: "Reset Zoom (⌘0)"))
             }
 
             Spacer(minLength: 12)
@@ -1376,28 +1329,24 @@ public struct K9ImageLightboxSheet: View {
                 } label: {
                     K9ActionButtonLabel(
                         title: String(localized: "Reveal in Finder"),
-                        symbolName: "folder",
-                        iconSize: 11
+                        symbolName: "folder"
                     )
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
 
                 Button {
                     openInPreview(currentURL)
                 } label: {
                     K9ActionButtonLabel(
                         title: String(localized: "Open in Preview"),
-                        symbolName: "arrow.up.forward.app",
-                        iconSize: 11
+                        symbolName: "arrow.up.forward.app"
                     )
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, K9Layout.sheetPadding)
+        .padding(.vertical, 12)
     }
 
     private func stepIndex(_ delta: Int) {
@@ -1409,7 +1358,7 @@ public struct K9ImageLightboxSheet: View {
 
     private func adjustZoom(by factor: CGFloat) {
         let next = Self.clampedZoom(zoomScale * factor)
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
             zoomScale = next
             if next <= 1.01 {
                 offset = .zero
@@ -1424,7 +1373,7 @@ public struct K9ImageLightboxSheet: View {
             offset = .zero
         }
         if animated {
-            withAnimation(.easeOut(duration: 0.16)) {
+            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                 apply()
             }
         } else {

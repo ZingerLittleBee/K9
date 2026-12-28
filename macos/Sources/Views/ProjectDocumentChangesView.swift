@@ -21,11 +21,11 @@ struct ProjectDocumentChangesView: View {
 
     var body: some View {
         if old == new {
-            Text("No changes.")
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
-                .padding(12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            K9EmptyState(
+                symbolName: "doc.text",
+                title: String(localized: "No Changes"),
+                message: String(localized: "Lines the draft adds or removes show up here.")
+            )
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -52,7 +52,7 @@ struct ProjectDocumentChangesView: View {
         case .same, .removed, .added:
             HStack(alignment: .top, spacing: 6) {
                 Text(verbatim: sign(line.kind))
-                    .frame(width: 10, alignment: .leading)
+                    .frame(width: K9TextScale.shared.scaled(10), alignment: .leading)
                 Text(verbatim: line.text.isEmpty ? " " : line.text)
                     .strikethrough(line.kind == .removed)
                     .fixedSize(horizontal: false, vertical: true)
@@ -84,8 +84,8 @@ struct ProjectDocumentChangesView: View {
 
     private func background(_ kind: Kind) -> Color {
         switch kind {
-        case .removed: return K9Hue.red.softFillColor.opacity(0.7)
-        case .added: return K9Hue.green.softFillColor.opacity(0.7)
+        case .removed: return K9Hue.red.softFillColor
+        case .added: return K9Hue.green.softFillColor
         case .same, .gap: return Color.clear
         }
     }

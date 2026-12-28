@@ -256,17 +256,14 @@ struct K9PreviewWebView: NSViewRepresentable {
 
 struct K9LivePreviewPanel: View {
     static let width: CGFloat = 560
-    private static let viewportToolbarHeight: CGFloat = 34
 
     @Bindable var store: K9Store
     let taskId: String
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var viewportPillNamespace
     @AppStorage("k9.livePreview.viewportPreset") private var storedViewportPreset: String = K9PreviewViewportPreset.desktop.rawValue
     @AppStorage("k9.livePreview.orientation") private var storedOrientation: String = K9PreviewOrientation.portrait.rawValue
-    @State private var hoveredButton: String?
     @State private var reloadToken = 0
 
     private var task: TaskRecord? {
@@ -275,6 +272,14 @@ struct K9LivePreviewPanel: View {
 
     private var preview: WebPreview? {
         store.preview(forTaskId: taskId)
+    }
+
+    private var isRunning: Bool {
+        preview?.isRunning == true
+    }
+
+    private var viewportToolbarHeight: CGFloat {
+        K9TextScale.shared.scaled(34)
     }
 
     private var previewURL: URL? {
@@ -300,7 +305,7 @@ struct K9LivePreviewPanel: View {
             GeometryReader { proxy in
                 let stageSize = CGSize(
                     width: proxy.size.width,
-                    height: max(0, proxy.size.height - Self.viewportToolbarHeight - 0.5)
+                    height: max(0, proxy.size.height - viewportToolbarHeight - 0.5)
                 )
                 let layout = K9PreviewViewportLayout.compute(
                     preset: viewportPreset,
@@ -331,20 +336,18 @@ struct K9LivePreviewPanel: View {
     }
 
     private var panelHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
-                Circle()
-                    .fill(preview?.tone.symbolColor ?? K9TextColor.secondary)
-                    .frame(width: 6.5, height: 6.5)
-                Text(task?.title ?? taskId)
+                statusMark
+                Text(task?.title ?? String(localized: "Preview"))
                     .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
             if let task {
                 Button {
@@ -352,242 +355,174 @@ struct K9LivePreviewPanel: View {
                         store.jumpToTaskDetail(task)
                     }
                 } label: {
-                    Text(taskId)
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
-                        .foregroundStyle(K9Hue.blue.textColor)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(K9Hue.blue.softFillColor))
+                    K9MetaTag(text: task.displayNumber, symbolName: "arrow.right.circle")
                 }
-                .buttonStyle(.plain)
-                .help(String(localized: "Jump to \(taskId)"))
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Open Task"))
+                .accessibilityLabel(
+                    Text(verbatim: [String(localized: "Open Task"), task.displayNumber].joined(separator: ", "))
+                )
             }
 
-            if preview?.isRunning == true {
-                headerButton(id: "reload", symbol: "arrow.clockwise", label: String(localized: "Reload Preview")) {
+            HStack(spacing: 4) {
+                K9IconButton(
+                    symbolName: "arrow.clockwise",
+                    label: String(localized: "Reload Preview"),
+                    disabledReason: String(localized: "Preview Not Running")
+                ) {
                     reloadToken += 1
                 }
-            }
+                .disabled(!isRunning)
 
-            if let previewURL, preview?.isRunning == true {
-                headerButton(id: "browser", symbol: "arrow.up.right.square", label: String(localized: "Open in Browser")) {
+                K9IconButton(
+                    symbolName: "arrow.up.right.square",
+                    label: String(localized: "Open in Browser"),
+                    disabledReason: String(localized: "Preview Not Running")
+                ) {
+                    guard let previewURL else { return }
                     NSWorkspace.shared.open(previewURL)
                 }
-            }
+                .disabled(!isRunning || previewURL == nil)
 
-            headerButton(id: "close", symbol: "xmark", label: String(localized: "Close Preview Panel")) {
-                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                    store.closePreview()
+                K9IconButton(symbolName: "xmark", label: String(localized: "Close Preview Panel")) {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        store.closePreview()
+                    }
                 }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .frame(height: K9Surface.topChromeHeight)
         .background(K9WindowDragArea())
     }
 
-    private func viewportToolbar(panelWidth: CGFloat, layout: K9PreviewViewportLayout) -> some View {
-        let showsPresetLabels = panelWidth >= 430
-        let showsDesktopDimensions = panelWidth >= 470 && layout.logicalSize.width > 0 && layout.logicalSize.height > 0
+    private var statusMark: some View {
+        let label = preview?.displayLabel ?? String(localized: "Preview Not Running")
+        return ZStack {
+            if preview?.isStarting == true {
+                K9Spinner()
+            } else {
+                Circle()
+                    .fill((preview?.tone ?? .gray).symbolColor)
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .k9IconSlot(12)
+        .help(label)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
 
-        return HStack(alignment: .center, spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(K9PreviewViewportPreset.allCases) { preset in
-                    viewportPresetButton(preset: preset, showsLabel: showsPresetLabels)
+    private func viewportToolbar(panelWidth: CGFloat, layout: K9PreviewViewportLayout) -> some View {
+        let showsDesktopDimensions = panelWidth >= K9TextScale.shared.scaled(490)
+            && layout.logicalSize.width > 0
+            && layout.logicalSize.height > 0
+
+        return HStack(alignment: .center, spacing: 8) {
+            K9SegmentedControl(
+                options: K9PreviewViewportPreset.allCases.map { preset in
+                    K9SegmentOption(
+                        id: preset.id,
+                        title: preset.shortLabel,
+                        symbolName: preset.symbolName,
+                        help: preset.accessibilityTitle
+                    )
+                },
+                selection: viewportPreset.id,
+                height: 20,
+                showsTitles: panelWidth >= K9TextScale.shared.scaled(450)
+            ) { id in
+                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                    storedViewportPreset = id
                 }
             }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
 
             if viewportPreset.isFixedDevice {
                 orientationButton
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
             viewportReadout(layout: layout, showsDesktopDimensions: showsDesktopDimensions)
         }
-        .padding(.horizontal, 10)
-        .frame(height: Self.viewportToolbarHeight)
+        .padding(.horizontal, 12)
+        .frame(height: viewportToolbarHeight)
         .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: viewportPreset)
         .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: orientation)
     }
 
-    private func viewportPresetButton(preset: K9PreviewViewportPreset, showsLabel: Bool) -> some View {
-        let isActive = viewportPreset == preset
-        let hoverKey = "preset.\(preset.rawValue)"
-        let isHovered = hoveredButton == hoverKey
-
-        return Button {
-            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                storedViewportPreset = preset.rawValue
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 4) {
-                Image(systemName: preset.symbolName)
-                    .font(.k9Icon(10.5, weight: isActive ? .semibold : .medium))
-                if showsLabel {
-                    Text(preset.shortLabel)
-                        .font(.k9(.meta, weight: isActive ? .semibold : .medium))
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(isActive ? Color.primary : (isHovered ? Color.primary : K9TextColor.secondary))
-            .padding(.horizontal, showsLabel ? 7 : 6)
-            .frame(height: 20)
-            .background {
-                ZStack {
-                    if isHovered && !isActive {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(K9Surface.hoverFill(colorScheme))
-                    }
-                    if isActive {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.13) : Color.white)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-                            )
-                            .shadow(
-                                color: colorScheme == .dark ? .clear : Color.black.opacity(0.06),
-                                radius: 1,
-                                x: 0,
-                                y: 0.5
-                            )
-                            .matchedGeometryEffect(id: "activeViewportPreset", in: viewportPillNamespace)
-                    }
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
-        .onHover { hovering in
-            hoveredButton = hovering ? hoverKey : (hoveredButton == hoverKey ? nil : hoveredButton)
-        }
-        .accessibilityLabel(preset.accessibilityTitle)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-        .help(preset.accessibilityTitle)
-    }
-
     private var orientationButton: some View {
         let isLandscape = orientation == .landscape
-        let isHovered = hoveredButton == "orientation"
-        let label = isLandscape
-            ? String(localized: "Rotate to Portrait")
-            : String(localized: "Rotate to Landscape")
-
-        return Button {
+        return K9IconButton(
+            symbolName: "rotate.right",
+            label: isLandscape ? String(localized: "Rotate to Portrait") : String(localized: "Rotate to Landscape"),
+            size: .compact,
+            isOn: isLandscape
+        ) {
             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                 storedOrientation = orientation.toggled.rawValue
             }
-        } label: {
-            Image(systemName: "rotate.right")
-                .font(.k9Icon(10.5, weight: .semibold))
-                .foregroundStyle(
-                    isLandscape
-                        ? Color.accentColor
-                        : (isHovered ? Color.primary : K9TextColor.secondary)
-                )
-                .frame(width: 24, height: 24, alignment: .center)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(
-                            isLandscape
-                                ? Color.accentColor.opacity(0.14)
-                                : (isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.95))
-        .onHover { hovering in
-            hoveredButton = hovering ? "orientation" : (hoveredButton == "orientation" ? nil : hoveredButton)
-        }
-        .accessibilityLabel(label)
-        .help(label)
     }
 
     private func viewportReadout(layout: K9PreviewViewportLayout, showsDesktopDimensions: Bool) -> some View {
-        HStack(spacing: 4) {
-            if layout.isDeviceFrame {
-                Text(layout.dimensionsLabel)
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                Text("·")
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(layout.zoomLabel)
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-            } else {
-                Text(String(localized: "Fill"))
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                if showsDesktopDimensions {
-                    Text("·")
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    Text(layout.dimensionsLabel)
-                        .font(.k9(.meta, weight: .regular, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                }
-            }
+        var parts = layout.isDeviceFrame
+            ? [layout.dimensionsLabel, layout.zoomLabel]
+            : [viewportPreset.shortLabel]
+        if !layout.isDeviceFrame, showsDesktopDimensions {
+            parts.append(layout.dimensionsLabel)
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .help(
-            layout.isDeviceFrame
-                ? String(localized: "\(viewportPreset.shortLabel) · \(layout.dimensionsLabel) · \(layout.zoomLabel) · Mobile Safari UA")
-                : String(localized: "Desktop Fill · Default User Agent")
-        )
-    }
-
-    private func headerButton(id: String, symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.k9Icon(10.5, weight: .semibold))
-                .foregroundStyle(hoveredButton == id ? Color.primary : K9TextColor.secondary)
-                .frame(width: 24, height: 24, alignment: .center)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hoveredButton == id ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredButton = hovering ? id : (hoveredButton == id ? nil : hoveredButton)
-        }
-        .accessibilityLabel(label)
-        .help(label)
+        return Text(verbatim: parts.joined(separator: " · "))
+            .font(.k9(.meta))
+            .monospacedDigit()
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .help(
+                layout.isDeviceFrame
+                    ? String(localized: "\(viewportPreset.shortLabel) · \(layout.dimensionsLabel) · \(layout.zoomLabel) · Mobile Safari user agent")
+                    : String(localized: "Desktop · Default user agent")
+            )
     }
 
     @ViewBuilder
     private func content(availableSize: CGSize, layout: K9PreviewViewportLayout) -> some View {
         if let preview, preview.isRunning, let previewURL {
             previewStage(url: previewURL, availableSize: availableSize, layout: layout)
-        } else if let preview, preview.isStarting {
-            placeholder(symbol: nil, title: String(localized: "Starting the preview…"), detail: preview.command)
         } else if let preview, preview.isFailed {
-            failurePlaceholder(preview)
+            failureState(preview)
+        } else if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "globe",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "The preview opens here once the K9 server is running.")
+            )
+        } else if store.snapshot == nil {
+            K9Spinner(size: .area)
+        } else if let preview, preview.isStarting {
+            VStack(spacing: 8) {
+                K9LoadingRow(message: String(localized: "Starting the preview…"))
+                if let command = preview.command, !command.isEmpty {
+                    Text(verbatim: command)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: 320)
+                }
+            }
+            .padding(20)
         } else {
-            placeholder(symbol: "globe", title: String(localized: "The preview is not running"), detail: stoppedDetail, showsStart: true)
+            K9EmptyState(
+                symbolName: "globe",
+                title: String(localized: "Preview Not Running"),
+                message: stoppedDetail
+                    ?? String(localized: "Start the preview to see this task's page here.")
+            ) {
+                startButton(title: String(localized: "Start Preview"), symbolName: "play.fill")
+            }
         }
     }
 
@@ -665,12 +600,6 @@ struct K9LivePreviewPanel: View {
                     .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.12), lineWidth: 0.5)
                     .padding(1.5)
             )
-            .shadow(
-                color: .black.opacity(colorScheme == .dark ? 0.50 : 0.20),
-                radius: 16,
-                x: 0,
-                y: 7
-            )
             .allowsHitTesting(false)
     }
 
@@ -695,120 +624,67 @@ struct K9LivePreviewPanel: View {
         return !task.repoPreviewCommand.isEmpty && hasWorktree
     }
 
-    private func placeholder(symbol: String?, title: String, detail: String?, showsStart: Bool = false) -> some View {
-        VStack(spacing: 10) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.k9Icon(22, weight: .regular))
-                    .foregroundStyle(K9TextColor.tertiary)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            Text(title)
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(.primary)
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if showsStart {
-                startButton
-                    .padding(.top, 2)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: 380)
-    }
-
-    private func failurePlaceholder(_ preview: WebPreview) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.k9Icon(22, weight: .regular))
-                .foregroundStyle(K9Hue.red.symbolColor)
-            Text(String(localized: "The preview stopped with an error"))
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(.primary)
-            if let error = preview.error, !error.isEmpty {
-                Text(error)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let tail = preview.logTail, !tail.isEmpty {
-                Text(tail)
-                    .font(.k9(.meta, weight: .regular, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(12)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
-            }
-            HStack(spacing: 8) {
-                startButton
+    private func failureState(_ preview: WebPreview) -> some View {
+        K9EmptyState(
+            symbolName: "exclamationmark.triangle.fill",
+            title: String(localized: "The preview stopped with an error"),
+            message: preview.error ?? ""
+        ) {
+            VStack(spacing: 12) {
                 if let tail = preview.logTail, !tail.isEmpty {
-                    Button {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: preview.logPath))
-                    } label: {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Open Log"),
-                            symbolName: "doc.text",
-                            iconSize: 10.5,
-                            weight: .medium
-                        )
+                    Text(verbatim: tail)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(12)
+                        .multilineTextAlignment(.leading)
+                        .textSelection(.enabled)
+                        .padding(K9Layout.wellInset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .k9WellSurface()
+                        .frame(maxWidth: 420)
+                }
+                HStack(spacing: 8) {
+                    if let tail = preview.logTail, !tail.isEmpty {
+                        Button {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: preview.logPath))
+                        } label: {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Open Log"),
+                                symbolName: "arrow.up.forward.app"
+                            )
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    startButton(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                 }
             }
-            .padding(.top, 2)
         }
-        .padding(24)
-        .frame(maxWidth: 460)
     }
 
     @ViewBuilder
-    private var startButton: some View {
+    private func startButton(title: String, symbolName: String) -> some View {
         if canStart, let task {
             Button {
                 Task { await store.startPreview(task) }
             } label: {
                 K9ActionButtonLabel(
-                    title: String(localized: "Start Preview"),
-                    symbolName: "play.fill",
-                    iconSize: 11,
-                    weight: .semibold
+                    title: title,
+                    symbolName: symbolName,
+                    isLoading: store.isPerforming(.previewStart, on: task.id)
                 )
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
         }
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(preview?.url ?? String(localized: "No port leased yet"))
-                .font(.k9(.meta, weight: .regular, design: .monospaced))
+            Text(preview?.url ?? String(localized: "No port assigned yet"))
+                .font(.k9(.meta, design: preview == nil ? nil : .monospaced))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             if let preview, preview.isActive, let task {
                 Button {
                     Task { await store.stopPreview(task) }
@@ -816,16 +692,16 @@ struct K9LivePreviewPanel: View {
                     K9ActionButtonLabel(
                         title: String(localized: "Stop Preview"),
                         symbolName: "stop.fill",
-                        iconSize: 10,
-                        textStyle: .meta,
-                        weight: .medium
+                        isLoading: store.isPerforming(.previewStop, on: task.id)
                     )
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .k9Disabled(store.offlineReason, when: store.isPerformingAction)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .padding(.vertical, 8)
+        .frame(minHeight: K9TextScale.shared.scaled(36))
     }
 }

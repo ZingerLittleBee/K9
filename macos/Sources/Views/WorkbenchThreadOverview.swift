@@ -93,7 +93,7 @@ extension K9Store {
                     id: id,
                     title: step.title,
                     state: .waiting,
-                    trailing: String(localized: "Waiting for you"),
+                    trailing: String(localized: "Waiting for You"),
                     detail: nil,
                     task: step.taskId.flatMap { task(for: $0) }
                 )
@@ -118,13 +118,13 @@ extension K9Store {
             WorkbenchProgressStep(id: id, title: title, state: state, trailing: trailing, detail: detail, task: task)
         }
         if planned == "done" {
-            return step(.done, task.engine)
+            return step(.done, task.engine.map { K9HarnessMark.displayTitle(for: $0) })
         }
         if planned == "next" {
             return step(.next, nil)
         }
         if asked.contains(task.id) {
-            return step(.waiting, String(localized: "Waiting for you"), task.workbenchStatusText)
+            return step(.waiting, String(localized: "Waiting for You"), task.workbenchStatusText)
         }
         if pending.contains(task.id) {
             return step(.waiting, WorkbenchActionState.pending.displayLabel, task.workbenchStatusText)

@@ -181,7 +181,7 @@ extension K9Store {
             return String(localized: "Every K9 Agent provider reached its monthly budget")
         }
         if settings?.agentModelProblem != nil {
-            return String(localized: "K9 Agent can't use its channel's model")
+            return String(localized: "K9 Agent can't use its provider's model")
         }
         if setupHasReadyChannel {
             return String(localized: "K9 Agent needs Anthropic, Gemini or ChatGPT")
@@ -191,7 +191,7 @@ extension K9Store {
 
     public var agentModelMissingHelp: String {
         guard workbench.providerBudgetBlocked != true, let problem = settings?.agentModelProblem else {
-            return agentModelMissingText
+            return String(localized: "\(agentModelMissingText).")
         }
         return String(localized: "\(problem). Change the model in Settings › API Providers.")
     }

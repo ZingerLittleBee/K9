@@ -266,7 +266,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.font = .systemFont(ofSize: fontSize)
-        textView.textColor = .labelColor
+        textView.textColor = K9TextColor.primaryNSColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: 0, height: Self.verticalInset)
         textView.textContainer?.lineFragmentPadding = 0
@@ -547,7 +547,11 @@ struct WorkbenchComposer: View {
     @State private var hasMarkedText = false
     @State private var imageTasks: [UUID: Task<Void, Never>] = [:]
     @State private var composerWidth: CGFloat = 680
+    @State private var spaceAbove: CGFloat = 480
+    @State private var highlightStep = 0
 
+    nonisolated static let popupSpace = "k9.workbench.composer.popup"
+    private static let suggestionRowHeight: CGFloat = 32
     private static let attachmentThreshold = 1200
     private static let attachmentLineThreshold = 15
     private static let maxTextFileBytes = 256 * 1024
@@ -610,8 +614,13 @@ struct WorkbenchComposer: View {
                         suggestionPopup
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 8)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                     }
+                }
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .named(Self.popupSpace)).minY.rounded()
+                } action: { space in
+                    spaceAbove = space
                 }
                 .zIndex(1)
             card
@@ -624,6 +633,7 @@ struct WorkbenchComposer: View {
         }
         .onChange(of: trigger) {
             highlighted = 0
+            highlightStep += 1
         }
         .onChange(of: sessionId) {
             historyIndex = nil
@@ -668,26 +678,19 @@ struct WorkbenchComposer: View {
                     .transition(.opacity)
             }
             editor
-                .padding(.horizontal, compact ? 11 : 14)
-                .padding(.top, compact ? 9 : 11)
+                .padding(.horizontal, compact ? 12 : 14)
+                .padding(.top, compact ? 8 : 12)
                 .padding(.bottom, compact ? 4 : 6)
             toolbar
                 .padding(.horizontal, compact ? 6 : 8)
                 .padding(.bottom, compact ? 6 : 8)
         }
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(K9Surface.inputFill(colorScheme))
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07), radius: 12, y: 4)
-                if isDropTargeted {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.08))
-                }
-            }
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
+                .fill(K9Surface.inputFill(colorScheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: isDropTargeted ? 2 : 0.5)
         )
         .dropDestination(for: WorkbenchDropItem.self) { items, _ in
@@ -761,51 +764,47 @@ struct WorkbenchComposer: View {
 
     private var placeholder: String {
         if isBusy {
-            return String(localized: "The agent is replying. Write the next message and it will be queued…")
+            return String(localized: "Write the next message to queue it")
         }
-        return String(localized: "Ask K9 Agent, or tell it what to start…")
+        return String(localized: "Ask K9 Agent, or tell it what to start")
     }
 
     private var contextBar: some View {
         K9FlowLayout(spacing: 6, lineSpacing: 6) {
             if let viewing, let task = store.task(for: viewing.taskId) {
-                contextChip(
+                K9ContextChip(
                     symbolName: "eye",
-                    hue: nil,
                     title: String(localized: "Looking at \(task.workbenchReferenceLabel)"),
                     detail: viewing.item ?? Self.viewTitle(viewing.view),
-                    removeHelp: String(localized: "Don't tell K9 what I'm looking at")
-                ) {
-                    store.isWorkbenchViewingShared = false
-                }
-                .help(String(localized: "K9 knows which task and screen you mean by \"this\""))
+                    removeLabel: String(localized: "Stop Sharing This View"),
+                    onRemove: { store.isWorkbenchViewingShared = false }
+                )
+                .help(String(localized: "K9 knows which task and screen you mean by “this”."))
             }
             ForEach(attachedTasks) { task in
-                contextChip(
+                K9ContextChip(
                     symbolName: task.status.symbolName,
-                    hue: task.status.tone.hue,
-                    title: task.displayBadgeTag,
-                    detail: task.status.shortLabel,
-                    monospacedTitle: true,
-                    removeHelp: String(localized: "Remove this task")
-                ) {
-                    updateDraft { $0.taskIds.removeAll { $0 == task.id } }
-                }
+                    symbolColor: task.status.tone.symbolColor,
+                    title: task.displayTag,
+                    detail: task.status.displayLabel,
+                    removeLabel: String(localized: "Remove Task"),
+                    onRemove: {
+                        updateDraft { $0.taskIds.removeAll { $0 == task.id } }
+                    }
+                )
                 .help(task.title)
             }
             ForEach(draft.attachments) { attachment in
-                contextChip(
+                K9ContextChip(
                     symbolName: attachment.filename == nil ? "doc.plaintext" : "doc.text",
-                    hue: nil,
-                    title: attachment.filename ?? String(localized: "Pasted text"),
+                    title: attachment.filename ?? String(localized: "Pasted Text"),
                     detail: String(localized: "\(attachment.lineCount) lines"),
-                    removeHelp: String(localized: "Remove this attachment")
-                ) {
-                    updateDraft { $0.attachments.removeAll { $0.id == attachment.id } }
-                }
-                .onTapGesture {
-                    previewAttachmentId = attachment.id
-                }
+                    removeLabel: String(localized: "Remove Attachment"),
+                    onOpen: { previewAttachmentId = attachment.id },
+                    onRemove: {
+                        updateDraft { $0.attachments.removeAll { $0.id == attachment.id } }
+                    }
+                )
                 .popover(
                     isPresented: Binding(
                         get: { previewAttachmentId == attachment.id },
@@ -816,6 +815,7 @@ struct WorkbenchComposer: View {
                     ScrollView {
                         Text(attachment.text)
                             .font(.k9(.meta, design: .monospaced))
+                            .foregroundStyle(K9TextColor.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
@@ -823,7 +823,7 @@ struct WorkbenchComposer: View {
                     .frame(minWidth: 280, idealWidth: 440, maxWidth: 520, minHeight: 220, idealHeight: 320)
                     .focusEffectDisabled()
                 }
-                .help(String(localized: "Click to preview"))
+                .help(String(localized: "Click to preview."))
             }
         }
     }
@@ -832,37 +832,31 @@ struct WorkbenchComposer: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "clock")
-                    .font(.k9Icon(11, weight: .medium))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
                 Text(String(localized: "Queued"))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize()
                 Text(queuedDetail(queued))
                     .font(.k9(.caption))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(queued.text)
-                Button(String(localized: "Send Now")) {
+                K9TextButton(title: String(localized: "Send Now"), disabledReason: store.offlineReason) {
                     store.sendQueuedWorkbenchMessage(for: sessionId, now: true)
                 }
-                .buttonStyle(.link)
-                .font(.k9(.caption, weight: .medium))
                 .fixedSize()
-                .disabled(!store.connectionState.isConnected || store.isSendingWorkbenchMessage)
+                .disabled(store.isSendingWorkbenchMessage)
                 .help(sendNowHelp)
-                WorkbenchComposerToolbarButton(
-                    symbolName: "xmark",
-                    help: String(localized: "Cancel the queued message"),
-                    isDisabled: false,
-                    colorScheme: colorScheme
-                ) {
+                K9RowHoverButton(symbolName: "xmark", help: String(localized: "Cancel Queued Message")) {
                     cancelQueued(sessionId)
                 }
             }
-            .padding(.leading, compact ? 11 : 14)
+            .padding(.leading, compact ? 12 : 14)
             .padding(.trailing, compact ? 6 : 8)
             .padding(.vertical, 4)
             Rectangle()
@@ -880,72 +874,19 @@ struct WorkbenchComposer: View {
         case .result: return String(localized: "Result")
         case .screenshots: return String(localized: "Screenshots")
         case .changes: return String(localized: "Changes")
-        case .chat: return String(localized: "Agent chat")
+        case .chat: return String(localized: "Conversation")
         }
-    }
-
-    private func contextChip(
-        symbolName: String,
-        hue: K9Hue?,
-        title: String,
-        detail: String,
-        monospacedTitle: Bool = false,
-        removeHelp: String,
-        onRemove: @escaping () -> Void
-    ) -> some View {
-        HStack(alignment: .center, spacing: 5) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(10, weight: .semibold))
-                .foregroundStyle(hue?.symbolColor ?? K9TextColor.secondary)
-            Text(title)
-                .font(.k9(.meta, weight: .medium, design: monospacedTitle ? .monospaced : .default))
-                .foregroundStyle(Color.primary)
-                .lineLimit(1)
-            Text(detail)
-                .font(.k9(.meta))
-                .foregroundStyle(hue?.textColor ?? K9TextColor.tertiary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 180, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.k9Icon(8, weight: .bold))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .k9IconSlot(14, height: 14)
-                    .background(Circle().fill(K9Surface.hoverFill(colorScheme)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(removeHelp)
-            .accessibilityLabel(removeHelp)
-        }
-        .padding(.leading, 7)
-        .padding(.trailing, 4)
-        .frame(height: 24)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(hue?.softFillColor ?? K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(hue?.borderColor.opacity(0.6) ?? K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
     }
 
     private var toolbar: some View {
-        HStack(alignment: .center, spacing: 2) {
-            toolbarButton(
-                id: "attach",
-                symbolName: "paperclip",
-                help: String(localized: "Attach images, text files, or folders. You can also paste or drop them here.")
-            ) {
+        HStack(alignment: .center, spacing: 4) {
+            toolbarButton(symbolName: "paperclip", label: String(localized: "Attach Files or Folders…")) {
                 presentAttachPanel()
             }
-            toolbarButton(id: "mention", symbolName: "at", help: String(localized: "Mention a task (@)")) {
+            toolbarButton(symbolName: "at", label: String(localized: "Mention a Task"), shortcut: "@") {
                 startTrigger("@")
             }
-            toolbarButton(id: "command", symbolName: "slash.circle", help: String(localized: "Commands (/)")) {
+            toolbarButton(symbolName: "slash.circle", label: String(localized: "Commands"), shortcut: "/") {
                 startTrigger("/")
             }
             Spacer(minLength: 8)
@@ -956,26 +897,23 @@ struct WorkbenchComposer: View {
                     .lineLimit(1)
                     .truncationMode(.head)
                     .offset(y: metaOpticalYOffset)
-                    .frame(height: 28, alignment: .center)
+                    .frame(minHeight: 28, alignment: .center)
                     .padding(.trailing, 6)
             } else if let provider = store.workbench.provider, composerWidth >= 360 {
-                providerLabel(provider)
+                providerLabel(K9HarnessMark.modelTitle(for: provider))
                     .padding(.trailing, 6)
-                    .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
+                    .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
             }
             if isBusy {
-                Button {
+                K9ComposerActionButton(
+                    role: .stop,
+                    symbolName: "stop.fill",
+                    label: String(localized: "Stop K9 Agent"),
+                    shortcut: "⌘.",
+                    disabledReason: store.offlineReason
+                ) {
                     Task { await store.stopWorkbench(sessionId: sessionId) }
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.k9Icon(9.5, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(K9Hue.red.solidFillColor))
                 }
-                .buttonStyle(K9PressableStyle(pressedScale: 0.92))
-                .help(String(localized: "Stop the agent (⌘.)"))
-                .accessibilityLabel(String(localized: "Stop"))
             }
             if !isBusy || !draft.isEmpty {
                 submitButton
@@ -994,14 +932,14 @@ struct WorkbenchComposer: View {
         let offset = metaOpticalYOffset
         if parts.count == 2 {
             let dotSize = max(2, (K9TextStyle.meta.pointSize * 0.21 * 2).rounded() / 2)
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: 4) {
                 Text(verbatim: parts[0])
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
                     .offset(y: offset)
                 Circle()
-                    .fill(K9TextColor.tertiary.opacity(0.85))
+                    .fill(K9TextColor.tertiary)
                     .frame(width: dotSize, height: dotSize)
                 Text(verbatim: parts[1])
                     .lineLimit(1)
@@ -1010,7 +948,7 @@ struct WorkbenchComposer: View {
             }
             .font(.k9(.meta))
             .foregroundStyle(K9TextColor.tertiary)
-            .frame(height: 28, alignment: .center)
+            .frame(minHeight: 28, alignment: .center)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: provider))
         } else {
@@ -1020,54 +958,52 @@ struct WorkbenchComposer: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .offset(y: offset)
-                .frame(height: 28, alignment: .center)
+                .frame(minHeight: 28, alignment: .center)
         }
     }
 
-    private func toolbarButton(id: String, symbolName: String, help: String, action: @escaping () -> Void) -> some View {
-        WorkbenchComposerToolbarButton(
+    private func toolbarButton(
+        symbolName: String,
+        label: String,
+        shortcut: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        K9IconButton(
             symbolName: symbolName,
-            help: help,
-            isDisabled: !store.connectionState.isConnected,
-            colorScheme: colorScheme,
+            label: label,
+            shortcut: shortcut,
+            size: .large,
+            disabledReason: store.offlineReason,
             action: action
         )
+        .disabled(store.offlineReason != nil)
     }
 
     private var submitButton: some View {
         let sendsNow = isBusy && queued != nil
         let queues = isBusy && !sendsNow
-        return Button {
+        return K9ComposerActionButton(
+            role: .submit,
+            symbolName: queues ? "text.append" : "arrow.up",
+            label: sendsNow ? String(localized: "Send Now") : (queues ? String(localized: "Queue") : String(localized: "Send")),
+            shortcut: "⏎",
+            help: submitHelp,
+            isLoading: store.isSendingWorkbenchMessage,
+            disabledReason: store.offlineReason
+        ) {
             submit(now: sendsNow)
-        } label: {
-            Group {
-                if store.isSendingWorkbenchMessage {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.7)
-                } else {
-                    Image(systemName: queues ? "text.append" : "arrow.up")
-                        .font(.k9Icon(queues ? 11 : 12, weight: .bold))
-                        .foregroundStyle(canSend ? Color.white : K9TextColor.tertiary)
-                }
-            }
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(canSend ? Color.accentColor : K9Surface.subtleFill(colorScheme)))
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.92))
         .disabled(!canSend)
-        .help(submitHelp)
-        .accessibilityLabel(sendsNow ? String(localized: "Send Now") : (queues ? String(localized: "Queue") : String(localized: "Send")))
     }
 
-    private var submitHelp: String {
-        guard isBusy else { return String(localized: "Send (⏎)") }
-        return queued == nil ? String(localized: "Queue this message (⏎), or send it now (⌘⏎)") : sendNowHelp
+    private var submitHelp: String? {
+        guard isBusy else { return nil }
+        return queued == nil ? String(localized: "Queue this message (⏎), or send it now (⌘⏎).") : sendNowHelp
     }
 
     private var hint: String? {
         if !suggestions.isEmpty {
-            return String(localized: "↑↓ to choose · ⏎ to pick · esc to close")
+            return String(localized: "↑↓ to choose · ⏎ to pick · Esc to close")
         }
         if isBusy {
             return queued == nil
@@ -1083,8 +1019,9 @@ struct WorkbenchComposer: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: isMention ? "at" : "slash.circle")
-                    .font(.k9Icon(10, weight: .semibold))
-                Text(isMention ? String(localized: "Mention a task") : String(localized: "Commands"))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(isMention ? String(localized: "Mention a Task") : String(localized: "Commands"))
                     .font(.k9(.meta, weight: .semibold))
                 Spacer(minLength: 8)
                 if isMention, let query = trigger?.query, !query.isEmpty {
@@ -1094,48 +1031,62 @@ struct WorkbenchComposer: View {
                 }
             }
             .foregroundStyle(K9TextColor.tertiary)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, 5)
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                suggestionRow(item, isHighlighted: index == highlighted)
-                    .onHover { hovering in
-                        if hovering {
-                            highlighted = index
+            .padding(.bottom, 4)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            Button {
+                                pick(item)
+                            } label: {
+                                suggestionRow(item, isHighlighted: index == highlighted)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(index == highlighted ? .isSelected : [])
+                            .onHover { hovering in
+                                if hovering {
+                                    highlighted = index
+                                }
+                            }
                         }
                     }
-                    .onTapGesture {
-                        pick(item)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: suggestionListHeight(items.count))
+                .onChange(of: highlightStep) {
+                    if items.indices.contains(highlighted) {
+                        proxy.scrollTo(items[highlighted].id)
                     }
+                }
             }
         }
-        .padding(.bottom, 5)
+        .padding(.bottom, 4)
         .frame(maxWidth: 520, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(K9Surface.canvasBackground(colorScheme))
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.45 : 0.14), radius: 18, y: 6)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-        )
+        .k9FloatingSurface(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6)
     }
 
+    private func suggestionListHeight(_ count: Int) -> CGFloat {
+        let room = spaceAbove - K9TextScale.shared.scaled(48)
+        return min(CGFloat(count) * Self.suggestionRowHeight, max(Self.suggestionRowHeight * 3, room))
+    }
+
     @ViewBuilder
     private func suggestionRow(_ item: WorkbenchComposerSuggestion, isHighlighted: Bool) -> some View {
-        HStack(alignment: .center, spacing: 9) {
+        HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
             switch item {
             case .task(let task):
                 Image(systemName: task.status.symbolName)
-                    .font(.k9Icon(11, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(task.status.tone.symbolColor)
-                    .frame(width: 22, height: 22)
-                Text(task.displayBadgeTag)
-                    .font(.k9(.caption, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.primary)
+                    .k9IconSlot(18)
+                    .accessibilityHidden(true)
+                Text(task.displayTag)
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
                     .fixedSize()
                 Text(task.title)
                     .font(.k9(.caption))
@@ -1143,42 +1094,40 @@ struct WorkbenchComposer: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
-                Text(task.status.shortLabel)
+                Text(task.status.displayLabel)
                     .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(task.status.tone.textColor)
                     .fixedSize()
             case .command(let command):
                 Image(systemName: command.symbolName)
-                    .font(.k9Icon(11, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
+                    .k9IconSlot(18)
+                    .accessibilityHidden(true)
                 Text(verbatim: "/\(command.id)")
                     .font(.k9(.caption, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 88, alignment: .leading)
+                    .foregroundStyle(K9TextColor.primary)
+                    .frame(width: K9TextScale.shared.scaled(88), alignment: .leading)
                 Text(command.title)
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                Text(commandKindLabel(command))
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .fixedSize()
+                if composerWidth >= 420 {
+                    Text(commandKindLabel(command))
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize()
+                }
             }
         }
         .padding(.horizontal, 8)
-        .frame(height: 32)
+        .frame(height: Self.suggestionRowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isHighlighted ? Color.accentColor.opacity(colorScheme == .dark ? 0.26 : 0.14) : Color.clear)
+            K9RowBackground(kind: .place, isSelected: isHighlighted, isHovered: false, colorScheme: colorScheme)
         )
         .contentShape(Rectangle())
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 4)
     }
 
     private func commandKindLabel(_ command: WorkbenchCommand) -> String {
@@ -1192,18 +1141,18 @@ struct WorkbenchComposer: View {
     private var commands: [WorkbenchCommand] {
         var list: [WorkbenchCommand] = [
             WorkbenchCommand(id: "status", title: String(localized: "How is K9 doing right now?"), symbolName: "gauge.with.dots.needle.33percent", action: .send(String(localized: "How is K9 doing right now?"))),
-            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle", action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
+            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle.fill", action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
             WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), symbolName: "tray.full", action: .send(String(localized: "What is waiting on my decision?"))),
-            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.magnifyingglass", action: .send(String(localized: "Anything unusual in the recent server log?"))),
-            WorkbenchCommand(id: "task", title: String(localized: "Dispatch a task: "), symbolName: "paperplane", action: .fill(String(localized: "Dispatch a task: ")))
+            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.alignleft", action: .send(String(localized: "Anything unusual in the recent server log?"))),
+            WorkbenchCommand(id: "task", title: String(localized: "Start a new task: "), symbolName: "play.fill", action: .fill(String(localized: "Start a new task: ")))
         ]
         if store.scopeHasGitHubRepo {
             list.append(contentsOf: [
-                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer", action: .fill(String(localized: "Implement Issue #"))),
+                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer.fill", action: .fill(String(localized: "Implement Issue #"))),
                 WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", action: .fill(String(localized: "Verify PR # again"))),
-                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.circle", action: .fill(String(localized: "Pause GitHub polling"))),
-                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.circle", action: .fill(String(localized: "Resume GitHub polling"))),
-                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.triangle.2.circlepath", action: .fill(String(localized: "Sync with GitHub now")))
+                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.fill", action: .fill(String(localized: "Pause GitHub polling"))),
+                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.fill", action: .fill(String(localized: "Resume GitHub polling"))),
+                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.clockwise", action: .fill(String(localized: "Sync with GitHub now")))
             ])
         } else {
             list.append(contentsOf: [
@@ -1214,9 +1163,9 @@ struct WorkbenchComposer: View {
         }
         list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", action: .newConversation))
         if sessionId != nil {
-            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename this conversation"), symbolName: "pencil", action: .rename))
+            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename Conversation"), symbolName: "pencil", action: .rename))
             if !isBusy {
-                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive this conversation"), symbolName: "archivebox", action: .archive))
+                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), symbolName: "archivebox", action: .archive))
             }
         }
         return list
@@ -1242,6 +1191,7 @@ struct WorkbenchComposer: View {
                 || task.id.lowercased().contains(needle)
                 || task.title.lowercased().contains(needle)
                 || task.displayBadgeTag.lowercased().contains(needle)
+                || task.displayTag.lowercased().contains(needle)
         }
         return Array(
             matches
@@ -1270,9 +1220,11 @@ struct WorkbenchComposer: View {
             switch key {
             case .up:
                 highlighted = (highlighted - 1 + items.count) % items.count
+                highlightStep += 1
                 return true
             case .down:
                 highlighted = (highlighted + 1) % items.count
+                highlightStep += 1
                 return true
             case .tab, .enter:
                 pick(items[min(highlighted, items.count - 1)])
@@ -1468,9 +1420,7 @@ struct WorkbenchComposer: View {
     private func queuedDetail(_ outgoing: WorkbenchOutgoing) -> String {
         let text = firstLine(outgoing.text)
         guard !outgoing.images.isEmpty else { return text }
-        let images = outgoing.images.count == 1
-            ? String(localized: "1 image")
-            : String(localized: "\(outgoing.images.count) images")
+        let images = String(localized: "\(outgoing.images.count) images")
         return text.isEmpty ? images : "\(images) · \(text)"
     }
 
@@ -1599,7 +1549,7 @@ struct WorkbenchComposer: View {
         let key = draftKey
         let room = WorkbenchDraft.maxImages - (store.workbenchDrafts[key]?.images.count ?? 0)
         if inputs.count > room {
-            store.noticeMessage = String(localized: "A message can carry up to \(WorkbenchDraft.maxImages) images")
+            store.errorMessage = String(localized: "Couldn't attach all images. A message holds up to \(WorkbenchDraft.maxImages).")
         }
         for input in inputs.prefix(max(0, room)) {
             let id = UUID()
@@ -1669,38 +1619,5 @@ struct WorkbenchComposer: View {
     private func firstLine(_ text: String) -> String {
         let line = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
         return line.count > 60 ? "\(line.prefix(60))…" : line
-    }
-}
-
-private struct WorkbenchComposerToolbarButton: View {
-    let symbolName: String
-    let help: String
-    let isDisabled: Bool
-    let colorScheme: ColorScheme
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(12.5, weight: .regular))
-                .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
-                .frame(width: 28, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .help(help)
-        .accessibilityLabel(help)
     }
 }

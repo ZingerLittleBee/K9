@@ -38,7 +38,7 @@ struct K9PopoverMenu<Label: View, Content: View>: View {
             .focusEffectDisabled()
         }
         .padding(.horizontal, -5)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -78,13 +78,13 @@ struct K9PopoverMenuRow<Leading: View>: View {
                 VStack(alignment: .leading, spacing: 1) {
                     (titleText ?? Text(title))
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(K9TextColor.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let subtitle {
                         Text(subtitle)
                             .font(.k9(.meta))
-                            .foregroundStyle(K9TextColor.tertiary)
+                            .foregroundStyle(K9TextColor.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -93,7 +93,7 @@ struct K9PopoverMenuRow<Leading: View>: View {
                     Text(trailingText)
                         .font(.k9(.meta))
                         .monospacedDigit()
-                        .foregroundStyle(K9TextColor.tertiary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .fixedSize()
                 }
                 if let count {
@@ -116,7 +116,6 @@ struct K9PopoverMenuRow<Leading: View>: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -172,7 +171,7 @@ struct K9PopoverMenuSectionHeader: View {
     var body: some View {
         Text(title)
             .font(.k9(.meta, weight: .semibold))
-            .foregroundStyle(K9TextColor.tertiary)
+            .foregroundStyle(K9TextColor.secondary)
             .lineLimit(1)
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, 8)

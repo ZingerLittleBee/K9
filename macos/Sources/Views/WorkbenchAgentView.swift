@@ -22,13 +22,14 @@ struct WorkbenchAgentGlyph: View {
     }
 
     private var mark: some View {
-        Text(verbatim: "K9")
-            .font(.system(size: size * 0.46, weight: .heavy))
+        let side = K9TextScale.shared.scaled(size)
+        return Text(verbatim: "K9")
+            .font(.system(size: side * 0.46, weight: .heavy))
             .tracking(-0.3)
             .foregroundStyle(colorScheme == .dark ? Color.black.opacity(0.88) : Color.white)
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
             .background(
-                RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
                     .fill(colorScheme == .dark ? Color(white: 0.9) : Color(white: 0.12))
             )
             .accessibilityHidden(true)
@@ -55,7 +56,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "stuck",
                 title: String(localized: "Which tasks are stuck or failed, and why?"),
                 subtitle: String(localized: "Reads task details and logs to find the cause"),
-                symbolName: "exclamationmark.triangle",
+                symbolName: "exclamationmark.triangle.fill",
                 sendsImmediately: true
             ),
             WorkbenchSuggestion(
@@ -69,7 +70,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "logs",
                 title: String(localized: "Anything unusual in the recent server log?"),
                 subtitle: String(localized: "Scans the last few hundred log lines"),
-                symbolName: "text.magnifyingglass",
+                symbolName: "text.alignleft",
                 sendsImmediately: true
             )
         ]
@@ -81,7 +82,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "implement",
                 title: String(localized: "Implement Issue #"),
                 subtitle: String(localized: "Start an implementation run for an issue"),
-                symbolName: "hammer",
+                symbolName: "hammer.fill",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
@@ -95,14 +96,14 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "pause",
                 title: String(localized: "Pause GitHub polling"),
                 subtitle: String(localized: "Stop picking up new PRs and issues"),
-                symbolName: "pause.circle",
+                symbolName: "pause.fill",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
                 id: "sync",
                 title: String(localized: "Sync with GitHub now"),
                 subtitle: String(localized: "Run one polling pass right away"),
-                symbolName: "arrow.triangle.2.circlepath",
+                symbolName: "arrow.clockwise",
                 sendsImmediately: false
             )
         ]
@@ -112,9 +113,9 @@ struct WorkbenchSuggestion: Identifiable {
         [
             WorkbenchSuggestion(
                 id: "task",
-                title: String(localized: "Dispatch a task: "),
+                title: String(localized: "Start a new task: "),
                 subtitle: String(localized: "Start an ad-hoc implementation run on a fresh branch"),
-                symbolName: "paperplane",
+                symbolName: "play.fill",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
@@ -165,119 +166,97 @@ enum WorkbenchFormat {
         "start_task", "implement_issue", "rerun_task", "run_verify", "run_interrogate", "watch_task", "create_issue"
     ]
 
-    private static let clockFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
-    private static let shortDayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("Md")
-        return formatter
-    }()
-
-    private static let dayTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("MMMd HH:mm")
-        return formatter
-    }()
-
     static func toolTitle(_ name: String) -> String {
         switch name {
-        case "get_overview": return String(localized: "System overview")
-        case "list_tasks": return String(localized: "Task list")
-        case "get_task": return String(localized: "Task details")
-        case "read_logs": return String(localized: "Server log")
-        case "watch_task": return String(localized: "Monitor task")
-        case "ask_maintainer": return String(localized: "Ask you")
-        case "close_question": return String(localized: "Close a question")
-        case "update_plan": return String(localized: "Update progress")
+        case "get_overview": return String(localized: "System Overview")
+        case "list_tasks": return String(localized: "Task List")
+        case "get_task": return String(localized: "Task Details")
+        case "read_logs": return String(localized: "Server Log")
+        case "watch_task": return String(localized: "Monitor Task")
+        case "ask_maintainer": return String(localized: "Ask You")
+        case "close_question": return String(localized: "Close Question")
+        case "update_plan": return String(localized: "Update Progress")
         case "enqueue_pr": return String(localized: "Add PR")
         case "enqueue_issue": return String(localized: "Add Issue")
         case "enqueue_local_branch": return String(localized: "Add Local Branch")
-        case "start_task": return String(localized: "Start task")
-        case "implement_issue": return String(localized: "Implement issue")
-        case "rerun_task": return String(localized: "Rerun task")
-        case "send_followup": return String(localized: "Send follow-up")
-        case "run_verify": return String(localized: "Independent verification")
-        case "run_interrogate": return String(localized: "Adversarial review")
-        case "scan_comments": return String(localized: "Rescan comments")
-        case "stop_task": return String(localized: "Stop task")
-        case "hold_task": return String(localized: "Put on hold")
-        case "unhold_task": return String(localized: "Release hold")
-        case "archive_task": return String(localized: "Archive task")
-        case "unarchive_task": return String(localized: "Restore task")
-        case "skip_task": return String(localized: "Skip task")
+        case "start_task": return String(localized: "Run Task")
+        case "implement_issue": return String(localized: "Implement Issue")
+        case "rerun_task": return String(localized: "Rerun Task")
+        case "send_followup": return String(localized: "Send Follow-up")
+        case "run_verify": return String(localized: "Independent Verification")
+        case "run_interrogate": return String(localized: "Adversarial Review")
+        case "scan_comments": return String(localized: "Rescan Comments")
+        case "stop_task": return String(localized: "Stop Run")
+        case "hold_task": return String(localized: "Hold Task")
+        case "unhold_task": return String(localized: "Resume Task")
+        case "archive_task": return String(localized: "Archive Task")
+        case "unarchive_task": return String(localized: "Restore Task")
+        case "skip_task": return String(localized: "Skip Task")
         case "close_task": return String(localized: "Close on GitHub")
-        case "set_task_autonomy": return String(localized: "Set task autonomy")
-        case "set_polling": return String(localized: "Set polling")
-        case "sync_now": return String(localized: "Sync now")
-        case "discover_git_repos": return String(localized: "Scan Git repositories")
-        case "add_repositories": return String(localized: "Add repositories")
-        case "list_repo_files": return String(localized: "List files")
-        case "read_repo_file": return String(localized: "Read file")
-        case "read_skill": return String(localized: "Read skill")
-        case "run_shell": return String(localized: "Run command")
-        case "search_repo": return String(localized: "Search repository")
-        case "run_git_read": return String(localized: "Git history")
-        case "get_project_context": return String(localized: "Project context")
-        case "get_settings": return String(localized: "Read settings")
-        case "update_settings": return String(localized: "Update settings")
-        case "upsert_project": return String(localized: "Save project")
-        case "remove_project": return String(localized: "Remove project")
-        case "upsert_repository": return String(localized: "Save repository")
-        case "remove_repository": return String(localized: "Remove repository")
-        case "upsert_api_provider": return String(localized: "Save API provider")
-        case "remove_api_provider": return String(localized: "Remove API provider")
-        case "upsert_engine": return String(localized: "Save engine")
-        case "remove_engine": return String(localized: "Remove engine")
-        case "create_simulator": return String(localized: "Create simulator")
-        case "get_project_document": return String(localized: "Read project doc")
-        case "update_project_document": return String(localized: "Update project doc")
-        case "draft_project_document": return String(localized: "Draft project doc")
-        case "capture_rex_tail": return String(localized: "Read terminal output")
-        case "open_rex_tab": return String(localized: "Open Rex terminal")
-        case "list_ci_runs": return String(localized: "List CI runs")
-        case "get_ci_run_details": return String(localized: "CI run details")
+        case "set_task_autonomy": return String(localized: "Set Task Autonomy")
+        case "set_polling": return String(localized: "Set Polling")
+        case "sync_now": return String(localized: "Sync Now")
+        case "discover_git_repos": return String(localized: "Scan Git Repositories")
+        case "add_repositories": return String(localized: "Add Repositories")
+        case "list_repo_files": return String(localized: "List Files")
+        case "read_repo_file": return String(localized: "Read File")
+        case "read_skill": return String(localized: "Read Skill")
+        case "run_shell": return String(localized: "Run Command")
+        case "search_repo": return String(localized: "Search Repository")
+        case "run_git_read": return String(localized: "Git History")
+        case "get_project_context": return String(localized: "Project Context")
+        case "get_settings": return String(localized: "Read Settings")
+        case "update_settings": return String(localized: "Update Settings")
+        case "upsert_project": return String(localized: "Save Project")
+        case "remove_project": return String(localized: "Remove Project")
+        case "upsert_repository": return String(localized: "Save Repository")
+        case "remove_repository": return String(localized: "Remove Repository")
+        case "upsert_api_provider": return String(localized: "Save API Provider")
+        case "remove_api_provider": return String(localized: "Remove API Provider")
+        case "upsert_engine": return String(localized: "Save Engine")
+        case "remove_engine": return String(localized: "Remove Engine")
+        case "create_simulator": return String(localized: "Create Simulator")
+        case "get_project_document": return String(localized: "Read Project Doc")
+        case "update_project_document": return String(localized: "Update Project Doc")
+        case "draft_project_document": return String(localized: "Draft Project Doc")
+        case "capture_rex_tail": return String(localized: "Read Terminal Output")
+        case "open_rex_tab": return String(localized: "Open Rex Terminal")
+        case "list_ci_runs": return String(localized: "List CI Runs")
+        case "get_ci_run_details": return String(localized: "CI Run Details")
         case "fix_pr_ci": return String(localized: "Fix PR CI")
-        case "cancel_fix_ci": return String(localized: "Cancel CI fix")
-        case "approve_pr_workflows": return String(localized: "Approve PR workflows")
-        case "create_issue": return String(localized: "Create issue")
+        case "cancel_fix_ci": return String(localized: "Cancel CI Fix")
+        case "approve_pr_workflows": return String(localized: "Approve PR Workflows")
+        case "create_issue": return String(localized: "Create Issue")
         case "create_feature_eval": return String(localized: "Create Evaluation")
-        case "approve_evaluation": return String(localized: "Approve evaluation")
-        case "reject_evaluation": return String(localized: "Reject evaluation")
-        case "test_evaluation": return String(localized: "Test evaluation")
-        case "dispatch_adhoc": return String(localized: "Dispatch task")
-        case "get_task_comments": return String(localized: "Read task comments")
-        case "mark_comments_read": return String(localized: "Mark comments read")
-        case "get_followup_history": return String(localized: "Follow-up history")
-        case "refresh_decision_brief": return String(localized: "Refresh decision brief")
-        case "publish_draft": return String(localized: "Publish draft")
-        case "regenerate_draft": return String(localized: "Regenerate draft")
-        case "dismiss_draft": return String(localized: "Dismiss draft")
+        case "approve_evaluation": return String(localized: "Approve Evaluation")
+        case "reject_evaluation": return String(localized: "Reject Evaluation")
+        case "test_evaluation": return String(localized: "Test Evaluation")
+        case "dispatch_adhoc": return String(localized: "New Task")
+        case "get_task_comments": return String(localized: "Read Task Comments")
+        case "mark_comments_read": return String(localized: "Mark Comments Read")
+        case "get_followup_history": return String(localized: "Follow-up History")
+        case "refresh_decision_brief": return String(localized: "Refresh Decision Brief")
+        case "publish_draft": return String(localized: "Publish Draft")
+        case "regenerate_draft": return String(localized: "Regenerate Draft")
+        case "dismiss_draft": return String(localized: "Dismiss Draft")
         case "create_pr": return String(localized: "Create PR")
         case "merge_pr": return String(localized: "Merge PR")
-        case "merge_local_task": return String(localized: "Merge locally")
-        case "cancel_auto_merge": return String(localized: "Cancel auto-merge")
-        case "babysit_pr": return String(localized: "Babysit PR")
-        case "triage_review_threads": return String(localized: "Triage review threads")
-        case "reply_review_thread": return String(localized: "Reply to review thread")
-        case "restack_stack": return String(localized: "Restack PR stack")
-        case "ship_stack": return String(localized: "Ship PR stack")
-        case "start_preview": return String(localized: "Start preview")
-        case "stop_preview": return String(localized: "Stop preview")
-        case "install_on_device": return String(localized: "Install on device")
-        case "run_gc": return String(localized: "Clean worktrees")
-        case "audit_disk": return String(localized: "Audit disk usage")
-        case "clean_disk": return String(localized: "Clean disk")
-        case "get_lessons": return String(localized: "Read lessons")
-        case "get_api_usage": return String(localized: "API usage")
-        default:
-            return name
-                .split(separator: "_")
-                .map { $0.capitalized }
-                .joined(separator: " ")
+        case "merge_local_task": return String(localized: "Merge Locally")
+        case "cancel_auto_merge": return String(localized: "Cancel Auto-Merge")
+        case "babysit_pr": return String(localized: "Monitor PR")
+        case "triage_review_threads": return String(localized: "Triage Review Threads")
+        case "reply_review_thread": return String(localized: "Reply to Review Thread")
+        case "restack_stack": return String(localized: "Restack PR Stack")
+        case "ship_stack": return String(localized: "Merge Stack")
+        case "start_preview": return String(localized: "Start Preview")
+        case "stop_preview": return String(localized: "Stop Preview")
+        case "install_on_device": return String(localized: "Install on Device")
+        case "run_gc": return String(localized: "Clean Worktrees")
+        case "audit_disk": return String(localized: "Audit Disk Usage")
+        case "clean_disk": return String(localized: "Clean Disk")
+        case "get_lessons": return String(localized: "Read Memory")
+        case "get_api_usage": return String(localized: "API Usage")
+        default: return String(localized: "Other Step")
         }
     }
 
@@ -290,83 +269,63 @@ enum WorkbenchFormat {
         case "watch_task", "babysit_pr": return "eye"
         case "ask_maintainer", "close_question": return "questionmark.bubble"
         case "update_plan": return "checklist"
-        case "enqueue_pr", "create_pr": return "arrow.triangle.pull"
+        case "enqueue_pr": return "arrow.triangle.pull"
+        case "create_pr": return "arrow.up.doc.fill"
         case "enqueue_issue": return "smallcircle.filled.circle"
         case "enqueue_local_branch": return "arrow.triangle.branch"
-        case "start_task": return "play.fill"
-        case "implement_issue": return "hammer"
-        case "rerun_task", "refresh_decision_brief", "regenerate_draft": return "arrow.clockwise"
-        case "send_followup": return "arrowshape.turn.up.right"
+        case "start_task", "dispatch_adhoc", "start_preview": return "play.fill"
+        case "implement_issue": return "hammer.fill"
+        case "rerun_task", "refresh_decision_brief", "regenerate_draft", "sync_now": return "arrow.clockwise"
+        case "send_followup", "get_followup_history": return "ellipsis.bubble"
         case "run_verify": return "checkmark.seal"
         case "run_interrogate": return "person.fill.questionmark"
-        case "scan_comments", "get_ci_run_details": return "text.magnifyingglass"
-        case "stop_task": return "stop.fill"
-        case "hold_task": return "pause.fill"
-        case "unhold_task", "test_evaluation": return "play.circle"
+        case "scan_comments": return "text.magnifyingglass"
+        case "stop_task", "cancel_fix_ci", "stop_preview": return "stop.fill"
+        case "hold_task": return "pause.circle"
+        case "unhold_task": return "play.circle"
+        case "test_evaluation": return "hand.tap"
         case "archive_task": return "archivebox"
-        case "unarchive_task": return "tray.and.arrow.up"
+        case "unarchive_task": return "arrow.uturn.backward.circle"
         case "skip_task": return "forward.end"
-        case "close_task", "reject_evaluation", "cancel_fix_ci", "cancel_auto_merge", "dismiss_draft": return "xmark.circle"
+        case "close_task": return "xmark.octagon"
+        case "approve_evaluation", "approve_pr_workflows": return "checkmark.circle.fill"
+        case "reject_evaluation": return "xmark.circle"
+        case "cancel_auto_merge": return "clock.badge.xmark"
+        case "dismiss_draft", "remove_project", "remove_repository", "remove_api_provider", "remove_engine": return "xmark"
         case "set_task_autonomy": return "dial.medium"
-        case "set_polling": return "antenna.radiowaves.left.and.right"
-        case "sync_now": return "arrow.triangle.2.circlepath"
-        case "discover_git_repos": return "magnifyingglass"
-        case "add_repositories", "upsert_repository": return "folder.badge.plus"
+        case "set_polling": return "arrow.triangle.2.circlepath"
+        case "discover_git_repos", "search_repo": return "magnifyingglass"
+        case "add_repositories", "create_issue": return "plus"
+        case "upsert_repository": return "shippingbox"
         case "list_repo_files": return "folder"
         case "read_repo_file", "get_project_document": return "doc.text"
-        case "search_repo": return "magnifyingglass"
         case "read_skill": return "puzzlepiece.extension"
-        case "run_shell": return "terminal"
+        case "run_shell": return "apple.terminal"
         case "run_git_read": return "clock.arrow.circlepath"
-        case "get_project_context": return "square.stack.3d.up"
-        case "get_settings": return "gearshape"
-        case "update_settings": return "slider.horizontal.3"
-        case "upsert_project": return "folder.badge.gearshape"
-        case "remove_project", "remove_repository", "remove_api_provider", "remove_engine", "run_gc", "clean_disk": return "trash"
-        case "upsert_api_provider": return "key"
-        case "upsert_engine": return "cpu"
+        case "get_project_context", "upsert_project": return "square.stack.3d.up"
+        case "get_settings", "update_settings": return "gearshape"
+        case "run_gc", "clean_disk": return "trash"
+        case "upsert_api_provider": return "cpu"
+        case "upsert_engine": return "engine.combustion"
         case "create_simulator": return "iphone"
-        case "update_project_document": return "square.and.pencil"
+        case "update_project_document": return "pencil"
         case "draft_project_document": return "sparkles"
         case "capture_rex_tail", "open_rex_tab": return "terminal"
-        case "list_ci_runs", "create_feature_eval": return "checklist"
-        case "fix_pr_ci": return "wrench.and.screwdriver"
-        case "approve_pr_workflows": return "checkmark.shield"
-        case "create_issue": return "plus.circle"
-        case "approve_evaluation": return "checkmark.circle"
-        case "dispatch_adhoc", "publish_draft": return "paperplane"
-        case "get_task_comments": return "text.bubble"
+        case "list_ci_runs", "get_ci_run_details": return "gearshape.2"
+        case "create_feature_eval": return "lightbulb.max"
+        case "fix_pr_ci": return "wrench.and.screwdriver.fill"
+        case "publish_draft": return "paperplane.fill"
+        case "get_task_comments", "triage_review_threads": return "bubble.left.and.bubble.right"
         case "mark_comments_read": return "checkmark.bubble"
-        case "get_followup_history": return "clock"
-        case "merge_pr", "merge_local_task": return "arrow.triangle.merge"
-        case "triage_review_threads": return "bubble.left.and.bubble.right"
+        case "merge_pr", "merge_local_task", "ship_stack": return "arrow.triangle.merge"
         case "reply_review_thread": return "arrowshape.turn.up.left"
-        case "restack_stack": return "square.3.layers.3d"
-        case "ship_stack": return "paperplane.fill"
-        case "start_preview": return "play.rectangle"
-        case "stop_preview": return "stop.circle"
+        case "restack_stack": return "square.stack"
         case "install_on_device": return "iphone.and.arrow.forward"
         case "audit_disk": return "internaldrive"
-        case "get_lessons": return "book"
+        case "get_lessons": return "brain"
         case "get_api_usage": return "chart.bar"
-        default: return "wrench.and.screwdriver"
+        default: return "ellipsis.curlybraces"
         }
-    }
-
-    static func duration(_ milliseconds: Int) -> String {
-        if milliseconds < 1000 {
-            return String(format: "%.1fs", Double(milliseconds) / 1000)
-        }
-        let seconds = milliseconds / 1000
-        if seconds < 60 {
-            return "\(seconds)s"
-        }
-        return "\(seconds / 60)m \(String(format: "%02d", seconds % 60))s"
-    }
-
-    static func runDuration(_ milliseconds: Int) -> String {
-        let minutes = Duration.seconds(max(60, (milliseconds / 60_000) * 60))
-        return minutes.formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
     }
 
     static func absence(_ seconds: TimeInterval) -> String {
@@ -379,17 +338,7 @@ enum WorkbenchFormat {
         guard let date = K9Formatter.parseISO(iso), let earlier = K9Formatter.parseISO(previous),
               !Calendar.current.isDate(date, inSameDayAs: earlier)
         else { return nil }
-        if Calendar.current.isDateInToday(date) {
-            return String(localized: "Today")
-        }
-        if Calendar.current.isDateInYesterday(date) {
-            return String(localized: "Yesterday")
-        }
-        return date.formatted(.dateTime.month(.wide).day())
-    }
-
-    static func time(_ iso: String?) -> String {
-        K9Formatter.parseISO(iso).map(clockFormatter.string(from:)) ?? ""
+        return K9Formatter.formatDay(iso)
     }
 
     static func dispatchTitle(_ message: WorkbenchMessage) -> String {
@@ -408,31 +357,12 @@ enum WorkbenchFormat {
 
     static func elapsed(since iso: String?, now: Date) -> String {
         guard let date = K9Formatter.parseISO(iso) else { return "" }
-        return duration(max(0, Int(now.timeIntervalSince(date) * 1000)))
-    }
-
-    static func clock(_ iso: String?) -> String {
-        guard let date = K9Formatter.parseISO(iso) else { return "" }
-        if Calendar.current.isDateInToday(date) {
-            return clockFormatter.string(from: date)
-        }
-        return dayTimeFormatter.string(from: date)
-    }
-
-    static func shortStamp(_ iso: String?) -> String {
-        guard let date = K9Formatter.parseISO(iso) else { return "" }
-        if Calendar.current.isDateInToday(date) {
-            return clockFormatter.string(from: date)
-        }
-        if Calendar.current.isDateInYesterday(date) {
-            return String(localized: "Yesterday")
-        }
-        return shortDayFormatter.string(from: date)
+        return K9Formatter.formatDuration(milliseconds: max(0, Int(now.timeIntervalSince(date) * 1000)))
     }
 
     static func activityLabel(_ activity: WorkbenchActivity?) -> String {
         guard let activity, activity.phase == "tool", let name = activity.toolName else {
-            return String(localized: "Thinking")
+            return String(localized: "Thinking…")
         }
         return toolTitle(name)
     }
@@ -565,10 +495,11 @@ enum WorkbenchFormat {
 extension TaskRecord {
     var workbenchReferenceLabel: String {
         if isLocal {
-            return number > 0 ? String(localized: "Local #\(String(number))") : displayNumber
+            guard number <= 0 else { return String(localized: "Local #\(String(number))") }
+            return branchName.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "Local Branch")
         }
         if isFeatureEval {
-            return number > 0 ? String(localized: "Evaluation #\(String(number))") : baseTaskId
+            return number > 0 ? String(localized: "Evaluation #\(String(number))") : String(localized: "Evaluation")
         }
         return (isPR ? "PR #\(String(number))" : "Issue #\(String(number))") + repoLabelSuffix
     }
@@ -904,10 +835,11 @@ private struct WorkbenchNewConversationCaption: View {
 
     private var caption: String {
         let taskIds = store.workbenchDrafts[store.workbenchDraftKey(nil)]?.taskIds ?? []
-        guard let projectId = store.newWorkbenchProjectId(taskIds: taskIds) else {
+        guard let projectId = store.newWorkbenchProjectId(taskIds: taskIds),
+              let name = store.projects.first(where: { $0.id == projectId })?.name
+        else {
             return String(localized: "Not bound to a project")
         }
-        let name = store.projects.first(where: { $0.id == projectId })?.name ?? projectId
         return String(localized: "New conversation in \(name)")
     }
 
@@ -929,7 +861,6 @@ struct WorkbenchAgentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusRequest = 0
     @State private var renameDraft = ""
-    @State private var copiedItemId: String?
     @State private var imageLightbox: K9ImageLightboxItem?
     @State private var externalDrop: WorkbenchDropBatch?
     @State private var isCanvasDropTargeted = false
@@ -939,11 +870,11 @@ struct WorkbenchAgentView: View {
     private static let columnWidth: CGFloat = K9Layout.readingWidth
 
     private var isCompactWidth: Bool {
-        viewWidth < 540
+        viewWidth < 520
     }
 
     private var contentHorizontalPadding: CGFloat {
-        isCompactWidth ? 12 : 24
+        K9Layout.pageGutter(for: viewWidth)
     }
 
     private var session: WorkbenchSessionSummary? {
@@ -955,7 +886,7 @@ struct WorkbenchAgentView: View {
     }
 
     private var isBusy: Bool {
-        session?.busy ?? false
+        (session?.busy ?? false) && store.connectionState != .serverStopped
     }
 
     private var isArchived: Bool {
@@ -1009,8 +940,19 @@ struct WorkbenchAgentView: View {
             }
     }
 
+    private var awaitsSession: Bool {
+        store.selectedWorkbenchSessionId != nil
+            && session == nil
+            && store.snapshot == nil
+            && pendingMessage == nil
+    }
+
     private var showsIntro: Bool {
-        session == nil && pendingMessage == nil
+        session == nil && pendingMessage == nil && !awaitsSession
+    }
+
+    private var lacksModel: Bool {
+        store.snapshot != nil && store.workbench.provider == nil
     }
 
     private var conversationPage: some View {
@@ -1019,7 +961,9 @@ struct WorkbenchAgentView: View {
             Rectangle()
                 .fill(K9Surface.columnSeam(colorScheme))
                 .frame(height: 0.5)
-            if showsIntro {
+            if awaitsSession {
+                awaitedSession
+            } else if showsIntro {
                 introView
             } else {
                 conversation
@@ -1033,15 +977,23 @@ struct WorkbenchAgentView: View {
                             .padding(.top, 8)
                             .frame(maxWidth: .infinity)
                     }
+                    if lacksModel {
+                        missingModelCallout
+                            .frame(maxWidth: Self.columnWidth)
+                            .padding(.horizontal, contentHorizontalPadding)
+                            .padding(.top, 8)
+                            .frame(maxWidth: .infinity)
+                    }
                     composer
                         .frame(maxWidth: Self.columnWidth)
                         .padding(.horizontal, contentHorizontalPadding)
-                        .padding(.bottom, isCompactWidth ? 12 : 18)
+                        .padding(.bottom, isCompactWidth ? 12 : 20)
                         .padding(.top, 8)
                         .frame(maxWidth: .infinity)
                 }
             }
         }
+        .coordinateSpace(.named(WorkbenchComposer.popupSpace))
         .background(K9Surface.canvasBackground(colorScheme))
         .overlay {
             if isCanvasDropTargeted {
@@ -1055,7 +1007,7 @@ struct WorkbenchAgentView: View {
         } isTargeted: { targeted in
             isCanvasDropTargeted = targeted && !isArchived && store.connectionState.isConnected
         }
-        .animation(K9Motion.hoverEase, value: isCanvasDropTargeted)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isCanvasDropTargeted)
         .environment(\.openURL, OpenURLAction { url in
             guard let taskId = WorkbenchFormat.taskId(fromLink: url) else { return .systemAction }
             store.openWorkbenchTask(taskId)
@@ -1075,6 +1027,41 @@ struct WorkbenchAgentView: View {
         .onChange(of: showsIntro) {
             focusRequest += 1
         }
+        .onChange(of: awaitsSession) {
+            focusRequest += 1
+        }
+    }
+
+    @ViewBuilder
+    private var awaitedSession: some View {
+        if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "server.rack",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Messages load once the K9 server is running.")
+            )
+        } else {
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var missingModelCallout: some View {
+        K9Callout(
+            hue: .amber,
+            symbolName: "exclamationmark.triangle.fill",
+            message: store.agentModelMissingHelp
+        ) {
+            if store.workbench.providerBudgetBlocked != true {
+                Button {
+                    store.openSetupGuide(at: .connectModel)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Connect Model…"))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
     }
 
     private var composer: some View {
@@ -1092,32 +1079,24 @@ struct WorkbenchAgentView: View {
 
     private var dropOverlay: some View {
         ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.accentColor.opacity(0.05))
+            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
+                .fill(K9Surface.toggledFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
                 )
                 .padding(12)
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down.doc")
-                    .font(.k9Icon(11, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                 Text(String(localized: "Drop to add to message"))
                     .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
             }
-            .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(K9Surface.inputFill(colorScheme))
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1), radius: 8, y: 2)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 0.5)
-            )
-            .padding(.bottom, 20)
+            .k9FloatingSurface(Capsule())
+            .padding(.bottom, 24)
         }
         .allowsHitTesting(false)
         .transition(.opacity)
@@ -1132,55 +1111,63 @@ struct WorkbenchAgentView: View {
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if isBusy {
-                Button {
-                    Task { await store.stopWorkbench(sessionId: session?.id) }
-                } label: {
-                    if isCompactWidth {
-                        Image(systemName: "stop.fill")
-                            .font(.k9Icon(10, weight: .semibold))
-                            .k9IconSlot(14, height: 14)
-                    } else {
-                        K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill", iconSize: 10)
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .keyboardShortcut(store.selectedTab == .workbench ? KeyboardShortcut(".", modifiers: [.command]) : nil)
-                .help(String(localized: "Stop the agent (⌘.)"))
+                stopButton
+                    .keyboardShortcut(store.selectedTab == .workbench ? KeyboardShortcut(".", modifiers: [.command]) : nil)
             }
             if let session {
-                Menu {
+                K9IconMenu(label: String(localized: "Conversation Actions")) {
                     Button(String(localized: "Rename")) {
                         store.renamingWorkbenchSessionId = session.id
                     }
                     Button(String(localized: "Copy Conversation")) {
                         copyConversation(session)
                     }
-                    .disabled(messages.isEmpty)
+                    .k9Disabled(messages.isEmpty ? String(localized: "This conversation has no messages to copy.") : nil)
                     Divider()
                     Button(session.isArchived ? String(localized: "Restore") : String(localized: "Archive")) {
                         Task { await store.setWorkbenchSessionArchived(session.id, archived: !session.isArchived) }
                     }
-                    .disabled(isBusy || !store.connectionState.isConnected)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.k9Icon(13, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .frame(width: 26, height: 24)
-                        .contentShape(Rectangle())
+                    .k9Disabled(store.offlineReason ?? (isBusy ? String(localized: "K9 Agent is still working.") : nil))
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(String(localized: "Conversation actions"))
             }
             if canShowTaskPanel && !isSidePaneVisible {
                 WorkbenchPanelToggle(store: store, isPanelVisible: false)
             }
         }
-        .padding(.leading, isCompactWidth ? 12 : 24)
-        .padding(.trailing, 10)
+        .padding(.leading, contentHorizontalPadding)
+        .padding(.trailing, 12)
         .frame(height: WorkbenchPanelToggle.headerHeight)
+    }
+
+    @ViewBuilder
+    private var stopButton: some View {
+        let label = String(localized: "Stop K9 Agent")
+        if isCompactWidth {
+            K9IconButton(
+                symbolName: "stop.fill",
+                label: label,
+                shortcut: "⌘.",
+                disabledReason: store.offlineReason,
+                action: stopAgent
+            )
+            .disabled(store.offlineReason != nil)
+        } else {
+            Button(action: stopAgent) {
+                K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .k9Disabled(store.offlineReason, help: "\(label) (⌘.)")
+        }
+    }
+
+    private func stopAgent() {
+        let target = session?.id
+        Task { await store.stopWorkbench(sessionId: target) }
+    }
+
+    private var headerTitle: String {
+        session?.title ?? (awaitsSession ? "" : String(localized: "New Conversation"))
     }
 
     @ViewBuilder
@@ -1188,7 +1175,7 @@ struct WorkbenchAgentView: View {
         if isRenaming, let session {
             TextField(String(localized: "Conversation title"), text: $renameDraft)
                 .textFieldStyle(.plain)
-                .font(.k9(.headline, weight: .semibold))
+                .font(.k9(.body, weight: .semibold))
                 .focused($isRenameFocused)
                 .onSubmit {
                     let title = renameDraft
@@ -1203,88 +1190,68 @@ struct WorkbenchAgentView: View {
                 .k9InputSurface()
                 .frame(maxWidth: 420)
         } else {
-            Text(session?.title ?? String(localized: "New Conversation"))
-                .font(.k9(.headline, weight: .semibold))
+            Text(headerTitle)
+                .font(.k9(.body, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .accessibilityAddTraits(.isHeader)
                 .onTapGesture(count: 2) {
                     if let session, !session.isArchived {
                         store.renamingWorkbenchSessionId = session.id
                     }
                 }
-                .help(session == nil ? "" : String(localized: "Double-click to rename"))
+                .help(session == nil ? "" : String(localized: "Double-click to rename."))
         }
     }
 
     private var headerMeta: some View {
         let showsDetails = !isSidePaneVisible
+        return ViewThatFits(in: .horizontal) {
+            headerMetaLine(showsDetails: showsDetails, showsProvider: showsDetails || session == nil)
+            headerMetaLine(showsDetails: showsDetails, showsProvider: false)
+            headerMetaLine(showsDetails: false, showsProvider: false)
+        }
+        .font(.k9(.meta))
+        .foregroundStyle(K9TextColor.secondary)
+        .lineLimit(1)
+    }
+
+    private func headerMetaLine(showsDetails: Bool, showsProvider: Bool) -> some View {
+        let showsCaption = showsIntro && store.showsProjectSwitcher
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let session {
-                if session.busy {
-                    statusDot(Color.accentColor)
-                    Text(String(localized: "Working"))
+                if isBusy {
+                    K9StatusBadge(text: String(localized: "Working"), tone: .blue, style: .subtleDot)
                 } else if session.isArchived {
-                    Image(systemName: "archivebox")
-                        .font(.k9Icon(9.5, weight: .semibold))
-                    Text(String(localized: "Archived"))
+                    K9StatusBadge(text: String(localized: "Archived"), tone: .gray, symbolName: "archivebox")
                 }
                 if showsDetails {
-                    if session.busy || session.isArchived {
-                        metaSeparator
-                    }
                     Text(String(localized: "\(session.messageCount) messages"))
                     if let usage = session.usage, usage.calls > 0 {
                         metaSeparator
                         Text(verbatim: usage.costLabel)
-                            .font(.k9(.meta, design: usage.isFullySubscription ? .default : .monospaced))
+                            .monospacedDigit()
                             .help(usage.breakdownText)
                     }
                 }
-            } else if pendingMessage == nil, store.showsProjectSwitcher {
+            } else if showsCaption {
                 WorkbenchNewConversationCaption(store: store)
             }
-            if let provider = store.workbench.provider {
-                if showsDetails || session == nil {
-                    if session != nil || store.showsProjectSwitcher {
-                        metaSeparator
-                    }
-                    Text(provider)
-                        .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT channel"))
+            if let provider = store.workbench.provider, showsProvider {
+                if session != nil || showsCaption {
+                    metaSeparator
                 }
-            } else {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-                Text(store.agentModelMissingText)
-                    .foregroundStyle(K9Hue.amber.textColor)
-                    .help(store.agentModelMissingHelp)
-                if store.workbench.providerBudgetBlocked != true {
-                    Button {
-                        store.openSetupGuide(at: .connectModel)
-                    } label: {
-                        Text(String(localized: "Connect…"))
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
+                Text(K9HarnessMark.modelTitle(for: provider))
+                    .truncationMode(.middle)
+                    .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
             }
         }
-        .font(.k9(.meta))
-        .foregroundStyle(K9TextColor.tertiary)
-        .lineLimit(1)
-    }
-
-    private func statusDot(_ color: Color) -> some View {
-        Circle()
-            .fill(color)
-            .frame(width: 6, height: 6)
     }
 
     private var metaSeparator: some View {
         Text(verbatim: "·")
-            .foregroundStyle(K9TextColor.tertiary.opacity(0.7))
+            .foregroundStyle(K9TextColor.tertiary)
     }
 
     private var conversation: some View {
@@ -1294,7 +1261,7 @@ struct WorkbenchAgentView: View {
             suppressInlineApprovals: false,
             columnWidth: Self.columnWidth,
             horizontalPadding: contentHorizontalPadding,
-            topPadding: isCompactWidth ? 14 : 22,
+            topPadding: 12,
             showsTopFade: true,
             onOpenTask: { task in
                 store.openWorkbenchTask(task.id)
@@ -1321,42 +1288,48 @@ struct WorkbenchAgentView: View {
                         WorkbenchAgentGlyph(size: 40)
                         Text(String(localized: "workbench.intro.title", defaultValue: "Ask K9 Agent"))
                             .font(.k9(.title, weight: .semibold))
+                            .foregroundStyle(K9TextColor.primary)
                             .padding(.top, 6)
                         Text(String(localized: "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm."))
-                            .font(.k9(.body))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.secondary)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: 440)
                     }
+                    if lacksModel {
+                        missingModelCallout
+                            .padding(.top, 20)
+                    }
                     composer
-                        .padding(.top, 24)
+                        .padding(.top, lacksModel ? 8 : 20)
                     K9FlowLayout(spacing: 8, lineSpacing: 8, centersLines: true) {
                         ForEach(suggestions) { item in
                             suggestionChip(item)
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 16)
+                    .padding(.top, 14)
                 }
                 .frame(maxWidth: Self.columnWidth)
                 .padding(.horizontal, contentHorizontalPadding)
-                .padding(.vertical, 32)
+                .padding(.vertical, 20)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
+            .coordinateSpace(.named(WorkbenchComposer.popupSpace))
         }
     }
 
     private func suggestionChip(_ item: WorkbenchSuggestion) -> some View {
-        WorkbenchSuggestionChipView(
-            title: chipTitle(item),
-            subtitle: item.subtitle,
-            symbolName: item.symbolName,
-            isDisabled: !store.connectionState.isConnected || store.isSendingWorkbenchMessage,
-            colorScheme: colorScheme
-        ) {
+        Button {
             useSuggestion(item)
+        } label: {
+            K9ActionButtonLabel(title: chipTitle(item), symbolName: item.symbolName)
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .k9Disabled(store.offlineReason, when: store.isSendingWorkbenchMessage, help: item.subtitle)
     }
 
     private func chipTitle(_ item: WorkbenchSuggestion) -> String {
@@ -1367,68 +1340,59 @@ struct WorkbenchAgentView: View {
     }
 
     private func monitorStrip(_ tasks: [TaskRecord]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        K9Card(padding: 0) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: "eye")
-                    .font(.k9Icon(10, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(String(localized: "Monitoring"))
                     .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
-                Text(String(localized: "The agent reports back when these finish"))
-                    .font(.k9(.meta, weight: .medium))
+                Text(String(localized: "K9 Agent reports back when these finish."))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, K9Layout.cardInset)
             .padding(.top, 8)
-            .padding(.bottom, 3)
-            ForEach(tasks.prefix(4)) { task in
-                monitorRow(task)
+            .padding(.bottom, 4)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(tasks.prefix(4)) { task in
+                    WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
+                        store.openWorkbenchTask(task.id)
+                    }
+                    .contextMenu {
+                        WorkbenchTaskMenuItems(store: store, task: task)
+                    }
+                }
             }
-        }
-        .padding(.horizontal, 3)
-        .padding(.bottom, 4)
-        .k9CardSurface()
-    }
-
-    private func monitorRow(_ task: TaskRecord) -> some View {
-        WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
-            store.openWorkbenchTask(task.id)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 4)
         }
     }
 
     private var archivedBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "archivebox")
-                .font(.k9Icon(12, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(String(localized: "This conversation is archived. Restore it to continue."))
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-            Spacer(minLength: 8)
+        K9Callout(
+            hue: nil,
+            symbolName: "archivebox",
+            message: String(localized: "This conversation is archived. Restore it to continue.")
+        ) {
             if let session {
                 Button {
                     Task { await store.setWorkbenchSessionArchived(session.id, archived: false) }
                 } label: {
-                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "tray.and.arrow.up", iconSize: 10.5)
+                    K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "arrow.uturn.backward.circle")
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.regular)
-                .disabled(!store.connectionState.isConnected)
+                .controlSize(.small)
+                .k9Disabled(store.offlineReason)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
         .frame(maxWidth: Self.columnWidth)
-        .padding(.horizontal, 24)
-        .padding(.bottom, 16)
-        .padding(.top, 6)
+        .padding(.horizontal, contentHorizontalPadding)
+        .padding(.top, 8)
+        .padding(.bottom, isCompactWidth ? 12 : 20)
         .frame(maxWidth: .infinity)
     }
 
@@ -1445,22 +1409,6 @@ struct WorkbenchAgentView: View {
         guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isBusy, !isArchived else { return }
         let target = session?.id
         Task { _ = await store.sendWorkbenchMessage(outgoing, to: target) }
-    }
-
-    private func copy(_ text: String, id: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        withAnimation(K9Motion.hoverEase) {
-            copiedItemId = id
-        }
-        Task {
-            try? await Task.sleep(for: .milliseconds(1500))
-            if copiedItemId == id {
-                withAnimation(K9Motion.hoverEase) {
-                    copiedItemId = nil
-                }
-            }
-        }
     }
 
     private func copyConversation(_ session: WorkbenchSessionSummary) {
@@ -1482,11 +1430,12 @@ struct WorkbenchAgentView: View {
                 }
             case "question":
                 if let question = message.question {
-                    lines.append("> \(String(localized: "Waiting for you")): \(question.title)")
+                    lines.append("> \(String(localized: "Waiting for You")): \(question.title)")
                     lines += question.items.enumerated().map { "> \($0.offset + 1). \($0.element.text)" }
                 }
             case "event":
-                lines.append("> \(message.taskId ?? "") \(message.eventCode.displayLabel)")
+                let reference = message.taskId.map { store.task(for: $0)?.workbenchReferenceLabel ?? $0 }
+                lines.append("> " + [reference, message.eventCode.displayLabel].compactMap { $0 }.joined(separator: " "))
             default:
                 if !message.text.isEmpty {
                     lines.append("> \(message.text)")
@@ -1494,7 +1443,8 @@ struct WorkbenchAgentView: View {
             }
             lines.append("")
         }
-        copy(lines.joined(separator: "\n"), id: "conversation")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 }
 
@@ -1504,8 +1454,8 @@ struct WorkbenchTranscriptView: View {
     var compact: Bool = false
     var suppressInlineApprovals: Bool = false
     var columnWidth: CGFloat = K9Layout.readingWidth
-    var horizontalPadding: CGFloat = 24
-    var topPadding: CGFloat = 22
+    var horizontalPadding: CGFloat = 20
+    var topPadding: CGFloat = 12
     var showsTopFade: Bool = true
     var onOpenTask: (TaskRecord) -> Void
     var onOpenTaskView: ((String, WorkbenchTaskView) -> Void)? = nil
@@ -1518,6 +1468,7 @@ struct WorkbenchTranscriptView: View {
     @State private var expandedSteps: Set<String> = []
     @State private var expandedDetails: Set<String> = []
     @State private var copiedItemId: String?
+    @State private var confirmingActionId: String?
     @State private var lastScrolledSessionId: String?
     @State private var landingTask: Task<Void, Never>?
     @State private var readingPlace = WorkbenchReadingPlace()
@@ -1532,6 +1483,10 @@ struct WorkbenchTranscriptView: View {
 
     private static let turnPage = 60
     private static let bottomAnchor = "workbench-bottom"
+    private static let destructiveTools: Set<String> = ["close_task", "clean_disk"]
+    private static let markdownPreviewTools: Set<String> = [
+        "create_issue", "create_pr", "close_task", "publish_draft", "reply_review_thread"
+    ]
 
     private var session: WorkbenchSessionSummary? {
         guard let sessionId else { return nil }
@@ -1542,17 +1497,37 @@ struct WorkbenchTranscriptView: View {
         sessionId.flatMap { store.workbenchMessagesBySessionId[$0] } ?? []
     }
 
-    private var isLoading: Bool {
-        guard let session else { return false }
-        return store.workbenchMessagesBySessionId[session.id] == nil && session.messageCount > 0
+    private var missingContent: WorkbenchMissingContent? {
+        guard let session,
+              session.messageCount > 0,
+              store.workbenchMessagesBySessionId[session.id] == nil
+        else { return nil }
+        switch store.connectionState {
+        case .serverStopped: return .stopped
+        case .connecting, .disconnected: return .loading
+        case .connected:
+            return store.workbenchSessionLoadErrors[session.id].map { .failed($0) } ?? .loading
+        }
+    }
+
+    private var refreshError: String? {
+        guard store.connectionState.isConnected, !messages.isEmpty else { return nil }
+        return sessionId.flatMap { store.workbenchSessionLoadErrors[$0] }
     }
 
     private var isBusy: Bool {
-        session?.busy ?? false
+        (session?.busy ?? false) && store.connectionState != .serverStopped
     }
 
     private var isArchived: Bool {
         session?.isArchived ?? false
+    }
+
+    private var answerDisabledReason: String? {
+        if isArchived {
+            return String(localized: "This conversation is archived.")
+        }
+        return store.offlineReason ?? (isBusy ? String(localized: "K9 Agent is still working.") : nil)
     }
 
     private var pendingMessage: String? {
@@ -1589,21 +1564,28 @@ struct WorkbenchTranscriptView: View {
         let allTurns = turns
         let superseded = supersededReportIds(allTurns)
         let hiddenCount = max(0, allTurns.count - shownTurnLimit)
+        let askId = primaryAskId(in: allTurns, superseded: superseded)
+        VStack(spacing: 0) {
+            if let refreshError {
+                refreshCallout(refreshError)
+            }
+            transcript(allTurns, superseded: superseded, hiddenCount: hiddenCount, primaryAskId: askId)
+        }
+    }
+
+    private func transcript(
+        _ allTurns: [WorkbenchTurn],
+        superseded: Set<String>,
+        hiddenCount: Int,
+        primaryAskId: String?
+    ) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: compact ? 14 : 22) {
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 32)
-                    }
+                VStack(alignment: .leading, spacing: compact ? 14 : 20) {
                     if hiddenCount > 0 {
-                        Button(String(localized: "Show earlier messages")) {
+                        K9TextButton(title: String(localized: "Show Earlier Messages")) {
                             showEarlier(than: allTurns[hiddenCount].id, proxy: proxy)
                         }
-                        .buttonStyle(.link)
-                        .font(.k9(.caption, weight: .medium))
                         .frame(maxWidth: .infinity)
                     }
                     ForEach(Array(allTurns.enumerated().dropFirst(hiddenCount)), id: \.element.id) { index, turn in
@@ -1611,7 +1593,8 @@ struct WorkbenchTranscriptView: View {
                             turn,
                             previous: index > 0 ? allTurns[index - 1] : nil,
                             isLast: index == allTurns.count - 1,
-                            isSuperseded: superseded.contains(turn.id)
+                            isSuperseded: superseded.contains(turn.id),
+                            primaryAskId: primaryAskId
                         )
                     }
                     if let pendingMessage {
@@ -1681,6 +1664,11 @@ struct WorkbenchTranscriptView: View {
                     )
                     .frame(height: 14)
                     .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                if let missingContent {
+                    placeholder(for: missingContent)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -1755,6 +1743,67 @@ struct WorkbenchTranscriptView: View {
                 follow(proxy, animated: false)
             }
         }
+    }
+
+    @ViewBuilder
+    private func placeholder(for missing: WorkbenchMissingContent) -> some View {
+        switch missing {
+        case .loading:
+            K9Spinner(size: .area)
+        case .stopped:
+            K9EmptyState(
+                symbolName: "server.rack",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Messages load once the K9 server is running.")
+            )
+        case .failed(let reason):
+            K9EmptyState(
+                symbolName: "exclamationmark.triangle.fill",
+                title: String(localized: "Couldn't load this conversation"),
+                message: reason
+            ) {
+                Button(action: reload) {
+                    K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+                }
+            }
+        }
+    }
+
+    private func refreshCallout(_ reason: String) -> some View {
+        K9Callout(
+            hue: .red,
+            symbolName: "exclamationmark.triangle.fill",
+            title: String(localized: "Couldn't load new messages"),
+            message: reason
+        ) {
+            noticeButton(String(localized: "Retry"), symbolName: "arrow.clockwise", action: reload)
+        }
+        .lineLimit(4)
+        .frame(maxWidth: columnWidth)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func reload() {
+        guard let sessionId else { return }
+        store.reloadWorkbenchSession(sessionId)
+    }
+
+    private func primaryAskId(in turns: [WorkbenchTurn], superseded: Set<String>) -> String? {
+        let now = Date()
+        for turn in turns.reversed() {
+            if let question = turn.question {
+                return question.id
+            }
+            let isFolded = superseded.contains(turn.id) && !openedReports.contains(turn.id)
+            guard !suppressInlineApprovals, !isFolded else { continue }
+            let actions = turn.replies.compactMap(\.action)
+            if let pending = actions.last(where: { $0.resolvedState(at: now) == .pending }) {
+                return pending.id
+            }
+        }
+        return nil
     }
 
     private func supersededReportIds(_ turns: [WorkbenchTurn]) -> Set<String> {
@@ -1858,12 +1907,11 @@ struct WorkbenchTranscriptView: View {
         let asking = turns.last(where: { $0.question != nil })
         let hiddenQuestion = asking?.question.flatMap { visibleQuestions.contains($0.id) ? nil : $0 }
         HStack(alignment: .center, spacing: 8) {
-            if let asking, let question = hiddenQuestion, !isLoading {
-                WorkbenchFloatingButton(
-                    text: waitingText(question),
-                    actionTitle: String(localized: "Go to the question"),
-                    symbolName: nil,
-                    dotColor: K9Hue.amber.symbolColor
+            if let asking, let question = hiddenQuestion, missingContent == nil {
+                K9FloatingButton(
+                    title: String(localized: "Go to Question"),
+                    detail: waitingText(question),
+                    tone: .amber
                 ) {
                     if asking.id == turns.last?.id {
                         isFollowing = true
@@ -1879,11 +1927,10 @@ struct WorkbenchTranscriptView: View {
                 .transition(.opacity)
             }
             if isFarFromEnd && !isFollowing {
-                WorkbenchFloatingButton(
-                    text: compact || hiddenQuestion != nil ? nil : String(localized: "Jump to latest"),
-                    actionTitle: nil,
+                K9FloatingButton(
+                    title: String(localized: "Jump to Latest"),
                     symbolName: "arrow.down",
-                    dotColor: nil
+                    showsTitle: !compact && hiddenQuestion == nil
                 ) {
                     isFollowing = true
                     settleAtEnd(proxy)
@@ -1893,8 +1940,8 @@ struct WorkbenchTranscriptView: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .animation(K9Motion.hoverEase, value: hiddenQuestion?.id)
-        .animation(K9Motion.hoverEase, value: isFarFromEnd && !isFollowing)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: hiddenQuestion?.id)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isFarFromEnd && !isFollowing)
     }
 
     private func waitingText(_ question: WorkbenchQuestion) -> String {
@@ -1904,16 +1951,17 @@ struct WorkbenchTranscriptView: View {
         return String(localized: "K9 is waiting for your answer")
     }
 
-    private var metaSeparator: some View {
-        Text(verbatim: "·")
-            .foregroundStyle(K9TextColor.tertiary.opacity(0.7))
-    }
-
-    private func turnView(_ turn: WorkbenchTurn, previous: WorkbenchTurn?, isLast: Bool, isSuperseded: Bool) -> some View {
+    private func turnView(
+        _ turn: WorkbenchTurn,
+        previous: WorkbenchTurn?,
+        isLast: Bool,
+        isSuperseded: Bool,
+        primaryAskId: String?
+    ) -> some View {
         let isLive = isLast && isBusy
         let stream = isLast ? liveStream : nil
         let away = awayMark.flatMap { mark in previous?.lastMessageId == mark.messageId ? mark : nil }
-        return VStack(alignment: .leading, spacing: compact ? 14 : 16) {
+        return VStack(alignment: .leading, spacing: 14) {
             Color.clear
                 .frame(height: 0)
                 .id(WorkbenchReadingPlace.markerId(turn.id))
@@ -1928,7 +1976,7 @@ struct WorkbenchTranscriptView: View {
                 .onDisappear {
                     readingPlace.forget(turn.id)
                 }
-                .padding(.bottom, compact ? -14 : -16)
+                .padding(.bottom, -14)
             if let away {
                 WorkbenchTranscriptDivider(
                     text: String(localized: "While you were away · \(WorkbenchFormat.absence(away.seconds))"),
@@ -1949,15 +1997,23 @@ struct WorkbenchTranscriptView: View {
             }
             if let event = turn.event {
                 if turn.isReport {
-                    reportBlock(turn, event: event, isLast: isLast, isLive: isLive, isSuperseded: isSuperseded, stream: stream)
+                    reportBlock(
+                        turn,
+                        event: event,
+                        isLast: isLast,
+                        isLive: isLive,
+                        isSuperseded: isSuperseded,
+                        primaryAskId: primaryAskId,
+                        stream: stream
+                    )
                 } else {
                     eventRow(event)
                     if !turn.replies.isEmpty || isLive || stream != nil {
-                        agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream)
+                        agentBlock(turn, isLast: isLast, isLive: isLive, primaryAskId: primaryAskId, liveStream: stream)
                     }
                 }
             } else if !turn.replies.isEmpty || isLive || stream != nil {
-                agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream)
+                agentBlock(turn, isLast: isLast, isLive: isLive, primaryAskId: primaryAskId, liveStream: stream)
             }
         }
     }
@@ -1968,6 +2024,7 @@ struct WorkbenchTranscriptView: View {
         isLast: Bool,
         isLive: Bool,
         isSuperseded: Bool,
+        primaryAskId: String?,
         stream: WorkbenchLiveStream?
     ) -> some View {
         let report = WorkbenchDerivedCache.shared.reportText(for: turn.finalReply?.text ?? "")
@@ -1979,7 +2036,7 @@ struct WorkbenchTranscriptView: View {
                     title: WorkbenchReportText.inline(linkingTaskIds(report.summary)),
                     isExpanded: !isFolded,
                     compact: compact,
-                    hangsChevron: horizontalPadding >= 20
+                    gutter: horizontalPadding
                 ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         toggle(&openedReports, turn.id)
@@ -1987,8 +2044,9 @@ struct WorkbenchTranscriptView: View {
                 }
             } else if let headline = report.headline {
                 Text(WorkbenchReportText.inline(linkingTaskIds(headline)))
-                    .font(.k9(compact ? .headline : .title, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .font(.k9(compact ? .body : .title, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .tint(K9Hue.blue.textColor)
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1998,11 +2056,18 @@ struct WorkbenchTranscriptView: View {
                 if !isSuperseded {
                     liveStatusLine(event)
                 }
-                agentBlock(turn, isLast: isLast, isLive: isLive, liveStream: stream, report: report)
+                agentBlock(
+                    turn,
+                    isLast: isLast,
+                    isLive: isLive,
+                    primaryAskId: primaryAskId,
+                    liveStream: stream,
+                    report: report
+                )
             } else {
                 ForEach(turn.replies.filter { $0.question?.isOpen == true }) { message in
                     if let question = message.question {
-                        questionCard(question)
+                        questionCard(question, isPrimaryAsk: question.id == primaryAskId)
                     }
                 }
             }
@@ -2010,24 +2075,16 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func reportMeta(_ event: WorkbenchMessage) -> some View {
-        let isTrouble = event.eventCode.tone != .green
+        let engines = (event.engines ?? []).map { K9HarnessMark.displayTitle(for: $0) }
         let facts = [
-            event.engines.flatMap { $0.isEmpty ? nil : ListFormatter.localizedString(byJoining: $0) },
-            event.durationMs.map(WorkbenchFormat.runDuration),
-            WorkbenchFormat.time(event.createdAt)
-        ].compactMap { $0 }
-        return HStack(alignment: .center, spacing: 8) {
+            engines.isEmpty ? nil : ListFormatter.localizedString(byJoining: engines),
+            event.durationMs.map { K9Formatter.formatDuration(milliseconds: $0) },
+            K9Formatter.formatTime(event.createdAt)
+        ].compactMap { $0 }.filter { !$0.isEmpty }
+        return K9FlowLayout(spacing: 8, lineSpacing: 4) {
             taskReference(event)
-            if isTrouble {
-                HStack(alignment: .center, spacing: 4) {
-                    Image(systemName: event.eventCode.symbolName)
-                        .font(.k9Icon(11, weight: .semibold))
-                        .foregroundStyle(event.eventCode.tone.symbolColor)
-                    Text(event.eventCode.displayLabel)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(event.eventCode.tone.textColor)
-                }
-                .fixedSize()
+            if event.eventCode.tone != .green {
+                eventBadge(event)
             } else if let toolName = event.toolName {
                 Text(WorkbenchFormat.toolTitle(toolName))
                     .font(.k9(.caption))
@@ -2038,8 +2095,19 @@ struct WorkbenchTranscriptView: View {
                 .font(.k9(.caption))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
         }
+    }
+
+    private func eventBadge(_ event: WorkbenchMessage) -> some View {
+        let code = event.eventCode
+        let task = event.taskId.flatMap { store.task(for: $0) }
+        let isAnswered = code == .needsInput && task?.status != .awaitingInput
+        return K9StatusBadge(
+            text: code.displayLabel,
+            tone: isAnswered ? .gray : code.tone,
+            symbolName: code.symbolName
+        )
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -2049,11 +2117,9 @@ struct WorkbenchTranscriptView: View {
                 onOpenTask(task)
             }
         } else if let taskId = message.taskId {
-            Text(taskId)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            K9MetaTag(text: String(localized: "Removed Task"))
+                .fixedSize()
+                .help(taskId)
         }
     }
 
@@ -2062,24 +2128,22 @@ struct WorkbenchTranscriptView: View {
         if let task = event.taskId.flatMap({ store.task(for: $0) }),
            let reported = event.taskStatus,
            task.status.rawValue != reported {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                    .font(.k9Icon(10, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "Now: \(task.workbenchStatusText)"))
-                    .font(.k9(.caption))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.secondary)
-            }
+            K9StatusBadge(
+                text: String(localized: "Now: \(task.workbenchStatusText)"),
+                tone: task.workbenchStatusTone,
+                style: .subtleDot
+            )
         }
     }
 
-    private func questionCard(_ question: WorkbenchQuestion) -> some View {
+    private func questionCard(_ question: WorkbenchQuestion, isPrimaryAsk: Bool) -> some View {
         WorkbenchQuestionCard(
             store: store,
             question: question,
             sessionId: sessionId ?? "",
-            canAnswer: store.connectionState.isConnected && !isBusy && !isArchived && !store.isSendingWorkbenchMessage,
+            disabledReason: answerDisabledReason,
+            isSending: store.isSendingWorkbenchMessage,
+            isPrimaryAsk: isPrimaryAsk,
             compact: compact,
             onOpenView: onOpenTaskView,
             onWriteOwn: onWriteOwn
@@ -2111,14 +2175,6 @@ struct WorkbenchTranscriptView: View {
         let isLong = parts.text.count > 900 || lineCount > 14
         let isExpanded = expandedUserMessages.contains(id)
         let tasks = taskIds.compactMap { store.task(for: $0) }
-        let copiedBinding = Binding<Bool>(
-            get: { copiedItemId == id },
-            set: { isCopied in
-                if !isCopied && copiedItemId == id {
-                    copiedItemId = nil
-                }
-            }
-        )
 
         return HStack(alignment: .top, spacing: 0) {
             Spacer(minLength: compact ? 24 : 48)
@@ -2152,41 +2208,36 @@ struct WorkbenchTranscriptView: View {
                             Text(parts.text)
                                 .font(.k9(compact ? .caption : .body))
                                 .lineSpacing(compact ? 2.5 : 3)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(K9TextColor.primary)
                                 .lineLimit(isLong && !isExpanded ? 12 : nil)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                             if isLong {
-                                Button {
+                                K9TextButton(
+                                    title: isExpanded ? String(localized: "Show Less") : String(localized: "Show More")
+                                ) {
                                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                                         toggle(&expandedUserMessages, id)
                                     }
-                                } label: {
-                                    HStack(alignment: .center, spacing: 4) {
-                                        Text(isExpanded ? String(localized: "Show less") : String(localized: "Show more"))
-                                        Image(systemName: "chevron.down")
-                                            .font(.k9Icon(9, weight: .semibold))
-                                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                                    }
-                                    .font(.k9(.caption, weight: .medium))
-                                    .foregroundStyle(K9TextColor.secondary)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
                             }
                         }
-                        .padding(.horizontal, compact ? 11 : 14)
-                        .padding(.vertical, compact ? 7 : 9)
+                        .padding(.horizontal, compact ? 12 : 14)
+                        .padding(.vertical, compact ? 8 : 10)
                         .background(
-                            RoundedRectangle(cornerRadius: compact ? 13 : 16, style: .continuous)
+                            RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
                                 .fill(K9Surface.userMessageBubbleFill(colorScheme))
                         )
                     }
 
                     if !tasks.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(tasks) { task in
-                                attachedTaskChip(task)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .center, spacing: 6) {
+                                attachedTasks(tasks)
+                            }
+                            VStack(alignment: .trailing, spacing: 6) {
+                                attachedTasks(tasks)
                             }
                         }
                         .padding(.top, 2)
@@ -2196,7 +2247,7 @@ struct WorkbenchTranscriptView: View {
                 } footer: {
                     HStack(alignment: .center, spacing: 8) {
                         if let createdAt {
-                            Text(WorkbenchFormat.clock(createdAt))
+                            Text(K9Formatter.formatStamp(createdAt))
                                 .font(.k9(.meta))
                                 .monospacedDigit()
                                 .foregroundStyle(K9TextColor.tertiary)
@@ -2205,37 +2256,46 @@ struct WorkbenchTranscriptView: View {
                             K9MessageCopyButton(
                                 text: text,
                                 compact: compact,
-                                helpText: String(localized: "Copy message"),
-                                isCopied: copiedBinding,
+                                helpText: String(localized: "Copy Message"),
+                                isCopied: copiedBinding(id),
                                 onCopy: { copy(text, id: id) }
                             )
                         }
                     }
                     .padding(.trailing, 4)
-                    .frame(height: compact ? 20 : 24)
+                    .frame(minHeight: 24)
                 }
             }
         }
     }
 
+    private func copiedBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { copiedItemId == id },
+            set: { isCopied in
+                if !isCopied && copiedItemId == id {
+                    copiedItemId = nil
+                }
+            }
+        )
+    }
+
     private func eventRow(_ event: WorkbenchMessage) -> some View {
-        let hue = event.eventCode.tone.hue
-        let title = [event.eventCode.displayLabel, event.toolName.map(WorkbenchFormat.toolTitle)]
+        let isTrouble = event.eventCode.tone != .green
+        let title = [isTrouble ? nil : event.eventCode.displayLabel, event.toolName.map(WorkbenchFormat.toolTitle)]
             .compactMap { $0 }
             .joined(separator: " · ")
         return HStack(alignment: .center, spacing: 8) {
             taskReference(event)
-            if let hue, hue != .green {
-                Image(systemName: event.eventCode.symbolName)
-                    .font(.k9Icon(11, weight: .semibold))
-                    .foregroundStyle(hue.symbolColor)
+            if isTrouble {
+                eventBadge(event)
             }
             Text(title)
                 .font(.k9(.caption))
-                .foregroundStyle(hue == .red ? K9Hue.red.textColor : K9TextColor.secondary)
+                .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            Text(WorkbenchFormat.time(event.createdAt))
+            Text(K9Formatter.formatTime(event.createdAt))
                 .font(.k9(.meta))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.tertiary)
@@ -2251,7 +2311,7 @@ struct WorkbenchTranscriptView: View {
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            Text(WorkbenchFormat.time(message.createdAt))
+            Text(K9Formatter.formatTime(message.createdAt))
                 .font(.k9(.meta))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.tertiary)
@@ -2259,36 +2319,16 @@ struct WorkbenchTranscriptView: View {
         }
     }
 
-    private func attachedTaskChip(_ task: TaskRecord) -> some View {
-        Button {
-            onOpenTask(task)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: task.status.symbolName)
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .foregroundStyle(task.status.tone.symbolColor)
-                Text(task.workbenchReferenceLabel)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                Text(task.status.shortLabel)
-                    .font(.k9(.micro, weight: .semibold))
-                    .foregroundStyle(task.status.tone.textColor)
-                    .lineLimit(1)
+    private func attachedTasks(_ tasks: [TaskRecord]) -> some View {
+        ForEach(tasks) { task in
+            WorkbenchTaskPill(task: task, showsStatus: true) {
+                onOpenTask(task)
             }
-            .padding(.horizontal, 7)
-            .frame(height: 20)
-            .background(
-                Capsule()
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.96))
-        .help(String(localized: "Show \(task.id)"))
     }
 
     private func agentWho(time: String?, duration: Int?, isLive: Bool) -> some View {
-        HStack(alignment: .center, spacing: 7) {
+        HStack(alignment: .center, spacing: 6) {
             WorkbenchAgentGlyph(size: compact ? 16 : 18, isActive: isLive)
             Text(String(localized: "K9 Agent"))
                 .font(.k9(.caption, weight: .semibold))
@@ -2303,7 +2343,7 @@ struct WorkbenchTranscriptView: View {
                 Text(verbatim: "·")
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "Took \(WorkbenchFormat.duration(duration))"))
+                Text(String(localized: "Took \(K9Formatter.formatDuration(milliseconds: duration))"))
                     .font(.k9(.meta))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
@@ -2326,6 +2366,7 @@ struct WorkbenchTranscriptView: View {
         _ turn: WorkbenchTurn,
         isLast: Bool,
         isLive: Bool,
+        primaryAskId: String?,
         liveStream: WorkbenchLiveStream? = nil,
         report: WorkbenchReportText? = nil
     ) -> some View {
@@ -2337,14 +2378,6 @@ struct WorkbenchTranscriptView: View {
         let replyId = "reply-\(turn.id)"
         let isStreamingResponse = liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
         let hasFooter = !replyText.isEmpty && !isLive
-        let copiedBinding = Binding<Bool>(
-            get: { copiedItemId == replyId },
-            set: { isCopied in
-                if !isCopied && copiedItemId == replyId {
-                    copiedItemId = nil
-                }
-            }
-        )
 
         return VStack(alignment: .leading, spacing: 4) {
             WorkbenchHoverFooterContainer(
@@ -2357,13 +2390,13 @@ struct WorkbenchTranscriptView: View {
             ) {
                 if compact, report == nil {
                     agentWho(
-                        time: turn.replies.first.map { WorkbenchFormat.clock($0.createdAt) },
+                        time: turn.replies.first.map { K9Formatter.formatStamp($0.createdAt) },
                         duration: duration,
                         isLive: isLive
                     )
                 }
                 ForEach(segments) { segment in
-                    segmentView(segment, turn: turn, isLast: isLast, report: report)
+                    segmentView(segment, turn: turn, isLast: isLast, primaryAskId: primaryAskId, report: report)
                 }
                 if let liveStream, !liveStream.text.isEmpty {
                     K9MarkdownBody(markdown: linkingTaskIds(liveStream.text))
@@ -2383,15 +2416,15 @@ struct WorkbenchTranscriptView: View {
                         K9MessageCopyButton(
                             text: replyText,
                             compact: compact,
-                            helpText: String(localized: "Copy response"),
-                            isCopied: copiedBinding,
+                            helpText: String(localized: "Copy Response"),
+                            isCopied: copiedBinding(replyId),
                             onCopy: { copy(replyText, id: replyId) }
                         )
                         if !compact, report == nil {
                             Text(
                                 [
-                                    WorkbenchFormat.time(turn.replies.last?.createdAt),
-                                    duration.map { String(localized: "Took \(WorkbenchFormat.duration($0))") }
+                                    K9Formatter.formatTime(turn.replies.last?.createdAt),
+                                    duration.map { String(localized: "Took \(K9Formatter.formatDuration(milliseconds: $0))") }
                                 ]
                                 .compactMap { $0 }
                                 .joined(separator: " · ")
@@ -2401,7 +2434,7 @@ struct WorkbenchTranscriptView: View {
                             .foregroundStyle(K9TextColor.tertiary)
                         }
                     }
-                    .frame(height: compact ? 20 : 24)
+                    .frame(minHeight: 24)
                     .padding(.leading, steps.isEmpty ? -4 : 0)
                 }
             }
@@ -2440,7 +2473,7 @@ struct WorkbenchTranscriptView: View {
         func rank(_ segment: WorkbenchSegment) -> Int {
             switch segment {
             case .question: return 3
-            case .action(let message) where message.action?.effectiveState(at: now) == "pending": return 2
+            case .action(let message) where message.action?.resolvedState(at: now) == .pending: return 2
             case .action, .dispatch: return report == nil ? 0 : 1
             default: return 0
             }
@@ -2463,7 +2496,13 @@ struct WorkbenchTranscriptView: View {
     }
 
     @ViewBuilder
-    private func segmentView(_ segment: WorkbenchSegment, turn: WorkbenchTurn, isLast: Bool, report: WorkbenchReportText?) -> some View {
+    private func segmentView(
+        _ segment: WorkbenchSegment,
+        turn: WorkbenchTurn,
+        isLast: Bool,
+        primaryAskId: String?,
+        report: WorkbenchReportText?
+    ) -> some View {
         switch segment {
         case .dispatch(let message):
             dispatchRow(message)
@@ -2475,7 +2514,7 @@ struct WorkbenchTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if message.code == "interrupted" {
-                Text(String(localized: "Stopped here to read your next message"))
+                Text(String(localized: "Stopped here to read your next message."))
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
             }
@@ -2483,11 +2522,11 @@ struct WorkbenchTranscriptView: View {
             noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
         case .action(let message):
             if let action = message.action {
-                actionCard(action, messageId: message.id)
+                actionCard(action, messageId: message.id, isPrimaryAsk: action.id == primaryAskId)
             }
         case .question(let message):
             if let question = message.question {
-                questionCard(question)
+                questionCard(question, isPrimaryAsk: question.id == primaryAskId)
             }
         }
     }
@@ -2517,8 +2556,8 @@ struct WorkbenchTranscriptView: View {
                         .foregroundStyle(K9TextColor.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 16)
-                        .padding(.vertical, 5)
+                        .padding(.leading, 14)
+                        .padding(.vertical, 6)
                 }
             }
         }
@@ -2526,85 +2565,114 @@ struct WorkbenchTranscriptView: View {
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(K9Surface.hairlineBorder(colorScheme))
-                .frame(width: 1)
+                .frame(width: 0.5)
                 .padding(.leading, 5)
         }
         .transition(.opacity)
     }
 
     private func stepRow(_ tool: WorkbenchMessage) -> some View {
-        let ok = tool.toolOk != false
-        let name = tool.toolName ?? ""
-        let isAction = WorkbenchFormat.actionTools.contains(name)
-        let linkedTask = tool.taskId.flatMap { store.task(for: $0) }
-        let showsDetail = expandedDetails.contains(tool.id)
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: WorkbenchFormat.toolSymbol(name))
-                    .font(.k9Icon(10.5, weight: .semibold))
-                    .foregroundStyle(ok ? (isAction ? Color.primary : K9TextColor.secondary) : K9Hue.red.symbolColor)
-                    .k9IconSlot(16)
-                Text(WorkbenchFormat.toolTitle(name))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(ok ? Color.primary : K9Hue.red.textColor)
-                    .fixedSize()
-                if !tool.text.isEmpty {
-                    Text(tool.text)
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .help(tool.text)
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    stepTitle(tool, showsText: true)
+                    stepFacts(tool)
+                    stepToggle(tool)
                 }
-                Spacer(minLength: 6)
-                if isAction && ok {
-                    K9StatusBadge(text: String(localized: "Changed"), tone: .blue)
+                HStack(alignment: .center, spacing: 8) {
+                    stepTitle(tool, showsText: false)
+                    stepFacts(tool)
+                    stepToggle(tool)
                 }
-                if !ok {
-                    K9StatusBadge(text: String(localized: "Failed"), tone: .red)
-                }
-                if let durationMs = tool.durationMs, durationMs >= 100 {
-                    Text(WorkbenchFormat.duration(durationMs))
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(K9TextColor.tertiary)
-                }
-                if let linkedTask {
-                    Button(String(localized: "Open")) {
-                        onOpenTask(linkedTask)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center, spacing: 8) {
+                        stepTitle(tool, showsText: false)
+                        stepToggle(tool)
                     }
-                    .buttonStyle(.link)
-                    .font(.k9(.meta, weight: .medium))
-                    .help(String(localized: "Show \(linkedTask.id)"))
-                }
-                if tool.detail != nil {
-                    Button {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            toggle(&expandedDetails, tool.id)
-                        }
-                    } label: {
-                        Image(systemName: showsDetail ? "chevron.up" : "chevron.down")
-                            .font(.k9Icon(9.5, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .frame(width: 20, height: 18)
-                            .contentShape(Rectangle())
+                    HStack(alignment: .center, spacing: 8) {
+                        stepFacts(tool)
                     }
-                    .buttonStyle(.plain)
-                    .help(showsDetail ? String(localized: "Hide result") : String(localized: "Show result"))
-                    .accessibilityLabel(showsDetail ? String(localized: "Hide result") : String(localized: "Show result"))
+                    .padding(.leading, 24)
                 }
             }
-            if showsDetail, let detail = tool.detail {
+            if expandedDetails.contains(tool.id), let detail = tool.detail {
                 detailBox(detail, id: "detail-\(tool.id)")
             }
         }
-        .padding(.leading, 16)
+        .padding(.leading, 14)
         .padding(.trailing, 4)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
     }
 
-    private func detailBox(_ text: String, id: String) -> some View {
+    @ViewBuilder
+    private func stepTitle(_ tool: WorkbenchMessage, showsText: Bool) -> some View {
+        let ok = tool.toolOk != false
+        let name = tool.toolName ?? ""
+        let isAction = WorkbenchFormat.actionTools.contains(name)
+        let textWidth = K9TextScale.shared.scaled(72)
+        Image(systemName: WorkbenchFormat.toolSymbol(name))
+            .font(.k9Icon(K9IconSize.compact, weight: .medium))
+            .foregroundStyle(ok ? (isAction ? K9TextColor.primary : K9TextColor.secondary) : K9Hue.red.symbolColor)
+            .k9IconSlot(16)
+        Text(WorkbenchFormat.toolTitle(name))
+            .font(.k9(.caption, weight: .medium))
+            .foregroundStyle(ok ? K9TextColor.primary : K9Hue.red.textColor)
+            .lineLimit(1)
+            .k9Help(showsText || tool.text.isEmpty ? nil : tool.text)
+            .layoutPriority(1)
+        if showsText, !tool.text.isEmpty {
+            Text(tool.text)
+                .font(.k9(.meta, design: .monospaced))
+                .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help(tool.text)
+                .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity, alignment: .leading)
+        } else {
+            Spacer(minLength: 6)
+        }
+    }
+
+    @ViewBuilder
+    private func stepFacts(_ tool: WorkbenchMessage) -> some View {
+        let ok = tool.toolOk != false
+        if ok, WorkbenchFormat.actionTools.contains(tool.toolName ?? "") {
+            K9MetaTag(text: String(localized: "Changed"))
+                .fixedSize()
+        }
+        if !ok {
+            K9StatusBadge(text: String(localized: "Failed"), tone: .red, symbolName: "xmark.circle.fill")
+                .fixedSize()
+        }
+        if let durationMs = tool.durationMs, durationMs >= 100 {
+            Text(K9Formatter.formatDuration(milliseconds: durationMs))
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize()
+        }
+        if let linkedTask = tool.taskId.flatMap({ store.task(for: $0) }) {
+            K9TextButton(title: String(localized: "Open Task"), style: .meta) {
+                onOpenTask(linkedTask)
+            }
+            .fixedSize()
+            .help(String(localized: "Show \(linkedTask.workbenchReferenceLabel)"))
+        }
+    }
+
+    @ViewBuilder
+    private func stepToggle(_ tool: WorkbenchMessage) -> some View {
+        if tool.detail != nil {
+            WorkbenchResultToggle(isExpanded: expandedDetails.contains(tool.id)) {
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                    toggle(&expandedDetails, tool.id)
+                }
+            }
+        }
+    }
+
+    private func detailBox(_ text: String, id: String, inset: CGFloat = 24) -> some View {
         ZStack(alignment: .topTrailing) {
             ScrollView {
                 Text(text)
@@ -2612,37 +2680,35 @@ struct WorkbenchTranscriptView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(K9Layout.wellInset)
             }
             .frame(maxHeight: 220)
-            copyButton(id: id, text: text)
+            K9MessageCopyButton(text: text, compact: true, isCopied: copiedBinding(id), onCopy: { copy(text, id: id) })
                 .padding(6)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-        .padding(.leading, 24)
+        .k9WellSurface()
+        .padding(.leading, inset)
         .transition(.opacity)
     }
 
     @ViewBuilder
-    private func actionCard(_ action: WorkbenchAction, messageId: String) -> some View {
-        if action.state == "pending", let expiry = action.expiryDate {
+    private func actionCard(_ action: WorkbenchAction, messageId: String, isPrimaryAsk: Bool) -> some View {
+        let state = WorkbenchActionState(action.state)
+        if state == .pending, let expiry = action.expiryDate {
             TimelineView(.explicit([expiry])) { _ in
-                let resolvedState = action.effectiveState(at: Date())
+                let resolvedState = action.resolvedState(at: Date())
                 if suppressInlineApprovals {
                     sideChatActionRow(action, state: resolvedState)
                 } else {
-                    actionCardBody(action, state: resolvedState, messageId: messageId)
+                    actionCardBody(action, state: resolvedState, messageId: messageId, isPrimaryAsk: isPrimaryAsk)
                 }
             }
         } else if suppressInlineApprovals {
-            sideChatActionRow(action, state: action.state)
-        } else if action.state == "running" || action.state == "failed" {
-            actionCardBody(action, state: action.state, messageId: messageId)
+            sideChatActionRow(action, state: state)
+        } else if state == .running || state == .failed {
+            actionCardBody(action, state: state, messageId: messageId, isPrimaryAsk: isPrimaryAsk)
         } else {
-            settledActionRow(action, messageId: messageId)
+            settledActionRow(action, state: state, messageId: messageId)
         }
     }
 
@@ -2651,7 +2717,7 @@ struct WorkbenchTranscriptView: View {
         return String(action.summary.dropFirst(taskId.count)).trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
     }
 
-    private func settledActionRow(_ action: WorkbenchAction, messageId: String) -> some View {
+    private func settledActionRow(_ action: WorkbenchAction, state: WorkbenchActionState, messageId: String) -> some View {
         let showsDetail = expandedDetails.contains(messageId)
         let summary = readableSummary(action)
         let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -2662,24 +2728,12 @@ struct WorkbenchTranscriptView: View {
                         onOpenTask(task)
                     }
                 }
-                Button {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        toggle(&expandedDetails, messageId)
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(verbatim: "\(WorkbenchFormat.toolTitle(action.tool)) · \(WorkbenchActionState(action.state).displayLabel)")
-                            .font(.k9(.caption))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.k9Icon(9, weight: .semibold))
-                            .rotationEffect(.degrees(showsDetail ? 90 : 0))
-                    }
-                    .foregroundStyle(K9TextColor.secondary)
-                    .contentShape(Rectangle())
+                K9DisclosureButton(
+                    title: "\(WorkbenchFormat.toolTitle(action.tool)) · \(state.displayLabel)",
+                    isExpanded: showsDetail
+                ) {
+                    toggleDetails(messageId)
                 }
-                .buttonStyle(.plain)
-                .help(showsDetail ? String(localized: "Hide details") : String(localized: "Show details"))
             }
             if showsDetail {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2700,91 +2754,76 @@ struct WorkbenchTranscriptView: View {
         }
     }
 
+    private func toggleDetails(_ messageId: String) {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+            toggle(&expandedDetails, messageId)
+        }
+    }
+
     @ViewBuilder
-    private func sideChatActionRow(_ action: WorkbenchAction, state: String) -> some View {
-        if state == "pending" {
-            Button {
-                onOpenInWorkbench?()
-            } label: {
-                HStack(alignment: .center, spacing: 7) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.k9Icon(11, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                    Text(String(localized: "Action requires confirmation in Workbench"))
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 4)
-                    Image(systemName: "arrow.right")
-                        .font(.k9Icon(10, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+    private func sideChatActionRow(_ action: WorkbenchAction, state: WorkbenchActionState) -> some View {
+        if state == .pending {
+            K9Callout(
+                hue: .amber,
+                symbolName: "exclamationmark.triangle.fill",
+                message: String(localized: "An action waits for your confirmation in the Workbench.")
+            ) {
+                Button {
+                    onOpenInWorkbench?()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Open in Workbench"), symbolName: "arrow.right.circle")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
-            .buttonStyle(.plain)
-            .help(String(localized: "Open in Workbench"))
         } else {
-            HStack(alignment: .center, spacing: 7) {
+            HStack(alignment: .center, spacing: 8) {
                 Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
-                    .font(.k9Icon(10.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(WorkbenchFormat.toolTitle(action.tool))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                K9StatusBadge(text: WorkbenchActionState(state).displayLabel, tone: WorkbenchActionState(state).tone)
+                K9StatusBadge(text: state.displayLabel, tone: state.tone, symbolName: state.symbolName)
+                    .fixedSize()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
+            .padding(K9Layout.wellInset)
+            .k9WellSurface()
         }
     }
 
-    private func actionCardBody(_ action: WorkbenchAction, state: String, messageId: String) -> some View {
-        let isPending = state == "pending"
-        let tone = WorkbenchActionState(state).tone
+    private func actionCardBody(
+        _ action: WorkbenchAction,
+        state: WorkbenchActionState,
+        messageId: String,
+        isPrimaryAsk: Bool
+    ) -> some View {
         let task = action.taskId.flatMap { store.task(for: $0) }
-        let showsDetail = expandedDetails.contains(messageId)
-        let canResolve = isPending && store.connectionState.isConnected && !isArchived
-            && !store.resolvingWorkbenchActionIds.contains(action.id)
         let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let subtitle = task?.title ?? action.label
-        let summary = action.preview?.isEmpty == false ? "" : readableSummary(action)
 
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                K9StatusBadge(text: WorkbenchActionState(state).displayLabel, tone: tone)
-                Spacer(minLength: 6)
-                if state == "running" {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.7)
-                        .frame(width: 16, height: 16)
+        return K9Card {
+            if state == .failed, !result.isEmpty {
+                K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: result) {
+                    copyErrorButton(result, id: "error-\(messageId)")
                 }
-                if isPending {
-                    HStack(spacing: 4) {
+                .lineLimit(4)
+                .padding(.bottom, 10)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                K9StatusBadge(text: state.displayLabel, tone: state.tone, symbolName: state.symbolName)
+                    .fixedSize()
+                Spacer(minLength: 6)
+                if state == .running {
+                    K9Spinner()
+                }
+                if state == .pending {
+                    HStack(alignment: .center, spacing: 4) {
                         Image(systemName: "clock")
-                            .font(.k9Icon(10, weight: .medium))
-                        Text(String(localized: "Expires \(WorkbenchFormat.clock(action.expiresAt))"))
+                            .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                        Text(String(localized: "Expires \(K9Formatter.formatStamp(action.expiresAt))"))
                             .monospacedDigit()
                     }
                     .font(.k9(.meta))
@@ -2793,19 +2832,19 @@ struct WorkbenchTranscriptView: View {
             }
             HStack(alignment: .center, spacing: 8) {
                 Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
-                    .font(.k9Icon(12.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
+                    .accessibilityHidden(true)
                 Text(WorkbenchFormat.toolTitle(action.tool))
-                    .font(.k9(.headline, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 if let task {
-                    Button(task.workbenchReferenceLabel) {
+                    K9TextButton(title: task.workbenchReferenceLabel) {
                         onOpenTask(task)
                     }
-                    .buttonStyle(.link)
-                    .font(.k9(.body, weight: .medium))
-                    .help(String(localized: "Show \(task.id)"))
+                    .help(String(localized: "Show \(task.workbenchReferenceLabel)"))
                 }
             }
             .padding(.top, 10)
@@ -2816,101 +2855,127 @@ struct WorkbenchTranscriptView: View {
                     .lineLimit(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 3)
+                    .padding(.top, 2)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                if !summary.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "arrow.right")
-                            .font(.k9Icon(9.5, weight: .semibold))
-                            .foregroundStyle(K9TextColor.tertiary)
-                        Text(summary)
-                            .font(.k9(.meta, design: .monospaced))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if let preview = action.preview, !preview.isEmpty {
-                    ScrollView {
-                        Text(preview)
-                            .font(.k9(.caption))
-                            .foregroundStyle(Color.primary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                    }
-                    .frame(maxHeight: 160)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(K9Surface.subtleFill(colorScheme))
-                    )
-                }
-                if !result.isEmpty, state == "failed" || state == "expired" || state == "cancelled" {
-                    Text(result)
-                        .font(.k9(.meta, design: state == "failed" ? Font.Design.monospaced : Font.Design.default))
-                        .foregroundStyle(state == "failed" ? K9Hue.red.textColor : K9TextColor.secondary)
-                        .textSelection(.enabled)
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if showsDetail {
-                    detailBox(action.detail, id: "detail-\(messageId)")
-                    if state == "confirmed", !result.isEmpty {
-                        detailBox(result, id: "result-\(messageId)")
-                    }
-                }
-            }
-            .padding(.top, 10)
-            HStack(alignment: .center, spacing: 8) {
-                Button(showsDetail ? String(localized: "Hide details") : String(localized: "Show details")) {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        toggle(&expandedDetails, messageId)
-                    }
-                }
-                .buttonStyle(.borderless)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                if state == "failed", !result.isEmpty {
-                    noticeButton(String(localized: "Copy Error"), symbolName: "doc.on.doc") {
-                        copy(result, id: "error-\(messageId)")
-                    }
-                }
-                Spacer(minLength: 6)
-                if isPending {
-                    Button(String(localized: "Cancel")) {
-                        resolveAction(action, confirm: false)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(!canResolve)
-                    .help(String(localized: "Don't run this action"))
-                    Button(String(localized: "Confirm")) {
-                        resolveAction(action, confirm: true)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-                    .disabled(!canResolve)
-                    .help(String(localized: "Run this action now"))
-                }
-            }
-            .padding(.top, 12)
+            actionCardText(action, state: state, result: result, messageId: messageId)
+                .padding(.top, 10)
+            actionCardButtons(action, state: state, messageId: messageId, isPrimaryAsk: isPrimaryAsk)
+                .padding(.top, 14)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-                .shadow(color: Color.black.opacity(isPending ? (colorScheme == .dark ? 0.32 : 0.08) : 0), radius: 8, y: 2)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+    }
+
+    private func actionCardText(
+        _ action: WorkbenchAction,
+        state: WorkbenchActionState,
+        result: String,
+        messageId: String
+    ) -> some View {
+        let preview = action.preview ?? ""
+        let summary = preview.isEmpty ? readableSummary(action) : ""
+        return VStack(alignment: .leading, spacing: 6) {
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !preview.isEmpty {
+                ScrollView {
+                    previewText(preview, tool: action.tool)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(K9Layout.wellInset)
+                }
+                .frame(maxHeight: 160)
+                .k9WellSurface()
+            }
+            if !result.isEmpty, state == .expired || state == .cancelled {
+                Text(result)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if expandedDetails.contains(messageId) {
+                detailBox(action.detail, id: "detail-\(messageId)", inset: 0)
+                if state == .confirmed, !result.isEmpty {
+                    detailBox(result, id: "result-\(messageId)", inset: 0)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func previewText(_ preview: String, tool: String) -> some View {
+        if Self.markdownPreviewTools.contains(tool) {
+            K9MarkdownBody(markdown: preview)
+        } else {
+            Text(preview)
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.primary)
+        }
+    }
+
+    private func actionCardButtons(
+        _ action: WorkbenchAction,
+        state: WorkbenchActionState,
+        messageId: String,
+        isPrimaryAsk: Bool
+    ) -> some View {
+        let isResolving = store.resolvingWorkbenchActionIds.contains(action.id)
+        let reason = isArchived ? String(localized: "This conversation is archived.") : store.offlineReason
+        return HStack(alignment: .center, spacing: 8) {
+            K9DisclosureButton(
+                title: String(localized: "Details"),
+                isExpanded: expandedDetails.contains(messageId)
+            ) {
+                toggleDetails(messageId)
+            }
+            Spacer(minLength: 6)
+            if state == .pending {
+                Button {
+                    resolveAction(action, confirm: false)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Cancel"))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .k9Disabled(reason, when: isResolving, help: String(localized: "Don't run this action."))
+                confirmButton(
+                    action,
+                    isFilled: isPrimaryAsk && !Self.destructiveTools.contains(action.tool),
+                    isLoading: isResolving && confirmingActionId == action.id
+                )
+                .controlSize(.small)
+                .k9Disabled(reason, when: isResolving, help: String(localized: "Run this action now."))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func confirmButton(_ action: WorkbenchAction, isFilled: Bool, isLoading: Bool) -> some View {
+        let button = Button(role: Self.destructiveTools.contains(action.tool) ? .destructive : nil) {
+            resolveAction(action, confirm: true)
+        } label: {
+            K9ActionButtonLabel(
+                title: WorkbenchFormat.toolTitle(action.tool),
+                symbolName: WorkbenchFormat.toolSymbol(action.tool),
+                weight: isFilled ? .semibold : .medium,
+                isLoading: isLoading
+            )
+        }
+        if isFilled {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
     }
 
     private func resolveAction(_ action: WorkbenchAction, confirm: Bool) {
         guard let sessionId else { return }
+        confirmingActionId = confirm ? action.id : nil
         Task { await store.resolveWorkbenchAction(action.id, in: sessionId, confirm: confirm) }
     }
 
@@ -2919,92 +2984,52 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func noticeCard(_ message: WorkbenchMessage, turn: WorkbenchTurn, canAct: Bool) -> some View {
-        let code = message.code ?? "failed"
-        let hue = message.noticeCode?.tone.hue
-        let symbol = message.noticeCode?.symbolName ?? "info.circle"
-        let title = message.noticeCode?.displayLabel ?? message.text
-        let retry = outgoing(repeating: turn.user)
-        let proceed = outgoing(repeating: turn.user, text: String(localized: "Continue"))
+        let notice = message.noticeCode
+        let hue = notice?.tone.hue
+        let label = notice?.displayLabel ?? message.text
+        let isFailure = notice == .failed && !message.text.isEmpty
+        let resumes = notice == .stepLimit
+        let next = canAct && notice != .truncated
+            ? outgoing(repeating: turn.user, text: resumes ? String(localized: "Continue") : nil)
+            : nil
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.k9Icon(11.5, weight: .semibold))
-                    .foregroundStyle(hue?.symbolColor ?? K9TextColor.secondary)
-                    .k9IconSlot(16)
-                Text(title)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            if code == "failed" && !message.text.isEmpty {
-                Text(message.text)
-                    .font(.k9(.meta, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .textSelection(.enabled)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 24)
-            }
-            if canAct {
-                HStack(spacing: 8) {
-                    if code == "step_limit", let proceed {
-                        noticeButton(String(localized: "Continue"), symbolName: "play.fill") {
-                            submit(proceed)
-                        }
-                    } else if code != "truncated", let retry {
-                        noticeButton(String(localized: "Retry"), symbolName: "arrow.clockwise") {
-                            submit(retry)
-                        }
-                    }
-                    if code == "failed" {
-                        noticeButton(String(localized: "Copy Error"), symbolName: "doc.on.doc") {
-                            copy(message.text, id: message.id)
-                        }
-                    }
+        return K9Callout(
+            hue: hue == .amber && !canAct ? nil : hue,
+            symbolName: notice?.symbolName ?? "info.circle",
+            title: isFailure ? label : nil,
+            message: isFailure ? message.text : label
+        ) {
+            if let next {
+                noticeButton(
+                    resumes ? String(localized: "Continue") : String(localized: "Retry"),
+                    symbolName: resumes ? "play.fill" : "arrow.clockwise"
+                ) {
+                    submit(next)
                 }
-                .padding(.leading, 24)
+                .k9Disabled(store.offlineReason, when: store.isSendingWorkbenchMessage)
+            }
+            if canAct, isFailure {
+                copyErrorButton(message.text, id: message.id)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(hue.map { $0.softFillColor.opacity(0.7) } ?? K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(hue.map { $0.borderColor.opacity(0.7) } ?? K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
+        .lineLimit(4)
+    }
+
+    private func copyErrorButton(_ text: String, id: String) -> some View {
+        noticeButton(
+            String(localized: "Copy Error"),
+            symbolName: copiedItemId == id ? "checkmark" : "doc.on.doc"
+        ) {
+            copy(text, id: id)
+        }
     }
 
     private func noticeButton(_ title: String, symbolName: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            K9ActionButtonLabel(title: title, symbolName: symbolName, iconSize: 10)
+            K9ActionButtonLabel(title: title, symbolName: symbolName)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .disabled(!store.connectionState.isConnected || store.isSendingWorkbenchMessage)
-    }
-
-    private func copyButton(id: String, text: String) -> some View {
-        let copied = copiedItemId == id
-        return Button {
-            copy(text, id: id)
-        } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.k9Icon(10.5, weight: .medium))
-                .foregroundStyle(copied ? K9Hue.green.symbolColor : K9TextColor.secondary)
-                .frame(width: 22, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(K9Surface.subtleFill(colorScheme))
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(String(localized: "Copy"))
     }
 
     private func submit(_ outgoing: WorkbenchOutgoing) {
@@ -3047,48 +3072,10 @@ struct WorkbenchTranscriptView: View {
     }
 }
 
-private struct WorkbenchSuggestionChipView: View {
-    let title: String
-    let subtitle: String
-    let symbolName: String
-    let isDisabled: Bool
-    let colorScheme: ColorScheme
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: symbolName)
-                    .font(.k9Icon(11, weight: .medium))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(title)
-                    .font(.k9(.caption))
-                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(
-                Capsule()
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.97))
-        .disabled(isDisabled)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .help(subtitle)
-    }
+private enum WorkbenchMissingContent: Equatable {
+    case loading
+    case stopped
+    case failed(String)
 }
 
 private struct WorkbenchScrollPosition: Equatable {
@@ -3154,26 +3141,25 @@ private struct WorkbenchFoldedReport: View {
     let title: AttributedString
     let isExpanded: Bool
     let compact: Bool
-    let hangsChevron: Bool
+    let gutter: CGFloat
     let onToggle: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
+        let hang = K9TextScale.shared.scaled(12) + 6
         Button(action: onToggle) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 12)
-                    .padding(.leading, hangsChevron ? -18 : 0)
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered || isExpanded)
+                    .padding(.leading, gutter >= hang ? -hang : 0)
                 Text(title)
                     .font(.k9(compact ? .caption : .body, weight: .medium))
+                    .tint(K9Hue.blue.textColor)
                     .lineLimit(isExpanded ? 2 : 1)
                     .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
             }
-            .foregroundStyle(isHovered || isExpanded ? Color.primary : K9TextColor.secondary)
+            .foregroundStyle(isHovered || isExpanded ? K9TextColor.primary : K9TextColor.secondary)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3182,72 +3168,33 @@ private struct WorkbenchFoldedReport: View {
                 isHovered = hovering
             }
         }
-        .help(isExpanded ? String(localized: "Hide this earlier report") : String(localized: "Show this earlier report"))
+        .help(isExpanded ? String(localized: "Hide Earlier Report") : String(localized: "Show Earlier Report"))
+        .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }
 
-private struct WorkbenchFloatingButton: View {
-    let text: String?
-    let actionTitle: String?
-    let symbolName: String?
-    let dotColor: Color?
+private struct WorkbenchResultToggle: View {
+    let isExpanded: Bool
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
+        let label = isExpanded ? String(localized: "Hide Result") : String(localized: "Show Result")
         Button(action: action) {
-            HStack(alignment: .center, spacing: 7) {
-                if let dotColor {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 7, height: 7)
-                }
-                if let symbolName {
-                    Image(systemName: symbolName)
-                        .font(.k9Icon(10.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                }
-                if let text {
-                    Text(text)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                }
-                if let actionTitle {
-                    Text(actionTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .fixedSize()
-                }
-            }
-            .font(.k9(.caption, weight: .medium))
-            .padding(.horizontal, text == nil ? 9 : 13)
-            .frame(minHeight: 30)
-            .background {
-                ZStack {
-                    Capsule()
-                        .fill(K9Surface.canvasBackground(colorScheme))
-                        .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.4 : 0.12), radius: 8, y: 2)
-                    Capsule()
-                        .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-                }
-            }
-            .overlay(
-                Capsule()
-                    .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5)
-            )
-            .contentShape(Capsule())
+            K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+                .frame(minWidth: 20, minHeight: 20)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(K9PressableStyle(pressedScale: 0.97))
+        .buttonStyle(.plain)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
             }
         }
-        .help(actionTitle ?? String(localized: "Jump to latest"))
-        .accessibilityLabel([text, actionTitle].compactMap { $0 }.joined(separator: ", ").isEmpty
-            ? String(localized: "Jump to latest")
-            : [text, actionTitle].compactMap { $0 }.joined(separator: ", "))
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }
 
@@ -3273,7 +3220,7 @@ private struct WorkbenchHoverFooterContainer<Content: View, Pinned: View, Footer
                 footer()
                     .opacity(showsFooter ? 1 : 0)
                     .allowsHitTesting(showsFooter)
-                    .accessibilityHidden(!showsFooter)
+                    .accessibilityHidden(!hasFooter)
                     .animation(reduceMotion ? nil : K9Motion.hoverEase, value: showsFooter)
             }
         }
@@ -3375,19 +3322,19 @@ private struct WorkbenchMonitorRowView: View {
     @State private var isHovered = false
 
     var body: some View {
-        let isActive = [TaskStatus.queued, .triaging, .running].contains(task.status)
-        let step = isActive ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let isWorking = task.status == .triaging || task.status == .running
+        let step = isWorking || task.status == .queued
+            ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 8) {
                 Group {
-                    if isActive {
-                        ProgressView()
-                            .controlSize(.small)
-                            .scaleEffect(0.7)
+                    if isWorking {
+                        K9Spinner()
                     } else {
-                        Image(systemName: task.status.symbolName)
-                            .font(.k9Icon(11, weight: .semibold))
-                            .foregroundStyle(task.status.tone.symbolColor)
+                        Image(systemName: task.workbenchStatusSymbolName)
+                            .font(.k9Icon(K9IconSize.compact, weight: .semibold))
+                            .foregroundStyle(task.workbenchStatusTone.symbolColor)
                     }
                 }
                 .k9IconSlot(16, height: 16)
@@ -3396,8 +3343,8 @@ private struct WorkbenchMonitorRowView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Text(task.title)
-                    .font(.k9(.caption))
-                    .foregroundStyle(Color.primary)
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(1)
@@ -3405,34 +3352,34 @@ private struct WorkbenchMonitorRowView: View {
                 if let step, !step.isEmpty {
                     Text(step)
                         .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 280, alignment: .trailing)
                         .help(step)
                 }
-                Text(task.status.shortLabel)
+                Text(task.workbenchStatusText)
                     .font(.k9(.meta, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(task.status.tone.textColor)
+                    .foregroundStyle(task.workbenchStatusTone.textColor)
                     .lineLimit(1)
                     .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
+                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
+            isHovered = hovering
         }
-        .help(String(localized: "Show \(task.id)"))
+        .help(String(localized: "Show \(task.workbenchReferenceLabel)"))
     }
 }
 
@@ -3448,10 +3395,7 @@ private struct WorkbenchStepsHeaderButton: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(9.5, weight: .semibold))
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 12)
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
                 Text(String(localized: "\(stepCount) steps"))
                     .fixedSize()
                 if failures > 0 {
@@ -3461,13 +3405,14 @@ private struct WorkbenchStepsHeaderButton: View {
                         .fixedSize()
                 }
                 if totalMs >= 100 {
-                    Text(WorkbenchFormat.duration(totalMs))
+                    Text(K9Formatter.formatDuration(milliseconds: totalMs))
                         .monospacedDigit()
                         .fixedSize()
                 }
             }
             .font(.k9(.meta))
-            .foregroundStyle(isHovered ? Color.primary : K9TextColor.tertiary)
+            .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
+            .frame(minHeight: 20)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -3476,6 +3421,7 @@ private struct WorkbenchStepsHeaderButton: View {
                 isHovered = hovering
             }
         }
-        .help(isExpanded ? String(localized: "Hide steps") : String(localized: "Show steps"))
+        .help(isExpanded ? String(localized: "Hide Steps") : String(localized: "Show Steps"))
+        .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
     }
 }

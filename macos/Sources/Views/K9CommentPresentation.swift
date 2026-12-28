@@ -41,7 +41,7 @@ extension TaskCommentEntry {
         if let hashIndex = source.lastIndex(of: "#") {
             let digits = source[source.index(after: hashIndex)...].prefix(while: \.isNumber)
             if !digits.isEmpty {
-                return String(localized: "on issue #\(String(digits))")
+                return String(localized: "on Issue #\(String(digits))")
             }
         }
         return source
@@ -74,25 +74,25 @@ extension TaskCommentK9State {
     func help(reason: String?) -> String {
         switch self {
         case .read:
-            return String(localized: "A K9 run has read this comment")
+            return String(localized: "A K9 run has read this comment.")
         case .reading:
-            return String(localized: "The current K9 run is reading this comment")
+            return String(localized: "The current K9 run is reading this comment.")
         case .queued, .skipped:
             switch reason {
             case "after_run":
-                return String(localized: "K9 reads it after the current run")
+                return String(localized: "K9 reads it after the current run.")
             case "next_sync":
-                return String(localized: "K9 starts a re-check at the next GitHub sync")
+                return String(localized: "K9 starts a re-check at the next GitHub sync.")
             case "needs_decision":
-                return String(localized: "The task waits for your decision, so K9 doesn't follow up on comments")
+                return String(localized: "The task waits for your decision, so K9 doesn't follow up on comments.")
             case "on_hold":
-                return String(localized: "The task is on hold, so K9 doesn't follow up on comments")
+                return String(localized: "The task is on hold, so K9 doesn't follow up on comments.")
             case "failed":
-                return String(localized: "The last run failed, so K9 doesn't follow up on comments")
+                return String(localized: "The last run failed, so K9 doesn't follow up on comments.")
             case "manual_autonomy":
-                return String(localized: "Autonomy is manual for this task, so K9 only notifies you")
+                return String(localized: "Autonomy is manual for this task, so K9 only notifies you.")
             default:
-                return String(localized: "K9 doesn't follow up on comments in the task's current state")
+                return String(localized: "K9 doesn't follow up on comments in the task's current state.")
             }
         }
     }

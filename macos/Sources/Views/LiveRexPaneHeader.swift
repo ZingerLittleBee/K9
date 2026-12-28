@@ -23,7 +23,7 @@ struct LiveRexPaneHeader: View {
     @Environment(\.controlActiveState) private var controlActiveState
 
     private enum Tool: CaseIterable {
-        case viewTask
+        case openTask
         case splitRight
         case splitDown
         case openInRex
@@ -36,7 +36,7 @@ struct LiveRexPaneHeader: View {
             case .zoom: return 1
             case .splitRight: return 2
             case .splitDown: return 3
-            case .viewTask: return 4
+            case .openTask: return 4
             case .openInRex: return 5
             }
         }
@@ -51,7 +51,7 @@ struct LiveRexPaneHeader: View {
         }
     }
 
-    private static let toolSide: CGFloat = 24
+    private static let toolSide: CGFloat = 22
     private static let minimumTitleWidth: CGFloat = 110
 
     private var windowMeta: K9LiveRexWindowMeta? {
@@ -146,7 +146,7 @@ struct LiveRexPaneHeader: View {
     private var availableTools: [Tool] {
         Tool.allCases.filter { tool in
             switch tool {
-            case .viewTask: return linkedTask != nil
+            case .openTask: return linkedTask != nil
             case .openInRex: return session.kind.rexHost?.isLocal == true
             case .zoom: return paneCount > 1
             case .splitRight, .splitDown, .close: return true
@@ -164,17 +164,16 @@ struct LiveRexPaneHeader: View {
 
     var body: some View {
         let isDark = K9TerminalHex.luminance(viewState.backgroundColor) < 128
-        let ink: Color = isDark ? .white : .black
         let title = title
-        let toolOpacity = isHovered || hasKeyboardFocus ? 0.64 : 0.34
+        let toolOpacity = isHovered || hasKeyboardFocus ? 1 : 0.65
 
         HStack(spacing: 8) {
             if let onToggleTerminalList {
-                LiveRexPaneToolButton(
+                K9IconButton(
                     symbolName: "list.bullet",
-                    help: String(localized: "Show Terminal List (⌘B)"),
-                    ink: ink,
-                    side: Self.toolSide,
+                    label: String(localized: "Show Terminal List"),
+                    shortcut: "⌘B",
+                    size: .compact,
                     action: onToggleTerminalList
                 )
                 .padding(.leading, -5)
@@ -182,17 +181,17 @@ struct LiveRexPaneHeader: View {
 
             HStack(spacing: 6) {
                 LiveRexProgramGlyph(programKey: programKey, size: 14)
-                    .foregroundStyle(ink.opacity(0.92))
+                    .foregroundStyle(K9TextColor.primary)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
                     Text(verbatim: title.name)
-                        .foregroundStyle(ink.opacity(0.92))
+                        .foregroundStyle(K9TextColor.primary)
                         .truncationMode(.tail)
                         .layoutPriority(1)
                     if let detail = title.detail {
                         Text(verbatim: detail)
-                            .foregroundStyle(ink.opacity(0.5))
-                            .truncationMode(.head)
+                            .foregroundStyle(K9TextColor.tertiary)
+                            .truncationMode(.middle)
                     }
                 }
                 .font(.k9(.caption, weight: .medium))
@@ -203,6 +202,9 @@ struct LiveRexPaneHeader: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: [title.text, remoteHostLabel].compactMap { $0 }.joined(separator: ", ")))
             .accessibilityAddTraits(isFocusedPane ? [.isHeader, .isSelected] : .isHeader)
+            .accessibilityAction(named: Text("Focus Pane")) {
+                manager.activatePane(tabId: tabId, paneId: paneId)
+            }
 
             indicators
 
@@ -211,25 +213,28 @@ struct LiveRexPaneHeader: View {
             if isFocusedPane || isHovered {
                 HStack(spacing: 0) {
                     ForEach(visibleTools, id: \.self) { tool in
-                        LiveRexPaneToolButton(
+                        let unavailableReason = disabledReason(for: tool)
+                        K9IconButton(
                             symbolName: symbolName(for: tool),
-                            help: help(for: tool),
-                            ink: ink,
-                            restingOpacity: toolOpacity,
-                            tint: tool == .zoom && isZoomed ? K9Hue.blue.symbolColor : nil,
-                            side: Self.toolSide
+                            label: label(for: tool),
+                            shortcut: shortcut(for: tool),
+                            size: .compact,
+                            isOn: tool == .zoom && isZoomed,
+                            disabledReason: unavailableReason
                         ) {
                             perform(tool)
                         }
+                        .disabled(unavailableReason != nil)
                     }
                 }
                 .fixedSize()
+                .opacity(toolOpacity)
                 .animation(K9Motion.hoverEase, value: toolOpacity)
                 .transition(.opacity)
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, 7)
+        .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(K9Motion.hoverEase, value: isHovered)
         .background(Color(viewState.backgroundColor))
@@ -251,30 +256,31 @@ struct LiveRexPaneHeader: View {
         }
         if isMuted {
             Image(systemName: "speaker.slash")
-                .font(.k9Icon(10.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
                 .help(String(localized: "Muted"))
                 .accessibilityLabel(String(localized: "Muted"))
         }
         if let status {
-            LiveRexAgentStatusIndicatorView(status: status, inverted: false)
+            K9AgentIndicatorView(mark: status.mark, label: status.label, message: status.message)
         }
         if session.kind.isRex, session.isSizeControlledElsewhere {
             Image(systemName: "rectangle.on.rectangle")
-                .font(.k9Icon(10.5, weight: .medium))
-                .foregroundStyle(K9Hue.indigo.symbolColor)
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
                 .help(String(localized: "Size controlled by another Rex client"))
                 .accessibilityLabel(String(localized: "Size controlled by another Rex client"))
         }
         if session.kind.isRex, session.hasExited {
-            K9MetaTag(text: String(localized: "Process exited"), symbolName: "stop.circle")
+            let exited = K9TerminalPaneState.exited
+            K9StatusBadge(text: exited.displayLabel, tone: exited.tone, symbolName: exited.symbolName)
         }
     }
 
     @ViewBuilder
     private var contextMenuItems: some View {
         if linkedTask != nil {
-            menuButton(.viewTask)
+            menuButton(.openTask)
             Divider()
         }
         menuButton(.splitRight)
@@ -287,7 +293,7 @@ struct LiveRexPaneHeader: View {
             Button {
                 session.resync()
             } label: {
-                Label("Resync Terminal", systemImage: "arrow.triangle.2.circlepath")
+                Label("Resync Terminal", systemImage: "arrow.clockwise")
             }
             .disabled(session.hasExited)
             if session.kind.rexHost?.isLocal == true {
@@ -304,11 +310,17 @@ struct LiveRexPaneHeader: View {
         } label: {
             Label(label(for: tool), systemImage: symbolName(for: tool))
         }
+        .disabled(disabledReason(for: tool) != nil)
+    }
+
+    private func disabledReason(for tool: Tool) -> String? {
+        guard tool == .openInRex, !K9DemoMode.isEnabled else { return nil }
+        return store.offlineReason
     }
 
     private func perform(_ tool: Tool) {
         switch tool {
-        case .viewTask:
+        case .openTask:
             guard let linkedTask else { return }
             store.jumpToTaskDetail(linkedTask)
         case .openInRex:
@@ -334,7 +346,7 @@ struct LiveRexPaneHeader: View {
 
     private func symbolName(for tool: Tool) -> String {
         switch tool {
-        case .viewTask: return "doc.text"
+        case .openTask: return "arrow.right.circle"
         case .splitRight: return "rectangle.split.2x1"
         case .splitDown: return "rectangle.split.1x2"
         case .openInRex: return "arrow.up.forward.app"
@@ -348,7 +360,7 @@ struct LiveRexPaneHeader: View {
 
     private func label(for tool: Tool) -> String {
         switch tool {
-        case .viewTask: return String(localized: "View Task")
+        case .openTask: return String(localized: "Open Task")
         case .splitRight: return String(localized: "Split Right")
         case .splitDown: return String(localized: "Split Down")
         case .openInRex: return String(localized: "Open in Rex.app")
@@ -357,17 +369,13 @@ struct LiveRexPaneHeader: View {
         }
     }
 
-    private func help(for tool: Tool) -> String {
-        let shortcut: String? = {
-            switch tool {
-            case .splitRight: return "⌘D"
-            case .splitDown: return "⇧⌘D"
-            case .close: return "⌘W"
-            case .viewTask, .openInRex, .zoom: return nil
-            }
-        }()
-        guard let shortcut else { return label(for: tool) }
-        return "\(label(for: tool)) (\(shortcut))"
+    private func shortcut(for tool: Tool) -> String? {
+        switch tool {
+        case .splitRight: return "⌘D"
+        case .splitDown: return "⇧⌘D"
+        case .close: return "⌘W"
+        case .openTask, .openInRex, .zoom: return nil
+        }
     }
 
     private func helpText(title: PaneTitle) -> String {
@@ -386,47 +394,6 @@ struct LiveRexPaneHeader: View {
     }
 }
 
-struct LiveRexPaneToolButton: View {
-    let symbolName: String
-    let help: String
-    let ink: Color
-    var restingOpacity: Double = 0.64
-    var tint: Color? = nil
-    var side: CGFloat = 24
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(12, weight: .regular))
-                .foregroundStyle(tint ?? ink.opacity(isHovered && isEnabled ? 0.95 : restingOpacity))
-                .frame(width: side, height: side)
-                .background {
-                    if let tint {
-                        Circle()
-                            .fill(tint.opacity(isHovered ? 0.2 : 0.1))
-                            .padding(1)
-                    } else {
-                        RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(ink.opacity(isHovered && isEnabled ? 0.1 : 0))
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(K9Motion.hoverEase) {
-                isHovered = hovering
-            }
-        }
-        .help(help)
-        .accessibilityLabel(help)
-    }
-}
-
 private struct LiveRexProgramGlyph: View {
     let programKey: String?
     let size: CGFloat
@@ -440,7 +407,7 @@ private struct LiveRexProgramGlyph: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
-            } else if let symbolName = LiveRexProgramStyle(programKey: programKey).symbolName {
+            } else if let symbolName = LiveRexProgramSymbol.name(for: programKey) {
                 Image(systemName: symbolName)
                     .font(.system(size: side * 0.86, weight: .medium))
             } else {
@@ -465,45 +432,27 @@ private struct LiveRexPromptShape: Shape {
     }
 }
 
-enum LiveRexProgramStyle {
-    case packageManager
-    case tool(symbol: String, hue: K9Hue)
-    case shell
-
-    var symbolName: String? {
-        switch self {
-        case .packageManager: return "shippingbox.fill"
-        case .tool(let symbol, _): return symbol
-        case .shell: return nil
-        }
-    }
-
-    init(programKey: String?) {
+enum LiveRexProgramSymbol {
+    static func name(for programKey: String?) -> String? {
         switch programKey?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "pnpm", "npm", "yarn", "bun", "npx", "pnpx", "corepack", "vite", "next", "turbo":
-            self = .packageManager
-        case "node", "nodejs", "deno", "tsx", "ts-node":
-            self = .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .green)
-        case "python", "python3", "uv", "pytest", "ipython", "pip", "pip3":
-            self = .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .blue)
-        case "cargo", "rustc", "rustup":
-            self = .tool(symbol: "hammer.fill", hue: .amber)
-        case "go":
-            self = .tool(symbol: "chevron.left.forwardslash.chevron.right", hue: .cyan)
+            return "cube.box"
+        case "node", "nodejs", "deno", "tsx", "ts-node", "python", "python3", "uv", "pytest", "ipython", "pip", "pip3", "go":
+            return "chevron.left.forwardslash.chevron.right"
+        case "cargo", "rustc", "rustup", "make", "cmake", "xcodebuild", "swift", "gradle", "mvn":
+            return "hammer"
         case "docker", "orb", "orbstack", "podman", "kubectl", "k9s":
-            self = .tool(symbol: "cube.fill", hue: .blue)
+            return "cube"
         case "nvim", "vim", "vi", "hx", "helix", "nano", "emacs":
-            self = .tool(symbol: "doc.text.fill", hue: .green)
+            return "doc.text"
         case "git", "lazygit", "gh", "tig", "jj":
-            self = .tool(symbol: "arrow.triangle.branch", hue: .red)
+            return "arrow.triangle.branch"
         case "ssh", "mosh", "mosh-client":
-            self = .tool(symbol: "network", hue: .indigo)
-        case "make", "cmake", "xcodebuild", "swift", "gradle", "mvn":
-            self = .tool(symbol: "wrench.and.screwdriver.fill", hue: .indigo)
+            return "network"
         case "sqlite3", "psql", "mysql", "redis-cli", "mongosh":
-            self = .tool(symbol: "cylinder.fill", hue: .cyan)
+            return "cylinder"
         default:
-            self = .shell
+            return nil
         }
     }
 }

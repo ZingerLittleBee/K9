@@ -105,6 +105,12 @@ enum K9HarnessMark {
         return artwork(for: rawName)?.displayName ?? rawName
     }
 
+    static func modelTitle(for raw: String) -> String {
+        let parts = raw.components(separatedBy: " · ")
+        guard parts.count == 2 else { return raw }
+        return "\(displayTitle(for: parts[0])) · \(parts[1])"
+    }
+
     static func color(rgb: UInt32) -> Color {
         Color(
             red: Double((rgb >> 16) & 0xFF) / 255.0,
@@ -192,7 +198,7 @@ enum K9HarnessMark {
 struct K9HarnessIcon: View {
     let name: String?
     var size: CGFloat = 14
-    var fallbackSymbol: String = "cpu"
+    var fallbackSymbol: String = "engine.combustion"
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -212,7 +218,7 @@ struct K9HarnessIcon: View {
                     .interpolation(.high)
                     .scaledToFit()
                     .frame(width: side, height: side)
-                    .foregroundStyle(tintRgb.map(K9HarnessMark.color(rgb:)) ?? Color.primary)
+                    .foregroundStyle(tintRgb.map(K9HarnessMark.color(rgb:)) ?? K9TextColor.primary)
             }
         } else {
             Image(systemName: fallbackSymbol)
@@ -226,7 +232,7 @@ struct K9HarnessIcon: View {
 struct K9HarnessBadge: View {
     let name: String?
     var size: CGFloat = 26
-    var fallbackSymbol: String = "cpu"
+    var fallbackSymbol: String = "engine.combustion"
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -237,7 +243,7 @@ struct K9HarnessBadge: View {
             return colorScheme == .dark ? art.darkTint : art.lightTint
         }()
         let fill: Color = tintRgb.map { K9HarnessMark.color(rgb: $0).opacity(colorScheme == .dark ? 0.14 : 0.10) }
-            ?? Color.primary.opacity(0.06)
+            ?? K9Surface.subtleFill(colorScheme)
 
         ZStack {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -279,138 +285,50 @@ struct K9HarnessPickerMenuContent: View {
     let options: [String]
     let chainLabel: String?
     let effort: String?
+    var fallbackSymbol: String = "engine.combustion"
     let onSelect: (String) -> Void
 
     var body: some View {
         Section(sectionTitle) {
             ForEach(options, id: \.self) { option in
-                let isSelected = option == activeValue
-                Button {
-                    onSelect(option)
-                } label: {
-                    let display = K9HarnessMark.displayTitle(for: option)
-                    let title = display.lowercased() == option.lowercased()
-                        ? display
-                        : "\(display) (\(option))"
-                    let labelText = isSelected ? "✓ \(title)" : title
-                    if let nsImage = K9HarnessMark.menuNSImage(for: option, pointSize: 15) {
-                        Label {
-                            Text(labelText)
-                        } icon: {
-                            Image(nsImage: nsImage)
+                Toggle(isOn: selection(of: option)) {
+                    Label {
+                        Text(verbatim: title(for: option))
+                    } icon: {
+                        if let image = K9HarnessMark.menuNSImage(for: option, pointSize: 15) {
+                            Image(nsImage: image)
+                        } else {
+                            Image(systemName: fallbackSymbol)
                         }
-                    } else {
-                        Label(labelText, systemImage: "cpu")
                     }
                 }
-                .disabled(isSelected)
             }
+        }
+
+        if let effort, !effort.isEmpty {
+            Divider()
+            Text(String(localized: "Effort: \(K9Effort.label(for: effort))"))
         }
 
         if let chainLabel, !chainLabel.isEmpty {
             Divider()
-            let detail = effort.map { "\($0) · \(chainLabel)" } ?? chainLabel
-            Text(String(localized: "Fallback: \(detail)"))
+            Text(String(localized: "Fallback: \(chainLabel)"))
         }
     }
-}
 
-struct K9HarnessPickerPopover: View {
-    let title: String
-    let activeValue: String?
-    let options: [String]
-    let chainLabel: String?
-    let effort: String?
-    let onSelect: (String) -> Void
-    @State private var hoveredOption: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(title)
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
-                Spacer()
-                if let effort, !effort.isEmpty {
-                    Text(effort)
-                        .font(.k9(.micro, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(K9Hue.blue.textColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(K9Hue.blue.softFillColor))
-                }
+    private func selection(of option: String) -> Binding<Bool> {
+        Binding(
+            get: { option == activeValue },
+            set: { _ in
+                guard option != activeValue else { return }
+                onSelect(option)
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
+        )
+    }
 
-            VStack(spacing: 3) {
-                ForEach(options, id: \.self) { option in
-                    let isSelected = option == activeValue
-                    let isHovered = hoveredOption == option
-                    let display = K9HarnessMark.displayTitle(for: option)
-
-                    Button {
-                        onSelect(option)
-                    } label: {
-                        HStack(alignment: .center, spacing: 9) {
-                            K9HarnessBadge(name: option, size: 24)
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(display)
-                                    .font(.k9(.body, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                if display.lowercased() != option.lowercased() {
-                                    Text(option)
-                                        .font(.k9(.micro, design: .monospaced))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                }
-                            }
-
-                            Spacer(minLength: 8)
-
-                            Image(systemName: "checkmark")
-                                .font(.k9Icon(11, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
-                                .k9IconSlot(14, height: 14)
-                                .opacity(isSelected ? 1 : 0)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? Color.accentColor.opacity(0.12)
-                                        : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)
-                    }
-                }
-            }
-
-            if let chainLabel, !chainLabel.isEmpty {
-                Divider()
-                    .padding(.vertical, 2)
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.k9Icon(9.5, weight: .medium))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    Text(String(localized: "Fallback: \(chainLabel)"))
-                        .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 2)
-            }
-        }
-        .padding(10)
-        .frame(width: 224)
+    private func title(for option: String) -> String {
+        let title = K9HarnessMark.displayTitle(for: option)
+        let isShared = options.filter { K9HarnessMark.displayTitle(for: $0) == title }.count > 1
+        return isShared ? "\(title) (\(option))" : title
     }
 }
-

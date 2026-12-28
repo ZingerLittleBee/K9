@@ -49,6 +49,10 @@ struct ContentView: View {
         return 0
     }
 
+    private var hidesDockedSideChat: Bool {
+        hasOverlayLivePanel && !store.isSideChatExpanded
+    }
+
     private var hasOverlayLivePanel: Bool {
         (store.activeSimulatorUdid != nil && !isLiveSimulatorDocked)
             || (store.activeSimulatorUdid == nil && store.activePreviewTaskId != nil && !isLivePreviewDocked)
@@ -138,7 +142,7 @@ struct ContentView: View {
                     if showsInlineSidebar {
                         SidebarView(store: store, showsTopWordmark: true)
                             .frame(width: Self.sidebarWidth)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
+                            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
 
                         Rectangle()
                             .fill(K9Surface.columnSeam(colorScheme))
@@ -156,7 +160,7 @@ struct ContentView: View {
 
                         K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
                             .frame(width: dockedLivePanelWidth)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     } else if isLivePreviewDocked, let previewTaskId = store.activePreviewTaskId {
                         Rectangle()
                             .fill(K9Surface.columnSeam(colorScheme))
@@ -164,7 +168,7 @@ struct ContentView: View {
 
                         K9LivePreviewPanel(store: store, taskId: previewTaskId)
                             .frame(width: dockedLivePanelWidth)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
@@ -217,6 +221,9 @@ struct ContentView: View {
                     dockedLivePanelWidth: dockedLivePanelWidth,
                     hasPresentedSheet: hasSwiftUIPresentedSheet
                 )
+                .opacity(hidesDockedSideChat ? 0 : 1)
+                .allowsHitTesting(!hidesDockedSideChat)
+                .accessibilityHidden(hidesDockedSideChat)
                 .zIndex(35)
             }
 
@@ -294,6 +301,7 @@ struct ContentView: View {
         }
         .sheet(item: $pendingPublishDraft) { draft in
             DraftPublishConfirmationSheet(
+                store: store,
                 draft: draft,
                 relatedTask: store.task(for: draft.taskId),
                 repoSlug: store.repoSlug(for: store.task(for: draft.taskId)),
@@ -416,14 +424,11 @@ struct ContentView: View {
     private var sidebarDrawerOverlay: some View {
         let drawerWidth = min(Self.sidebarWidth, max(220, windowWidth - 52))
         return ZStack(alignment: .leading) {
-            K9Surface.scrim(colorScheme)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                        isSidebarDrawerPresented = false
-                    }
-                }
-                .transition(.opacity)
+            scrimButton(label: String(localized: "Hide Sidebar")) {
+                isSidebarDrawerPresented = false
+            }
+            .ignoresSafeArea()
+            .transition(.opacity)
 
             HStack(spacing: 0) {
                 SidebarView(store: store, showsTopWordmark: false) {
@@ -437,9 +442,26 @@ struct ContentView: View {
                     .fill(K9Surface.columnSeam(colorScheme))
                     .frame(width: 0.5)
             }
-            .k9Elevation(.drawer(.leading))
-            .transition(.move(edge: .leading))
+            .background {
+                K9Surface.sidebarBackground(colorScheme)
+                    .ignoresSafeArea()
+                    .k9Elevation(.drawer(.leading))
+            }
+            .transition(reduceMotion ? .opacity : .move(edge: .leading))
         }
+    }
+
+    private func scrimButton(label: String, onDismiss: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                onDismiss()
+            }
+        } label: {
+            K9Surface.scrim(colorScheme)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(K9PressableStyle(pressedScale: 1, pressedOpacity: 1))
+        .accessibilityLabel(label)
     }
 
     fileprivate static let sidebarWidth: CGFloat = 248
@@ -524,17 +546,18 @@ struct ContentView: View {
         let isFullWidthOverlay = layoutMode == .compact
         ZStack(alignment: .trailing) {
             if !isFullWidthOverlay {
-                K9Surface.scrim(colorScheme)
-                    .onTapGesture {
-                        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                            if store.activeSimulatorUdid != nil {
-                                store.closeSimulator()
-                            } else {
-                                store.closePreview()
-                            }
-                        }
+                scrimButton(
+                    label: store.activeSimulatorUdid != nil
+                        ? String(localized: "Hide Live Simulator")
+                        : String(localized: "Hide Live Preview")
+                ) {
+                    if store.activeSimulatorUdid != nil {
+                        store.closeSimulator()
+                    } else {
+                        store.closePreview()
                     }
-                    .transition(.opacity)
+                }
+                .transition(.opacity)
             }
 
             HStack(spacing: 0) {
@@ -554,8 +577,12 @@ struct ContentView: View {
                         .frame(maxWidth: isFullWidthOverlay ? .infinity : nil, maxHeight: .infinity)
                 }
             }
-            .k9Elevation(isFullWidthOverlay ? nil : .drawer(.trailing))
-            .transition(.move(edge: .trailing))
+            .background {
+                K9Surface.sidebarBackground(colorScheme)
+                    .ignoresSafeArea()
+                    .k9Elevation(isFullWidthOverlay ? nil : .drawer(.trailing))
+            }
+            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
         }
     }
 
@@ -844,7 +871,7 @@ struct ContentView: View {
                     return event
                 }
                 let tab = MainActor.assumeIsolated { store.selectedTab }
-                if tab.showsTaskList || tab == .settings || tab == .comments {
+                if tab.showsTaskList || tab == .settings || tab == .comments || tab == .runtime {
                     MainActor.assumeIsolated {
                         if tab.showsTaskList && store.isSecondarySidebarCollapsed {
                             withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
@@ -948,7 +975,7 @@ struct ContentView: View {
         alert.alertStyle = .warning
         alert.messageText = title.isEmpty
             ? String(localized: "Close this tab?")
-            : String(localized: "Close \"\(title)\"?")
+            : String(localized: "Close “\(title)”?")
         alert.informativeText = reason
 
         let closeButton = alert.addButton(withTitle: String(localized: "Close Tab"))
@@ -999,25 +1026,25 @@ struct ContentView: View {
         let alert = NSAlert()
         alert.alertStyle = .warning
         if agentInfo.isActivelyWorking {
-            alert.messageText = String(localized: "Close terminal while \(agentInfo.agentName) is working?")
+            alert.messageText = String(localized: "Close the terminal while \(agentInfo.agentName) is working?")
         } else {
-            alert.messageText = String(localized: "Close terminal running \(agentInfo.agentName)?")
+            alert.messageText = String(localized: "Close the terminal that runs \(agentInfo.agentName)?")
         }
         if agentInfo.isMultiPane {
             if let detail = agentInfo.statusMessage, !detail.isEmpty {
-                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane (\(detail)). Closing it will terminate the session.")
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane (\(detail)). Closing the pane stops it.")
             } else {
-                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane. Closing it will terminate the session.")
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this pane. Closing the pane stops it.")
             }
         } else {
             if let detail = agentInfo.statusMessage, !detail.isEmpty {
-                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal (\(detail)). Closing it will terminate the session.")
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal (\(detail)). Closing the terminal stops it.")
             } else {
-                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal. Closing it will terminate the session.")
+                alert.informativeText = String(localized: "\(agentInfo.agentName) is running in this terminal. Closing the terminal stops it.")
             }
         }
 
-        let closeButton = alert.addButton(withTitle: String(localized: "Close"))
+        let closeButton = alert.addButton(withTitle: String(localized: "Close Terminal"))
         closeButton.keyEquivalent = "\r"
         let cancelButton = alert.addButton(withTitle: String(localized: "Cancel"))
         cancelButton.keyEquivalent = "\u{1b}"
@@ -1055,11 +1082,21 @@ private struct NavigationControlsView: View {
 
     var body: some View {
         HStack(spacing: ContentView.navigationButtonSpacing) {
-            K9IconButton(symbolName: "chevron.left", label: String(localized: "Back"), shortcut: "⌘[") {
+            K9IconButton(
+                symbolName: "chevron.left",
+                label: String(localized: "Back"),
+                shortcut: "⌘[",
+                disabledReason: String(localized: "There is no earlier page.")
+            ) {
                 store.goBack()
             }
             .disabled(!store.canGoBack)
-            K9IconButton(symbolName: "chevron.right", label: String(localized: "Forward"), shortcut: "⌘]") {
+            K9IconButton(
+                symbolName: "chevron.right",
+                label: String(localized: "Forward"),
+                shortcut: "⌘]",
+                disabledReason: String(localized: "There is no later page.")
+            ) {
                 store.goForward()
             }
             .disabled(!store.canGoForward)
@@ -1077,7 +1114,6 @@ private struct TopChromeBarView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var openTopPopoverId: String?
 
     private var showsHeaderSubtitle: Bool {
         topBarContentWidth >= 680
@@ -1087,8 +1123,12 @@ private struct TopChromeBarView: View {
         topBarContentWidth < 530
     }
 
-    private var disconnectedReason: String? {
-        store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped")
+    private var isSyncing: Bool {
+        store.isPerforming(.tick)
+    }
+
+    private var isTogglingPolling: Bool {
+        store.isPerforming(.pause) || store.isPerforming(.resume)
     }
 
     private var collapsesTopActionsIntoMenu: Bool {
@@ -1147,24 +1187,17 @@ private struct TopChromeBarView: View {
                 parts.append(String(localized: "\(String(unread)) unread"))
             }
         } else if let count = currentListCount {
-            parts.append(
-                count == 1
-                    ? String(localized: "1 item")
-                    : String(localized: "\(String(count)) items")
-            )
+            if count > 0 || store.snapshot != nil {
+                parts.append(String(localized: "\(count) items"))
+            }
         } else if store.runningCount > 0 {
-            parts.append(String(localized: "\(String(store.runningCount)) Running"))
+            parts.append(String(localized: "\(String(store.runningCount)) running"))
         }
         if store.awaitingInputCount > 0 {
-            parts.append(String(localized: "\(String(store.awaitingInputCount)) Input Needed"))
+            parts.append(String(localized: "\(String(store.awaitingInputCount)) waiting for your answer"))
         }
-        let problemCount = store.configProblemCount
-        if problemCount > 0 {
-            parts.append(
-                problemCount == 1
-                    ? String(localized: "1 configuration problem")
-                    : String(localized: "\(String(problemCount)) configuration problems")
-            )
+        if store.configProblemCount > 0 {
+            parts.append(String(localized: "\(store.configProblemCount) configuration problems"))
         }
         return parts.joined(separator: " · ")
     }
@@ -1174,23 +1207,22 @@ private struct TopChromeBarView: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(store.selectedTab.title)
                     .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
 
                 if showsHeaderSubtitle {
                     Text(headerSubtitleText)
                         .font(.k9(.caption, weight: .regular))
                         .monospacedDigit()
-                        .foregroundStyle(K9TextColor.tertiary)
+                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
                 if store.isPerformingAction {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 14, height: 14, alignment: .center)
+                    K9Spinner()
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -1199,34 +1231,32 @@ private struct TopChromeBarView: View {
 
             HStack(alignment: .center, spacing: usesCompactHarnessMenus ? 2 : 4) {
                 TopHarnessMenuButton(
-                    id: "provider",
                     activeValue: store.activeProvider,
                     sectionTitle: String(localized: "Choose API Provider"),
                     options: store.availableProviders,
                     chainLabel: store.providerChainLabel,
                     effort: store.providerEffort,
                     fallbackSymbol: "cpu",
-                    tooltip: String(localized: "API Provider: \(store.providerChainLabel ?? "-") (Click to choose)"),
+                    label: String(localized: "API Provider: \(store.providerChainLabel ?? String(localized: "Not Configured"))"),
+                    offlineReason: store.offlineReason,
                     compact: usesCompactHarnessMenus,
-                    isDisabled: !store.connectionState.isConnected || store.isPerformingAction || store.availableProviders.isEmpty,
-                    openPopoverId: $openTopPopoverId,
+                    isDisabled: store.isPerformingAction || store.availableProviders.isEmpty,
                     onSelect: { provider in
                         Task { await store.setProvider(provider) }
                     }
                 )
 
                 TopHarnessMenuButton(
-                    id: "engine",
                     activeValue: store.activeEngine,
                     sectionTitle: String(localized: "Choose Engine"),
                     options: store.availableEngines,
                     chainLabel: store.engineChainLabel,
                     effort: store.engineEffort,
-                    fallbackSymbol: "bolt.horizontal.circle",
-                    tooltip: String(localized: "Engine: \(store.engineChainLabel ?? "-") (Click to choose)"),
+                    fallbackSymbol: "engine.combustion",
+                    label: String(localized: "Engine: \(store.engineChainLabel ?? String(localized: "Not Configured"))"),
+                    offlineReason: store.offlineReason,
                     compact: usesCompactHarnessMenus,
-                    isDisabled: !store.connectionState.isConnected || store.isPerformingAction || store.availableEngines.isEmpty,
-                    openPopoverId: $openTopPopoverId,
+                    isDisabled: store.isPerformingAction || store.availableEngines.isEmpty,
                     onSelect: { engine in
                         Task { await store.setEngine(engine) }
                     }
@@ -1270,8 +1300,8 @@ private struct TopChromeBarView: View {
                 if !collapsesTopActionsIntoMenu {
                     Rectangle()
                         .fill(K9Surface.hairlineBorder(colorScheme))
-                        .frame(width: 1, height: 13)
-                        .padding(.horizontal, 3)
+                        .frame(width: 0.5, height: 14)
+                        .padding(.horizontal, 4)
                         .allowsHitTesting(false)
                 }
 
@@ -1279,7 +1309,7 @@ private struct TopChromeBarView: View {
                     symbolName: "plus",
                     label: String(localized: "New Task"),
                     shortcut: "⌘N",
-                    disabledReason: disconnectedReason
+                    disabledReason: store.offlineReason
                 ) {
                     isEnqueueSheetPresented = true
                 }
@@ -1293,7 +1323,7 @@ private struct TopChromeBarView: View {
                             } label: {
                                 Label(String(localized: "Sync Now"), systemImage: "arrow.clockwise")
                             }
-                            .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
 
                             Button {
                                 Task { await store.togglePausePolling() }
@@ -1305,18 +1335,19 @@ private struct TopChromeBarView: View {
                                     systemImage: store.serverPaused == true ? "play.fill" : "pause.fill"
                                 )
                             }
-                            .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                            .k9Disabled(store.offlineReason, when: store.isPerformingAction)
                         }
                     } else {
                         K9IconButton(
                             symbolName: "arrow.clockwise",
                             label: String(localized: "Sync Now"),
                             shortcut: "⌘R",
-                            disabledReason: disconnectedReason
+                            isLoading: isSyncing,
+                            disabledReason: store.offlineReason
                         ) {
                             Task { await store.syncNow() }
                         }
-                        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                        .disabled(!store.connectionState.isConnected || (store.isPerformingAction && !isSyncing))
 
                         K9IconButton(
                             symbolName: store.serverPaused == true ? "play.fill" : "pause.fill",
@@ -1324,11 +1355,12 @@ private struct TopChromeBarView: View {
                                 ? String(localized: "Resume Polling")
                                 : String(localized: "Pause Polling"),
                             shortcut: "⌘P",
-                            disabledReason: disconnectedReason
+                            isLoading: isTogglingPolling,
+                            disabledReason: store.offlineReason
                         ) {
                             Task { await store.togglePausePolling() }
                         }
-                        .disabled(!store.connectionState.isConnected || store.isPerformingAction)
+                        .disabled(!store.connectionState.isConnected || (store.isPerformingAction && !isTogglingPolling))
                     }
                 }
             }
@@ -1338,99 +1370,67 @@ private struct TopChromeBarView: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: K9Surface.topChromeHeight)
         .clipped()
-        .padding(.top, 0)
         .background(K9WindowDragArea())
     }
 }
 
 private struct TopHarnessMenuButton: View {
-    let id: String
     let activeValue: String?
     let sectionTitle: String
     let options: [String]
     let chainLabel: String?
     let effort: String?
     let fallbackSymbol: String
-    let tooltip: String
+    let label: String
+    let offlineReason: String?
     let compact: Bool
     let isDisabled: Bool
-    @Binding var openPopoverId: String?
     let onSelect: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
-    private var isOpen: Bool {
-        openPopoverId == id
-    }
-
-    private var isPresented: Binding<Bool> {
-        Binding<Bool>(
-            get: { openPopoverId == id },
-            set: { newValue in
-                if newValue {
-                    openPopoverId = id
-                } else if openPopoverId == id {
-                    openPopoverId = nil
-                }
-            }
-        )
-    }
-
     var body: some View {
-        Button {
-            openPopoverId = isOpen ? nil : id
-        } label: {
-            HStack(alignment: .center, spacing: compact ? 3 : 5) {
-                K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
-                if !compact {
-                    ZStack(alignment: .leading) {
-                        ForEach(options, id: \.self) { option in
-                            Text(K9HarnessMark.displayTitle(for: option))
-                                .font(.k9(.caption, weight: .medium))
-                                .hidden()
-                        }
-                        Text(K9HarnessMark.displayTitle(for: activeValue))
-                            .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle((isHovered || isOpen) ? Color.primary : K9TextColor.secondary)
-                    }
-                }
-                Image(systemName: "chevron.down")
-                    .font(.k9Icon(8.5, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-            .padding(.horizontal, compact ? 5 : 8)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill((isHovered || isOpen) ? K9Surface.hoverFill(colorScheme) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .disabled(isDisabled)
-        .opacity(isDisabled ? 0.45 : 1)
-        .popover(isPresented: isPresented, arrowEdge: .bottom) {
-            K9HarnessPickerPopover(
-                title: sectionTitle,
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+        Menu {
+            K9HarnessPickerMenuContent(
+                sectionTitle: sectionTitle,
                 activeValue: activeValue,
                 options: options,
                 chainLabel: chainLabel,
                 effort: effort,
-                onSelect: { selected in
-                    openPopoverId = nil
-                    onSelect(selected)
-                }
+                fallbackSymbol: fallbackSymbol,
+                onSelect: onSelect
             )
-            .focusEffectDisabled()
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
+                if !compact {
+                    Text(K9HarnessMark.displayTitle(for: activeValue))
+                        .font(.k9(.caption, weight: .medium))
+                        .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
+                        .lineLimit(1)
+                }
+                Image(systemName: "chevron.down")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+            }
+            .padding(.horizontal, compact ? 4 : 8)
+            .frame(minHeight: 24)
+            .background(shape.fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear))
+            .contentShape(shape)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .k9Disabled(offlineReason, when: isDisabled, help: label)
+        .accessibilityLabel(label)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
             }
         }
-        .help(tooltip)
     }
 }
 
@@ -1862,7 +1862,7 @@ private struct ContentTaskSplitPane: View {
                                 taskListDragStartWidth = nil
                             },
                             onReset: {
-                                withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                                     taskListWidth = 340
                                 }
                             }
@@ -1897,9 +1897,13 @@ private struct ContentTaskSplitPane: View {
             }
         }
         .onChange(of: store.searchFocusRequestId) { _, _ in
-            if store.selectedTab.showsTaskList && layoutMode == .compact && compactShowsDetail {
+            guard layoutMode == .compact || rightPaneWidth < 600 else { return }
+            if store.selectedTab.showsTaskList && compactShowsDetail {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     compactShowsDetail = false
+                }
+                DispatchQueue.main.async {
+                    store.searchFocusRequestId += 1
                 }
             }
         }
@@ -1987,7 +1991,7 @@ private struct ContentToastOverlayView: View {
         VStack(alignment: .trailing, spacing: 8) {
             if let error = store.errorMessage {
                 K9Toast(tone: .failed, message: error) {
-                    K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss error")) {
+                    K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss Error")) {
                         withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                             store.clearError()
                         }

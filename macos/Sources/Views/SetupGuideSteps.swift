@@ -6,10 +6,10 @@ struct SetupStepScroll<Content: View>: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: K9Layout.cardGap) {
                 content()
             }
-            .padding(28)
+            .padding(K9Layout.sheetPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -22,15 +22,16 @@ struct SetupStepHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.k9(.largeTitle, weight: .semibold))
-                .tracking(-0.2)
+                .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             if let message {
                 Text(message)
-                    .font(.k9(.body))
+                    .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 480, alignment: .leading)
+                    .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
             }
         }
     }
@@ -42,8 +43,9 @@ struct SetupWelcomeStep: View {
             VStack(alignment: .center, spacing: 12) {
                 K9BrandGlyph(size: 56)
                 Text("Welcome to K9")
-                    .font(.k9(.largeTitle, weight: .semibold))
-                    .tracking(-0.2)
+                    .font(.k9(.title, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .accessibilityAddTraits(.isHeader)
                 Text("K9 watches the GitHub repositories you add and runs coding agents on their pull requests and issues, each in its own git worktree inside a Rex tab. Nothing reaches GitHub until you approve it.")
                     .font(.k9(.body))
                     .foregroundStyle(K9TextColor.secondary)
@@ -54,25 +56,27 @@ struct SetupWelcomeStep: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 6)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 feature(
-                    symbolName: "arrow.triangle.pull",
-                    hue: .blue,
                     title: String(localized: "Reviews Pull Requests"),
                     detail: String(localized: "Screens each new PR, runs QA in a worktree, and pushes small fixes once the quality gates pass.")
-                )
+                ) {
+                    K9Octicon(name: TaskKind.pr.octiconName, size: 16)
+                }
                 feature(
-                    symbolName: "ladybug",
-                    hue: .green,
                     title: String(localized: "Works on Issues"),
                     detail: String(localized: "Triages each issue, reproduces bugs with evidence, and opens the fix as a PR.")
-                )
+                ) {
+                    K9Octicon(name: TaskKind.issueBug.octiconName, size: 16)
+                }
                 feature(
-                    symbolName: "hand.raised",
-                    hue: .purple,
                     title: String(localized: "Stays Under Your Control"),
                     detail: String(localized: "Comments wait as drafts, merges need your go-ahead, and every API call is metered.")
-                )
+                ) {
+                    Image(systemName: "hand.raised")
+                        .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                        .accessibilityHidden(true)
+                }
             }
             .frame(maxWidth: 440, alignment: .leading)
             .frame(maxWidth: .infinity)
@@ -80,12 +84,15 @@ struct SetupWelcomeStep: View {
         }
     }
 
-    private func feature(symbolName: String, hue: K9Hue, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            K9SheetHeaderIcon(symbolName: symbolName, color: hue.symbolColor, size: 28)
+    private func feature(title: String, detail: String, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: K9Layout.rowIconGap) {
+            icon()
+                .foregroundStyle(K9TextColor.secondary)
+                .k9IconSlot(18, height: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                 Text(detail)
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
@@ -114,15 +121,18 @@ struct SetupCheckStep: View {
                     message: String(localized: "Some required tools are missing. K9 can't run agents until they're installed.")
                 )
             }
-            if let error = model.checkError, !checking {
-                K9InlineError(message: error)
+            if let error = model.checkError, !checking, store.offlineReason == nil {
+                K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: error) {
+                    SettingsActionButton(title: String(localized: "Retry"), symbolName: "arrow.clockwise") {
+                        Task { await model.runEnvironmentCheck(store) }
+                    }
+                }
             }
             if let environment, !environment.checks.isEmpty {
                 K9Card(padding: 0) {
                     ForEach(Array(environment.checks.enumerated()), id: \.element.id) { index, check in
                         if index > 0 {
-                            Divider()
-                                .padding(.leading, 42)
+                            K9RowDivider(followsIcon: true)
                         }
                         SetupCheckRow(check: check, isChecking: checking)
                     }
@@ -131,10 +141,22 @@ struct SetupCheckStep: View {
                 K9Card {
                     K9LoadingRow(message: String(localized: "Checking…"))
                 }
+            } else if store.connectionState == .serverStopped {
+                K9Card(padding: 0) {
+                    K9EmptyRow(String(localized: "The checks run once the K9 server is running."))
+                }
+            } else if let offlineReason = store.offlineReason {
+                K9Card {
+                    K9LoadingRow(message: offlineReason)
+                }
             }
         }
         .task {
             await model.runEnvironmentCheck(store)
+        }
+        .onChange(of: store.connectionState.isConnected) { _, isConnected in
+            guard isConnected, store.setupEnvironment == nil else { return }
+            Task { await model.runEnvironmentCheck(store) }
         }
     }
 }
@@ -143,7 +165,6 @@ private struct SetupCheckRow: View {
     let check: SetupCheck
     let isChecking: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var copied = false
 
     private var title: String {
@@ -177,19 +198,15 @@ private struct SetupCheckRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: K9Layout.rowIconGap) {
             statusIcon
-                .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 3) {
+                .k9IconSlot(18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(title)
-                        .font(.k9(.body, weight: .semibold))
-                    Text(check.required ? String(localized: "Required") : String(localized: "Optional"))
-                        .font(.k9(.micro, weight: .semibold))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(K9Surface.subtleFill(colorScheme)))
+                        .font(.k9(.body, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                    K9MetaTag(text: check.required ? String(localized: "Required") : String(localized: "Optional"))
                 }
                 if let detail {
                     Text(verbatim: detail)
@@ -199,24 +216,19 @@ private struct SetupCheckRow: View {
                         .textSelection(.enabled)
                 }
                 if let fix = check.fix, !fix.isEmpty, !check.isOk {
-                    HStack(alignment: .center, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         Text("Run in Terminal:")
                             .font(.k9(.meta))
                             .foregroundStyle(K9TextColor.tertiary)
-                        HStack(alignment: .center, spacing: 0) {
-                            Text(verbatim: fix)
-                                .font(.k9(.meta, weight: .medium, design: .monospaced))
-                                .textSelection(.enabled)
-                                .lineLimit(1)
-                                .padding(.leading, 7)
+                        HStack(alignment: .center, spacing: 6) {
+                            SettingsSheetStaticValue(text: fix)
                             K9MessageCopyButton(text: fix, compact: true, isCopied: $copied)
                         }
-                        .k9InputSurface()
                     }
-                    .padding(.top, 3)
+                    .padding(.top, 4)
                 }
                 if let link = check.link, !check.isOk, let url = K9SetupCenter.browserURL(link) {
-                    SettingsLinkButton(title: String(localized: "Open Guide"), symbolName: "arrow.up.forward.square") {
+                    K9TextButton(title: String(localized: "Open Guide"), symbolName: "arrow.up.right.square") {
                         NSWorkspace.shared.open(url)
                     }
                     .padding(.top, 2)
@@ -224,19 +236,17 @@ private struct SetupCheckRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
     private var statusIcon: some View {
         if isChecking {
-            ProgressView()
-                .controlSize(.small)
-                .scaleEffect(0.75)
+            K9Spinner()
         } else {
             Image(systemName: check.symbolName)
-                .font(.k9Icon(14, weight: .medium))
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
                 .foregroundStyle(check.tone.symbolColor)
                 .help(check.displayLabel)
                 .accessibilityLabel(check.displayLabel)
@@ -247,8 +257,6 @@ private struct SetupCheckRow: View {
 struct SetupConnectStep: View {
     @Bindable var store: K9Store
     @Bindable var model: SetupGuideModel
-
-    @Environment(\.colorScheme) private var colorScheme
 
     private static let keyTypes = ["anthropic", "gemini"]
 
@@ -289,10 +297,14 @@ struct SetupConnectStep: View {
             )
             if let channel = connectedChannel {
                 VStack(alignment: .leading, spacing: 8) {
-                    connectedRow(channel)
                     if agentModelUnavailable {
-                        agentModelNote
+                        K9Callout(
+                            hue: .amber,
+                            symbolName: "exclamationmark.triangle.fill",
+                            message: agentModelMessage
+                        )
                     }
+                    connectedCard(channel)
                 }
             }
             if let subscriptionId {
@@ -305,9 +317,7 @@ struct SetupConnectStep: View {
                     )
                 }
             }
-            K9Card {
-                apiKeyCard
-            }
+            apiKeyCard
             if !store.setupHasReadyChannel {
                 Text("Without a model, new PRs wait for your decision instead of running, issues aren't triaged, K9 learns nothing from its runs, and the K9 Agent is unavailable.")
                     .font(.k9(.caption))
@@ -317,122 +327,111 @@ struct SetupConnectStep: View {
         }
     }
 
-    private func connectedRow(_ channel: SettingsProvider) -> some View {
+    private func connectedCard(_ channel: SettingsProvider) -> some View {
         let outcome = model.testOutcome?.channel == channel.name ? model.testOutcome : nil
         let markName = K9HarnessMark.artwork(for: channel.name) != nil ? channel.name : channel.type
-        return HStack(alignment: .center, spacing: 10) {
-            K9HarnessBadge(name: markName, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "Connected · \(K9HarnessMark.displayTitle(for: channel.name)) · \(channel.model)"))
-                    .font(.k9(.body, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let outcome {
-                    if outcome.ok {
-                        Text(String(localized: "Works · \(Self.latencyText(outcome.latencyMs))"))
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(K9Hue.green.textColor)
-                    } else {
-                        Text(verbatim: outcome.error ?? String(localized: "Couldn't test the connection."))
-                            .font(.k9(.meta, weight: .medium))
-                            .foregroundStyle(K9Hue.red.textColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
+        return K9Card {
+            HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
+                K9HarnessBadge(name: markName, size: 26, fallbackSymbol: "cpu")
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(verbatim: K9HarnessMark.displayTitle(for: channel.name))
+                            .font(.k9(.body, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        K9StatusBadge(text: String(localized: "Connected"), tone: .green)
+                            .fixedSize()
+                    }
+                    Text(verbatim: channel.model)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let outcome {
+                        if outcome.ok {
+                            Text(String(localized: "Works · \(Self.latencyText(outcome.latencyMs))"))
+                                .font(.k9(.meta, weight: .medium))
+                                .foregroundStyle(K9Hue.green.textColor)
+                        } else {
+                            Text(verbatim: outcome.error ?? String(localized: "Couldn't test the connection."))
+                                .font(.k9(.meta, weight: .medium))
+                                .foregroundStyle(K9Hue.red.textColor)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                     }
                 }
-            }
-            Spacer(minLength: 8)
-            SettingsActionButton(
-                title: model.isTesting ? String(localized: "Testing…") : String(localized: "Test Connection"),
-                symbolName: "bolt.horizontal",
-                isEnabled: !model.isTesting && store.connectionState.isConnected
-            ) {
-                test(channel)
+                Spacer(minLength: 8)
+                SettingsActionButton(
+                    title: String(localized: "Test Connection"),
+                    symbolName: "bolt.horizontal",
+                    isEnabled: store.offlineReason == nil,
+                    isLoading: model.isTesting,
+                    disabledReason: store.offlineReason
+                ) {
+                    test(channel)
+                }
             }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .fill(K9Hue.green.baseColor.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                .strokeBorder(K9Hue.green.baseColor.opacity(0.28), lineWidth: 0.75)
-        )
     }
 
-    private var agentModelNote: some View {
-        HStack(alignment: .top, spacing: 7) {
-            K9LineAlignedIcon(
-                symbolName: "exclamationmark.triangle.fill",
-                color: K9Hue.amber.symbolColor,
-                iconSize: 11.5,
-                boxWidth: 15,
-                lineHeight: 16
-            )
-            if let problem = store.settings?.agentModelProblem {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("The K9 Agent can't run on its channel's current model. Change the model in Settings › API Providers.")
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: problem)
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-            } else {
-                Text("The K9 Agent and agent memory run only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use them.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private var agentModelMessage: String {
+        guard let problem = store.settings?.agentModelProblem else {
+            return String(localized: "The K9 Agent and agent memory run only on an Anthropic or Gemini API key or a ChatGPT sign-in. Add one below to use them.")
         }
+        let explanation = String(localized: "The K9 Agent can't run on its provider's current model. Change the model in Settings › API Providers.")
+        return "\(explanation)\n\(problem)"
     }
 
     private var apiKeyCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("Or use an API key")
-                    .font(.k9(.body, weight: .semibold))
-                Spacer(minLength: 8)
-                Picker("", selection: $model.keyProvider) {
-                    Text("Anthropic")
-                        .tag(Self.keyTypes[0])
-                    Text("Gemini")
-                        .tag(Self.keyTypes[1])
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(model.isSavingKey)
+        K9SectionCard(title: String(localized: "Use an API Key"), symbolName: "key") {
+            Picker("", selection: $model.keyProvider) {
+                Text("Anthropic")
+                    .tag(Self.keyTypes[0])
+                Text("Gemini")
+                    .tag(Self.keyTypes[1])
             }
-            SettingsSheetField(title: String(localized: "API Key"), error: model.keyError, labelsContent: false) {
-                HStack(alignment: .center, spacing: 8) {
-                    SecureField("", text: $model.keyValue, prompt: Text(verbatim: keyEnvName))
-                        .textFieldStyle(.roundedBorder)
-                        .font(.k9(.body, design: .monospaced))
-                        .accessibilityLabel(Text("API Key"))
-                        .onSubmit(saveKey)
-                    Button(action: saveKey) {
-                        K9ActionButtonLabel(title: String(localized: "Save Key"), symbolName: "key", isLoading: model.isSavingKey)
-                    }
-                    .fixedSize()
-                    .disabled(trimmedKey.isEmpty || model.isSavingKey || !store.connectionState.isConnected)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(String(localized: "Saved to \(SettingsPath.collapsed(store.settings?.envPath ?? "~/.k9/.env")), readable only by you."))
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let keyURL {
-                    SettingsLinkButton(title: String(localized: "Get a key"), symbolName: "arrow.up.forward.square") {
-                        NSWorkspace.shared.open(keyURL)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(model.isSavingKey)
+        } content: {
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsSheetField(title: String(localized: "API Key"), error: model.keyError, labelsContent: false) {
+                    HStack(alignment: .center, spacing: 8) {
+                        SecureField("", text: $model.keyValue, prompt: Text(verbatim: keyEnvName))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.k9(.body, design: .monospaced))
+                            .accessibilityLabel(Text("API Key"))
+                            .onSubmit(saveKey)
+                        Button(action: saveKey) {
+                            K9ActionButtonLabel(title: String(localized: "Save Key"), symbolName: "key", isLoading: model.isSavingKey)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .k9Disabled(
+                            store.offlineReason,
+                            when: trimmedKey.isEmpty || model.isSavingKey,
+                            help: trimmedKey.isEmpty ? String(localized: "Enter a key first.") : nil
+                        )
                     }
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(String(localized: "Saved to \(SettingsPath.collapsed(store.settings?.envPath ?? "~/.k9/.env")), readable only by you."))
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let keyURL {
+                        K9TextButton(title: String(localized: "Get an API Key"), symbolName: "arrow.up.right.square") {
+                            NSWorkspace.shared.open(keyURL)
+                        }
+                        .fixedSize()
+                    }
+                }
             }
+            .padding(K9Layout.cardInset)
         }
         .onChange(of: model.keyProvider) { _, _ in
             model.keyError = nil
@@ -476,7 +475,7 @@ struct SetupConnectStep: View {
 
     private func saveKey() {
         let value = trimmedKey
-        guard !value.isEmpty, !model.isSavingKey, store.connectionState.isConnected else { return }
+        guard !value.isEmpty, !model.isSavingKey, store.offlineReason == nil else { return }
         let type = model.keyProvider
         model.keyError = nil
         model.isSavingKey = true
@@ -517,8 +516,6 @@ struct SetupRepositoryStep: View {
     @Bindable var store: K9Store
     @Bindable var model: SetupGuideModel
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         let repos = store.allRepos
         let showsForm = repos.isEmpty || model.showsRepositoryForm
@@ -528,25 +525,26 @@ struct SetupRepositoryStep: View {
                 message: String(localized: "Pick a local clone. K9 reads its GitHub origin and starts watching it right away. It handles pull requests and issues opened from now on. Add older ones with ⌘N.")
             )
             if !repos.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Already Watching")
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                    K9Card(padding: 0) {
-                        ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
-                            if index > 0 {
-                                Divider()
-                                    .padding(.leading, 40)
-                            }
-                            repositoryRow(repo)
-                        }
-                    }
+                K9SectionCard(title: String(localized: "Already Watching"), symbolName: "shippingbox") {
                     if !showsForm {
-                        SettingsActionButton(title: String(localized: "Add Another"), symbolName: "plus", isEnabled: store.connectionState.isConnected) {
+                        SettingsActionButton(
+                            title: String(localized: "Add Another Repository"),
+                            symbolName: "plus",
+                            isEnabled: store.offlineReason == nil,
+                            disabledReason: store.offlineReason
+                        ) {
                             prefillProjectName()
                             model.showsRepositoryForm = true
                         }
-                        .padding(.top, 4)
+                    }
+                } content: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(repos.enumerated()), id: \.element.id) { index, repo in
+                            if index > 0 {
+                                K9RowDivider(followsIcon: true)
+                            }
+                            repositoryRow(repo)
+                        }
                     }
                 }
             }
@@ -564,14 +562,16 @@ struct SetupRepositoryStep: View {
     }
 
     private func repositoryRow(_ repo: RepoSummary) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: repo.isIOS ? "iphone" : (repo.isWeb ? "globe" : "shippingbox"))
-                .font(.k9Icon(13, weight: .medium))
+        HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
+            Image(systemName: "shippingbox")
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
                 .k9IconSlot(18)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: repo.repo.isEmpty ? repo.key : repo.repo)
-                    .font(.k9(.body, weight: .semibold))
+                Text(verbatim: repo.repo.isEmpty ? repo.key : repo.shortName)
+                    .font(.k9(.body, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                 Text(verbatim: SettingsPath.collapsed(repo.repoPath))
                     .font(.k9(.meta, design: .monospaced))
@@ -580,11 +580,15 @@ struct SetupRepositoryStep: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 8)
+            if repo.isIOS || repo.isWeb {
+                K9MetaTag(text: repo.isIOS ? "iOS" : String(localized: "Web"))
+                    .fixedSize()
+            }
             K9StatusBadge(text: String(localized: "Already Watching"), tone: .green, style: .subtleDot)
                 .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 8)
     }
 
     private var form: some View {
@@ -592,15 +596,19 @@ struct SetupRepositoryStep: View {
             SettingsSheetField(title: String(localized: "Local Clone"), error: model.repoPathError, labelsContent: false) {
                 HStack(alignment: .center, spacing: 8) {
                     SettingsSheetStaticValue(text: model.repoPath)
-                    Button(String(localized: "Choose…")) {
-                        chooseClone()
+                    Button(action: chooseClone) {
+                        Text("Choose…")
+                            .font(.k9(.caption, weight: .medium))
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .disabled(model.isAddingRepository)
                 }
             }
             SettingsSheetField(title: String(localized: "Project Name"), error: model.projectNameError(in: knownProjects)) {
                 TextField("", text: $model.projectName)
                     .textFieldStyle(.roundedBorder)
+                    .font(.k9(.body))
                     .disabled(model.isAddingRepository)
             }
             SettingsSheetField(title: String(localized: "Platform")) {
@@ -686,8 +694,6 @@ struct SetupReadyStep: View {
     @Bindable var model: SetupGuideModel
     let onGo: (SetupGuideStep) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     private var missingSteps: [SetupGuideStep] {
         var steps: [SetupGuideStep] = []
         if let environment = store.setupEnvironment, environment.hasMissingRequired {
@@ -717,78 +723,82 @@ struct SetupReadyStep: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("These steps are still open:")
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9Hue.amber.textColor)
+                        .foregroundStyle(K9TextColor.secondary)
                     ForEach(missing) { step in
-                        HStack(alignment: .center, spacing: 8) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .font(.k9Icon(12.5, weight: .medium))
-                                .foregroundStyle(K9Hue.amber.symbolColor)
-                            Text(step.title)
-                                .font(.k9(.body, weight: .medium))
-                            Spacer(minLength: 8)
-                            SettingsActionButton(title: String(localized: "Go"), symbolName: "arrow.right") {
+                        K9Callout(hue: .amber, symbolName: "exclamationmark.triangle.fill", message: step.title) {
+                            SettingsActionButton(title: String(localized: "Go"), symbolName: "arrow.right.circle") {
                                 onGo(step)
                             }
                         }
                     }
                 }
-                .padding(12)
-                .background(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .fill(K9Hue.amber.baseColor.opacity(0.09))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
-                        .strokeBorder(K9Hue.amber.baseColor.opacity(0.3), lineWidth: 0.75)
-                )
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("What Happens Next")
-                    .font(.k9(.body, weight: .semibold))
-                bullet("magnifyingglass", String(localized: "New pull requests are screened first. Those that pass get a QA run in their own worktree, and an independent verifier re-checks the result."))
-                bullet("ladybug", String(localized: "New issues are triaged. Bugs get reproduced with evidence before any fix starts."))
-                bullet("text.bubble", String(localized: "Comments and closes wait as drafts until you approve them."))
-                bullet("brain", String(localized: "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General."))
-                bullet("clock.arrow.circlepath", String(localized: "Pull requests and issues opened before you added the repository are left alone. Add them with ⌘N."))
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("How much should K9 do on its own?")
-                    .font(.k9(.body, weight: .semibold))
-                Picker("", selection: Binding(get: { currentLevel }, set: applyLevel)) {
-                    ForEach(AutonomyLevel.allCases) { level in
-                        Label(level.displayLabel, systemImage: level.symbolName)
-                            .tag(level.rawValue)
+            K9SectionCard(title: String(localized: "What Happens Next"), symbolName: "list.bullet") {
+                EmptyView()
+            } content: {
+                VStack(alignment: .leading, spacing: 10) {
+                    bullet(String(localized: "New pull requests are screened first. Those that pass get a QA run in their own worktree, and an independent verifier re-checks the result.")) {
+                        K9Octicon(name: TaskKind.pr.octiconName)
+                    }
+                    bullet(String(localized: "New issues are triaged. Bugs get reproduced with evidence before any fix starts.")) {
+                        K9Octicon(name: TaskKind.issueBug.octiconName)
+                    }
+                    bullet(String(localized: "Comments and closes wait as drafts until you approve them.")) {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                    }
+                    bullet(String(localized: "K9 keeps short notes on failed commands and on what you tell agents, and gives them to later runs. You can turn this off in Settings › General.")) {
+                        Image(systemName: "brain")
+                    }
+                    bullet(String(localized: "Pull requests and issues opened before you added the repository are left alone. Add them with ⌘N.")) {
+                        Image(systemName: "clock.arrow.circlepath")
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(store.settings == nil || !store.connectionState.isConnected)
-                Text(levelDescription(currentLevel))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 480, alignment: .leading)
-                if let error = model.levelError {
-                    K9InlineError(message: error)
+                .padding(K9Layout.cardInset)
+            }
+
+            K9SectionCard(title: String(localized: "How much should K9 do on its own?"), symbolName: "slider.horizontal.3") {
+                EmptyView()
+            } content: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("", selection: Binding(get: { currentLevel }, set: applyLevel)) {
+                        ForEach(AutonomyLevel.allCases) { level in
+                            Label(level.displayLabel, systemImage: level.symbolName)
+                                .tag(level.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .k9Disabled(store.offlineReason, when: store.settings == nil)
+                    Text(levelDescription(currentLevel))
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
+                    if let error = model.levelError {
+                        K9InlineError(message: error)
+                    }
+                    Text("You can change this any time in Settings › Autonomy.")
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
                 }
-                Text("You can change this any time in Settings › Autonomy.")
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
+                .padding(K9Layout.cardInset)
             }
         }
     }
 
-    private func bullet(_ symbolName: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            K9SheetHeaderIcon(symbolName: symbolName, color: K9Hue.blue.symbolColor, size: 22)
+    private func bullet(_ text: String, @ViewBuilder icon: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: K9Layout.rowIconGap) {
+            icon()
+                .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .k9IconSlot(18, height: 17)
+                .accessibilityHidden(true)
             Text(text)
                 .font(.k9(.body))
-                .foregroundStyle(Color.primary.opacity(0.88))
+                .foregroundStyle(K9TextColor.primary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
         }
     }
 

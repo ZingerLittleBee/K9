@@ -382,8 +382,6 @@ struct K9LiveSimulatorPanel: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var controller = K9SimulatorPanelController()
-    @State private var hoveredButton: String?
-    @State private var showDevicePicker = false
     @State private var demoScreen: K9DemoSimulatorScreen?
 
     private var streamState: K9SimulatorStreamState {
@@ -472,6 +470,11 @@ struct K9LiveSimulatorPanel: View {
         }
     }
 
+    private func reconnect() {
+        controller.teardown()
+        connect(udid: udid)
+    }
+
     private func simulatorControl(_ action: () -> Void) {
         guard !K9DemoMode.isEnabled else {
             store.errorMessage = K9DemoMode.unavailableMessage
@@ -481,46 +484,34 @@ struct K9LiveSimulatorPanel: View {
     }
 
     private var panelHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Button {
-                if store.simulators.count > 1 {
-                    showDevicePicker.toggle()
-                }
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
-                    Circle()
-                        .fill(statusDotColor)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(displayName)
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if store.simulators.count > 1 {
+        HStack(alignment: .center, spacing: 8) {
+            if store.simulators.count > 1 {
+                K9PopoverMenu(width: 260) {
+                    HStack(alignment: .center, spacing: 6) {
+                        simulatorTitle
                         Image(systemName: "chevron.up.chevron.down")
-                            .font(.k9Icon(8.5, weight: .semibold))
+                            .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                             .foregroundStyle(K9TextColor.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                } content: { dismiss in
+                    ForEach(store.simulators) { simulator in
+                        K9PopoverMenuRow(
+                            title: simulator.name,
+                            subtitle: pickerSubtitle(for: simulator),
+                            symbolName: K9ScreenshotFrame.symbolName(forSimulatorName: simulator.name),
+                            isSelected: simulator.udid.caseInsensitiveCompare(udid) == .orderedSame
+                        ) {
+                            dismiss()
+                            store.openSimulator(simulator.udid)
+                        }
                     }
                 }
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hoveredButton == "picker" && store.simulators.count > 1 ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else {
+                simulatorTitle
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                hoveredButton = hovering ? "picker" : (hoveredButton == "picker" ? nil : hoveredButton)
-            }
-            .popover(isPresented: $showDevicePicker, arrowEdge: .bottom) {
-                simulatorPickerPopover
-                    .focusEffectDisabled()
-            }
-            .allowsHitTesting(store.simulators.count > 1)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
             if let taskId = activeLease?.taskId, let task = store.task(for: taskId) {
                 Button {
@@ -528,91 +519,60 @@ struct K9LiveSimulatorPanel: View {
                         store.jumpToTaskDetail(task)
                     }
                 } label: {
-                    Text(taskId)
-                        .font(.k9(.meta, weight: .medium, design: .monospaced))
-                        .foregroundStyle(K9Hue.blue.textColor)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(K9Hue.blue.softFillColor))
+                    K9MetaTag(text: task.displayNumber, symbolName: "arrow.right.circle")
                 }
-                .buttonStyle(.plain)
-                .help(String(localized: "Jump to \(taskId)"))
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Open Task"))
+                .accessibilityLabel(
+                    Text(verbatim: [String(localized: "Open Task"), task.displayNumber].joined(separator: ", "))
+                )
             }
 
-            Button {
+            K9IconButton(symbolName: "xmark", label: String(localized: "Close Simulator Panel")) {
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     store.closeSimulator()
                 }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.k9Icon(10.5, weight: .semibold))
-                    .foregroundStyle(hoveredButton == "close" ? Color.primary : K9TextColor.secondary)
-                    .frame(width: 24, height: 24, alignment: .center)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(hoveredButton == "close" ? K9Surface.hoverFill(colorScheme) : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                hoveredButton = hovering ? "close" : (hoveredButton == "close" ? nil : hoveredButton)
-            }
-            .accessibilityLabel(String(localized: "Close Simulator"))
-            .help(String(localized: "Close Simulator Panel"))
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .frame(height: K9Surface.topChromeHeight)
         .background(K9WindowDragArea())
     }
 
-    private var simulatorPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(store.simulators) { sim in
-                let isSelected = sim.udid.caseInsensitiveCompare(udid) == .orderedSame
-                Button {
-                    showDevicePicker = false
-                    store.openSimulator(sim.udid)
-                } label: {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(sim.tone.symbolColor)
-                            .frame(width: 6.5, height: 6.5)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(sim.name)
-                                .font(.k9(.caption, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if let taskId = sim.taskId {
-                                Text(taskId)
-                                    .font(.k9(.micro, design: .monospaced))
-                                    .foregroundStyle(K9TextColor.secondary)
-                            } else {
-                                Text(String(sim.udid.prefix(8)))
-                                    .font(.k9(.micro, design: .monospaced))
-                                    .foregroundStyle(K9TextColor.tertiary)
-                            }
-                        }
-                        Spacer(minLength: 10)
-                        Image(systemName: "checkmark")
-                            .font(.k9Icon(10.5, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .k9IconSlot(14, height: 14)
-                            .opacity(isSelected ? 1 : 0)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    private var simulatorTitle: some View {
+        HStack(alignment: .center, spacing: 6) {
+            ZStack {
+                if isConnecting {
+                    K9Spinner()
+                } else {
+                    Circle()
+                        .fill(statusTone.symbolColor)
+                        .frame(width: 7, height: 7)
                 }
-                .buttonStyle(.plain)
             }
+            .k9IconSlot(12)
+            .help(statusLabel)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(statusLabel)
+            Text(displayName)
+                .font(.k9(.caption, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .padding(6)
-        .frame(minWidth: 220)
+    }
+
+    private func pickerSubtitle(for simulator: SimulatorLease) -> String {
+        var parts: [String] = []
+        if let taskId = simulator.taskId {
+            parts.append(store.displayNumber(of: taskId))
+        }
+        parts.append(simulator.displayLabel)
+        if store.simulators.filter({ $0.name == simulator.name }).count > 1 {
+            parts.append(String(simulator.udid.prefix(8)))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func deviceBezel(metrics: K9DeviceFrameMetrics) -> some View {
@@ -678,7 +638,6 @@ struct K9LiveSimulatorPanel: View {
                     .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
             )
         }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.22), radius: 18, x: 0, y: 8)
     }
 
     private func sideHardwareButtons(metrics: K9DeviceFrameMetrics, fill: Color) -> some View {
@@ -706,175 +665,134 @@ struct K9LiveSimulatorPanel: View {
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(fill)
                     .frame(width: 2.5, height: max(38, h * 0.105))
-                    .padding(.horizontal, 3)
+                    .padding(.leading, 3)
+                    .frame(width: 20, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!isStreaming)
-            .offset(x: halfW + 1.2, y: -h * 0.145)
-            .help(String(localized: "Lock"))
+            .help(isStreaming ? String(localized: "Lock") : disconnectedReason)
+            .accessibilityLabel(String(localized: "Lock"))
+            .offset(x: halfW + 6.95, y: -h * 0.145)
         }
     }
 
-    @ViewBuilder
     private var overlayStateView: some View {
-        VStack(spacing: 12) {
+        ZStack {
+            K9Surface.canvasBackground(.dark)
+
             switch streamState {
             case .connecting, .idle:
-                ProgressView()
-                    .controlSize(.regular)
-                Text("Connecting to Simulator…")
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
+                K9LoadingRow(message: String(localized: "Connecting to simulator…"))
 
             case .booting:
-                ProgressView()
-                    .controlSize(.regular)
-                Text("Booting Simulator…")
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
+                K9LoadingRow(message: String(localized: "Booting simulator…"))
 
             case .shutdown:
-                Image(systemName: "iphone.slash")
-                    .font(.k9Icon(28, weight: .light))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text("Simulator is Shutdown")
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text(displayName)
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                Button {
-                    controller.session?.bootAndConnect()
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Boot Simulator"),
-                        symbolName: "power",
-                        iconSize: 11,
-                        weight: .semibold
-                    )
+                K9EmptyState(
+                    symbolName: "iphone.slash",
+                    title: String(localized: "Simulator Is Off"),
+                    message: String(localized: "Boot it to see its screen here.")
+                ) {
+                    Button {
+                        controller.session?.bootAndConnect()
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Boot Simulator"), symbolName: "power")
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .padding(.top, 4)
 
             case .unavailable(let reason):
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.k9Icon(26, weight: .light))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-                Text("Couldn't show the simulator")
-                    .font(.k9(.body, weight: .semibold))
-                Text(reason)
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .multilineTextAlignment(.center)
-                Button("Open in Simulator.app") {
-                    simulatorControl { K9SimulatorBridge.shared.openInSimulatorApp(udid: udid) }
+                K9EmptyState(
+                    symbolName: "exclamationmark.triangle.fill",
+                    title: String(localized: "Couldn't show the simulator"),
+                    message: reason
+                ) {
+                    K9FlowLayout(spacing: 8, lineSpacing: 8, centersLines: true) {
+                        Button(action: reconnect) {
+                            K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+                        }
+                        Button(action: openInSimulatorApp) {
+                            K9ActionButtonLabel(
+                                title: String(localized: "Open in Simulator.app"),
+                                symbolName: "arrow.up.forward.app"
+                            )
+                        }
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
 
             case .streaming:
                 EmptyView()
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 14 / 255, green: 14 / 255, blue: 16 / 255))
+        .environment(\.colorScheme, .dark)
     }
 
     private var controlFooter: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                footerActionButton(
-                    id: "home",
-                    symbol: "house",
-                    title: String(localized: "Home"),
-                    disabled: !isStreaming
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(streamStatusSummary)
+                    .font(.k9(.meta))
+                    .monospacedDigit()
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                Text(verbatim: String(udid.prefix(8)))
+                    .font(.k9(.micro, design: .monospaced))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 4) {
+                K9IconButton(
+                    symbolName: "house",
+                    label: String(localized: "Home"),
+                    disabledReason: disconnectedReason
                 ) {
                     simulatorControl { controller.session?.pressHome(useClassicButton: isClassicHomeButton) }
                 }
+                .disabled(!isStreaming)
 
-                footerActionButton(
-                    id: "lock",
-                    symbol: "lock",
-                    title: String(localized: "Lock"),
-                    disabled: !isStreaming
+                K9IconButton(
+                    symbolName: "lock",
+                    label: String(localized: "Lock"),
+                    disabledReason: disconnectedReason
                 ) {
                     simulatorControl { controller.session?.pressLock() }
                 }
+                .disabled(!isStreaming)
 
-                footerActionButton(
-                    id: "copy",
-                    symbol: "camera",
-                    title: String(localized: "Screenshot"),
-                    disabled: !isStreaming
-                ) {
-                    if let demoScreen {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.writeObjects([demoScreen.image])
-                        store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
-                    } else if controller.session?.copyScreenshotToClipboard() == true {
-                        store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
-                    }
-                }
+                K9IconButton(
+                    symbolName: "camera",
+                    label: String(localized: "Copy Screenshot"),
+                    disabledReason: disconnectedReason,
+                    action: copyScreenshot
+                )
+                .disabled(!isStreaming)
 
-                footerActionButton(
-                    id: "external",
-                    symbol: "arrow.up.forward.square",
-                    title: String(localized: "Simulator.app"),
-                    disabled: false
-                ) {
-                    simulatorControl { K9SimulatorBridge.shared.openInSimulatorApp(udid: udid) }
-                }
-            }
-
-            HStack(spacing: 6) {
-                Text(streamStatusSummary)
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Spacer()
-                Text(String(udid.prefix(8)))
-                    .font(.k9(.micro, weight: .regular, design: .monospaced))
-                    .foregroundStyle(K9TextColor.tertiary)
+                K9IconButton(
+                    symbolName: "arrow.up.forward.app",
+                    label: String(localized: "Open in Simulator.app"),
+                    action: openInSimulatorApp
+                )
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
     }
 
-    private func footerActionButton(
-        id: String,
-        symbol: String,
-        title: String,
-        disabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isHovered = hoveredButton == id && !disabled
-        return Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: symbol)
-                    .font(.k9Icon(12, weight: .medium))
-                Text(title)
-                    .font(.k9(.micro, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    private func copyScreenshot() {
+        if let demoScreen {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([demoScreen.image])
+            store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
+        } else if controller.session?.copyScreenshotToClipboard() == true {
+            store.noticeMessage = String(localized: "Simulator screenshot copied to clipboard")
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.42 : 1)
-        .onHover { hovering in
-            hoveredButton = hovering ? id : (hoveredButton == id ? nil : hoveredButton)
-        }
+    }
+
+    private func openInSimulatorApp() {
+        simulatorControl { K9SimulatorBridge.shared.openInSimulatorApp(udid: udid) }
     }
 
     private var isStreaming: Bool {
@@ -882,11 +800,28 @@ struct K9LiveSimulatorPanel: View {
         return false
     }
 
-    private var statusDotColor: Color {
-        if isStreaming, let activeLease, activeLease.isBusy {
-            return activeLease.tone.symbolColor
+    private var isConnecting: Bool {
+        switch streamState {
+        case .idle, .connecting, .booting: return true
+        case .shutdown, .streaming, .unavailable: return false
         }
-        return streamState.tone.symbolColor
+    }
+
+    private var disconnectedReason: String {
+        String(localized: "The simulator is not connected.")
+    }
+
+    private var busyLease: SimulatorLease? {
+        guard isStreaming, let activeLease, activeLease.isBusy else { return nil }
+        return activeLease
+    }
+
+    private var statusTone: K9StatusTone {
+        busyLease?.tone ?? streamState.tone
+    }
+
+    private var statusLabel: String {
+        busyLease?.displayLabel ?? streamState.displayLabel
     }
 
     private var streamStatusSummary: String {

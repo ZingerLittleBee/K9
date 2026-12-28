@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct RuntimeView: View {
@@ -5,9 +6,12 @@ struct RuntimeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var logFilter: String = ""
-    @State private var hoveredSimId: String?
-    @State private var hoveredSessionId: String?
+    @State private var isFollowingLog = true
     @State private var contentWidth: CGFloat = 960
+    @FocusState private var isLogSearchFocused: Bool
+
+    private static let logCardId = "k9-runtime-log-card"
+    private static let logEndId = "k9-runtime-log-end"
 
     private var horizontalPadding: CGFloat {
         K9Layout.pageGutter(for: contentWidth)
@@ -23,34 +27,56 @@ struct RuntimeView: View {
         return 1
     }
 
+    private var isWaitingForServer: Bool {
+        store.connectionState != .serverStopped
+            && (!store.connectionState.isConnected || store.serverPid == nil)
+    }
+
     var body: some View {
         let stacksCards = contentWidth < 760
         let cardsContainer = stacksCards
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: K9Layout.cardGap))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: K9Layout.cardGap))
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                headerRow
-                telemetryGrid
-                cardsContainer {
-                    if store.hasIOSRepo {
-                        simulatorsCard
+        return ScrollViewReader { pageProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: K9Layout.cardGap) {
+                    headerRow
+                    telemetryGrid
+                    cardsContainer {
+                        if store.hasIOSRepo {
+                            simulatorsCard
+                                .frame(maxWidth: .infinity, maxHeight: stacksCards ? nil : .infinity, alignment: .topLeading)
+                        }
+                        rexSessionsCard
                             .frame(maxWidth: .infinity, maxHeight: stacksCards ? nil : .infinity, alignment: .topLeading)
                     }
-                    rexSessionsCard
-                        .frame(maxWidth: .infinity, maxHeight: stacksCards ? nil : .infinity, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    DiskAuditCardView(store: store)
+                    if let memory = store.agentMemory, memory.isWorthShowing {
+                        AgentMemoryCardView(store: store, report: memory)
+                    } else if store.agentMemory == nil, let loadError = store.agentMemoryLoadError {
+                        K9SectionCard(title: String(localized: "Agent Memory"), symbolName: "brain") {
+                            EmptyView()
+                        } content: {
+                            AgentMemoryLoadErrorCallout(store: store, message: loadError)
+                                .padding(K9Layout.cardInset)
+                        }
+                    }
+                    logsCard
+                        .id(Self.logCardId)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                DiskAuditCardView(store: store)
-                if let memory = store.agentMemory, memory.isWorthShowing {
-                    AgentMemoryCardView(store: store, report: memory)
-                }
-                logsConsoleCard
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, K9Layout.pageBottomInset)
             }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.top, 12)
-            .padding(.bottom, 20)
+            .onChange(of: store.searchFocusRequestId) {
+                guard store.selectedTab == .runtime else { return }
+                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                    pageProxy.scrollTo(Self.logCardId, anchor: .bottom)
+                }
+                isLogSearchFocused = true
+            }
         }
         .background(K9Surface.canvasBackground(colorScheme))
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -71,48 +97,44 @@ struct RuntimeView: View {
     private var headerRow: some View {
         K9AdaptiveRow(alignment: .center, horizontalSpacing: 12, verticalSpacing: 8) {
             Text("Server health, simulators in use, active Rex sessions, and the server's event log.")
-                .font(.k9(.caption, weight: .medium))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } trailing: {
-            K9FlowLayout(spacing: 8, lineSpacing: 6) {
-                Button {
-                    Task { await store.runGC() }
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Run GC"), symbolName: "trash")
-                }
-                .buttonStyle(.bordered)
-                .disabled(!store.connectionState.isConnected || store.isPerformingAction)
-
-                Button {
-                    store.openServerLog()
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Open server.log"), symbolName: "doc.text")
-                }
-                .buttonStyle(.bordered)
+            Button {
+                Task { await store.runGC() }
+            } label: {
+                K9ActionButtonLabel(
+                    title: String(localized: "Archive Finished Tasks"),
+                    symbolName: "archivebox",
+                    isLoading: store.isPerforming(.gc)
+                )
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .k9Disabled(
+                store.offlineReason,
+                when: store.isPerformingAction,
+                help: String(localized: "Archives every task whose PR or issue is closed on GitHub.")
+            )
         }
     }
 
     private var telemetryGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: telemetryColumnCount)
-        return LazyVGrid(
-            columns: columns,
-            spacing: 12
-        ) {
-            telemetryCard(
+        let columns = Array(repeating: GridItem(.flexible(), spacing: K9Layout.cardGap), count: telemetryColumnCount)
+        let isConnected = store.connectionState.isConnected
+        let isPaused = store.serverPaused == true
+        return LazyVGrid(columns: columns, spacing: K9Layout.cardGap) {
+            stateTile(
                 title: String(localized: "K9 Server"),
-                symbol: "server.rack",
+                symbolName: "server.rack",
                 value: store.connectionState.label,
                 tone: store.connectionState.tone,
-                actionTitle: store.connectionState.isConnected ? String(localized: "Stop K9 Server") : String(localized: "Start K9 Server"),
-                requiresConnection: store.connectionState.isConnected
+                actionTitle: isConnected ? String(localized: "Stop K9 Server") : String(localized: "Start K9 Server"),
+                actionSymbolName: isConnected ? "stop.fill" : "play.fill"
             ) {
-                Text(serverDetail)
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                RuntimeTileDetail(text: serverDetail)
             } action: {
                 Task {
                     if store.connectionState.isConnected {
@@ -123,49 +145,49 @@ struct RuntimeView: View {
                 }
             }
 
-            telemetryCard(
+            stateTile(
                 title: String(localized: "GitHub Polling"),
-                symbol: "arrow.triangle.2.circlepath",
-                value: store.serverPaused == true
-                    ? String(localized: "Paused")
-                    : String(localized: "polling.active", defaultValue: "Active"),
-                tone: store.serverPaused == true ? .amber : .green,
-                actionTitle: store.serverPaused == true ? String(localized: "Resume") : String(localized: "Pause"),
-                requiresConnection: true
+                symbolName: "arrow.triangle.2.circlepath",
+                value: isConnected
+                    ? (isPaused ? String(localized: "Paused") : String(localized: "polling.active", defaultValue: "Active"))
+                    : store.connectionState.label,
+                tone: isConnected ? (isPaused ? .gray : .green) : store.connectionState.tone,
+                actionTitle: isPaused ? String(localized: "Resume Polling") : String(localized: "Pause Polling"),
+                actionSymbolName: isPaused ? "play.fill" : "pause.fill",
+                isActionLoading: store.isPerforming(.pause) || store.isPerforming(.resume),
+                disabledReason: store.offlineReason
             ) {
                 RuntimePollingDetailView(store: store)
             } action: {
                 Task { await store.togglePausePolling() }
             }
 
-            harnessTelemetryCard(
-                title: String(localized: "API Dispatcher"),
-                symbol: "cpu",
+            harnessTile(
+                title: String(localized: "API Provider"),
+                symbolName: "cpu",
                 activeValue: store.activeProvider,
                 options: store.availableProviders,
                 menuTitle: String(localized: "Choose API Provider"),
+                switchTitle: String(localized: "Switch Provider"),
+                isSwitching: store.isPerforming(.setProvider),
                 chainLabel: store.providerChainLabel,
-                effort: store.providerEffort,
-                tone: .blue
+                effort: store.providerEffort
             ) {
-                Text(providerDetail)
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                RuntimeTileDetail(text: providerDetail)
             } onSelect: { provider in
                 Task { await store.setProvider(provider) }
             }
 
-            harnessTelemetryCard(
-                title: String(localized: "Rex Executor"),
-                symbol: "bolt.horizontal.circle",
+            harnessTile(
+                title: String(localized: "Engine"),
+                symbolName: "engine.combustion",
                 activeValue: store.activeEngine,
                 options: store.availableEngines,
                 menuTitle: String(localized: "Choose Engine"),
+                switchTitle: String(localized: "Switch Engine"),
+                isSwitching: store.isPerforming(.setEngine),
                 chainLabel: store.engineChainLabel,
-                effort: store.engineEffort,
-                tone: .purple
+                effort: store.engineEffort
             ) {
                 RuntimeEngineDetailView(store: store)
             } onSelect: { engine in
@@ -174,93 +196,107 @@ struct RuntimeView: View {
         }
     }
 
-    private func telemetryCard<Detail: View>(
+    private func tileHeader(title: String, symbolName: String) -> some View {
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: symbolName)
+                .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                .foregroundStyle(K9TextColor.secondary)
+                .k9IconSlot(14, height: 14)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.k9(.meta, weight: .semibold))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func tile<Value: View, Detail: View, Control: View>(
         title: String,
-        symbol: String,
+        symbolName: String,
+        @ViewBuilder value: () -> Value,
+        @ViewBuilder detail: () -> Detail,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        let valueView = value()
+        let detailView = detail()
+        let controlView = control()
+        return K9Card {
+            VStack(alignment: .leading, spacing: 8) {
+                tileHeader(title: title, symbolName: symbolName)
+                HStack(alignment: .center, spacing: 8) {
+                    valueView
+                }
+                .frame(minHeight: K9TextScale.shared.scaled(22))
+                detailView
+                Spacer(minLength: 2)
+                controlView
+            }
+            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
+        }
+    }
+
+    private func stateTile<Detail: View>(
+        title: String,
+        symbolName: String,
         value: String,
         tone: K9StatusTone,
         actionTitle: String,
-        requiresConnection: Bool,
+        actionSymbolName: String,
+        isActionLoading: Bool = false,
+        disabledReason: String? = nil,
         @ViewBuilder detail: () -> Detail,
         action: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: symbol)
-                        .font(.k9Icon(11.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .k9IconSlot(14, height: 14)
-                    Text(title)
-                        .font(.k9(.meta, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
+        tile(title: title, symbolName: symbolName) {
+            Group {
+                if tone == .blue {
+                    K9Spinner()
+                } else {
+                    Circle()
+                        .fill(tone.symbolColor)
+                        .frame(width: 7, height: 7)
                 }
-                Spacer()
-                Circle()
-                    .fill(tone.symbolColor)
-                    .frame(width: 7, height: 7)
             }
-
+            .accessibilityHidden(true)
             Text(value)
                 .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
-
+        } detail: {
             detail()
-
-            Spacer(minLength: 2)
-
-            Button(actionTitle, action: action)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(store.isPerformingAction || (requiresConnection && !store.connectionState.isConnected))
+        } control: {
+            Button(action: action) {
+                K9ActionButtonLabel(title: actionTitle, symbolName: actionSymbolName, isLoading: isActionLoading)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize(horizontal: true, vertical: false)
+            .k9Disabled(disabledReason, when: store.isPerformingAction)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
-        .k9CardSurface()
     }
 
-    private func harnessTelemetryCard<Detail: View>(
+    private func harnessTile<Detail: View>(
         title: String,
-        symbol: String,
+        symbolName: String,
         activeValue: String?,
         options: [String],
         menuTitle: String,
+        switchTitle: String,
+        isSwitching: Bool,
         chainLabel: String?,
         effort: String?,
-        tone: K9StatusTone,
         @ViewBuilder detail: () -> Detail,
         onSelect: @escaping (String) -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
-                HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: symbol)
-                        .font(.k9Icon(11.5, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .k9IconSlot(14, height: 14)
-                    Text(title)
-                        .font(.k9(.meta, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Circle()
-                    .fill(tone.symbolColor)
-                    .frame(width: 7, height: 7)
-            }
-
-            HStack(alignment: .center, spacing: 8) {
-                K9HarnessBadge(name: activeValue, size: 22, fallbackSymbol: symbol)
-                Text(K9HarnessMark.displayTitle(for: activeValue))
-                    .font(.k9(.title, weight: .semibold))
-                    .lineLimit(1)
-            }
-
+        tile(title: title, symbolName: symbolName) {
+            K9HarnessBadge(name: activeValue, size: 22, fallbackSymbol: symbolName)
+            Text(K9HarnessMark.displayTitle(for: activeValue))
+                .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
+                .lineLimit(1)
+        } detail: {
             detail()
-
-            Spacer(minLength: 2)
-
+        } control: {
             Menu {
                 K9HarnessPickerMenuContent(
                     sectionTitle: menuTitle,
@@ -268,321 +304,399 @@ struct RuntimeView: View {
                     options: options,
                     chainLabel: chainLabel,
                     effort: effort,
+                    fallbackSymbol: symbolName,
                     onSelect: onSelect
                 )
             } label: {
-                Text(String(localized: "Switch…"))
+                K9ActionButtonLabel(title: switchTitle, isLoading: isSwitching)
             }
+            .menuStyle(.borderedButton)
             .controlSize(.small)
             .fixedSize()
-            .disabled(store.isPerformingAction || !store.connectionState.isConnected || options.isEmpty)
+            .k9Disabled(
+                store.offlineReason ?? (options.isEmpty ? String(localized: "Nothing is set up to switch to.") : nil),
+                when: store.isPerformingAction
+            )
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
-        .k9CardSurface()
     }
 
     private var simulatorsCard: some View {
-        K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone", expandVertically: true) {
-            Text(String(localized: "\(String(store.busySimulatorCount)) / \(String(store.simulators.count)) leased"))
-                .font(.k9(.meta, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
+        let simulators = store.simulators
+        return K9SectionCard(title: String(localized: "iOS Simulator Pool"), symbolName: "iphone", expandVertically: true) {
+            if !simulators.isEmpty {
+                K9MetaTag(text: String(localized: "\(String(store.busySimulatorCount)) of \(String(simulators.count)) in use"))
+            }
         } content: {
-            if store.simulators.isEmpty {
-                Text("No simulators registered in config.toml.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(14)
-            } else {
+            if !simulators.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(store.simulators.enumerated()), id: \.element.id) { idx, sim in
-                        let isHovered = hoveredSimId == sim.id
-                        K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
-                            HStack(alignment: .center, spacing: 10) {
-                                Image(systemName: "iphone")
-                                    .font(.k9Icon(14, weight: .medium))
-                                    .foregroundStyle(sim.isBusy ? Color.accentColor : K9Hue.green.symbolColor)
-                                    .k9IconSlot(18, height: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(sim.name)
-                                        .font(.k9(.body, weight: .semibold))
-                                        .lineLimit(1)
-                                    Text(sim.udid)
-                                        .font(.k9(.meta, design: .monospaced))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                            }
-                        } trailing: {
-                            HStack(spacing: 8) {
-                                Button {
-                                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                        store.openSimulator(sim.udid)
-                                    }
-                                } label: {
-                                    K9ActionButtonLabel(
-                                        title: String(localized: "View"),
-                                        symbolName: "iphone",
-                                        iconSize: 10.5,
-                                        textStyle: .meta
-                                    )
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .help(String(localized: "Open live simulator inside K9"))
-
-                                if let taskId = sim.taskId {
-                                    Button {
-                                        if let task = store.task(for: taskId) {
-                                            withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                                store.jumpToTaskDetail(task)
-                                            }
-                                        }
-                                    } label: {
-                                        K9StatusBadge(text: taskId, tone: .blue)
-                                    }
-                                    .buttonStyle(K9PressableStyle())
-                                } else {
-                                    K9StatusBadge(text: String(localized: "Ready"), tone: .green)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .background(isHovered ? Color.primary.opacity(0.04) : Color.clear)
-                        .onHover { hovering in
-                            withAnimation(K9Motion.hoverEase) {
-                                hoveredSimId = hovering ? sim.id : (hoveredSimId == sim.id ? nil : hoveredSimId)
-                            }
-                        }
-
-                        if idx < store.simulators.count - 1 {
-                            Divider()
-                                .padding(.leading, 36)
+                    ForEach(simulators) { simulator in
+                        simulatorRow(simulator)
+                        if simulator.id != simulators.last?.id {
+                            K9RowDivider(followsIcon: true)
                         }
                     }
                 }
+            } else if isWaitingForServer {
+                K9LoadingRow(message: String(localized: "Loading simulators…"))
+                    .padding(K9Layout.cardInset)
+            } else if store.connectionState == .serverStopped {
+                K9EmptyRow(String(localized: "Simulators K9 may use show up here once the K9 server is running."))
+            } else {
+                K9EmptyRow(String(localized: "Simulators K9 may use show up here. Add them in Settings › Simulators."))
+            }
+        }
+    }
+
+    private func simulatorRow(_ simulator: SimulatorLease) -> some View {
+        let task = simulator.taskId.flatMap { store.task(for: $0) }
+        return K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
+            HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
+                Image(systemName: "iphone")
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .k9IconSlot(18, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(simulator.name)
+                        .font(.k9(.body, weight: .medium))
+                        .foregroundStyle(K9TextColor.primary)
+                        .lineLimit(1)
+                    Text(simulator.udid)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+        } trailing: {
+            HStack(alignment: .center, spacing: 8) {
+                K9StatusBadge(text: simulator.displayLabel, tone: simulator.tone)
+                if let task {
+                    Button {
+                        openTask(task)
+                    } label: {
+                        K9MetaTag(text: task.displayTag)
+                    }
+                    .buttonStyle(K9TagButtonStyle())
+                    .help(String(localized: "Open Task"))
+                } else if let taskId = simulator.taskId {
+                    K9MetaTag(text: taskId)
+                }
+                Button {
+                    openSimulator(simulator)
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "View Simulator"), symbolName: "iphone")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                openSimulator(simulator)
+            } label: {
+                Label(String(localized: "View Simulator"), systemImage: "iphone")
+            }
+            if let task {
+                Button {
+                    openTask(task)
+                } label: {
+                    Label(String(localized: "Open Task"), systemImage: "arrow.right.circle")
+                }
+            }
+            Divider()
+            Button {
+                copy(simulator.udid)
+            } label: {
+                Label(String(localized: "Copy UDID"), systemImage: "doc.on.doc")
             }
         }
     }
 
     private var rexSessionsCard: some View {
-        K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal", expandVertically: true) {
-            Text(String(localized: "\(String(store.rexSessions.count)) active"))
-                .font(.k9(.meta, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
+        let sessions = store.rexSessions
+        return K9SectionCard(title: String(localized: "Active Rex Sessions"), symbolName: "terminal", expandVertically: true) {
+            if !sessions.isEmpty {
+                K9CountBadge(count: sessions.count)
+            }
         } content: {
-            if store.rexSessions.isEmpty {
-                Text("No active Rex sessions detected.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .padding(14)
-            } else {
+            if !sessions.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(store.rexSessions.enumerated()), id: \.element.id) { idx, session in
-                        let tabs = session.windowList
-                        let linkedTask = store.allTasks.first {
-                            $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
-                        }
-                        let isHovered = hoveredSessionId == session.id
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack(alignment: .center, spacing: 10) {
-                                Image(systemName: "terminal.fill")
-                                    .font(.k9Icon(13))
-                                    .foregroundStyle(Color.accentColor)
-                                    .k9IconSlot(18, height: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(alignment: .center, spacing: 6) {
-                                        Text(session.label)
-                                            .font(.k9(.body, weight: .semibold, design: .monospaced))
-                                        if !tabs.isEmpty {
-                                            K9StatusBadge(
-                                                text: tabs.count == 1
-                                                    ? String(localized: "1 tab")
-                                                    : String(localized: "\(String(tabs.count)) tabs"),
-                                                tone: .blue
-                                            )
-                                        }
-                                    }
-                                    Text("id \(shortSessionId(session.sessionId))")
-                                        .font(.k9(.meta, design: .monospaced))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                }
-                                Spacer()
-                                if tabs.isEmpty, let linkedTask {
-                                    Button {
-                                        Task { await store.openTaskInLiveRex(linkedTask) }
-                                    } label: {
-                                        K9ActionButtonLabel(
-                                            title: String(localized: "Inspect"),
-                                            symbolName: "arrow.right.circle",
-                                            iconSize: 11,
-                                            textStyle: .meta
-                                        )
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-
-                            if !tabs.isEmpty {
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(alignment: .center, spacing: 6) {
-                                        ForEach(tabs) { tab in
-                                            let tabTask = store.allTasks.first {
-                                                $0.rexWindowId == tab.windowId
-                                                    || ($0.rexSessionId == session.sessionId && $0.rexDisplayTabLabel == tab.label)
-                                            }
-                                            let isWarningTab = tab.label.hasPrefix("⚠")
-                                            let chipHue: K9Hue = isWarningTab ? .amber : .blue
-                                            Button {
-                                                store.terminalManager.selectRexWindow(
-                                                    sessionId: session.sessionId,
-                                                    sessionLabel: session.label,
-                                                    windowId: tab.windowId,
-                                                    blockId: tab.focusedBlockId ?? "",
-                                                    label: tab.label.isEmpty ? session.label : tab.label,
-                                                    matchedTaskId: tabTask?.id
-                                                )
-                                                store.selectTab(.liveRex)
-                                            } label: {
-                                                K9MetaTag(
-                                                    text: tab.label,
-                                                    symbolName: "macwindow",
-                                                    monospaced: true,
-                                                    hue: chipHue
-                                                )
-                                            }
-                                            .buttonStyle(K9PressableStyle())
-                                            .help(String(localized: "Inspect \(tab.label)"))
-                                        }
-                                    }
-                                }
-                                .padding(.leading, 28)
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 10)
-                        .background(isHovered ? Color.primary.opacity(0.04) : Color.clear)
-                        .onHover { hovering in
-                            withAnimation(K9Motion.hoverEase) {
-                                hoveredSessionId = hovering ? session.id : (hoveredSessionId == session.id ? nil : hoveredSessionId)
-                            }
-                        }
-
-                        if idx < store.rexSessions.count - 1 {
-                            Divider()
-                                .padding(.leading, 36)
+                    ForEach(sessions) { session in
+                        rexSessionRow(session)
+                        if session.id != sessions.last?.id {
+                            K9RowDivider(followsIcon: true)
                         }
                     }
                 }
+            } else if isWaitingForServer {
+                K9LoadingRow(message: String(localized: "Loading Rex sessions…"))
+                    .padding(K9Layout.cardInset)
+            } else if store.connectionState == .serverStopped {
+                K9EmptyRow(String(localized: "Rex sessions with running agents show up here once the K9 server is running."))
+            } else {
+                K9EmptyRow(String(localized: "Rex sessions with running agents show up here."))
             }
         }
     }
 
-    private var logsConsoleCard: some View {
-        let filteredLogs: [String] = {
-            let trimmed = logFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return store.liveLogs }
-            return store.liveLogs.filter { $0.localizedCaseInsensitiveContains(trimmed) }
-        }()
-
-        return VStack(alignment: .leading, spacing: 0) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 10, verticalSpacing: 8) {
-                HStack(alignment: .center, spacing: 10) {
+    private func rexSessionRow(_ session: RexSessionInfo) -> some View {
+        let tabs = session.windowList
+        let linkedTask = store.allTasks.first {
+            $0.rexSessionId == session.sessionId || $0.rexSessionLabel == session.label
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
+                Image(systemName: "terminal")
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .k9IconSlot(18, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .center, spacing: 6) {
-                        Image(systemName: "text.alignleft")
-                            .font(.k9Icon(11.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .k9IconSlot(14, height: 14)
-                        Text("Server Logs")
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(.white)
+                        Text(session.label)
+                            .font(.k9(.body, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
                             .lineLimit(1)
+                        if !tabs.isEmpty {
+                            K9MetaTag(text: String(localized: "\(tabs.count) tabs"))
+                                .fixedSize()
+                        }
                     }
-                    Text(String(localized: "\(String(filteredLogs.count)) lines"))
+                    Text(verbatim: "id \(shortSessionId(session.sessionId))")
                         .font(.k9(.meta, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.6))
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                 }
-            } trailing: {
-                HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.k9Icon(10.5))
-                        .foregroundStyle(Color.white.opacity(0.5))
-                        .frame(width: 12, height: 12, alignment: .center)
-                    TextField("Filter logs…", text: $logFilter)
-                        .textFieldStyle(.plain)
-                        .font(.k9(.caption))
-                        .foregroundStyle(.white)
-                        .frame(minWidth: 110, idealWidth: 160, maxWidth: 180)
+                Spacer(minLength: 8)
+                if tabs.isEmpty, let linkedTask {
+                    Button {
+                        Task { await store.openTaskInLiveRex(linkedTask) }
+                    } label: {
+                        K9ActionButtonLabel(title: String(localized: "Open in Live Rex"), symbolName: "terminal")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.09)))
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 9)
-            .background(Color(red: 0.145, green: 0.155, blue: 0.18))
 
-            Divider()
-                .overlay(Color.white.opacity(0.1))
-
-            if filteredLogs.isEmpty {
-                Text("No server logs available yet.")
-                    .font(.k9(.caption, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.5))
-                    .frame(maxWidth: .infinity, minHeight: 300, maxHeight: 300)
-                    .background(Color(red: 0.095, green: 0.105, blue: 0.125))
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(filteredLogs.enumerated()), id: \.offset) { idx, line in
-                                Text(line)
-                                    .font(.k9(.caption, design: .monospaced))
-                                    .foregroundStyle(logLineColor(line))
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(idx)
-                            }
-                            Color.clear
-                                .frame(height: 1)
-                                .id("logs-bottom")
+            if !tabs.isEmpty {
+                K9FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(tabs) { tab in
+                        let label = tab.label.isEmpty ? session.label : tab.label
+                        Button {
+                            openTab(tab, in: session)
+                        } label: {
+                            K9MetaTag(
+                                text: label,
+                                symbolName: "terminal",
+                                hue: tab.label.hasPrefix("⚠") ? .amber : nil
+                            )
                         }
-                        .padding(12)
-                    }
-                    .onAppear {
-                        proxy.scrollTo("logs-bottom", anchor: .bottom)
-                    }
-                    .onChange(of: filteredLogs.count) {
-                        proxy.scrollTo("logs-bottom", anchor: .bottom)
+                        .buttonStyle(K9TagButtonStyle())
+                        .help(String(localized: "Open \(label) in Live Rex"))
                     }
                 }
-                .frame(height: 300)
-                .background(Color(red: 0.095, green: 0.105, blue: 0.125))
+                .padding(.leading, K9Layout.rowIconSlot + K9Layout.rowIconGap)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let tab = tabs.first(where: { $0.windowId == session.activeWindowId }) ?? tabs.first {
+                Button {
+                    openTab(tab, in: session)
+                } label: {
+                    Label(String(localized: "Open in Live Rex"), systemImage: "terminal")
+                }
+            } else if let linkedTask {
+                Button {
+                    Task { await store.openTaskInLiveRex(linkedTask) }
+                } label: {
+                    Label(String(localized: "Open in Live Rex"), systemImage: "terminal")
+                }
+            }
+            Button {
+                copy(session.sessionId)
+            } label: {
+                Label(String(localized: "Copy Session ID"), systemImage: "doc.on.doc")
+            }
+        }
+    }
+
+    private func openTab(_ tab: RexWindowInfo, in session: RexSessionInfo) {
+        let tabTask = store.allTasks.first {
+            $0.rexWindowId == tab.windowId
+                || ($0.rexSessionId == session.sessionId && $0.rexDisplayTabLabel == tab.label)
+        }
+        store.terminalManager.selectRexWindow(
+            sessionId: session.sessionId,
+            sessionLabel: session.label,
+            windowId: tab.windowId,
+            blockId: tab.focusedBlockId ?? "",
+            label: tab.label.isEmpty ? session.label : tab.label,
+            matchedTaskId: tabTask?.id
         )
+        store.selectTab(.liveRex)
+    }
+
+    private func openSimulator(_ simulator: SimulatorLease) {
+        withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+            store.openSimulator(simulator.udid)
+        }
+    }
+
+    private func openTask(_ task: TaskRecord) {
+        withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+            store.jumpToTaskDetail(task)
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private var filteredLogs: [String] {
+        let trimmed = logFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return store.liveLogs }
+        return store.liveLogs.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    private var logsCard: some View {
+        let lines = filteredLogs
+        return K9SectionCard(title: String(localized: "Server Log"), symbolName: "text.alignleft") {
+            K9FlowLayout(spacing: 8, lineSpacing: 6) {
+                if !lines.isEmpty {
+                    K9MetaTag(text: String(localized: "\(lines.count) lines"))
+                }
+                K9SearchField(
+                    prompt: String(localized: "Search logs"),
+                    text: $logFilter,
+                    isFocused: $isLogSearchFocused,
+                    shortcut: "⌘F"
+                )
+                .frame(minWidth: 140, idealWidth: K9TextScale.shared.scaled(200), maxWidth: K9TextScale.shared.scaled(200))
+                Button {
+                    store.openServerLog()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Open Server Log"), symbolName: "arrow.up.forward.app")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+        } content: {
+            Group {
+                if lines.isEmpty {
+                    emptyLog
+                } else {
+                    logList(lines)
+                }
+            }
+            .frame(height: 300)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyLog: some View {
+        if !store.liveLogs.isEmpty {
+            K9EmptyState(
+                symbolName: "magnifyingglass",
+                title: String(localized: "No Matching Lines"),
+                message: String(localized: "Try another word, or reset the filters.")
+            ) {
+                Button("Reset Filters") {
+                    logFilter = ""
+                }
+            }
+        } else if isWaitingForServer {
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "text.alignleft",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "The server's log shows up here once the K9 server is running.")
+            )
+        } else {
+            K9EmptyState(
+                symbolName: "text.alignleft",
+                title: String(localized: "No Log Lines Yet"),
+                message: String(localized: "The server's log shows up here.")
+            )
+        }
+    }
+
+    private func logList(_ lines: [String]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(.k9(.meta, design: .monospaced))
+                            .foregroundStyle(logLineColor(line))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.logEndId)
+                }
+                .padding(K9Layout.cardInset)
+            }
+            .onScrollGeometryChange(for: RuntimeLogScroll.self) { geometry in
+                RuntimeLogScroll(
+                    offset: geometry.visibleRect.minY,
+                    isAtEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 24
+                )
+            } action: { previous, current in
+                if current.isAtEnd {
+                    if !isFollowingLog {
+                        isFollowingLog = true
+                    }
+                } else if isFollowingLog, current.offset < previous.offset - 0.5 {
+                    isFollowingLog = false
+                }
+            }
+            .onAppear {
+                proxy.scrollTo(Self.logEndId, anchor: .bottom)
+            }
+            .onChange(of: [String(lines.count), lines.last ?? ""]) {
+                followLog(proxy)
+            }
+            .onChange(of: store.selectedTab) {
+                followLog(proxy)
+            }
+        }
+    }
+
+    private func followLog(_ proxy: ScrollViewProxy) {
+        guard isFollowingLog, store.selectedTab == .runtime else { return }
+        proxy.scrollTo(Self.logEndId, anchor: .bottom)
     }
 
     private var serverDetail: String {
-        guard let pid = store.serverPid else {
+        guard store.connectionState.isConnected, let pid = store.serverPid else {
             return String(localized: "Not connected")
         }
         return String(localized: "PID \(String(pid)) · up \(K9Formatter.formatAge(store.serverStartedAt))")
     }
 
     private var providerDetail: String {
-        guard let chain = store.providerChainLabel, let effort = store.providerEffort else {
+        guard let chain = store.providerChainLabel else {
             return "-"
         }
-        return "\(chain) · \(effort)"
+        guard let effort = store.providerEffort, !effort.isEmpty else {
+            return chain
+        }
+        return "\(chain) · \(K9Effort.label(for: effort))"
     }
 
     private func shortSessionId(_ raw: String) -> String {
@@ -593,15 +707,31 @@ struct RuntimeView: View {
     private func logLineColor(_ line: String) -> Color {
         let lower = line.lowercased()
         if lower.contains("error") || lower.contains("failed") {
-            return Color(red: 0.98, green: 0.52, blue: 0.48)
+            return K9Hue.red.textColor
         }
-        if lower.contains("warn") || lower.contains("awaiting_input") || lower.contains("stalled") {
-            return Color(red: 0.99, green: 0.78, blue: 0.36)
+        if lower.contains("awaiting input") || lower.contains("awaiting_input") {
+            return K9Hue.amber.textColor
         }
-        if lower.contains("ready") || lower.contains("completed") || lower.contains("started") {
-            return Color(red: 0.45, green: 0.88, blue: 0.56)
-        }
-        return Color(red: 0.84, green: 0.86, blue: 0.9)
+        return K9TextColor.primary
+    }
+}
+
+private struct RuntimeLogScroll: Equatable {
+    let offset: CGFloat
+    let isAtEnd: Bool
+}
+
+private struct RuntimeTileDetail: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.k9(.meta))
+            .monospacedDigit()
+            .foregroundStyle(K9TextColor.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(text)
     }
 }
 
@@ -610,21 +740,22 @@ private struct RuntimePollingDetailView: View {
 
     private var text: String {
         guard store.serverPid != nil else {
-            return String(localized: "Waiting for snapshot")
+            return store.connectionState == .serverStopped
+                ? String(localized: "Not connected")
+                : String(localized: "Waiting for the server")
         }
-        let last = store.serverLastTickAt.map { K9Formatter.formatAge($0) } ?? String(localized: "never")
-        if let interval = store.effectivePollIntervalSeconds ?? store.settings?.values.pollIntervalSeconds ?? store.snapshot?.pollIntervalSeconds {
-            return String(localized: "every \(String(interval))s · last \(last)")
+        let last = store.serverLastTickAt.map { K9Formatter.formatAge($0) }
+        let interval = store.effectivePollIntervalSeconds ?? store.settings?.values.pollIntervalSeconds ?? store.snapshot?.pollIntervalSeconds
+        switch (interval, last) {
+        case let (interval?, last?): return String(localized: "Every \(interval)s · synced \(last) ago")
+        case let (interval?, nil): return String(localized: "Every \(interval)s · not synced yet")
+        case let (nil, last?): return String(localized: "Synced \(last) ago")
+        case (nil, nil): return String(localized: "Waiting for the server")
         }
-        return String(localized: "last \(last)")
     }
 
     var body: some View {
-        Text(text)
-            .font(.k9(.micro, weight: .medium, design: .monospaced))
-            .foregroundStyle(K9TextColor.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+        RuntimeTileDetail(text: text)
     }
 }
 
@@ -642,10 +773,6 @@ private struct RuntimeEngineDetailView: View {
     }
 
     var body: some View {
-        Text(text)
-            .font(.k9(.micro, weight: .medium, design: .monospaced))
-            .foregroundStyle(K9TextColor.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+        RuntimeTileDetail(text: text)
     }
 }

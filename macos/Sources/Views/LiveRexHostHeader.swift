@@ -1,18 +1,20 @@
 import SwiftUI
 
 private enum LiveRexHostMetrics {
-    static let horizontalPadding: CGFloat = 9
+    static let horizontalPadding: CGFloat = 8
     static let iconSlot: CGFloat = 22
-    static let spacing: CGFloat = 7
+    static let spacing: CGFloat = 8
     static let chevronSlot: CGFloat = 12
+    static let buttonSide: CGFloat = 22
 }
 
 struct LiveRexHostHeader: View {
     let title: String
     let symbolName: String
     let isCollapsed: Bool
-    let newSessionHelp: String
-    let canCreateSession: Bool
+    let newSessionLabel: String
+    let isCreatingSession: Bool
+    var disabledReason: String? = nil
     let onToggle: () -> Void
     let onNewSession: () -> Void
 
@@ -20,19 +22,17 @@ struct LiveRexHostHeader: View {
     @State private var isHovered = false
 
     var body: some View {
-        let buttonSide = K9TextScale.shared.scaled(22)
-
         Button(action: onToggle) {
             HStack(spacing: LiveRexHostMetrics.spacing) {
                 Image(systemName: symbolName)
-                    .font(.k9Icon(13, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
-                    .frame(width: LiveRexHostMetrics.iconSlot)
+                    .k9IconSlot(LiveRexHostMetrics.iconSlot)
                     .accessibilityHidden(true)
 
                 Text(verbatim: title)
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                    .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(title)
@@ -40,10 +40,9 @@ struct LiveRexHostHeader: View {
                 Spacer(minLength: 0)
 
                 Color.clear
-                    .frame(width: buttonSide, height: 1)
+                    .frame(width: LiveRexHostMetrics.buttonSide, height: 1)
 
                 K9DisclosureChevron(isExpanded: !isCollapsed, isHighlighted: isHovered)
-                    .frame(width: LiveRexHostMetrics.chevronSlot)
                     .help(isCollapsed ? String(localized: "Expand") : String(localized: "Collapse"))
             }
             .padding(.horizontal, LiveRexHostMetrics.horizontalPadding)
@@ -59,18 +58,20 @@ struct LiveRexHostHeader: View {
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
         .overlay(alignment: .trailing) {
-            LiveRexPaneToolButton(
+            K9IconButton(
                 symbolName: "plus.rectangle.on.rectangle",
-                help: newSessionHelp,
-                ink: .primary,
-                restingOpacity: 0.5,
-                side: buttonSide,
+                label: newSessionLabel,
+                size: .compact,
+                isLoading: isCreatingSession,
+                disabledReason: disabledReason,
                 action: onNewSession
             )
-            .disabled(!canCreateSession)
+            .disabled(disabledReason != nil)
             .padding(
                 .trailing,
-                LiveRexHostMetrics.horizontalPadding + LiveRexHostMetrics.chevronSlot + LiveRexHostMetrics.spacing
+                LiveRexHostMetrics.horizontalPadding
+                    + K9TextScale.shared.scaled(LiveRexHostMetrics.chevronSlot)
+                    + LiveRexHostMetrics.spacing
             )
         }
         .animation(K9Motion.hoverEase, value: isHovered)
@@ -100,7 +101,7 @@ struct LiveRexHostStatusRow: View {
         case .connecting:
             HStack(spacing: LiveRexHostMetrics.spacing) {
                 K9Spinner()
-                    .frame(width: LiveRexHostMetrics.iconSlot)
+                    .k9IconSlot(LiveRexHostMetrics.iconSlot)
                 Text("Connecting…")
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
@@ -110,30 +111,18 @@ struct LiveRexHostStatusRow: View {
             Text(text)
                 .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
-                .padding(.leading, LiveRexHostMetrics.iconSlot + LiveRexHostMetrics.spacing)
+                .padding(
+                    .leading,
+                    K9TextScale.shared.scaled(LiveRexHostMetrics.iconSlot) + LiveRexHostMetrics.spacing
+                )
         case .problem(let message):
-            HStack(alignment: .firstTextBaseline, spacing: LiveRexHostMetrics.spacing) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.k9Icon(11, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.symbolColor)
-                    .frame(width: LiveRexHostMetrics.iconSlot)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(message)
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let onRetry {
-                        Button(action: onRetry) {
-                            K9ActionButtonLabel(
-                                title: String(localized: "Retry"),
-                                symbolName: "arrow.clockwise",
-                                textStyle: .meta
-                            )
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+            K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
+                if let onRetry {
+                    Button(action: onRetry) {
+                        K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                     }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
         }
@@ -148,24 +137,24 @@ extension K9RemoteHostPhase {
         case .unreachable(let reason):
             switch reason {
             case .noAnswer:
-                return String(localized: "No answer. Check that this Mac and the host are on the same network or VPN, and that Rex is running on the host.")
+                return String(localized: "Couldn't reach this host. Check that this Mac and the host are on the same network or VPN, and that Rex is running on the host.")
             case .hostNotFound:
                 return String(localized: "Couldn't find this host. Check this Mac's network or VPN first, then the host's address in Rex.")
             case .untrustedCertificate:
-                return String(localized: "Certificate not trusted, so K9 did not connect. Check this host's address in Rex.")
+                return String(localized: "Couldn't connect because the certificate is not trusted. Check this host's address in Rex.")
             case .notRex:
-                return String(localized: "Something answered, but it is not a Rex server. Check this host's address in Rex.")
+                return String(localized: "Couldn't connect. The address answered, but not as a Rex server. Check this host's address in Rex.")
             case .localNetworkDenied:
-                return String(localized: "macOS is keeping K9 off the local network. Allow K9 in System Settings > Privacy & Security > Local Network, then retry.")
+                return String(localized: "Couldn't connect because macOS keeps K9 off the local network. Allow K9 in System Settings › Privacy & Security › Local Network, then retry.")
             case .sessionsUnavailable:
-                return String(localized: "Connected, but K9 couldn't load this host's sessions. Retry, or update Rex on this host.")
+                return String(localized: "Couldn't load this host's sessions. Retry, or update Rex on this host.")
             }
         case .denied:
-            return String(localized: "This host refused the connection. Check its Rex access settings, then retry.")
+            return String(localized: "Couldn't connect. This host refused K9. Check its Rex access settings, then retry.")
         case .incompatible:
-            return String(localized: "Rex on this host uses an API version K9 can't work with. Update Rex on this host, or update K9.")
+            return String(localized: "Couldn't connect. Rex on this host does not work with this version of K9. Update Rex on this host, or update K9.")
         case .unsupported:
-            return String(localized: "K9 can't use this kind of address. Add an http or https address for this host in Rex.")
+            return String(localized: "Couldn't connect. K9 supports only http and https addresses. Add one for this host in Rex.")
         }
     }
 

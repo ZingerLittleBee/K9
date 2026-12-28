@@ -93,6 +93,7 @@ struct WorkbenchReportText: Hashable {
 struct WorkbenchTaskPill: View {
     let task: TaskRecord
     var isOpen: Bool = false
+    var showsStatus: Bool = false
     let onSelect: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -100,19 +101,30 @@ struct WorkbenchTaskPill: View {
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 5) {
+            HStack(alignment: .center, spacing: 4) {
                 K9Octicon(name: task.kind.octiconName, size: 12)
                     .foregroundStyle(K9TextColor.secondary)
                 Text(task.workbenchReferenceLabel)
                     .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
+                if showsStatus {
+                    Image(systemName: task.workbenchStatusSymbolName)
+                        .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                        .foregroundStyle(task.workbenchStatusTone.symbolColor)
+                        .padding(.leading, 4)
+                    Text(task.workbenchStatusText)
+                        .font(.k9(.meta, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.secondary)
+                        .lineLimit(1)
+                }
             }
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(isHovered || isOpen ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
+                    .fill(fill)
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
         }
@@ -124,7 +136,21 @@ struct WorkbenchTaskPill: View {
             }
         }
         .help(task.title)
-        .accessibilityLabel("\(task.workbenchReferenceLabel), \(task.title)")
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+
+    private var fill: Color {
+        if isOpen {
+            return K9Surface.sidebarSelectedFill(colorScheme)
+        }
+        return isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme)
+    }
+
+    private var accessibilityText: String {
+        [task.workbenchReferenceLabel, showsStatus ? task.workbenchStatusText : nil, task.title]
+            .compactMap { $0 }
+            .joined(separator: ", ")
     }
 }
 
@@ -140,8 +166,8 @@ struct WorkbenchTranscriptDivider: View {
                 line
             }
             Text(text)
-                .font(.k9(.meta, weight: showsLine ? .medium : .regular))
-                .foregroundStyle(showsLine ? Color.primary : K9TextColor.tertiary)
+                .font(.k9(.meta, weight: .semibold))
+                .foregroundStyle(showsLine ? K9TextColor.primary : K9TextColor.secondary)
                 .monospacedDigit()
                 .fixedSize()
             if showsLine {

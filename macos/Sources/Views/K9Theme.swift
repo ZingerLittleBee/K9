@@ -271,7 +271,7 @@ struct K9MessageCopyButton: View {
                 .foregroundStyle(
                     isCopied
                         ? K9Hue.green.symbolColor
-                        : (isButtonHovered ? Color.primary : K9TextColor.tertiary)
+                        : (isButtonHovered ? K9TextColor.primary : K9TextColor.tertiary)
                 )
                 .frame(width: buttonSize, height: buttonSize)
                 .background(
@@ -611,7 +611,7 @@ struct K9SheetCloseButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+                .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
                 .frame(width: 24, height: 24, alignment: .center)
                 .background(
                     Circle()
@@ -671,7 +671,7 @@ struct K9RowHoverButton: View {
         if isOnAccent || isOnImage {
             return .white
         }
-        return isHighlighted ? .primary : K9TextColor.secondary
+        return isHighlighted ? K9TextColor.primary : K9TextColor.secondary
     }
 
     private var fillColor: Color {
@@ -805,6 +805,7 @@ struct K9SheetHeader<Subtitle: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.k9(.title, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                     .alignmentGuide(.k9SheetTitleCenter) { dimensions in
@@ -909,9 +910,11 @@ extension NSColor {
 }
 
 enum K9TextColor {
-    static let secondaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.66))
+    static let primaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.94), light: .k9Ink(0, alpha: 0.92))
+    static let primary = Color(nsColor: primaryNSColor)
+    static let secondaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.76), light: .k9Ink(0, alpha: 0.72))
     static let secondary = Color(nsColor: secondaryNSColor)
-    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.6), light: .k9Ink(0, alpha: 0.62)))
+    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.64)))
     static let onSelection = Color.white.opacity(0.9)
 }
 
@@ -1376,7 +1379,7 @@ struct K9CompactBackButton: View {
                     .font(.k9(.caption, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(isHovered ? Color.primary : K9TextColor.secondary)
+            .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
             .padding(.horizontal, 8)
             .frame(minHeight: 26)
             .background(
@@ -1468,7 +1471,7 @@ struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
                 .k9IconSlot(18, height: 15)
             Text(title)
                 .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: fixed, vertical: false)
@@ -1546,7 +1549,7 @@ struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
                     .k9IconSlot(18, height: 15)
                 Text(title)
                     .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: fixedTitle, vertical: false)
@@ -1966,8 +1969,6 @@ struct K9CheckboxMark: View {
     let isOn: Bool
     var isDisabled: Bool = false
     var isHighlighted: Bool = false
-    var boxWidth: CGFloat = K9CheckboxMark.defaultWidth
-    var lineHeight: CGFloat = 17
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -1985,7 +1986,7 @@ struct K9CheckboxMark: View {
         }
         .k9IconSlot(15, height: 15)
         .opacity(isDisabled ? K9Layout.disabledOpacity : 1)
-        .k9IconSlot(boxWidth, height: lineHeight)
+        .k9IconSlot(Self.defaultWidth, height: 17)
     }
 
     private var border: Color {
@@ -1993,29 +1994,6 @@ struct K9CheckboxMark: View {
             return Color.white.opacity(0.18)
         }
         return isHighlighted ? K9TextColor.secondary : K9Surface.strongBorder(colorScheme)
-    }
-}
-
-struct K9Checkbox: View {
-    @Binding var isOn: Bool
-    var boxWidth: CGFloat = K9CheckboxMark.defaultWidth
-    var lineHeight: CGFloat = 17
-    var isDisabled: Bool = false
-    var accessibilityTitle: String = ""
-
-    var body: some View {
-        Button {
-            guard !isDisabled else { return }
-            isOn.toggle()
-        } label: {
-            K9CheckboxMark(isOn: isOn, isDisabled: isDisabled, boxWidth: boxWidth, lineHeight: lineHeight)
-                .contentShape(Rectangle().inset(by: -3))
-        }
-        .buttonStyle(.plain)
-        .disabled(isDisabled)
-        .accessibilityLabel(Text(accessibilityTitle))
-        .accessibilityValue(isOn ? String(localized: "On") : String(localized: "Off"))
-        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -2269,16 +2247,26 @@ struct K9FlowLayout: Layout {
         cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
     }
 
+    private func fittedSizes(_ sizes: [CGSize], subviews: Subviews, maxWidth: CGFloat) -> [CGSize] {
+        guard maxWidth > 0 else { return sizes }
+        return sizes.enumerated().map { index, size in
+            size.width > maxWidth
+                ? subviews[index].sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+                : size
+        }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         if cache.sizes.count != subviews.count {
             cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         }
         let maxWidth = proposal.width ?? .infinity
+        let sizes = fittedSizes(cache.sizes, subviews: subviews, maxWidth: maxWidth)
         var x: CGFloat = 0
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
-        for size in cache.sizes {
+        for size in sizes {
             if x > 0, x + size.width > maxWidth {
                 y += lineHeight + lineSpacing
                 x = 0
@@ -2295,9 +2283,10 @@ struct K9FlowLayout: Layout {
         if cache.sizes.count != subviews.count {
             cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         }
+        let sizes = fittedSizes(cache.sizes, subviews: subviews, maxWidth: bounds.width)
         var lines: [[Int]] = [[]]
         var x = bounds.minX
-        for (index, size) in cache.sizes.enumerated() {
+        for (index, size) in sizes.enumerated() {
             if x > bounds.minX, x + size.width > bounds.maxX {
                 lines.append([])
                 x = bounds.minX
@@ -2307,11 +2296,11 @@ struct K9FlowLayout: Layout {
         }
         var y = bounds.minY
         for line in lines {
-            let lineHeight = line.map { cache.sizes[$0].height }.max() ?? 0
-            let lineWidth = line.map { cache.sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, line.count - 1))
+            let lineHeight = line.map { sizes[$0].height }.max() ?? 0
+            let lineWidth = line.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, line.count - 1))
             x = centersLines ? bounds.minX + max(0, (bounds.width - lineWidth) / 2) : bounds.minX
             for index in line {
-                let size = cache.sizes[index]
+                let size = sizes[index]
                 subviews[index].place(
                     at: CGPoint(x: x, y: y + (lineHeight - size.height) / 2),
                     proposal: ProposedViewSize(size)

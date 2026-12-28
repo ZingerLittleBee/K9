@@ -17,8 +17,23 @@ struct EnqueueTaskSheet: View {
     @State private var guidanceText: String = ""
     @State private var selectedEngine: String = ""
     @State private var repoKey: String?
-    @State private var validationError: String?
+    @State private var fieldError: FieldError?
+    @State private var submitError: String?
+    @State private var isClosed = false
     @State private var isSubmitting: Bool = false
+
+    private enum Field {
+        case repository
+        case taskTitle
+        case branch
+        case evaluationTitle
+        case number
+    }
+
+    private struct FieldError {
+        let field: Field
+        let message: String
+    }
 
     enum EnqueueKind: String, CaseIterable, Identifiable {
         case pr
@@ -34,6 +49,24 @@ struct EnqueueTaskSheet: View {
             case .task: return String(localized: "Task")
             case .featureEval: return String(localized: "Evaluation")
             case .local: return String(localized: "Local Branch")
+            }
+        }
+
+        var sheetTitle: String {
+            switch self {
+            case .pr, .issue, .task: return String(localized: "New Task")
+            case .featureEval: return String(localized: "New Evaluation")
+            case .local: return String(localized: "Add Local Branch")
+            }
+        }
+
+        var submitTitle: String {
+            switch self {
+            case .pr: return String(localized: "Add PR")
+            case .issue: return String(localized: "Add Issue")
+            case .task: return String(localized: "Run Task")
+            case .featureEval: return String(localized: "Create Evaluation")
+            case .local: return String(localized: "Add Local Branch")
             }
         }
     }
@@ -90,57 +123,55 @@ struct EnqueueTaskSheet: View {
         return projects.filter { $0.id == scopeId } + projects.filter { $0.id != scopeId }
     }
 
-    private var localBranchSubtitle: String {
-        if let repo = store.allRepos.first(where: { $0.key == repoKey }), !repo.isIOS {
-            return String(localized: "Run K9's pre-PR checks and quality gates on a local Git branch.")
+    private var subtitle: String {
+        switch targetKind {
+        case .pr, .issue:
+            return String(localized: "Fetch from GitHub and run through K9's verification pipeline.")
+        case .task:
+            return String(localized: "An agent works on a new local branch: it implements, verifies and commits there.")
+        case .featureEval:
+            return String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
+        case .local:
+            if let repo = store.allRepos.first(where: { $0.key == repoKey }), !repo.isIOS {
+                return String(localized: "Run K9's pre-PR checks and quality gates on a local Git branch.")
+            }
+            return String(localized: "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.")
         }
-        return String(localized: "Run K9's pre-PR Simulator QA and quality gates on a local Git branch.")
     }
 
     private func repoPickerTitle(_ repo: RepoSummary) -> String {
-        var parts = [repo.key]
-        if !repo.repo.isEmpty {
-            parts.append(repo.repo)
+        guard !repo.repo.isEmpty else {
+            return [repo.key, repo.role].filter { !$0.isEmpty }.joined(separator: " · ")
         }
-        if !repo.role.isEmpty {
-            parts.append(repo.role)
+        let isAmbiguous = store.allRepos.contains { $0.key != repo.key && $0.repo == repo.repo }
+        return [repo.repo, repo.role, isAmbiguous ? repo.key : ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    private func error(for field: Field) -> String? {
+        fieldError?.field == field ? fieldError?.message : nil
+    }
+
+    private func clearErrors() {
+        if fieldError != nil {
+            fieldError = nil
         }
-        return parts.joined(separator: " · ")
+        if submitError != nil {
+            submitError = nil
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                K9BrandGlyph(size: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(
-                        targetKind == .task
-                            ? String(localized: "New Task")
-                            : (targetKind == .local
-                                ? String(localized: "Add Local Branch")
-                                : (targetKind == .featureEval
-                                    ? String(localized: "New Evaluation")
-                                    : String(localized: "New Task")))
-                    )
-                    .font(.k9(.title, weight: .semibold))
-                    .lineLimit(1)
-                    Text(
-                        targetKind == .task
-                            ? String(localized: "Dispatch Rex on a fresh local branch to implement, verify, and commit locally.")
-                            : (targetKind == .local
-                                ? localBranchSubtitle
-                                : (targetKind == .featureEval
-                                    ? String(localized: "Run a lightweight read-only evaluation on a new idea or GitHub issue before deciding to implement.")
-                                    : String(localized: "Fetch from GitHub and run through K9's verification pipeline.")))
-                    )
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(2)
+            K9SheetHeader(
+                symbolName: "plus",
+                title: targetKind.sheetTitle,
+                onClose: { dismiss() }
+            ) {
+                Text(subtitle)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: 32, alignment: .topLeading)
-                }
-                Spacer(minLength: 8)
-                K9SheetCloseButton { dismiss() }
+                    .frame(minHeight: K9TextScale.shared.scaled(32), alignment: .topLeading)
             }
 
             K9FullWidthSegmentedControl(
@@ -148,20 +179,14 @@ struct EnqueueTaskSheet: View {
                 title: \.title,
                 selection: $targetKind
             )
-            .onChange(of: targetKind) {
-                if validationError != nil {
-                    validationError = nil
-                }
-            }
+            .onChange(of: targetKind) { clearErrors() }
 
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 if showsRepoPicker {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Repository")
-                            .font(.k9(.caption, weight: .medium))
-                        Picker("Repository", selection: $repoKey) {
+                    SettingsSheetField(title: String(localized: "Repository"), error: error(for: .repository)) {
+                        Picker("", selection: $repoKey) {
                             if !isRepoKeyValid {
-                                Text(String(localized: "Choose a repository."))
+                                Text("Choose a Repository")
                                     .tag(repoKey)
                             }
                             ForEach(repoPickerProjects) { project in
@@ -178,9 +203,7 @@ struct EnqueueTaskSheet: View {
                         .labelsHidden()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onChange(of: repoKey) {
-                            if validationError != nil {
-                                validationError = nil
-                            }
+                            clearErrors()
                             if !availableKinds.contains(targetKind) {
                                 targetKind = .task
                             }
@@ -191,157 +214,24 @@ struct EnqueueTaskSheet: View {
                     }
                 }
 
-                if targetKind == .task {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Task Title")
-                            .font(.k9(.caption, weight: .medium))
-                        TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body))
-                            .onChange(of: taskTitleText) {
-                                if validationError != nil {
-                                    validationError = nil
-                                }
-                            }
-                            .onSubmit { submit() }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Instructions")
-                            .font(.k9(.caption, weight: .medium))
-                        TextEditor(text: $taskInstructionsText)
-                            .font(.k9(.body))
-                            .frame(height: 86)
-                            .padding(5)
-                            .scrollContentBackground(.hidden)
-                            .background(
-                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                    .fill(Color(nsColor: .textBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
-                            )
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Base Branch (Optional)")
-                            .font(.k9(.caption, weight: .medium))
-                        TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body, design: .monospaced))
-                            .onSubmit { submit() }
-                    }
-
-                    if selectedRepo?.isIOS == true {
-                        HStack(alignment: .center, spacing: 8) {
-                            K9Checkbox(
-                                isOn: $taskNeedsSimulator,
-                                isDisabled: isSubmitting,
-                                accessibilityTitle: String(localized: "Lease an iOS Simulator for this task")
-                            )
-                            Text("Lease an iOS Simulator for this task")
-                                .font(.k9(.caption))
-                                .foregroundStyle(.primary)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if !isSubmitting {
-                                        taskNeedsSimulator.toggle()
-                                    }
-                                }
-                        }
-                    }
-                } else if targetKind == .local {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Local Git Branch")
-                            .font(.k9(.caption, weight: .medium))
-                        TextField("e.g. feat/stacked-pr-qa", text: $branchText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body, design: .monospaced))
-                            .onChange(of: branchText) {
-                                if validationError != nil {
-                                    validationError = nil
-                                }
-                            }
-                            .onSubmit { submit() }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("QA Focus / Guidance (Optional)")
-                            .font(.k9(.caption, weight: .medium))
-                        TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body))
-                            .onSubmit { submit() }
-                    }
-                } else if targetKind == .featureEval {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Feature Title")
-                            .font(.k9(.caption, weight: .medium))
-                        TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body))
-                            .onChange(of: evalTitleText) {
-                                if validationError != nil {
-                                    validationError = nil
-                                }
-                            }
-                            .onSubmit { submit() }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Requirement Details (Optional)")
-                            .font(.k9(.caption, weight: .medium))
-                        TextEditor(text: $evalDescriptionText)
-                            .font(.k9(.body))
-                            .frame(height: 86)
-                            .padding(5)
-                            .scrollContentBackground(.hidden)
-                            .background(
-                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                    .fill(Color(nsColor: .textBackgroundColor))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.8), lineWidth: 0.5)
-                            )
-                    }
-
-                    if selectedRepoGitHubSync {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("GitHub Issue Number (Optional)")
-                                .font(.k9(.caption, weight: .medium))
-                            TextField("Leave empty for a standalone idea, or e.g. 1162", text: $numberText)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.k9(.body, design: .monospaced))
-                                .onChange(of: numberText) {
-                                    if validationError != nil {
-                                        validationError = nil
-                                    }
-                                }
-                                .onSubmit { submit() }
-                        }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(targetKind == .pr ? String(localized: "Pull Request Number") : String(localized: "Issue Number"))
-                            .font(.k9(.caption, weight: .medium))
-                        TextField("e.g. 1162", text: $numberText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body, design: .monospaced))
-                            .onChange(of: numberText) {
-                                if validationError != nil {
-                                    validationError = nil
-                                }
-                            }
-                            .onSubmit { submit() }
-                    }
+                switch targetKind {
+                case .task:
+                    taskFields
+                case .local:
+                    localBranchFields
+                case .featureEval:
+                    evaluationFields
+                case .pr, .issue:
+                    numberField(
+                        title: targetKind == .pr
+                            ? String(localized: "Pull Request Number")
+                            : String(localized: "Issue Number"),
+                        prompt: String(localized: "e.g. 1162")
+                    )
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Engine")
-                        .font(.k9(.caption, weight: .medium))
-                    Picker("Engine", selection: $selectedEngine) {
+                SettingsSheetField(title: String(localized: "Engine")) {
+                    Picker("", selection: $selectedEngine) {
                         Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: selectedRepo?.effectiveEngine ?? store.activeEngine)))")).tag("")
                         ForEach(store.availableEngines, id: \.self) { engine in
                             Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
@@ -354,23 +244,115 @@ struct EnqueueTaskSheet: View {
 
             Spacer(minLength: 0)
 
-            if let validationError {
-                K9InlineError(message: validationError)
+            if let submitError {
+                K9InlineError(message: submitError)
             }
 
             Divider()
 
             K9SheetFooter(
-                primaryTitle: targetKind == .task ? String(localized: "Dispatch Task") : String(localized: "Enqueue"),
-                primarySymbol: targetKind == .task ? "paperplane.fill" : "plus.circle.fill",
+                primaryTitle: targetKind.submitTitle,
+                primarySymbol: targetKind == .task ? "play.fill" : "plus",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: true,
+                isPrimaryEnabled: store.offlineReason == nil,
+                primaryHelp: store.offlineReason,
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
-        .frame(height: 560, alignment: .topLeading)
+        .frame(minHeight: 580, alignment: .topLeading)
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
+    }
+
+    @ViewBuilder
+    private var taskFields: some View {
+        SettingsSheetField(title: String(localized: "Task Title"), error: error(for: .taskTitle)) {
+            TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body))
+                .onChange(of: taskTitleText) { clearErrors() }
+                .onSubmit { submit() }
+        }
+
+        SettingsSheetField(title: String(localized: "Instructions")) {
+            editor($taskInstructionsText)
+        }
+
+        SettingsSheetField(title: String(localized: "Base Branch (Optional)")) {
+            TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body, design: .monospaced))
+                .onSubmit { submit() }
+        }
+
+        if selectedRepo?.isIOS == true {
+            K9CheckboxRow(
+                title: String(localized: "Use an iOS Simulator for this task"),
+                isOn: $taskNeedsSimulator,
+                isDisabled: isSubmitting
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var localBranchFields: some View {
+        SettingsSheetField(title: String(localized: "Local Git Branch"), error: error(for: .branch)) {
+            TextField("e.g. feat/stacked-pr-qa", text: $branchText)
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body, design: .monospaced))
+                .onChange(of: branchText) { clearErrors() }
+                .onSubmit { submit() }
+        }
+
+        SettingsSheetField(title: String(localized: "QA Focus / Guidance (Optional)")) {
+            TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body))
+                .onSubmit { submit() }
+        }
+    }
+
+    @ViewBuilder
+    private var evaluationFields: some View {
+        SettingsSheetField(title: String(localized: "Feature Title"), error: error(for: .evaluationTitle)) {
+            TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body))
+                .onChange(of: evalTitleText) { clearErrors() }
+                .onSubmit { submit() }
+        }
+
+        SettingsSheetField(title: String(localized: "Requirement Details (Optional)")) {
+            editor($evalDescriptionText)
+        }
+
+        if selectedRepoGitHubSync {
+            numberField(
+                title: String(localized: "GitHub Issue Number (Optional)"),
+                prompt: String(localized: "Leave empty for a standalone idea, or e.g. 1162")
+            )
+        }
+    }
+
+    private func numberField(title: String, prompt: String) -> some View {
+        SettingsSheetField(title: title, error: error(for: .number)) {
+            TextField("", text: $numberText, prompt: Text(prompt))
+                .textFieldStyle(.roundedBorder)
+                .font(.k9(.body))
+                .monospacedDigit()
+                .onChange(of: numberText) { clearErrors() }
+                .onSubmit { submit() }
+        }
+    }
+
+    private func editor(_ text: Binding<String>) -> some View {
+        TextEditor(text: text)
+            .font(.k9(.body))
+            .frame(minHeight: 86, maxHeight: 160)
+            .padding(6)
+            .scrollContentBackground(.hidden)
+            .k9InputSurface(isEditor: true)
     }
 
     private var parsedNumber: Int? {
@@ -381,24 +363,25 @@ struct EnqueueTaskSheet: View {
     }
 
     private func submit() {
+        guard store.offlineReason == nil, !isSubmitting else { return }
         if store.isProjectAware && store.allRepos.isEmpty {
-            validationError = String(localized: "Add a repository in Settings › Projects first.")
+            submitError = String(localized: "Add a repository in Settings › Projects first.")
             return
         }
         if showsRepoPicker && !isRepoKeyValid {
-            validationError = String(localized: "Choose a repository.")
+            fieldError = FieldError(field: .repository, message: String(localized: "Choose a repository."))
             return
         }
         let engineOverride = selectedEngine.isEmpty ? nil : selectedEngine
         if targetKind == .task {
             let trimmedTitle = taskTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedTitle.isEmpty else {
-                validationError = String(localized: "Enter a task title.")
+                fieldError = FieldError(field: .taskTitle, message: String(localized: "Enter a task title."))
                 return
             }
             let trimmedInstructions = taskInstructionsText.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedBase = taskBaseBranchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            validationError = nil
+            clearErrors()
             isSubmitting = true
             Task {
                 let taskId = await store.dispatchAdhocTask(
@@ -413,7 +396,7 @@ struct EnqueueTaskSheet: View {
                 if taskId != nil {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Couldn't start task \(trimmedTitle).")
+                    submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't start task \(trimmedTitle)."))
                 }
             }
             return
@@ -422,10 +405,10 @@ struct EnqueueTaskSheet: View {
         if targetKind == .local {
             let trimmedBranch = branchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedBranch.isEmpty else {
-                validationError = String(localized: "Enter a local Git branch name.")
+                fieldError = FieldError(field: .branch, message: String(localized: "Enter a local Git branch name."))
                 return
             }
-            validationError = nil
+            clearErrors()
             isSubmitting = true
             let guidance = guidanceText.trimmingCharacters(in: .whitespacesAndNewlines)
             Task {
@@ -439,7 +422,7 @@ struct EnqueueTaskSheet: View {
                 if ok {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Couldn't add branch \(trimmedBranch).")
+                    submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't add branch \(trimmedBranch)."))
                 }
             }
             return
@@ -451,16 +434,22 @@ struct EnqueueTaskSheet: View {
             let rawNumber = selectedRepoGitHubSync ? numberText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             let issueNum = selectedRepoGitHubSync ? parsedNumber : nil
             if !rawNumber.isEmpty && issueNum == nil {
-                validationError = String(localized: "Enter a valid positive Issue number or leave it blank.")
+                fieldError = FieldError(
+                    field: .number,
+                    message: String(localized: "Enter a valid positive Issue number or leave it blank.")
+                )
                 return
             }
             guard !trimmedTitle.isEmpty || issueNum != nil else {
-                validationError = selectedRepoGitHubSync
-                    ? String(localized: "Enter a feature title or a GitHub issue number.")
-                    : String(localized: "Enter a feature title.")
+                fieldError = FieldError(
+                    field: .evaluationTitle,
+                    message: selectedRepoGitHubSync
+                        ? String(localized: "Enter a feature title or a GitHub issue number.")
+                        : String(localized: "Enter a feature title.")
+                )
                 return
             }
-            validationError = nil
+            clearErrors()
             isSubmitting = true
             Task {
                 let ok = await store.createFeatureEval(
@@ -474,17 +463,20 @@ struct EnqueueTaskSheet: View {
                 if ok {
                     dismiss()
                 } else {
-                    validationError = store.errorMessage ?? String(localized: "Couldn't create the evaluation.")
+                    submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't create the evaluation."))
                 }
             }
             return
         }
 
         guard let number = parsedNumber else {
-            validationError = String(localized: "Enter a valid positive PR or Issue number.")
+            fieldError = FieldError(
+                field: .number,
+                message: String(localized: "Enter a valid positive PR or Issue number.")
+            )
             return
         }
-        validationError = nil
+        clearErrors()
         isSubmitting = true
         Task {
             let ok: Bool
@@ -497,7 +489,7 @@ struct EnqueueTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                validationError = store.errorMessage ?? String(localized: "Couldn't add #\(String(number)).")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't add #\(String(number))."))
             }
         }
     }
@@ -570,6 +562,11 @@ private struct K9FullWidthSegmentedControl<Option: Hashable>: NSViewRepresentabl
     }
 }
 
+@MainActor
+private func sheetSubmitError(_ store: K9Store, isClosed: Bool, fallback: String) -> String? {
+    isClosed ? nil : settingsConsumeError(store, fallback: fallback)
+}
+
 private struct K9SheetRepositoryLine: View {
     let slug: String?
 
@@ -583,19 +580,25 @@ private struct K9SheetRepositoryLine: View {
 }
 
 struct DraftPublishConfirmationSheet: View {
+    let store: K9Store
     let draft: DraftRecord
     let relatedTask: TaskRecord?
     let repoSlug: String?
-    var onConfirm: (String) -> Void
+    let onConfirm: (String) -> Task<Bool, Never>
     @Environment(\.dismiss) private var dismiss
     @State private var editedBody: String
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+    @State private var isClosed = false
 
     init(
+        store: K9Store,
         draft: DraftRecord,
         relatedTask: TaskRecord?,
         repoSlug: String?,
-        onConfirm: @escaping (String) -> Void
+        onConfirm: @escaping (String) -> Task<Bool, Never>
     ) {
+        self.store = store
         self.draft = draft
         self.relatedTask = relatedTask
         self.repoSlug = repoSlug
@@ -614,15 +617,14 @@ struct DraftPublishConfirmationSheet: View {
                 title: String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"),
                 onClose: { dismiss() }
             ) {
-                Text("\(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? "")) · \(draft.kind.rawValue.capitalized)")
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
+                Text(verbatim: "\(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? "")) · \(draft.kind.displayLabel)")
                 K9SheetRepositoryLine(slug: repoSlug)
             }
 
             if let relatedTask {
                 Text(relatedTask.title)
                     .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(2)
             }
 
@@ -632,15 +634,18 @@ struct DraftPublishConfirmationSheet: View {
                 message: String(localized: "This action posts publicly to GitHub and cannot be undone from K9.")
             )
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Comment Text (Editable)")
-                    .font(.k9(.caption, weight: .semibold))
+            SettingsSheetField(title: String(localized: "Comment Text (Editable)")) {
                 TextEditor(text: $editedBody)
                     .font(.k9(.body))
                     .frame(minHeight: 130, maxHeight: 240)
                     .padding(6)
                     .scrollContentBackground(.hidden)
                     .k9InputSurface(isEditor: true)
+                    .disabled(isSubmitting)
+            }
+
+            if let submitError {
+                K9InlineError(message: submitError)
             }
 
             Divider()
@@ -648,17 +653,31 @@ struct DraftPublishConfirmationSheet: View {
             K9SheetFooter(
                 primaryTitle: String(localized: "Publish to GitHub"),
                 primarySymbol: "paperplane.fill",
-                isSubmitting: false,
-                isPrimaryEnabled: !trimmedBody.isEmpty,
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: !trimmedBody.isEmpty && store.offlineReason == nil,
+                primaryHelp: store.offlineReason
+                    ?? (trimmedBody.isEmpty ? String(localized: "Enter the comment text.") : nil),
                 onCancel: { dismiss() },
-                onPrimary: {
-                    let finalBody = trimmedBody
-                    dismiss()
-                    onConfirm(finalBody)
-                }
+                onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
+    }
+
+    private func submit() {
+        submitError = nil
+        isSubmitting = true
+        let publishing = onConfirm(trimmedBody)
+        Task {
+            let isPublished = await publishing.value
+            isSubmitting = false
+            if isPublished {
+                dismiss()
+            } else {
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't publish draft #\(String(draft.id))."))
+            }
+        }
     }
 }
 
@@ -678,12 +697,13 @@ private struct SheetCommitList: View {
                             .frame(minWidth: 16, alignment: .trailing)
                         Text(commit)
                             .font(.k9(.caption, design: .monospaced))
+                            .foregroundStyle(K9TextColor.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(K9Layout.wellInset)
         }
         .frame(maxHeight: maxHeight)
         .k9WellSurface()
@@ -700,13 +720,8 @@ struct MergePRSheet: View {
     @State private var waitForCI: Bool
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+    @State private var isClosed = false
     @State private var publishesReplies: Bool = true
-
-    private let bannerHorizontalPadding: CGFloat = 12
-    private let bannerVerticalPadding: CGFloat = 10
-    private let bannerLeadingWidth: CGFloat = 16
-    private let bannerSpacing: CGFloat = 10
-    private let bannerLineHeight: CGFloat = 17
 
     init(store: K9Store, context: MergePRContext) {
         self.store = store
@@ -720,7 +735,7 @@ struct MergePRSheet: View {
         if waitForCI {
             return pushFixes
                 ? String(localized: "Push & Auto-Merge")
-                : String(localized: "Arm Auto-Merge")
+                : String(localized: "Turn On Auto-Merge")
         }
         return pushFixes
             ? String(localized: "Push & Merge Now")
@@ -728,10 +743,7 @@ struct MergePRSheet: View {
     }
 
     private var primaryButtonSymbol: String {
-        if waitForCI {
-            return pushFixes ? "arrow.up.circle.fill" : "clock.badge.checkmark"
-        }
-        return pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge"
+        waitForCI ? "clock.badge.checkmark" : "arrow.triangle.merge"
     }
 
     private var commitsToShow: [String] {
@@ -745,18 +757,28 @@ struct MergePRSheet: View {
         context.task.mergeConflictState(diffSummary: context.diffSummary)
     }
 
+    private var losesLocalCommits: Bool {
+        context.pushFixes && !pushFixes && context.task.branchName?.hasPrefix("k9/") != false
+    }
+
+    private var cleanupMessage: String {
+        let cleanup = context.task.isIOSRepo
+            ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
+            : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
+        guard losesLocalCommits else { return cleanup }
+        return [cleanup, String(localized: "Commits you don't push are deleted with the worktree.")].joined(separator: "\n")
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
-                symbolName: context.pushFixes ? "arrow.up.circle.fill" : "arrow.triangle.merge",
+                symbolName: "arrow.triangle.merge",
                 title: context.pushFixes
                     ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
                     : String(localized: "Merge PR #\(String(context.task.number))"),
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
@@ -776,8 +798,8 @@ struct MergePRSheet: View {
                     )
                     .help(card.riskReason)
                 }
-                if let stat = context.diffSummary?.statLabel {
-                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                if let diff = context.diffSummary {
+                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
                 }
                 Spacer()
             }
@@ -793,15 +815,13 @@ struct MergePRSheet: View {
             if context.task.status == .needsDevice || context.task.needsDevice {
                 K9Callout(
                     hue: .amber,
-                    symbolName: "iphone",
+                    symbolName: TaskStatus.needsDevice.symbolName,
                     message: String(localized: "This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                 )
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Merge Strategy")
-                    .font(.k9(.caption, weight: .semibold))
-                Picker("Merge Strategy", selection: $method) {
+            SettingsSheetField(title: String(localized: "Merge Method")) {
+                Picker("", selection: $method) {
                     ForEach(PRMergeMethod.allCases) { option in
                         Text(option.title).tag(option)
                     }
@@ -809,40 +829,21 @@ struct MergePRSheet: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                .disabled(isSubmitting)
             }
 
             if context.pushFixes {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: bannerSpacing) {
-                        K9Checkbox(
+                    HStack(alignment: .center, spacing: 8) {
+                        K9CheckboxRow(
+                            title: String(localized: "Push the agent's local fixes to the PR branch first"),
                             isOn: $pushFixes,
-                            boxWidth: bannerLeadingWidth,
-                            lineHeight: bannerLineHeight,
-                            isDisabled: isSubmitting,
-                            accessibilityTitle: String(localized: "Push local Agent fix commits to PR head branch first")
+                            isDisabled: isSubmitting
                         )
-
-                        Text("Push local Agent fix commits to PR head branch first")
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(minHeight: bannerLineHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if !isSubmitting {
-                                    pushFixes.toggle()
-                                }
-                            }
-
                         Spacer(minLength: 8)
-
-                        K9MetaTag(
-                            text: commitsToShow.count == 1
-                                ? String(localized: "1 commit")
-                                : String(localized: "\(String(commitsToShow.count)) commits"),
-                            symbolName: "arrow.up"
-                        )
+                        K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
+                            .fixedSize()
                     }
-                    .padding(.horizontal, bannerHorizontalPadding)
 
                     if !commitsToShow.isEmpty {
                         SheetCommitList(commits: commitsToShow, maxHeight: 130)
@@ -851,85 +852,31 @@ struct MergePRSheet: View {
                 }
             }
 
-            HStack(alignment: .top, spacing: bannerSpacing) {
-                K9Checkbox(
-                    isOn: $waitForCI,
-                    boxWidth: bannerLeadingWidth,
-                    lineHeight: bannerLineHeight,
-                    isDisabled: isSubmitting,
-                    accessibilityTitle: String(localized: "Auto-merge after CI passes")
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Auto-merge after CI passes")
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(minHeight: bannerLineHeight, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if !isSubmitting {
-                                waitForCI.toggle()
-                            }
-                        }
-
-                    ZStack(alignment: .topLeading) {
-                        if waitForCI {
-                            Text(
-                                pushFixes
-                                    ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                                    : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
-                            )
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        } else if pushFixes || context.task.ciStatus != .passing {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                bannerIcon(
-                                    symbolName: "exclamationmark.triangle.fill",
-                                    color: K9Hue.amber.symbolColor,
-                                    iconSize: 12,
-                                    boxWidth: 14
-                                )
-                                Text("Won't wait for CI. If GitHub requires checks that are still running, K9 merges as soon as they pass.")
-                                    .font(.k9(.caption, weight: .medium))
-                                    .foregroundStyle(K9Hue.amber.textColor)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        } else {
-                            Text("All CI checks are already passing; PR will merge immediately.")
-                                .font(.k9(.caption))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46, alignment: .topLeading)
-                }
-                Spacer(minLength: 0)
+            K9CheckboxRow(
+                title: String(localized: "Auto-merge after CI passes"),
+                isOn: $waitForCI,
+                isDisabled: isSubmitting
+            ) {
+                waitForCIDetail
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: K9TextScale.shared.scaled(46),
+                        alignment: .topLeading
+                    )
             }
-            .padding(.horizontal, bannerHorizontalPadding)
-            .padding(.vertical, bannerVerticalPadding)
+            .padding(K9Layout.wellInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .k9WellSurface()
 
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: context.task.isIOSRepo
-                    ? String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, release the simulator, remove the local worktree and k9/* branch, and archive this task.")
-                    : String(localized: "After merging on GitHub, K9 will automatically stop the Rex session, remove the local worktree and k9/* branch, and archive this task.")
-            )
+            K9Callout(hue: nil, symbolName: "info.circle", message: cleanupMessage)
 
             if !pendingReplies.isEmpty {
-                Toggle(isOn: $publishesReplies) {
-                    Text(
-                        pendingReplies.count == 1
-                            ? String(localized: "Publish the pending reply on GitHub first")
-                            : String(localized: "Publish the \(String(pendingReplies.count)) pending replies on GitHub first")
-                    )
-                    .font(.k9(.caption))
-                }
-                .toggleStyle(.checkbox)
-                .padding(.horizontal, bannerHorizontalPadding)
+                K9CheckboxRow(
+                    title: String(localized: "Publish \(pendingReplies.count) pending replies on GitHub first"),
+                    isOn: $publishesReplies,
+                    isDisabled: isSubmitting
+                )
             }
 
             if let submitError {
@@ -938,76 +885,55 @@ struct MergePRSheet: View {
 
             Divider()
 
-            HStack {
-                Spacer()
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Cancel")
-                        .font(.k9(.caption, weight: .medium))
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isSubmitting)
-
-                Button {
-                    submit()
-                } label: {
-                    ZStack {
-                        K9ActionButtonLabel(
-                            title: String(localized: "Push & Auto-Merge"),
-                            symbolName: "arrow.up.circle.fill",
-                            iconSize: 11.5,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: String(localized: "Arm Auto-Merge"),
-                            symbolName: "clock.badge.checkmark",
-                            iconSize: 11.5,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: String(localized: "Push & Merge Now"),
-                            symbolName: "arrow.up.circle.fill",
-                            iconSize: 11.5,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: String(localized: "Merge Now"),
-                            symbolName: "arrow.triangle.merge",
-                            iconSize: 11.5,
-                            weight: .semibold
-                        )
-                        .hidden()
-                        K9ActionButtonLabel(
-                            title: primaryButtonTitle,
-                            symbolName: primaryButtonSymbol,
-                            iconSize: 11.5,
-                            weight: .semibold,
-                            isLoading: isSubmitting
-                        )
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(isSubmitting || conflictState == .conflicting)
-                .keyboardShortcut(.defaultAction)
-            }
+            K9SheetFooter(
+                primaryTitle: primaryButtonTitle,
+                primarySymbol: primaryButtonSymbol,
+                isSubmitting: isSubmitting,
+                isPrimaryEnabled: conflictState != .conflicting && store.offlineReason == nil,
+                primaryHelp: store.offlineReason
+                    ?? (conflictState == .conflicting ? String(localized: "Resolve the merge conflicts first.") : nil),
+                onCancel: { dismiss() },
+                onPrimary: submit
+            )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
+    }
+
+    @ViewBuilder
+    private var waitForCIDetail: some View {
+        if waitForCI {
+            Text(
+                pushFixes
+                    ? String(localized: "K9 will push your local commits, check GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+                    : String(localized: "K9 will monitor GitHub CI every 20s, merge and clean up automatically when all checks pass, or cancel with a notification if CI fails.")
+            )
+            .font(.k9(.caption))
+            .foregroundStyle(K9TextColor.secondary)
+        } else if pushFixes || context.task.ciStatus != .passing {
+            HStack(alignment: .top, spacing: 6) {
+                K9LineAlignedIcon(
+                    symbolName: "exclamationmark.triangle.fill",
+                    color: K9Hue.amber.symbolColor,
+                    boxWidth: 15
+                )
+                Text("Won't wait for CI. If GitHub requires checks that are still running, K9 merges as soon as they pass.")
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9Hue.amber.textColor)
+            }
+        } else {
+            Text("All CI checks are already passing. The PR merges right away.")
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+        }
     }
 
     private func mergeConflictSheetBanner(state: MergeConflictState) -> some View {
-        let isConflicting = state == .conflicting
-        let hue: K9Hue = isConflicting ? .red : .amber
-        let symbol = isConflicting ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"
-        let message: String = isConflicting
+        let message: String = state == .conflicting
             ? String(localized: "This PR has unresolved merge conflicts with the latest \(context.task.baseRef). Resolve conflicts in Rex before merging.")
-            : String(localized: "GitHub reports a remote conflict, but your local takeover commit merges cleanly with the latest \(context.task.effectiveBaseBranch). Push to resolve and merge.")
+            : String(localized: "GitHub reports a conflict, but the agent's local commit merges cleanly with the latest \(context.task.effectiveBaseBranch). Push it to resolve the conflict and merge.")
 
-        return K9Callout(hue: hue, symbolName: symbol, message: message)
+        return K9Callout(hue: state.tone.hue, symbolName: state.symbolName, message: message)
     }
 
     private func mergeCIBanner(status: CIStatus, isConflicting: Bool) -> some View {
@@ -1042,19 +968,6 @@ struct MergePRSheet: View {
         return K9Callout(hue: status.tone.hue, symbolName: status.symbolName, message: message)
     }
 
-    private func bannerIcon(
-        symbolName: String,
-        color: Color,
-        iconSize: CGFloat = 13,
-        boxWidth: CGFloat? = nil
-    ) -> some View {
-        Image(systemName: symbolName)
-            .font(.k9Icon(iconSize, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: boxWidth ?? bannerLeadingWidth, alignment: .center)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-    }
-
     private var pendingReplies: [DraftRecord] {
         store.drafts(for: context.task.id)
     }
@@ -1074,7 +987,7 @@ struct MergePRSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Couldn't merge PR #\(String(context.task.number)).")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't merge PR #\(String(context.task.number))."))
             }
         }
     }
@@ -1093,6 +1006,7 @@ struct MergeStackSheet: View {
     @State private var method: PRMergeMethod
     @State private var submittedTasks: [TaskRecord]?
     @State private var submitError: String?
+    @State private var isClosed = false
 
     init(store: K9Store, context: MergeStackContext) {
         self.store = store
@@ -1123,8 +1037,6 @@ struct MergeStackSheet: View {
             ) {
                 if let base = tasks.first?.effectiveBaseBranch {
                     Text(String(localized: "\(tasks.count) PRs into \(base)"))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -1136,7 +1048,7 @@ struct MergeStackSheet: View {
             }
 
             SettingsSheetField(title: String(localized: "Merge Method")) {
-                Picker(String(localized: "Merge Method"), selection: $method) {
+                Picker("", selection: $method) {
                     ForEach(PRMergeMethod.allCases) { option in
                         Text(option.title).tag(option)
                     }
@@ -1170,6 +1082,7 @@ struct MergeStackSheet: View {
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func taskList(_ tasks: [TaskRecord]) -> some View {
@@ -1196,6 +1109,7 @@ struct MergeStackSheet: View {
                     .frame(minWidth: 16, alignment: .trailing)
                 Text(verbatim: "\(task.displayNumber) \(task.title)")
                     .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(2)
             }
         } trailing: {
@@ -1225,7 +1139,7 @@ struct MergeStackSheet: View {
                 dismiss()
             } else {
                 submittedTasks = nil
-                submitError = store.errorMessage ?? String(localized: "Couldn't merge the PR stack.")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't merge the PR stack."))
             }
         }
     }
@@ -1240,12 +1154,7 @@ struct CreatePRSheet: View {
     @State private var bodyText: String
     @State private var isDraft: Bool = false
     @State private var submitError: String?
-
-    private let bannerHorizontalPadding: CGFloat = 12
-    private let bannerVerticalPadding: CGFloat = 10
-    private let bannerLeadingWidth: CGFloat = 16
-    private let bannerSpacing: CGFloat = 10
-    private let bannerLineHeight: CGFloat = 17
+    @State private var isClosed = false
 
     init(store: K9Store, context: CreatePRContext) {
         self.store = store
@@ -1272,7 +1181,7 @@ struct CreatePRSheet: View {
                 symbolName: "arrow.up.doc.fill",
                 title: context.task.hasGitHubItem
                     ? String(localized: "Create Pull Request · Issue #\(String(context.task.number))")
-                    : String(localized: "Create Pull Request · \(context.task.displayBadgeTag)"),
+                    : String(localized: "Create Pull Request"),
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
@@ -1297,35 +1206,25 @@ struct CreatePRSheet: View {
                     )
                     .help(card.riskReason)
                 }
-                if let stat = context.diffSummary?.statLabel {
-                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                if let diff = context.diffSummary {
+                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
                 }
                 if !commitsToShow.isEmpty {
-                    K9MetaTag(
-                        text: commitsToShow.count == 1
-                            ? String(localized: "1 commit")
-                            : String(localized: "\(String(commitsToShow.count)) commits"),
-                        symbolName: "arrow.up",
-                        hue: .purple
-                    )
+                    K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
                 }
                 Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("PR Title")
-                    .font(.k9(.caption, weight: .semibold))
+            SettingsSheetField(title: String(localized: "PR Title")) {
                 TextField("Pull request title", text: $titleText)
                     .textFieldStyle(.roundedBorder)
                     .font(.k9(.body))
                     .disabled(isSubmitting)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("PR Description")
-                    .font(.k9(.caption, weight: .semibold))
+            SettingsSheetField(title: String(localized: "PR Description")) {
                 TextEditor(text: $bodyText)
-                    .font(.k9(.caption))
+                    .font(.k9(.body))
                     .frame(minHeight: 110, maxHeight: 160)
                     .padding(6)
                     .scrollContentBackground(.hidden)
@@ -1334,42 +1233,22 @@ struct CreatePRSheet: View {
             }
 
             if !commitsToShow.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Local Commits to Push")
-                        .font(.k9(.caption, weight: .semibold))
+                SettingsSheetField(title: String(localized: "Local Commits to Push"), labelsContent: false) {
                     SheetCommitList(commits: commitsToShow, maxHeight: 110)
                 }
             }
 
-            HStack(alignment: .top, spacing: bannerSpacing) {
-                K9Checkbox(
-                    isOn: $isDraft,
-                    boxWidth: bannerLeadingWidth,
-                    lineHeight: bannerLineHeight,
-                    isDisabled: isSubmitting,
-                    accessibilityTitle: String(localized: "Create as Draft PR")
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Create as Draft PR")
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(minHeight: bannerLineHeight, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if !isSubmitting {
-                                isDraft.toggle()
-                            }
-                        }
-                    Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+            K9CheckboxRow(
+                title: String(localized: "Create as Draft PR"),
+                isOn: $isDraft,
+                isDisabled: isSubmitting
+            ) {
+                Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, bannerHorizontalPadding)
-            .padding(.vertical, bannerVerticalPadding)
+            .padding(K9Layout.wellInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .k9WellSurface()
 
@@ -1377,8 +1256,8 @@ struct CreatePRSheet: View {
                 hue: nil,
                 symbolName: "info.circle",
                 message: context.task.isIOSRepo
-                    ? String(localized: "K9 will push this branch, open the PR on GitHub, and seamlessly hand off the verified worktree and Simulator screenshots to the Pull Requests tab without re-running Simulator.")
-                    : String(localized: "K9 will push this branch, open the PR on GitHub, and hand off the verified worktree to the Pull Requests tab without re-running verification.")
+                    ? String(localized: "K9 pushes this branch, opens the PR on GitHub, and hands the verified worktree and Simulator screenshots to the Pull Requests page without running the Simulator again.")
+                    : String(localized: "K9 pushes this branch, opens the PR on GitHub, and hands the verified worktree to the Pull Requests page without verifying again.")
             )
 
             if let submitError {
@@ -1391,13 +1270,15 @@ struct CreatePRSheet: View {
                 primaryTitle: String(localized: "Push & Create PR"),
                 primarySymbol: "arrow.up.doc.fill",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: !trimmedTitle.isEmpty && store.connectionState.isConnected,
-                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                isPrimaryEnabled: !trimmedTitle.isEmpty && store.offlineReason == nil,
+                primaryHelp: store.offlineReason
+                    ?? (trimmedTitle.isEmpty ? String(localized: "Enter a PR title.") : nil),
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func submit() {
@@ -1413,10 +1294,12 @@ struct CreatePRSheet: View {
             if prTaskId != nil {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? (
-                    context.task.hasGitHubItem
+                submitError = sheetSubmitError(
+                    store,
+                    isClosed: isClosed,
+                    fallback: context.task.hasGitHubItem
                         ? String(localized: "Couldn't create a PR for Issue #\(String(context.task.number)).")
-                        : String(localized: "Couldn't create a PR for \(context.task.displayBadgeTag).")
+                        : String(localized: "Couldn't create a PR for \(context.task.displayTag).")
                 )
             }
         }
@@ -1432,12 +1315,7 @@ struct MergeLocalTaskSheet: View {
     @State private var commitMessage: String
     @State private var deleteBranch: Bool
     @State private var submitError: String?
-
-    private let bannerHorizontalPadding: CGFloat = 12
-    private let bannerVerticalPadding: CGFloat = 10
-    private let bannerLeadingWidth: CGFloat = 16
-    private let bannerSpacing: CGFloat = 10
-    private let bannerLineHeight: CGFloat = 17
+    @State private var isClosed = false
 
     init(store: K9Store, context: MergeLocalContext) {
         self.store = store
@@ -1487,25 +1365,17 @@ struct MergeLocalTaskSheet: View {
                     )
                     .help(card.riskReason)
                 }
-                if let stat = context.diffSummary?.statLabel {
-                    K9MetaTag(text: stat, symbolName: "doc.badge.plus", monospaced: true)
+                if let diff = context.diffSummary {
+                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
                 }
                 if !commitsToShow.isEmpty {
-                    K9MetaTag(
-                        text: commitsToShow.count == 1
-                            ? String(localized: "1 commit")
-                            : String(localized: "\(String(commitsToShow.count)) commits"),
-                        symbolName: "arrow.up",
-                        hue: .purple
-                    )
+                    K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
                 }
                 Spacer()
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Merge Method")
-                    .font(.k9(.caption, weight: .semibold))
-                Picker("Merge Method", selection: $method) {
+            SettingsSheetField(title: String(localized: "Merge Method")) {
+                Picker("", selection: $method) {
                     ForEach(LocalMergeMethod.allCases) { option in
                         Text(option.title).tag(option)
                     }
@@ -1517,9 +1387,7 @@ struct MergeLocalTaskSheet: View {
             }
 
             if method != .rebase {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Commit Message")
-                        .font(.k9(.caption, weight: .semibold))
+                SettingsSheetField(title: String(localized: "Commit Message")) {
                     TextField("Commit message", text: $commitMessage)
                         .textFieldStyle(.roundedBorder)
                         .font(.k9(.body))
@@ -1528,42 +1396,22 @@ struct MergeLocalTaskSheet: View {
             }
 
             if !commitsToShow.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Local Commits to Merge")
-                        .font(.k9(.caption, weight: .semibold))
+                SettingsSheetField(title: String(localized: "Local Commits to Merge"), labelsContent: false) {
                     SheetCommitList(commits: commitsToShow, maxHeight: 110)
                 }
             }
 
-            HStack(alignment: .top, spacing: bannerSpacing) {
-                K9Checkbox(
-                    isOn: $deleteBranch,
-                    boxWidth: bannerLeadingWidth,
-                    lineHeight: bannerLineHeight,
-                    isDisabled: isSubmitting,
-                    accessibilityTitle: String(localized: "Delete branch after merge")
-                )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Delete branch after merge")
-                        .font(.k9(.caption, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(minHeight: bannerLineHeight, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if !isSubmitting {
-                                deleteBranch.toggle()
-                            }
-                        }
-                    Text("K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task.")
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+            K9CheckboxRow(
+                title: String(localized: "Delete branch after merge"),
+                isOn: $deleteBranch,
+                isDisabled: isSubmitting
+            ) {
+                Text("K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task.")
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, bannerHorizontalPadding)
-            .padding(.vertical, bannerVerticalPadding)
+            .padding(K9Layout.wellInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .k9WellSurface()
 
@@ -1575,7 +1423,7 @@ struct MergeLocalTaskSheet: View {
                         dismiss()
                     } label: {
                         K9ActionButtonLabel(
-                            title: String(localized: "Open in Rex"),
+                            title: String(localized: "Open in Rex.app"),
                             symbolName: "arrow.up.forward.app"
                         )
                     }
@@ -1590,13 +1438,14 @@ struct MergeLocalTaskSheet: View {
                 primaryTitle: String(localized: "Merge Locally"),
                 primarySymbol: "arrow.triangle.merge",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: store.connectionState.isConnected,
-                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                isPrimaryEnabled: store.offlineReason == nil,
+                primaryHelp: store.offlineReason,
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func submit() {
@@ -1612,7 +1461,12 @@ struct MergeLocalTaskSheet: View {
             if result.ok {
                 dismiss()
             } else {
-                submitError = result.error ?? String(localized: "Couldn't merge \(context.branchName) into \(context.task.effectiveBaseBranch).")
+                submitError = sheetSubmitError(
+                    store,
+                    isClosed: isClosed,
+                    fallback: result.error
+                        ?? String(localized: "Couldn't merge \(context.branchName) into \(context.task.effectiveBaseBranch).")
+                )
             }
         }
     }
@@ -1626,11 +1480,21 @@ struct CloseTaskSheet: View {
     @State private var commentText: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+    @State private var isClosed = false
 
     init(store: K9Store, context: CloseTaskContext) {
         self.store = store
         self.context = context
         _commentText = State(initialValue: context.defaultComment)
+    }
+
+    private var lossMessage: String {
+        [
+            String(localized: "K9 closes it on GitHub, stops any run, and archives this task."),
+            store.archiveConfirmationMessage(for: context.task),
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: "\n")
     }
 
     var body: some View {
@@ -1644,27 +1508,24 @@ struct CloseTaskSheet: View {
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Closing Comment (Optional)")
-                    .font(.k9(.caption, weight: .medium))
+            SettingsSheetField(title: String(localized: "Closing Comment (Optional)")) {
                 TextEditor(text: $commentText)
                     .font(.k9(.body))
                     .frame(minHeight: 110, maxHeight: 190)
                     .padding(6)
                     .scrollContentBackground(.hidden)
                     .k9InputSurface(isEditor: true)
+                    .disabled(isSubmitting)
             }
 
             K9Callout(
                 hue: nil,
                 symbolName: "info.circle",
-                message: String(localized: "Closing will update GitHub and automatically clean up the local K9 worktree and Rex session.")
+                message: lossMessage
             )
 
             if let submitError {
@@ -1677,13 +1538,15 @@ struct CloseTaskSheet: View {
                 primaryTitle: String(localized: "Close on GitHub"),
                 primarySymbol: "xmark.octagon",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: true,
+                isPrimaryEnabled: store.offlineReason == nil,
+                primaryHelp: store.offlineReason,
                 isDestructive: true,
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func submit() {
@@ -1696,7 +1559,7 @@ struct CloseTaskSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Couldn't close \(context.task.id).")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't close \(context.task.displayTag)."))
             }
         }
     }
@@ -1710,6 +1573,7 @@ struct RejectEvaluationSheet: View {
     @State private var reasonText: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+    @State private var isClosed = false
 
     init(store: K9Store, context: RejectEvaluationContext) {
         self.store = store
@@ -1721,24 +1585,33 @@ struct RejectEvaluationSheet: View {
         reasonText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var lossMessage: String {
+        [
+            String(localized: "K9 stops any run and archives this evaluation with your reason."),
+            store.archiveConfirmationMessage(for: context.task),
+            context.task.hasGitHubItem ? String(localized: "The GitHub issue stays open.") : "",
+        ]
+        .filter { !$0.isEmpty }
+        .joined(separator: "\n")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
                 symbolName: "xmark.circle",
                 isDestructive: true,
-                title: String(localized: "Reject & Archive Evaluation"),
+                title: String(localized: "Reject & Archive This Evaluation?"),
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Rejection Reason (Required)")
-                    .font(.k9(.caption, weight: .medium))
+            SettingsSheetField(
+                title: String(localized: "Rejection Reason (Required)"),
+                hint: String(localized: "This reason will be saved and displayed on the archived evaluation.")
+            ) {
                 TextEditor(text: $reasonText)
                     .font(.k9(.body))
                     .frame(minHeight: 110, maxHeight: 190)
@@ -1746,17 +1619,12 @@ struct RejectEvaluationSheet: View {
                     .scrollContentBackground(.hidden)
                     .k9InputSurface(isEditor: true)
                     .disabled(isSubmitting)
-                Text("This reason will be saved and displayed on the archived evaluation.")
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
             }
 
             K9Callout(
                 hue: nil,
                 symbolName: "info.circle",
-                message: context.task.hasGitHubItem
-                    ? String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason. The GitHub issue remains open unless you close it separately.")
-                    : String(localized: "Archiving will stop any active runs, clean up local worktrees, and record the rejection reason.")
+                message: lossMessage
             )
 
             if let submitError {
@@ -1769,22 +1637,21 @@ struct RejectEvaluationSheet: View {
                 primaryTitle: String(localized: "Reject & Archive"),
                 primarySymbol: "xmark.circle",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: !trimmedReason.isEmpty && store.connectionState.isConnected,
-                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                isPrimaryEnabled: !trimmedReason.isEmpty && store.offlineReason == nil,
+                primaryHelp: store.offlineReason
+                    ?? (trimmedReason.isEmpty ? String(localized: "Enter a rejection reason.") : nil),
                 isDestructive: true,
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func submit() {
         let reason = trimmedReason
-        guard !reason.isEmpty else {
-            submitError = String(localized: "Please enter a rejection reason.")
-            return
-        }
+        guard !reason.isEmpty else { return }
         submitError = nil
         isSubmitting = true
         Task {
@@ -1793,9 +1660,59 @@ struct RejectEvaluationSheet: View {
             if ok {
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Couldn't reject \(context.task.id).")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't reject \(context.task.displayTag)."))
             }
         }
+    }
+}
+
+private struct ExistingPRRow: View {
+    let pr: RelatedPRRecord?
+    let title: String
+    let isInK9: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                if let pr {
+                    Text(verbatim: "#\(pr.number)")
+                        .font(.k9(.meta, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    K9StatusBadge(text: pr.stateBadgeLabel, tone: pr.stateTone, symbolName: pr.stateSymbolName)
+                        .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    K9Octicon(name: TaskKind.pr.octiconName)
+                        .foregroundStyle(K9TextColor.secondary)
+                }
+                Text(title)
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: isInK9 ? "chevron.right" : "arrow.up.right.square")
+                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, K9Layout.cardInset)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                    .padding(4)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(isInK9 ? String(localized: "Open Task") : String(localized: "Open on GitHub"))
     }
 }
 
@@ -1806,6 +1723,7 @@ struct ForceApproveEvaluationSheet: View {
 
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
+    @State private var isClosed = false
 
     private var blockingPRs: [RelatedPRRecord] {
         context.task.sortedRelatedPRs.filter(\.isBlocking)
@@ -1814,13 +1732,11 @@ struct ForceApproveEvaluationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             K9SheetHeader(
-                symbolName: "exclamationmark.triangle.fill",
-                title: String(localized: "Existing PR Found"),
+                symbolName: "checkmark.circle.fill",
+                title: String(localized: "Implement Anyway?"),
                 onClose: { dismiss() }
             ) {
                 Text(context.task.title)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
@@ -1833,94 +1749,42 @@ struct ForceApproveEvaluationSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Existing Pull Requests")
-                    .font(.k9(.caption, weight: .semibold))
+                    .font(.k9(.meta, weight: .semibold))
                     .foregroundStyle(K9TextColor.secondary)
+                    .accessibilityAddTraits(.isHeader)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(blockingPRs) { pr in
-                            let isLocalPR = store.hasLocalPRTask(number: pr.number, repoKey: context.task.repoKey)
-                            Button {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(blockingPRs.enumerated()), id: \.element.id) { index, pr in
+                            if index > 0 {
+                                K9RowDivider()
+                            }
+                            ExistingPRRow(
+                                pr: pr,
+                                title: pr.title.isEmpty
+                                    ? String(localized: "Pull Request #\(String(pr.number))")
+                                    : pr.title,
+                                isInK9: store.hasLocalPRTask(number: pr.number, repoKey: context.task.repoKey)
+                            ) {
                                 store.openRelatedPR(pr, for: context.task)
                                 dismiss()
-                            } label: {
-                                HStack(alignment: .center, spacing: 8) {
-                                    Text("#\(String(pr.number))")
-                                        .font(.k9(.meta, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(K9TextColor.secondary)
-                                        .fixedSize(horizontal: true, vertical: false)
-
-                                    K9StatusBadge(
-                                        text: pr.stateBadgeLabel,
-                                        tone: pr.stateTone,
-                                        symbolName: pr.stateSymbolName
-                                    )
-                                    .fixedSize(horizontal: true, vertical: false)
-
-                                    Text(pr.title.isEmpty ? String(localized: "Pull Request #\(String(pr.number))") : pr.title)
-                                        .font(.k9(.caption, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-
-                                    Spacer(minLength: 4)
-
-                                    Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
-                                        .font(.k9Icon(11, weight: .medium))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .k9WellSurface()
-                                .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
                             }
-                            .buttonStyle(.plain)
                         }
 
                         if blockingPRs.isEmpty, let prNumber = context.task.linkedPrNumber {
-                            let isLocalPR = store.hasLocalPRTask(number: prNumber, repoKey: context.task.repoKey)
-                            Button {
+                            ExistingPRRow(
+                                pr: nil,
+                                title: String(localized: "Linked PR #\(String(prNumber))"),
+                                isInK9: store.hasLocalPRTask(number: prNumber, repoKey: context.task.repoKey)
+                            ) {
                                 store.openLinkedPR(for: context.task)
                                 dismiss()
-                            } label: {
-                                HStack(alignment: .center, spacing: 8) {
-                                    Text("#\(String(prNumber))")
-                                        .font(.k9(.meta, weight: .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(K9TextColor.secondary)
-                                        .fixedSize(horizontal: true, vertical: false)
-
-                                    K9StatusBadge(
-                                        text: String(localized: "relatedPR.state.open", defaultValue: "Open"),
-                                        tone: .green,
-                                        symbolName: "arrow.triangle.pull"
-                                    )
-                                    .fixedSize(horizontal: true, vertical: false)
-
-                                    Text(String(localized: "Linked PR #\(String(prNumber))"))
-                                        .font(.k9(.caption, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-
-                                    Spacer(minLength: 4)
-
-                                    Image(systemName: isLocalPR ? "arrow.right.circle" : "arrow.up.right.square")
-                                        .font(.k9Icon(11, weight: .medium))
-                                        .foregroundStyle(K9TextColor.tertiary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .k9WellSurface()
-                                .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .frame(maxHeight: 160)
+                .k9WellSurface()
             }
 
             if let submitError {
@@ -1931,15 +1795,16 @@ struct ForceApproveEvaluationSheet: View {
 
             K9SheetFooter(
                 primaryTitle: String(localized: "Implement Anyway"),
-                primarySymbol: "exclamationmark.triangle.fill",
+                primarySymbol: "checkmark.circle.fill",
                 isSubmitting: isSubmitting,
-                isPrimaryEnabled: store.connectionState.isConnected,
-                primaryHelp: store.connectionState.isConnected ? nil : String(localized: "K9 server is stopped"),
+                isPrimaryEnabled: store.offlineReason == nil,
+                primaryHelp: store.offlineReason,
                 onCancel: { dismiss() },
                 onPrimary: submit
             )
         }
         .k9SheetFrame(.standard)
+        .onDisappear { isClosed = true }
     }
 
     private func submit() {
@@ -1956,7 +1821,7 @@ struct ForceApproveEvaluationSheet: View {
                 context.onApproved?()
                 dismiss()
             } else {
-                submitError = store.errorMessage ?? String(localized: "Couldn't approve \(context.task.id).")
+                submitError = sheetSubmitError(store, isClosed: isClosed, fallback: String(localized: "Couldn't approve \(context.task.displayTag)."))
             }
         }
     }

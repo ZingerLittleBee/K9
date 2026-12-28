@@ -234,7 +234,7 @@ struct K9IconButtonLabel: View {
             } else {
                 Image(systemName: symbolName)
                     .font(.k9Icon(size.iconSize, weight: .medium))
-                    .foregroundStyle(isOn ? Color.accentColor : (isHighlighted ? Color.primary : K9TextColor.secondary))
+                    .foregroundStyle(isOn ? Color.accentColor : (isHighlighted ? K9TextColor.primary : K9TextColor.secondary))
             }
         }
         .frame(width: size.side.width, height: size.side.height)
@@ -277,7 +277,6 @@ struct K9IconButton: View {
             )
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -299,6 +298,7 @@ struct K9IconMenu<Content: View>: View {
     var symbolName: String = "ellipsis"
     let label: String
     var size: K9IconButtonLabel.Size = .regular
+    var disabledReason: String? = nil
     @ViewBuilder let content: () -> Content
 
     @Environment(\.isEnabled) private var isEnabled
@@ -314,13 +314,12 @@ struct K9IconMenu<Content: View>: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
             }
         }
-        .help(label)
+        .help(isEnabled ? label : disabledReason ?? label)
         .accessibilityLabel(label)
     }
 }
@@ -339,9 +338,10 @@ struct K9SearchField: View {
                 .foregroundStyle(K9TextColor.tertiary)
                 .k9IconSlot(14, height: 14)
                 .accessibilityHidden(true)
-            TextField(prompt, text: $text)
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(K9TextColor.tertiary))
                 .textFieldStyle(.plain)
                 .font(.k9(.body))
+                .truncationMode(.tail)
                 .focused(isFocused)
                 .onExitCommand(perform: leaveOrClear)
             if !text.isEmpty {
@@ -400,7 +400,7 @@ struct K9EmptyState<Action: View>: View {
                 .accessibilityAddTraits(.isHeader)
             Text(message)
                 .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
+                .foregroundStyle(K9TextColor.secondary)
                 .frame(maxWidth: 320)
             action()
                 .buttonStyle(.bordered)
@@ -429,7 +429,7 @@ struct K9EmptyRow: View {
     var body: some View {
         Text(message)
             .font(.k9(.caption))
-            .foregroundStyle(K9TextColor.tertiary)
+            .foregroundStyle(K9TextColor.secondary)
             .padding(K9Layout.cardInset)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -454,6 +454,7 @@ struct K9Callout<Content: View, Actions: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
                             .font(.k9(.body, weight: .semibold))
+                            .foregroundStyle(K9TextColor.primary)
                             .accessibilityAddTraits(.isHeader)
                         messageText
                             .font(.k9(.caption))
@@ -473,6 +474,7 @@ struct K9Callout<Content: View, Actions: View>: View {
                         .accessibilityHidden(true)
                         messageText
                             .font(.k9(.caption, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -577,6 +579,7 @@ struct K9StatusStrip<Actions: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(message)
                             .font(.k9(.caption, weight: .medium))
+                            .foregroundStyle(K9TextColor.primary)
                         if let detail {
                             Text(detail)
                                 .font(.k9(.caption))
@@ -621,6 +624,7 @@ struct K9Toast<Trailing: View>: View {
             )
             Text(displayMessage)
                 .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(tone == .done ? 2 : 4)
             trailing()
         }
@@ -796,7 +800,7 @@ struct K9CheckboxRow<Detail: View>: View {
                     K9CheckboxMark(isOn: isOn, isDisabled: !canToggle, isHighlighted: isHovered && canToggle)
                     Text(title)
                         .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(canToggle ? Color.primary : K9TextColor.secondary)
+                        .foregroundStyle(canToggle ? K9TextColor.primary : K9TextColor.secondary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -855,7 +859,6 @@ struct K9TextButton: View {
         }
         .buttonStyle(.plain)
         .disabled(disabledReason != nil)
-        .opacity(canPress ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -880,14 +883,13 @@ struct K9DisclosureButton: View {
                 K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHighlighted)
                 Text(title)
                     .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(isHighlighted ? Color.primary : K9TextColor.secondary)
+                    .foregroundStyle(isHighlighted ? K9TextColor.primary : K9TextColor.secondary)
                     .lineLimit(1)
             }
             .frame(minHeight: 20)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -898,25 +900,20 @@ struct K9DisclosureButton: View {
 }
 
 struct K9TagButtonStyle: ButtonStyle {
-    var isCapsule: Bool = false
-
     func makeBody(configuration: Configuration) -> some View {
-        K9TagButtonBody(configuration: configuration, isCapsule: isCapsule)
+        K9TagButtonBody(configuration: configuration)
     }
 }
 
 private struct K9TagButtonBody: View {
     let configuration: ButtonStyleConfiguration
-    let isCapsule: Bool
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
 
     var body: some View {
-        let shape = isCapsule
-            ? AnyShape(Capsule())
-            : AnyShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
         configuration.label
             .overlay {
                 shape
@@ -960,12 +957,12 @@ struct K9FloatingButton: View {
                 }
                 if let detail {
                     Text(detail)
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(K9TextColor.primary)
                         .lineLimit(1)
                 }
                 if showsTitle || symbolName == nil {
                     Text(title)
-                        .foregroundStyle(detail == nil ? Color.primary : K9Hue.blue.textColor)
+                        .foregroundStyle(detail == nil ? K9TextColor.primary : K9Hue.blue.textColor)
                         .fixedSize()
                 }
             }
@@ -1063,7 +1060,7 @@ struct K9ComposerActionButton: View {
 
     private var symbolColor: Color {
         guard canPress else { return K9TextColor.tertiary }
-        return role == .submit ? .white : .primary
+        return role == .submit ? .white : K9TextColor.primary
     }
 
     private var helpText: String {
@@ -1121,20 +1118,29 @@ struct K9ContextChip: View {
                 .accessibilityHidden(true)
             Text(title)
                 .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 180, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
+                ViewThatFits(in: .horizontal) {
+                    detailText(detail)
+                    detailText(detail)
+                        .frame(minWidth: 44, idealWidth: 44, maxWidth: .infinity, alignment: .leading)
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                }
+                .layoutPriority(-1)
             }
         }
         .frame(minHeight: 20)
+    }
+
+    private func detailText(_ detail: String) -> some View {
+        Text(detail)
+            .font(.k9(.meta))
+            .foregroundStyle(K9TextColor.tertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 }
 
@@ -1158,7 +1164,6 @@ struct K9ProgressBar: View {
     let percent: Int
     var tone: K9StatusTone = .blue
     var inverted: Bool = false
-    var height: CGFloat = 3.5
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -1168,7 +1173,7 @@ struct K9ProgressBar: View {
                 K9ProgressFill(fraction: CGFloat(min(100, max(0, percent))) / 100)
                     .fill(inverted ? Color.white : tone.symbolColor)
             )
-            .frame(height: height)
+            .frame(height: 3.5)
             .accessibilityHidden(true)
     }
 }
@@ -1236,7 +1241,7 @@ struct K9DisclosureChevron: View {
         let side = K9TextScale.shared.scaled(12)
         Image(systemName: "chevron.right")
             .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-            .foregroundStyle(isHighlighted ? Color.primary : K9TextColor.secondary)
+            .foregroundStyle(isHighlighted ? K9TextColor.primary : K9TextColor.secondary)
             .rotationEffect(.degrees(isExpanded ? 90 : 0))
             .frame(width: side, height: side)
             .accessibilityHidden(true)
@@ -1333,7 +1338,7 @@ struct K9SegmentedControl: View {
                     accessoryMark(accessory)
                 }
             }
-            .foregroundStyle(isSelected || hoveredId == option.id ? Color.primary : K9TextColor.secondary)
+            .foregroundStyle(isSelected || hoveredId == option.id ? K9TextColor.primary : K9TextColor.secondary)
             .padding(.horizontal, height >= 24 && showsTitle ? 12 : 8)
             .frame(height: K9TextScale.shared.scaled(height))
             .background(shape.fill(isSelected ? K9Surface.activeFill(colorScheme) : Color.clear))
@@ -1341,7 +1346,6 @@ struct K9SegmentedControl: View {
         }
         .buttonStyle(.plain)
         .disabled(!option.isEnabled)
-        .opacity(option.isEnabled ? 1 : K9Layout.disabledOpacity)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 hoveredId = hovering ? option.id : (hoveredId == option.id ? nil : hoveredId)

@@ -2,8 +2,9 @@ import SwiftUI
 
 struct DiskAuditCardView: View {
     @Bindable var store: K9Store
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSafeItems = false
+    @State private var asksToCleanUp = false
     @State private var cardWidth: CGFloat = 760
 
     private var report: DiskAuditReport? {
@@ -12,17 +13,24 @@ struct DiskAuditCardView: View {
 
     private var gridColumns: [GridItem] {
         let count = cardWidth >= 640 ? 4 : 2
-        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
+    }
+
+    private var cleanUpDisabledReason: String? {
+        if let reason = store.offlineReason {
+            return reason
+        }
+        guard let report else {
+            return String(localized: "Scan the disk first.")
+        }
+        return report.safeCleanItemsCount() == 0 ? String(localized: "Nothing is safe to clean up.") : nil
     }
 
     var body: some View {
         K9SectionCard(title: String(localized: "Worktree & Simulator Disk Audit"), symbolName: "internaldrive") {
             K9FlowLayout(spacing: 8, lineSpacing: 6) {
                 if let report {
-                    K9MetaTag(
-                        text: String(localized: "\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable"),
-                        hue: report.reclaimableBytes > 0 ? .green : nil
-                    )
+                    K9MetaTag(text: String(localized: "\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable"))
                 }
 
                 Button {
@@ -30,154 +38,39 @@ struct DiskAuditCardView: View {
                 } label: {
                     K9ActionButtonLabel(
                         title: String(localized: "Scan Disk"),
-                        symbolName: "magnifyingglass",
-                        iconSize: 10.5,
-                        weight: .semibold,
+                        symbolName: "arrow.clockwise",
                         isLoading: store.isAuditingDisk
                     )
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(!store.connectionState.isConnected || store.isAuditingDisk || store.isCleaningDisk)
+                .k9Disabled(store.offlineReason, when: store.isAuditingDisk || store.isCleaningDisk)
 
-                Button {
-                    Task { await store.cleanDisk() }
+                Button(role: .destructive) {
+                    asksToCleanUp = true
                 } label: {
                     K9ActionButtonLabel(
-                        title: String(localized: "Safe Clean"),
-                        symbolName: "sparkles.rectangle.stack",
-                        iconSize: 10.5,
-                        weight: .semibold,
+                        title: String(localized: "Clean Up Disk…"),
+                        symbolName: "trash",
                         isLoading: store.isCleaningDisk
                     )
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(
-                    !store.connectionState.isConnected
-                        || store.isAuditingDisk
-                        || store.isCleaningDisk
-                        || (report?.safeCleanItemsCount() ?? 0) == 0
-                )
-                .help(String(localized: "Remove only merged/orphan worktrees, unavailable simulators, and orphan DerivedData marked Safe to Clean"))
+                .k9Disabled(cleanUpDisabledReason, when: store.isAuditingDisk || store.isCleaningDisk)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 12) {
-                if let report {
-                    LazyVGrid(
-                        columns: gridColumns,
-                        spacing: 10
-                    ) {
-                        bucketTile(bucket: .activeTask, count: report.worktreeCount(for: .activeTask))
-                        bucketTile(bucket: .holdWip, count: report.worktreeCount(for: .holdWip))
-                        bucketTile(bucket: .holdOpenPr, count: report.worktreeCount(for: .holdOpenPr))
-                        bucketTile(bucket: .safe, count: report.safeCleanItemsCount())
-                    }
-
-                    LazyVGrid(
-                        columns: gridColumns,
-                        spacing: 10
-                    ) {
-                        sizeSummaryChip(
-                            label: String(localized: "Worktrees"),
-                            value: K9Formatter.formatBytes(report.worktreesTotalBytes),
-                            detail: String(localized: "\(String(report.worktrees.count)) dirs")
-                        )
-                        sizeSummaryChip(
-                            label: String(localized: "CoreSimulator"),
-                            value: K9Formatter.formatBytes(report.coreSimulatorTotalBytes),
-                            detail: String(localized: "\(String(report.simulators.count)) devices")
-                        )
-                        sizeSummaryChip(
-                            label: String(localized: "DerivedData"),
-                            value: K9Formatter.formatBytes(report.derivedDataTotalBytes),
-                            detail: String(localized: "\(String(report.derivedData.count)) folders")
-                        )
-                        sizeSummaryChip(
-                            label: String(localized: "Reclaimable"),
-                            value: K9Formatter.formatBytes(report.reclaimableBytes),
-                            detail: String(localized: "\(String(report.safeCleanItemsCount())) safe items"),
-                            highlight: report.reclaimableBytes > 0
-                        )
-                    }
-
-                    let repoErrors = (report.repos ?? []).filter { !($0.error ?? "").isEmpty }
-                    if !repoErrors.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(repoErrors, id: \.key) { repo in
-                                Text(verbatim: "\(repo.key): \(repo.error ?? "")")
-                                    .font(.k9(.caption))
-                                    .foregroundStyle(K9Hue.amber.textColor)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-
-                    if let cleanup = store.lastDiskCleanupResult {
-                        HStack(alignment: .center, spacing: 6) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.k9Icon(11.5))
-                                .foregroundStyle(K9Hue.green.symbolColor)
-                            Text(
-                                String(
-                                    localized: "Last cleanup reclaimed \(K9Formatter.formatBytes(cleanup.reclaimedBytes)) (\(String(cleanup.removedWorktrees.count)) worktrees, \(String(cleanup.removedSimulatorUdids.count)) simulators, \(String(cleanup.removedDerivedData.count)) DerivedData)."
-                                )
-                            )
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                        }
-                    }
-
-                    if report.safeCleanItemsCount() > 0 {
-                        DisclosureGroup(isExpanded: $showSafeItems) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(report.worktrees.filter { $0.bucket == .safe }) { item in
-                                    auditItemRow(
-                                        category: String(localized: "Worktree Dir"),
-                                        name: worktreeRowName(item, report: report),
-                                        reason: item.reason,
-                                        bytes: item.sizeBytes
-                                    )
-                                }
-                                ForEach(report.simulators.filter { $0.bucket == .safe }) { item in
-                                    auditItemRow(
-                                        category: String(localized: "Simulator"),
-                                        name: "\(item.name) (\(item.runtime))",
-                                        reason: item.reason,
-                                        bytes: item.sizeBytes
-                                    )
-                                }
-                                ForEach(report.derivedData.filter { $0.bucket == .safe }) { item in
-                                    auditItemRow(
-                                        category: String(localized: "DerivedData"),
-                                        name: item.name,
-                                        reason: item.reason,
-                                        bytes: item.sizeBytes
-                                    )
-                                }
-                            }
-                            .padding(.top, 6)
-                        } label: {
-                            Text(String(localized: "Inspect \(String(report.safeCleanItemsCount())) safe-to-clean items"))
-                                .font(.k9(.caption, weight: .medium))
-                                .foregroundStyle(K9TextColor.secondary)
-                        }
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "internaldrive")
-                            .font(.k9Icon(15))
-                            .foregroundStyle(K9TextColor.tertiary)
-                        Text(String(localized: "Scan local Git worktrees, CoreSimulator devices, and Xcode DerivedData into safety buckets before reclaiming disk space."))
-                            .font(.k9(.caption))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            if let report {
+                reportContent(report)
+                    .padding(K9Layout.cardInset)
+            } else if store.isAuditingDisk {
+                K9LoadingRow(message: String(localized: "Scanning the disk…"))
+                    .padding(K9Layout.cardInset)
+            } else {
+                K9EmptyRow(String(localized: "Scan the disk to see how much space worktrees, simulators and Xcode's DerivedData take, and what is safe to clean up."))
             }
-            .padding(14)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
@@ -186,77 +79,212 @@ struct DiskAuditCardView: View {
                 cardWidth = width
             }
         }
+        .confirmationDialog(
+            String(localized: "Clean Up \(K9Formatter.formatBytes(report?.reclaimableBytes ?? 0))?"),
+            isPresented: $asksToCleanUp,
+            presenting: report
+        ) { _ in
+            Button(String(localized: "Clean Up"), role: .destructive) {
+                Task { await store.cleanDisk() }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: { report in
+            Text(cleanUpMessage(report))
+        }
     }
 
-    private func bucketTile(bucket: WorktreeSafetyBucket, count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(bucket.displayLabel)
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(String(count))
-                    .font(.k9(.largeTitle, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(count > 0 ? bucket.tone.textColor : K9TextColor.secondary)
+    private func cleanUpMessage(_ report: DiskAuditReport) -> String {
+        let worktrees = report.worktreeCount(for: .safe)
+        let simulators = report.simulators.filter { $0.bucket == .safe }.count
+        let folders = report.derivedData.filter { $0.bucket == .safe }.count
+        return String(localized: "K9 deletes merged and orphaned worktrees (\(String(worktrees))), unavailable simulators (\(String(simulators))) and unused DerivedData folders (\(String(folders))). Branches and commits stay.")
+    }
+
+    private func reportContent(_ report: DiskAuditReport) -> some View {
+        let repoErrors = (report.repos ?? []).compactMap { repo -> String? in
+            guard let error = repo.error, !error.isEmpty else { return nil }
+            return "\(store.repositoryName(forKey: repo.key)): \(error)"
+        }
+        let safeItemsCount = report.safeCleanItemsCount()
+
+        return VStack(alignment: .leading, spacing: 14) {
+            if !repoErrors.isEmpty {
+                K9Callout(
+                    hue: .red,
+                    symbolName: "exclamationmark.triangle.fill",
+                    title: String(localized: "Couldn't scan some repositories"),
+                    message: repoErrors.joined(separator: "\n")
+                )
+            }
+
+            if let cleanup = store.lastDiskCleanupResult, !cleanup.errors.isEmpty {
+                K9Callout(
+                    hue: .red,
+                    symbolName: "exclamationmark.triangle.fill",
+                    title: String(localized: "Couldn't clean up everything"),
+                    message: cleanup.errors.joined(separator: "\n")
+                )
+            }
+
+            LazyVGrid(columns: gridColumns, spacing: 8) {
+                tile(WorktreeSafetyBucket.activeTask.displayLabel, value: String(report.worktreeCount(for: .activeTask)))
+                tile(WorktreeSafetyBucket.holdWip.displayLabel, value: String(report.worktreeCount(for: .holdWip)))
+                tile(WorktreeSafetyBucket.holdOpenPr.displayLabel, value: String(report.worktreeCount(for: .holdOpenPr)))
+                tile(WorktreeSafetyBucket.safe.displayLabel, value: String(safeItemsCount))
+            }
+
+            LazyVGrid(columns: gridColumns, spacing: 8) {
+                tile(
+                    String(localized: "Worktrees"),
+                    value: K9Formatter.formatBytes(report.worktreesTotalBytes),
+                    detail: String(localized: "\(report.worktrees.count) folders")
+                )
+                tile(
+                    String(localized: "Simulators"),
+                    value: K9Formatter.formatBytes(report.coreSimulatorTotalBytes),
+                    detail: String(localized: "\(report.simulators.count) devices")
+                )
+                tile(
+                    String(localized: "DerivedData"),
+                    value: K9Formatter.formatBytes(report.derivedDataTotalBytes),
+                    detail: String(localized: "\(report.derivedData.count) folders")
+                )
+                tile(
+                    String(localized: "Reclaimable"),
+                    value: K9Formatter.formatBytes(report.reclaimableBytes),
+                    detail: String(localized: "\(safeItemsCount) safe items")
+                )
+            }
+
+            if let cleanup = store.lastDiskCleanupResult {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                        .foregroundStyle(K9Hue.green.symbolColor)
+                        .k9IconSlot(14, height: 14)
+                        .accessibilityHidden(true)
+                    Text(
+                        String(
+                            localized: "Last cleanup reclaimed \(K9Formatter.formatBytes(cleanup.reclaimedBytes)) (\(String(cleanup.removedWorktrees.count)) worktrees, \(String(cleanup.removedSimulatorUdids.count)) simulators, \(String(cleanup.removedDerivedData.count)) DerivedData)."
+                        )
+                    )
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                }
+            }
+
+            if safeItemsCount > 0 {
+                VStack(alignment: .leading, spacing: 8) {
+                    K9DisclosureButton(
+                        title: String(localized: "Safe to Clean (\(String(safeItemsCount)))"),
+                        isExpanded: showSafeItems
+                    ) {
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            showSafeItems.toggle()
+                        }
+                    }
+                    if showSafeItems {
+                        safeItemsList(report)
+                            .transition(.opacity)
+                    }
+                }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .k9WellSurface()
     }
 
-    private func sizeSummaryChip(label: String, value: String, detail: String, highlight: Bool = false) -> some View {
+    private func safeItemsList(_ report: DiskAuditReport) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(report.worktrees.filter { $0.bucket == .safe }) { item in
+                auditItemRow(
+                    category: String(localized: "Worktree"),
+                    name: item.branch ?? URL(fileURLWithPath: item.path).lastPathComponent,
+                    isMonospaced: true,
+                    detail: worktreeDetail(item, report: report),
+                    bytes: item.sizeBytes
+                )
+            }
+            ForEach(report.simulators.filter { $0.bucket == .safe }) { item in
+                auditItemRow(
+                    category: String(localized: "Simulator"),
+                    name: "\(item.name) (\(K9Formatter.simulatorRuntime(item.runtime)))",
+                    isMonospaced: false,
+                    detail: item.reason,
+                    bytes: item.sizeBytes
+                )
+            }
+            ForEach(report.derivedData.filter { $0.bucket == .safe }) { item in
+                auditItemRow(
+                    category: String(localized: "DerivedData"),
+                    name: item.name,
+                    isMonospaced: true,
+                    detail: item.reason,
+                    bytes: item.sizeBytes
+                )
+            }
+        }
+    }
+
+    private func worktreeDetail(_ item: WorktreeAuditItem, report: DiskAuditReport) -> String {
+        guard (report.repos?.count ?? 0) > 1, let repoKey = item.repoKey, !repoKey.isEmpty else {
+            return item.reason
+        }
+        return "\(store.repositoryName(forKey: repoKey)) · \(item.reason)"
+    }
+
+    private func tile(_ label: String, value: String, detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.tertiary)
-            Text(value)
-                .font(.k9(.body, weight: .semibold, design: .monospaced))
-                .foregroundStyle(highlight ? K9Hue.green.textColor : Color.primary)
-            Text(detail)
-                .font(.k9(.meta))
+                .font(.k9(.meta, weight: .semibold))
                 .foregroundStyle(K9TextColor.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
-    }
-
-    private func worktreeRowName(_ item: WorktreeAuditItem, report: DiskAuditReport) -> String {
-        let name = item.branch ?? URL(fileURLWithPath: item.path).lastPathComponent
-        if (report.repos?.count ?? 0) > 1, let repoKey = item.repoKey, !repoKey.isEmpty {
-            return "\(repoKey) · \(name)"
-        }
-        return name
-    }
-
-    private func auditItemRow(category: String, name: String, reason: String, bytes: Int64) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            K9MetaTag(text: category)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name)
-                    .font(.k9(.caption, weight: .medium, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(reason)
+                .lineLimit(1)
+            Text(value)
+                .font(.k9(.title, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(K9TextColor.primary)
+                .lineLimit(1)
+            if let detail {
+                Text(detail)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
             }
+        }
+        .padding(K9Layout.wellInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .k9WellSurface()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func auditItemRow(
+        category: String,
+        name: String,
+        isMonospaced: Bool,
+        detail: String,
+        bytes: Int64
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            K9MetaTag(text: category)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.k9(.caption, weight: .medium, design: isMonospaced ? .monospaced : .default))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(detail)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .help(detail)
+            }
             Spacer(minLength: 6)
             Text(K9Formatter.formatBytes(bytes))
-                .font(.k9(.meta, weight: .semibold, design: .monospaced))
+                .font(.k9(.meta))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(K9Surface.subtleFill(colorScheme))
-        )
+        .padding(K9Layout.wellInset)
+        .k9WellSurface()
     }
 }

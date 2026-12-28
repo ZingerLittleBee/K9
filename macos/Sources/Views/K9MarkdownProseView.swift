@@ -113,7 +113,7 @@ struct K9MarkdownProseView: NSViewRepresentable {
 
     private static var linkAttributes: [NSAttributedString.Key: Any] {
         [
-            .foregroundColor: NSColor.controlAccentColor,
+            .foregroundColor: K9Hue.blue.textNSColor,
             .underlineStyle: 0,
             .cursor: NSCursor.pointingHand
         ]
@@ -430,7 +430,7 @@ private enum K9MarkdownProseBuilder {
         let defaultBodyLineHeight = layoutManager?.defaultLineHeight(for: bodyFont)
             ?? ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
         let bodyLineHeight = defaultBodyLineHeight + bodyLineSpacing
-        let primaryColor = NSColor.labelColor
+        let primaryColor = K9TextColor.primaryNSColor
         let secondaryColor = K9TextColor.secondaryNSColor
 
         for (index, block) in blocks.enumerated() {
@@ -604,7 +604,7 @@ private enum K9MarkdownProseBuilder {
         let isBold = intent.contains(.stronglyEmphasized)
         let isItalic = intent.contains(.emphasized)
         let isCode = intent.contains(.code)
-        let weight: NSFont.Weight = isBold ? .bold : baseWeight
+        let weight: NSFont.Weight = isBold ? .semibold : baseWeight
         var font: NSFont = isCode
             ? NSFont.monospacedSystemFont(ofSize: baseSize, weight: weight)
             : NSFont.systemFont(ofSize: baseSize, weight: weight)

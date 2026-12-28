@@ -49,6 +49,7 @@ One idea has one name in each language.
 | Evaluation | 评估 | Never "Feature Evaluation" |
 | Draft | 草稿 | Text for GitHub that waits for approval |
 | Quality Gate | 质量门禁 | A check a change must pass |
+| Blind Spots | 未覆盖 | What a run could not check |
 | Verification | 验证 | Verdicts: Verified 已验证, Verified with Notes 已验证，有备注, Verification Failed 验证未通过 |
 | Screenshot | 截图 | "Shot 3" (图 3) only as a number on a thumbnail or tag |
 | Simulator | 模拟器 | |
@@ -62,11 +63,16 @@ One idea has one name in each language.
 | Pause, Resume | 暂停、恢复 | Stop polling or a whole project for a while |
 | Rerun | 重跑 | Start a finished or failed run again |
 | Retry | 重试 | Try a failed load or request again |
-| Approve, Reject | 批准、拒绝 | |
+| Approve, Reject | 批准、拒绝 | Never 审批 or 驳回 |
+| Review Thread | 评审评论 | |
+| Hands-on Test | 实测 | |
+| Stalled | 已停滞 | A run that stopped making progress |
+| Restack | 整理 | |
 | Archive, Restore | 归档、取消归档 | |
 | Merge, Auto-Merge | 合并、自动合并 | |
 | Autonomy | 自治 | The setting is 自治策略 |
 | Provider, API Provider | 通道、API 通道 | An API account |
+| API Key | API key | |
 | Memory | 记忆 | |
 | Skill | Skill | |
 | K9 Server | K9 服务 | |

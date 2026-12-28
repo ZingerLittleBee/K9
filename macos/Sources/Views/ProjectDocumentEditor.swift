@@ -6,7 +6,7 @@ enum ProjectDocumentFile {
     @MainActor
     static func show(_ document: ProjectDocumentPayload, in store: K9Store, reveal: Bool) {
         guard document.exists else {
-            store.errorMessage = String(localized: "Shared document not found")
+            store.errorMessage = String(localized: "Couldn't find the shared document.")
             return
         }
         let path = SettingsPath.expanded(document.path)
@@ -19,7 +19,7 @@ enum ProjectDocumentFile {
 }
 
 struct ProjectDocumentEditor: View {
-    private enum Mode: Hashable {
+    private enum Mode: String {
         case edit
         case preview
         case changes
@@ -35,7 +35,6 @@ struct ProjectDocumentEditor: View {
     @Bindable var store: K9Store
     let project: ProjectSummary
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var document: ProjectDocumentPayload?
@@ -44,7 +43,8 @@ struct ProjectDocumentEditor: View {
     @State private var loadGeneration: Int = 0
     @State private var isLoading: Bool = false
     @State private var isSaving: Bool = false
-    @State private var errorText: String?
+    @State private var loadError: String?
+    @State private var saveError: String?
     @State private var showsConflict: Bool = false
     @State private var showsDiscardConfirmation: Bool = false
     @State private var showsDraftPanel: Bool = false
@@ -92,13 +92,24 @@ struct ProjectDocumentEditor: View {
         )
     }
 
+    private var draftBlockedReason: String? {
+        if let offlineReason = store.offlineReason {
+            return offlineReason
+        }
+        if store.projectDraftProvider == nil {
+            return store.agentModelMissingHelp
+        }
+        if readableRepos.isEmpty {
+            return String(localized: "None of this project's repositories has a local clone. Fix the local paths in Settings › Projects.")
+        }
+        if ProjectDraftCenter.notesTooLong(draftCenter.notes(for: project.id)) {
+            return String(localized: "Notes can be at most 8,000 characters.")
+        }
+        return nil
+    }
+
     private var canStartDraft: Bool {
-        store.connectionState.isConnected
-            && document != nil
-            && store.projectDraftProvider != nil
-            && !readableRepos.isEmpty
-            && !isDrafting
-            && !ProjectDraftCenter.notesTooLong(draftCenter.notes(for: project.id))
+        draftBlockedReason == nil && document != nil && !isDrafting
     }
 
     private var draftModeLine: String {
@@ -142,7 +153,46 @@ struct ProjectDocumentEditor: View {
     }
 
     private var canSave: Bool {
-        store.connectionState.isConnected && isDirty && !exceedsLimit && !isSaving && !isDrafting
+        store.offlineReason == nil && isDirty && !exceedsLimit && !isSaving && !isDrafting
+    }
+
+    private var saveBlockedReason: String? {
+        if let offlineReason = store.offlineReason {
+            return offlineReason
+        }
+        guard let document else { return nil }
+        if isDrafting {
+            return String(localized: "The agent is drafting.")
+        }
+        if exceedsLimit {
+            return limitText(document)
+        }
+        return isDirty ? nil : String(localized: "There are no changes to save.")
+    }
+
+    private var draftPanelButtonHelp: String {
+        if let offlineReason = store.offlineReason {
+            return offlineReason
+        }
+        if isDrafting {
+            return String(localized: "The agent is drafting.")
+        }
+        return isDraftPanelVisible ? "" : String(localized: "Draft the document with the K9 Agent.")
+    }
+
+    private var modeOptions: [K9SegmentOption] {
+        var options = [
+            K9SegmentOption(id: Mode.edit.rawValue, title: String(localized: "Edit")),
+            K9SegmentOption(id: Mode.preview.rawValue, title: String(localized: "Preview"))
+        ]
+        if textBeforeDraft != nil {
+            options.append(K9SegmentOption(id: Mode.changes.rawValue, title: String(localized: "Changes")))
+        }
+        return options
+    }
+
+    private func limitText(_ document: ProjectDocumentPayload) -> String {
+        String(localized: "The document can be at most \(String(document.maxChars)) characters.")
     }
 
     var body: some View {
@@ -154,8 +204,6 @@ struct ProjectDocumentEditor: View {
             ) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: project.name)
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                     if !project.instructionsPath.isEmpty {
                         Text(verbatim: project.instructionsPath)
@@ -168,46 +216,40 @@ struct ProjectDocumentEditor: View {
                 }
             }
 
-            HStack(alignment: .center, spacing: 8) {
-                Picker("", selection: $mode) {
-                    Text("Edit")
-                        .tag(Mode.edit)
-                    Text("Preview")
-                        .tag(Mode.preview)
-                    if textBeforeDraft != nil {
-                        Text("Changes")
-                            .tag(Mode.changes)
-                    }
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
+                K9SegmentedControl(options: modeOptions, selection: mode.rawValue) { id in
+                    mode = Mode(rawValue: id) ?? .edit
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                Spacer(minLength: 8)
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.small)
+                if isLoading, document != nil {
+                    K9Spinner()
                 }
+            } trailing: {
                 SettingsActionButton(
-                    title: String(localized: "Draft with Agent"),
+                    title: isDraftPanelVisible
+                        ? String(localized: "Hide Draft Panel")
+                        : String(localized: "Draft with Agent"),
                     symbolName: "sparkles",
-                    isEnabled: store.connectionState.isConnected && document != nil && !isDrafting
+                    isEnabled: store.offlineReason == nil && document != nil && !isDrafting
                 ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         showsDraftPanel.toggle()
                     }
                 }
-                .help(String(localized: "Draft the document with K9 Agent"))
+                .help(draftPanelButtonHelp)
+                .accessibilityValue(isDraftPanelVisible ? String(localized: "Expanded") : String(localized: "Collapsed"))
                 SettingsActionButton(
                     title: String(localized: "Open in Editor"),
-                    symbolName: "arrow.up.forward.square",
-                    isEnabled: store.connectionState.isConnected
+                    symbolName: "arrow.up.forward.app",
+                    isEnabled: store.offlineReason == nil,
+                    disabledReason: store.offlineReason
                 ) {
                     showFile(reveal: false)
                 }
                 SettingsActionButton(
-                    title: String(localized: "Reveal"),
+                    title: String(localized: "Reveal in Finder"),
                     symbolName: "folder",
-                    isEnabled: store.connectionState.isConnected
+                    isEnabled: store.offlineReason == nil,
+                    disabledReason: store.offlineReason
                 ) {
                     showFile(reveal: true)
                 }
@@ -226,6 +268,8 @@ struct ProjectDocumentEditor: View {
                     isDrafting: isDrafting,
                     isStarting: isStartingDraft,
                     canStart: canStartDraft,
+                    startBlockedReason: draftBlockedReason,
+                    offlineReason: store.offlineReason,
                     isStopped: activeDraft?.isStopped == true,
                     errorMessage: draftError,
                     onStart: startDraft,
@@ -245,6 +289,10 @@ struct ProjectDocumentEditor: View {
                 .transition(.opacity)
             }
 
+            if document != nil, let loadError {
+                loadErrorCallout(loadError)
+            }
+
             editorArea
                 .frame(height: editorHeight)
 
@@ -253,48 +301,27 @@ struct ProjectDocumentEditor: View {
                 .foregroundStyle(K9TextColor.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let errorText {
-                HStack(alignment: .center, spacing: 8) {
-                    K9InlineError(message: errorText)
-                    Spacer(minLength: 8)
-                    if document == nil {
-                        SettingsActionButton(
-                            title: String(localized: "Reload"),
-                            symbolName: "arrow.clockwise",
-                            isEnabled: !isLoading
-                        ) {
-                            Task { await load(discardingEdits: false) }
-                        }
-                    }
-                }
+            if let saveError {
+                K9InlineError(message: saveError)
             }
 
             Divider()
 
-            HStack(alignment: .center, spacing: 8) {
-                statusLine
-                    .font(.k9(.caption, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button("Cancel", action: requestClose)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(isSaving)
-                Button {
-                    save(overwrite: false)
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Save"),
-                        symbolName: "checkmark",
-                        iconSize: 11.5,
-                        weight: .semibold,
-                        isLoading: isSaving
-                    )
+            K9SheetFooter(
+                primaryTitle: String(localized: "Save"),
+                primarySymbol: "checkmark",
+                isSubmitting: isSaving,
+                isPrimaryEnabled: canSave,
+                primaryHelp: saveBlockedReason,
+                primaryShortcut: KeyboardShortcut("s"),
+                onCancel: requestClose,
+                onPrimary: { save(overwrite: false) },
+                leading: {
+                    statusLine
+                        .font(.k9(.caption, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderedProminent)
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(!canSave)
-                .keyboardShortcut("s", modifiers: .command)
-            }
+            )
         }
         .k9SheetFrame(.wide)
         .interactiveDismissDisabled(hasUnsavedChanges || isSaving)
@@ -323,18 +350,27 @@ struct ProjectDocumentEditor: View {
         .task {
             await load(discardingEdits: false)
         }
+        .onChange(of: store.connectionState.isConnected) { _, isConnected in
+            guard isConnected, document == nil else { return }
+            Task { await load(discardingEdits: false) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard !hasUnsavedChanges, !isSaving, store.connectionState.isConnected else { return }
             Task { await load(discardingEdits: false) }
         }
-        .alert(String(localized: "The document changed on disk."), isPresented: $showsConflict) {
-            Button(String(localized: "Reload")) {
-                Task { await load(discardingEdits: true) }
-            }
+        .confirmationDialog(
+            String(localized: "Overwrite the shared document?"),
+            isPresented: $showsConflict
+        ) {
             Button(String(localized: "Overwrite"), role: .destructive) {
                 save(overwrite: true)
             }
+            Button(String(localized: "Reload"), role: .destructive) {
+                Task { await load(discardingEdits: true) }
+            }
             Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text("It changed on disk since you opened it. Overwriting loses those changes. Reloading loses your edits.")
         }
         .confirmationDialog(
             String(localized: "Discard unsaved changes?"),
@@ -344,29 +380,31 @@ struct ProjectDocumentEditor: View {
                 dismiss()
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text("Your edits are lost. The file on disk stays as it is.")
         }
     }
 
     private var editorArea: some View {
         Group {
-            switch mode {
-            case .edit:
-                TextEditor(text: $text)
-                    .font(.k9(.caption, design: .monospaced))
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .disabled(document == nil || isDrafting)
-            case .preview:
-                ScrollView {
-                    previewContent
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            if document == nil {
+                loadState
+            } else {
+                switch mode {
+                case .edit:
+                    TextEditor(text: $text)
+                        .font(.k9(.caption, design: .monospaced))
+                        .padding(6)
+                        .scrollContentBackground(.hidden)
+                        .disabled(isDrafting)
+                case .preview:
+                    preview
+                case .changes:
+                    ProjectDocumentChangesView(
+                        old: showingOriginal ? text : (textBeforeDraft ?? text),
+                        new: showingOriginal ? (draftText ?? text) : text
+                    )
                 }
-            case .changes:
-                ProjectDocumentChangesView(
-                    old: showingOriginal ? text : (textBeforeDraft ?? text),
-                    new: showingOriginal ? (draftText ?? text) : text
-                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -374,13 +412,50 @@ struct ProjectDocumentEditor: View {
     }
 
     @ViewBuilder
-    private var previewContent: some View {
-        if Self.visibleText(text).isEmpty {
-            Text("Not written yet")
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
+    private var loadState: some View {
+        if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "doc.text",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "The document loads once the K9 server is running.")
+            )
+        } else if store.offlineReason == nil, let loadError {
+            loadErrorCallout(loadError)
+                .padding(12)
         } else {
-            K9MarkdownBody(markdown: text)
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func loadErrorCallout(_ message: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
+            SettingsActionButton(
+                title: String(localized: "Retry"),
+                symbolName: "arrow.clockwise",
+                isEnabled: store.offlineReason == nil && !isLoading,
+                isLoading: isLoading,
+                disabledReason: store.offlineReason
+            ) {
+                Task { await load(discardingEdits: false) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if Self.visibleText(text).isEmpty {
+            K9EmptyState(
+                symbolName: "doc.text",
+                title: String(localized: "Nothing to Preview"),
+                message: String(localized: "The text you write in Edit shows up here.")
+            )
+        } else {
+            ScrollView {
+                K9MarkdownBody(markdown: text)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
@@ -388,13 +463,13 @@ struct ProjectDocumentEditor: View {
     private var statusLine: some View {
         if let document {
             if exceedsLimit {
-                Text(String(localized: "The document can be at most \(String(document.maxChars)) characters."))
+                Text(limitText(document))
                     .foregroundStyle(K9Hue.red.textColor)
             } else if isDirty ? liveInlineChars > document.inlineLimit : document.truncated {
                 Text(String(localized: "Agents receive the first \(String(document.inlineLimit)) characters inline and the file path for the rest."))
-                    .foregroundStyle(K9Hue.amber.textColor)
+                    .foregroundStyle(K9TextColor.secondary)
             } else {
-                Text(String(localized: "Agents receive \(String(isDirty ? liveInlineChars : document.inlineChars)) of \(String(document.inlineLimit)) characters"))
+                Text(String(localized: "Agents receive \(String(isDirty ? liveInlineChars : document.inlineChars)) of \(String(document.inlineLimit)) characters."))
                     .foregroundStyle(K9TextColor.secondary)
             }
         }
@@ -418,15 +493,13 @@ struct ProjectDocumentEditor: View {
             : nil
         guard generation == loadGeneration else { return }
         isLoading = false
-        guard let loaded else {
-            errorText = failure
-            return
-        }
+        loadError = failure
+        guard let loaded else { return }
         guard discardingEdits || !hasUnsavedChanges else {
             await handleDraftUpdate()
             return
         }
-        errorText = nil
+        saveError = nil
         document = loaded
         if discardingEdits {
             landed = nil
@@ -453,7 +526,7 @@ struct ProjectDocumentEditor: View {
         guard let current = document, isDirty, !exceedsLimit, !isSaving else { return }
         loadGeneration += 1
         isLoading = false
-        errorText = nil
+        saveError = nil
         isSaving = true
         let outgoing = text
         let baseRevision = overwrite ? nil : current.revision
@@ -465,6 +538,7 @@ struct ProjectDocumentEditor: View {
             )
             isSaving = false
             if let saved {
+                loadError = nil
                 document = saved
                 if text == outgoing, text != saved.text {
                     text = saved.text
@@ -480,7 +554,7 @@ struct ProjectDocumentEditor: View {
                 if message.contains("The project document changed on disk") {
                     showsConflict = true
                 } else {
-                    errorText = message
+                    saveError = message
                 }
             }
         }
@@ -619,7 +693,7 @@ struct ProjectDocumentEditor: View {
         case "too_long":
             return String(localized: "The draft is too long to save.")
         default:
-            return draft.error ?? String(localized: "Document draft failed")
+            return draft.error ?? String(localized: "Couldn't draft the document.")
         }
     }
 

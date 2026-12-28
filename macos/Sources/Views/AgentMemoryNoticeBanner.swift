@@ -8,7 +8,7 @@ struct AgentMemoryNoticeBanner: View {
         if notice.usesSubscription {
             return String(localized: "This uses the K9 Agent's model and counts toward your ChatGPT plan, up to a daily limit. You can change the limit or turn agent memory off in Settings.")
         }
-        return String(localized: "This uses the K9 Agent's model and is billed to your API key, with a daily spending limit of $\(String(notice.dailyLimitUsd)). You can change the limit or turn agent memory off in Settings.")
+        return String(localized: "This uses the K9 Agent's model and is billed to your API key, with a daily spending limit of \(K9Formatter.usd(Double(notice.dailyLimitUsd))). You can change the limit or turn agent memory off in Settings.")
     }
 
     var body: some View {
@@ -28,7 +28,7 @@ struct AgentMemoryNoticeBanner: View {
                 )
             }
             .buttonStyle(.bordered)
-            K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss notice"), action: setSeen)
+            K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss Notice"), action: setSeen)
         }
     }
 

@@ -1,19 +1,15 @@
-import AppKit
 import SwiftUI
 
 struct IssueOverviewCardView: View {
     let task: TaskRecord
     let defaultExpanded: Bool
-    let reduceMotion: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isExpanded: Bool
+    var reduceMotion: Bool = false
+    @K9StoredExpansion("k9.inspector.issueOverviewExpanded.unprocessed") private var isUnprocessedExpanded = true
+    @K9StoredExpansion("k9.inspector.issueOverviewExpanded") private var isProcessedExpanded = false
     @State private var showsOriginal = false
 
-    init(task: TaskRecord, defaultExpanded: Bool, reduceMotion: Bool = false) {
-        self.task = task
-        self.defaultExpanded = defaultExpanded
-        self.reduceMotion = reduceMotion
-        _isExpanded = State(initialValue: defaultExpanded)
+    private var isExpanded: Bool {
+        defaultExpanded ? isUnprocessedExpanded : isProcessedExpanded
     }
 
     static func hasContent(for task: TaskRecord) -> Bool {
@@ -32,40 +28,43 @@ struct IssueOverviewCardView: View {
     var body: some View {
         K9CollapsibleSectionCard(
             title: task.isFeatureEval ? String(localized: "Requirement Overview") : String(localized: "Issue Overview"),
-            symbolName: task.isFeatureEval ? "lightbulb" : "text.alignleft",
+            symbolName: task.isFeatureEval ? "lightbulb.max" : "text.alignleft",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
-                isExpanded.toggle()
+                if defaultExpanded {
+                    isUnprocessedExpanded.toggle()
+                } else {
+                    isProcessedExpanded.toggle()
+                }
             }
         ) {
             if brief != nil {
                 K9MetaTag(text: String(localized: "AI Summary"), symbolName: "sparkles")
             }
         } content: {
-            VStack(alignment: .leading, spacing: 14) {
-                if let brief {
-                    summarySections(brief)
-                    if let originalPost {
-                        originalDisclosure(originalPost)
+            if brief == nil, originalPost == nil {
+                K9EmptyRow(String(localized: "The reporter left no description."))
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let brief {
+                        summarySections(brief)
+                        if let originalPost {
+                            originalDisclosure(originalPost)
+                        }
+                    } else if let originalPost {
+                        Text(String(localized: "No summary yet. Showing the original post."))
+                            .font(.k9(.meta))
+                            .foregroundStyle(K9TextColor.tertiary)
+                        K9MarkdownBody(markdown: originalPost)
                     }
-                } else if let originalPost {
-                    Text(String(localized: "No summary yet. Showing the original post."))
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.tertiary)
-                    K9MarkdownBody(markdown: originalPost)
-                } else {
-                    Text(String(localized: "The reporter left no description."))
-                        .font(.k9(.body))
-                        .foregroundStyle(K9TextColor.secondary)
                 }
+                .padding(K9Layout.cardInset)
+                .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onChange(of: task.id) { _, _ in
-            isExpanded = defaultExpanded
             showsOriginal = false
         }
     }
@@ -75,7 +74,7 @@ struct IssueOverviewCardView: View {
         if !brief.request.isEmpty {
             section(
                 title: task.kind == .issueBug ? String(localized: "Reported Problem") : String(localized: "Request"),
-                symbolName: task.kind == .issueBug ? "ladybug" : "lightbulb"
+                symbolName: task.kind.symbolName
             ) {
                 prose(brief.request)
             }
@@ -102,13 +101,15 @@ struct IssueOverviewCardView: View {
         symbolName: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .center, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 6) {
                 Image(systemName: symbolName)
-                    .font(.k9Icon(10.5, weight: .semibold))
+                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
                     .k9IconSlot(14, height: 14)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.k9(.meta, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
             }
             .foregroundStyle(K9TextColor.secondary)
             content()
@@ -119,38 +120,31 @@ struct IssueOverviewCardView: View {
         Text(K9MarkdownBlock.inline(text))
             .font(.k9(.body))
             .lineSpacing(3.5)
-            .foregroundStyle(.primary)
+            .foregroundStyle(K9TextColor.primary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func originalDisclosure(_ originalPost: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    showsOriginal.toggle()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                K9DisclosureButton(title: String(localized: "Original Post"), isExpanded: showsOriginal) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        showsOriginal.toggle()
+                    }
                 }
-            } label: {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.k9Icon(9.5, weight: .semibold))
-                        .rotationEffect(.degrees(showsOriginal ? 90 : 0))
-                        .frame(width: 12, height: 14, alignment: .center)
-                    Text(String(localized: "Original Post"))
-                        .font(.k9(.meta, weight: .semibold))
-                    Text("@\(task.author)")
-                        .font(.k9(.meta, weight: .medium))
+                if !task.author.isEmpty {
+                    K9AvatarView(login: task.author, size: 16)
+                    Text(verbatim: task.author)
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
                 }
-                .foregroundStyle(K9TextColor.secondary)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Original Post"))
 
             if showsOriginal {
                 K9MarkdownBody(markdown: originalPost)
-                    .padding(12)
+                    .padding(K9Layout.wellInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .k9WellSurface()
             }
@@ -160,19 +154,18 @@ struct IssueOverviewCardView: View {
 
 struct IssueBulletList: View {
     let items: [String]
-    var bulletColor: Color = K9TextColor.tertiary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("•")
-                        .font(.k9(.body, weight: .bold))
-                        .foregroundStyle(bulletColor)
+                        .font(.k9(.body, weight: .semibold))
+                        .foregroundStyle(K9TextColor.tertiary)
                     Text(K9MarkdownBlock.inline(item))
                         .font(.k9(.body))
                         .lineSpacing(3)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(K9TextColor.primary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -644,29 +637,20 @@ private struct K9MarkdownCodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 Text(displayLanguage)
-                    .font(.k9(.micro, weight: .medium, design: .monospaced))
+                    .font(.k9(.micro, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Button {
-                    copyCode()
-                } label: {
-                    HStack(alignment: .center, spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.k9Icon(9.5, weight: .semibold))
-                        Text(copied ? String(localized: "Copied") : String(localized: "Copy"))
-                            .font(.k9(.meta, weight: .medium))
-                    }
-                    .foregroundStyle(copied ? K9Hue.green.symbolColor : K9TextColor.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "Copy code"))
+                K9MessageCopyButton(
+                    text: code,
+                    compact: true,
+                    helpText: String(localized: "Copy Code"),
+                    isCopied: $copied
+                )
             }
-            .padding(.horizontal, 9)
-            .frame(height: 26)
+            .padding(.leading, 9)
+            .padding(.trailing, 4)
+            .frame(minHeight: K9TextScale.shared.scaled(26))
             .background(K9Surface.cardHeaderFill(colorScheme))
 
             Rectangle()
@@ -677,7 +661,7 @@ private struct K9MarkdownCodeBlockView: View {
                 Text(code)
                     .font(.k9(.meta, weight: .medium, design: .monospaced))
                     .lineSpacing(2.5)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(9)
@@ -686,20 +670,6 @@ private struct K9MarkdownCodeBlockView: View {
         }
         .k9InputSurface()
         .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
-    }
-
-    private func copyCode() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
-        withAnimation(K9Motion.hoverEase) {
-            copied = true
-        }
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(K9Motion.hoverEase) {
-                copied = false
-            }
-        }
     }
 }
 
@@ -758,7 +728,7 @@ private struct K9MarkdownTableView: View {
         return Text(K9MarkdownBlock.inline(cell.text))
             .font(isHeader ? .k9(.caption, weight: .semibold) : .k9(.caption))
             .lineSpacing(isHeader ? 0 : 2)
-            .foregroundStyle(.primary)
+            .foregroundStyle(K9TextColor.primary)
             .multilineTextAlignment(colAlign.textAlignment)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -783,7 +753,7 @@ private struct K9MarkdownTableView: View {
         if row == 0 {
             return K9Surface.cardHeaderFill(colorScheme)
         }
-        return row % 2 == 0 ? K9Surface.subtleFill(colorScheme).opacity(0.55) : Color.clear
+        return row % 2 == 0 ? K9Surface.subtleFill(colorScheme) : Color.clear
     }
 }
 

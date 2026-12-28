@@ -40,6 +40,7 @@ In `macos/Sources/Views/`, mostly in `K9Components.swift` and `K9Theme.swift`.
 | Size of a change | `K9DiffStat` |
 | Agent at work in a row | `K9AgentIndicatorView` |
 | Text from an agent or from GitHub | `K9MarkdownBody` |
+| Comment or review thread from GitHub | `K9CommentEntryCard` |
 | Button with icon and text | `K9ActionButtonLabel(title:symbolName:)` in a `.bordered` or `.borderedProminent` button |
 | Button with only an icon | `K9IconButton` in a header or toolbar, `K9RowHoverButton` in a row, strip or toast, `K9IconMenu` for a menu |
 | Text button (Show All, Retry in a line, Undo) | `K9TextButton`, `isQuiet: true` when it matters less than the text around it |
@@ -51,7 +52,7 @@ In `macos/Sources/Views/`, mostly in `K9Components.swift` and `K9Theme.swift`.
 | Search | `K9SearchField` |
 | Text entry | Native `.roundedBorder` field for one line in a form; `.k9InputSurface(isEditor: true)` around a multi-line editor |
 | Label, hint and error of a field | `SettingsSheetField` |
-| Checkbox | `K9CheckboxRow` with its label, `K9Checkbox` in a table |
+| Checkbox | `K9CheckboxRow` |
 | Button, switch or radio in the scroll view of Settings | `SettingsActionButton`, `SettingsSwitchToggleStyle`, `SettingsRadio`, drawn by hand because native ones slow that page down |
 | Control that needs the server | `.k9Disabled(store.offlineReason)` |
 | Filter above a list | `FilterPillView`, one active at a time |
@@ -130,7 +131,8 @@ Glyph tiles and device frames scale their radius with their size.
 | Label over a group inside a card | `meta` semibold |
 | Count, key hint, text on a thumbnail, sidebar section header | `micro` |
 
-- Primary for what is read first, `K9TextColor.secondary` for the rest, `K9TextColor.tertiary` for hints, placeholders, stamps and durations, all without extra opacity.
+- `K9TextColor.primary` for what is read first and for every sentence a person has to read, `K9TextColor.secondary` for labels, explanations and metadata, `K9TextColor.tertiary` for hints, placeholders, stamps and durations. All without extra opacity: the system's `Color.primary` and `.secondary` are dimmer in dark mode and look washed out. A `Text` that names no color gets the system's, so every one outside a native control names its token.
+- Times use the 24-hour clock, through `K9Formatter`.
 - SF Mono is for text that could be pasted into a terminal or an editor: code, commands, paths, branches, SHAs, config values, logs. PR and issue numbers are plain text. Numbers that change or line up use `.monospacedDigit()`.
 - A fixed `.frame` around text or an icon clips at 150 %. Give text padding or `minHeight`, an icon `.k9IconSlot(width)`, and use `K9TextScale.shared.scaled(n)` where sizes must match.
 
@@ -167,8 +169,12 @@ Octicons say what a GitHub object is, through `TaskKind.octiconName`, and head t
 | Open another Mac app, Rex.app included | `arrow.up.forward.app` |
 | Live Rex inside K9 | `terminal` |
 | Go to another place in K9 | `chevron.right` at the end of a row, `arrow.right.circle` elsewhere |
+| Back, previous / jump to the latest | `chevron.left` / `arrow.down` |
+| Make larger / restore the size / zoom in / zoom out | `arrow.up.left.and.arrow.down.right` / `arrow.down.right.and.arrow.up.left` / `plus.magnifyingglass` / `minus.magnifyingglass` |
+| Opens a list of values | `chevron.up.chevron.down` |
 | Add / edit / delete / copy / search | `plus` / `pencil` / `trash` / `doc.on.doc` / `magnifyingglass` |
 | New conversation | `square.and.pencil` |
+| Mention a task / command in a composer | `at` / `slash.circle` |
 | Attach / send / queue a message / add to the conversation | `paperclip` / `arrow.up` / `text.append` / `plus.bubble` |
 | Run / stop | `play.fill` / `stop.fill` |
 | Rerun, retry, refresh | `arrow.clockwise` |
@@ -189,14 +195,21 @@ Octicons say what a GitHub object is, through `TaskKind.octiconName`, and head t
 | A run or check failed / passed | `xmark.circle.fill` / `checkmark.circle.fill` |
 | Error message, or something needs attention | `exclamationmark.triangle.fill` |
 | Explanation | `info.circle` |
+| Decision summary | `text.badge.checkmark` |
+| What waits for the person / state of K9 as a whole | `tray.full` / `gauge.with.dots.needle.33percent` |
+| Steps of a plan / not verified, blind spot | `checklist` / `eye.slash` |
 | Quality gate / independent verification / adversarial review | `checkmark.shield` / `checkmark.seal` / `person.fill.questionmark` |
 | Check of code comments / earlier commit | `text.magnifyingglass` / `clock.arrow.circlepath` |
-| Report / evaluation / tracking only | `doc.text.magnifyingglass` / `lightbulb.max` / `eye` |
+| Report / evaluation / tracking only, or what the K9 Agent is looking at | `doc.text.magnifyingglass` / `lightbulb.max` / `eye` |
+| Done by an automation | `bolt` |
 | Comments / follow-up to a task's agent | `bubble.left.and.bubble.right` / `ellipsis.bubble` |
 | Made by AI, or a click asks AI / translate | `sparkles` / `translate` |
+| File, document, draft / screenshot, image / server log, description of an issue | `doc.text` / `photo` / `text.alignleft` |
 | Simulator / web preview | `iphone` / `globe` |
 | Project / repository | `square.stack.3d.up` / `shippingbox` |
 | Memory / skill / API provider / engine | `brain` / `puzzlepiece.extension` / `cpu` / `engine.combustion` |
+| API key / subscription / API usage | `key` / `person.crop.circle.badge.checkmark` / `chart.bar` |
+| How much K9 does on its own | `slider.horizontal.3` |
 | Shell and command line | `apple.terminal` |
 | Steps of an agent: web, MCP, reasoning, other | `network`, `powerplug`, `text.quote`, `ellipsis.curlybraces` |
 | Server / disk / build cache / folder, worktree, Reveal in Finder | `server.rack` / `internaldrive` / `externaldrive` / `folder` |
@@ -218,7 +231,7 @@ An idea that is missing here gets a symbol no other row uses, and a row in this 
 - The pressed button shows the progress through `isLoading` and keeps its title.
 - A disabled control says why in `.help` (`primaryHelp` in a sheet footer, `disabledReason` on a `K9IconButton`), except while another action runs for a moment and at the end of a stepper; an action that needs the server is disabled while it is stopped. An action that can never apply to the object is absent.
 - A setting that applies at once is a switch. A choice sent with a form is a checkbox.
-- **Confirm by consequence.** Public on GitHub, or needs input: a sheet, also when something is lost. Only local loss K9 cannot restore: a `.confirmationDialog` that says what is lost. Restorable: act at once, with Undo in the toast when no visible action leads back (a button in `K9Toast`, as in `SettingsRemovalToastOverlay`). An action on several objects asks at least as much as the same action on one.
+- **Confirm by consequence.** Public on GitHub, or needs input: a sheet, also when something is lost. Only local loss K9 cannot restore: a `.confirmationDialog` that says what is lost. Restorable: act at once, with Undo in the toast when no visible action leads back (a button in `K9Toast`, as in `SettingsUndoToastOverlay`). An action on several objects asks at least as much as the same action on one.
 - **Sheets** come from the page, never from another sheet: `.compact` for a question or up to three fields, `.wide` for an editor, `.standard` otherwise. When confirming would lose something, pass `isDestructive: true` to header and footer, which turns them red and takes Return off the button, and say everything that is lost or stopped in one `K9Callout(hue: nil, symbolName: "info.circle")`. No dialog follows a sheet.
 
 ## Lists and selection

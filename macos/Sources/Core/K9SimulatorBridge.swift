@@ -82,7 +82,6 @@ public final class K9SimulatorBridge {
 
         guard dlopen(coreSimPath, RTLD_NOW) != nil else {
             let msg = String(localized: "Couldn't load the simulator tools. Install Xcode, then retry.")
-            loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 2, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
 
@@ -130,7 +129,6 @@ public final class K9SimulatorBridge {
                 String(localized: "Couldn't load the simulator tools."),
                 reason: err?.localizedDescription
             )
-            loadError = msg
             return .failure(NSError(domain: "K9SimulatorBridge", code: 5, userInfo: [NSLocalizedDescriptionKey: msg]))
         }
 

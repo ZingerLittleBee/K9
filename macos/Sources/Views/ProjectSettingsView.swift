@@ -13,9 +13,12 @@ final class ProjectSettingsModalState {
     var projectResume: ProjectSummary?
     var showsProjectResume: Bool = false
     var originUpdate: OriginUpdate?
-    var showsOriginUpdate: Bool = false
     var rowErrors: [String: String] = [:]
-    var isBusy: Bool = false
+    var busyRowID: String?
+
+    var isBusy: Bool {
+        busyRowID != nil
+    }
 
     func repoRowID(_ key: String) -> String {
         "repo:\(key)"
@@ -25,14 +28,25 @@ final class ProjectSettingsModalState {
         "project:\(id)"
     }
 
+    func projectRemovalID(_ id: String) -> String {
+        "project-removal:\(id)"
+    }
+
+    func isWorkingInMenu(on project: ProjectSummary) -> Bool {
+        busyRowID == projectRemovalID(project.id)
+            || (busyRowID == projectRowID(project.id) && !project.paused)
+    }
+
     func openTaskCount(_ project: ProjectSummary) -> Int {
         project.repos.reduce(0) { $0 + ($1.openTaskCount ?? 0) }
     }
 
     private func archiveLine(_ count: Int) -> String {
-        count == 1
-            ? String(localized: "1 open task will be archived.")
-            : String(localized: "\(String(count)) open tasks will be archived.")
+        String(localized: "\(count) open tasks will be archived.")
+    }
+
+    func displayName(_ repo: RepoSummary) -> String {
+        repo.repo.isEmpty ? repo.key : repo.shortName
     }
 
     func repoRemovalMessage(_ repo: RepoSummary) -> String {
@@ -48,36 +62,42 @@ final class ProjectSettingsModalState {
         return count > 0 ? "\(message)\n\(archiveLine(count))" : message
     }
 
-    func pausedAgo(_ project: ProjectSummary) -> String? {
+    func pausedAge(_ project: ProjectSummary) -> String? {
         guard let since = K9Formatter.parseISO(project.pausedSince) else { return nil }
-        return SettingsStaticMetadata.relativeDateFormatter.localizedString(fromTimeInterval: -max(1, Date().timeIntervalSince(since)))
+        return K9Formatter.formatAge(since)
     }
 
     func projectResumeMessage(_ project: ProjectSummary) -> String {
         let message = String(localized: "K9 continues what it held back and handles the PRs, issues and comments that came in during the pause. You can skip those; new commits on PRs K9 already tracks are screened either way.")
-        guard let ago = pausedAgo(project) else { return message }
-        return "\(String(localized: "Paused \(ago)."))\n\(message)"
+        guard let age = pausedAge(project) else { return message }
+        return "\(String(localized: "Paused for \(age)."))\n\(message)"
     }
 
     func presentOriginUpdate(store: K9Store) {
         guard let update = store.pendingOriginUpdate else { return }
         store.pendingOriginUpdate = nil
         originUpdate = update
-        showsOriginUpdate = true
+    }
+
+    func originUpdateProjectID(in projects: [ProjectSummary]) -> String? {
+        guard let originUpdate else { return nil }
+        return projects.first { project in
+            project.repos.contains { $0.repo == originUpdate.repo }
+        }?.id
     }
 
     func setPaused(_ paused: Bool, skipBacklog: Bool = false, for project: ProjectSummary, store: K9Store) {
         guard !isBusy else { return }
         let rowID = projectRowID(project.id)
         rowErrors[rowID] = nil
-        isBusy = true
+        busyRowID = rowID
         var fields: [String: JSONValue] = ["paused": .bool(paused)]
         if skipBacklog {
             fields["skip_backlog"] = .bool(true)
         }
         Task {
             let ok = await store.upsertProject(id: project.id, create: false, fields: fields)
-            isBusy = false
+            busyRowID = nil
             if !ok {
                 rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't save the project."))
                 await store.loadSettings()
@@ -89,10 +109,10 @@ final class ProjectSettingsModalState {
         guard !isBusy else { return }
         let rowID = repoRowID(repo.key)
         rowErrors[rowID] = nil
-        isBusy = true
+        busyRowID = rowID
         Task {
             let ok = await store.removeRepo(key: repo.key, archiveOpenTasks: archiveOpenTasks)
-            isBusy = false
+            busyRowID = nil
             if !ok {
                 rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't remove the repository."))
                 await store.loadSettings()
@@ -104,10 +124,10 @@ final class ProjectSettingsModalState {
         guard !isBusy else { return }
         let rowID = projectRowID(project.id)
         rowErrors[rowID] = nil
-        isBusy = true
+        busyRowID = projectRemovalID(project.id)
         Task {
             let ok = await store.removeProject(id: project.id, archiveOpenTasks: archiveOpenTasks)
-            isBusy = false
+            busyRowID = nil
             if !ok {
                 rowErrors[rowID] = settingsConsumeError(store, fallback: String(localized: "Couldn't remove the project."))
                 await store.loadSettings()
@@ -130,33 +150,20 @@ struct ProjectSettingsModalHost: ViewModifier {
                 RepoEditorSheet(store: store, project: context.project, repo: context.repo)
                     .focusEffectDisabled()
             }
-            .alert(
-                String(localized: "The local clone still points to \(state.originUpdate?.origin ?? "")"),
-                isPresented: $state.showsOriginUpdate,
-                presenting: state.originUpdate
-            ) { update in
-                Button(String(localized: "Copy Command")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(update.command, forType: .string)
-                }
-                Button(String(localized: "Close"), role: .cancel) {}
-            } message: { update in
-                Text(String(localized: "K9 now uses \(update.repo). GitHub redirects the old name, so the clone keeps working. To update its origin, run:\n\n\(update.command)"))
-            }
             .confirmationDialog(
-                String(localized: "Remove \(state.repoRemoval?.key ?? "")?"),
+                String(localized: "Remove \(state.repoRemoval.map { state.displayName($0) } ?? "")?"),
                 isPresented: $state.showsRepoRemoval,
                 presenting: state.repoRemoval
             ) { repo in
                 if (repo.openTaskCount ?? 0) > 0 {
-                    Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                    Button(String(localized: "Archive Tasks and Remove")) {
                         state.removeRepo(repo, archiveOpenTasks: true, store: store)
                     }
                     Button(String(localized: "Show Tasks")) {
                         store.showTasks(forRepoKey: repo.key)
                     }
                 } else {
-                    Button(String(localized: "Remove"), role: .destructive) {
+                    Button(String(localized: "Remove")) {
                         state.removeRepo(repo, archiveOpenTasks: false, store: store)
                     }
                 }
@@ -183,11 +190,11 @@ struct ProjectSettingsModalHost: ViewModifier {
                 presenting: state.projectRemoval
             ) { project in
                 if state.openTaskCount(project) > 0 {
-                    Button(String(localized: "Archive Tasks and Remove"), role: .destructive) {
+                    Button(String(localized: "Archive Tasks and Remove")) {
                         state.removeProject(project, archiveOpenTasks: true, store: store)
                     }
                 } else {
-                    Button(String(localized: "Remove"), role: .destructive) {
+                    Button(String(localized: "Remove")) {
                         state.removeProject(project, archiveOpenTasks: false, store: store)
                     }
                 }
@@ -200,132 +207,196 @@ struct ProjectSettingsModalHost: ViewModifier {
 struct ProjectSettingsView: View {
     @Bindable var store: K9Store
     let modalState: ProjectSettingsModalState
-
-    private var isConnected: Bool {
-        store.connectionState.isConnected
-    }
+    @State private var copiedOriginCommand = false
 
     private var canWrite: Bool {
-        isConnected && !modalState.isBusy
+        store.offlineReason == nil && !modalState.isBusy
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: K9Layout.cardGap) {
             if let settings = store.settings, let projects = settings.projects {
                 if let problems = settings.configProblems, !problems.isEmpty {
-                    problemsCard(problems)
+                    problemsCallout(problems)
                 }
                 if projects.isEmpty {
-                    messageCard(String(localized: "No projects yet. Add a project, then add its repositories."))
+                    SettingsCard(kind: .projects) {
+                        K9EmptyRow(String(localized: "No projects yet. Add a project, then add its repositories."))
+                    }
                 }
+                let originUpdateProjectID = modalState.originUpdateProjectID(in: projects)
                 ForEach(projects) { project in
-                    projectCard(project)
+                    projectCard(
+                        project,
+                        originUpdate: project.id == originUpdateProjectID ? modalState.originUpdate : nil
+                    )
                 }
-                SettingsActionButton(title: String(localized: "Add Project"), symbolName: "plus", isEnabled: canWrite) {
+                SettingsActionButton(
+                    title: String(localized: "Add Project…"),
+                    symbolName: "plus",
+                    isEnabled: canWrite,
+                    disabledReason: store.offlineReason
+                ) {
                     modalState.projectEditor = ProjectEditorContext(project: nil)
                 }
             } else {
-                messageCard(String(localized: "Restart the K9 server to manage projects."))
+                SettingsCard(kind: .projects) {
+                    unavailableRow
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func messageCard(_ message: String) -> some View {
-        SettingsCard(kind: .projects) {
-            Text(message)
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder
+    private var unavailableRow: some View {
+        if store.settings != nil {
+            K9EmptyRow(String(localized: "Restart the K9 server to manage projects."))
+        } else if store.connectionState == .serverStopped {
+            K9EmptyRow(String(localized: "Projects show up here once the K9 server is running."))
+        } else if store.settingsLoadError != nil {
+            K9EmptyRow(String(localized: "Couldn't load settings"))
+        } else {
+            K9LoadingRow(message: String(localized: "Loading settings…"))
+                .padding(K9Layout.cardInset)
         }
     }
 
-    private func problemsCard(_ problems: [String]) -> some View {
-        K9SectionCard(title: String(localized: "Configuration Problems"), symbolName: "exclamationmark.triangle") {
-            SettingsActionButton(title: String(localized: "Open"), symbolName: "doc", isEnabled: isConnected) {
+    private func problemsCallout(_ problems: [String]) -> some View {
+        K9Callout(
+            hue: .amber,
+            symbolName: "exclamationmark.triangle.fill",
+            title: String(localized: "Configuration Problems"),
+            message: ([String(localized: "K9 found these problems while loading config.toml. Fix them in the file.")] + problems)
+                .joined(separator: "\n")
+        ) {
+            SettingsActionButton(title: String(localized: "Open config.toml"), symbolName: "arrow.up.forward.app") {
                 store.openConfigFile()
             }
-        } content: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("K9 found these problems while loading config.toml. Fix them in the file.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                ForEach(Array(problems.enumerated()), id: \.offset) { _, problem in
-                    HStack(alignment: .top, spacing: 7) {
-                        K9LineAlignedIcon(
-                            symbolName: "exclamationmark.triangle.fill",
-                            color: K9Hue.amber.symbolColor,
-                            iconSize: 12,
-                            boxWidth: 15,
-                            lineHeight: 16
-                        )
-                        Text(verbatim: problem)
-                            .font(.k9(.caption))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func projectCard(_ project: ProjectSummary) -> some View {
-        K9SectionCard(title: project.name, symbolName: "square.stack.3d.up") {
+    private func originUpdateCallout(_ update: OriginUpdate) -> some View {
+        K9Callout(
+            hue: nil,
+            symbolName: "info.circle",
+            title: String(localized: "The local clone still points to \(update.origin)"),
+            message: String(localized: "K9 now uses \(update.repo). GitHub redirects the old name, so the clone keeps working. To update its origin, run this in Terminal."),
+            content: {
+                HStack(alignment: .center, spacing: 6) {
+                    SettingsSheetStaticValue(text: update.command)
+                    K9MessageCopyButton(
+                        text: update.command,
+                        compact: true,
+                        helpText: String(localized: "Copy Command"),
+                        isCopied: $copiedOriginCommand
+                    )
+                }
+            },
+            actions: {
+                K9IconButton(symbolName: "xmark", label: String(localized: "Close"), size: .compact) {
+                    modalState.originUpdate = nil
+                }
+            }
+        )
+    }
+
+    private func projectCard(_ project: ProjectSummary, originUpdate: OriginUpdate?) -> some View {
+        let rowID = modalState.projectRowID(project.id)
+        return K9SectionCard(title: project.name, symbolName: "square.stack.3d.up") {
             K9MetaTag(text: project.id, monospaced: true)
+            SettingsActionButton(
+                title: String(localized: "Add Repository…"),
+                symbolName: "plus",
+                isEnabled: canWrite,
+                disabledReason: store.offlineReason
+            ) {
+                modalState.repoEditor = RepoEditorContext(project: project, repo: nil)
+            }
+            if modalState.isWorkingInMenu(on: project) {
+                K9Spinner()
+            }
+            actionsMenu(project)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
+                if let error = modalState.rowErrors[rowID] {
+                    K9InlineError(message: error)
+                        .padding(.horizontal, K9Layout.cardInset)
+                        .padding(.top, 10)
+                }
+                if let originUpdate {
+                    originUpdateCallout(originUpdate)
+                        .padding(.horizontal, K9Layout.cardInset)
+                        .padding(.vertical, 10)
+                }
                 if project.paused {
                     SettingsRow(
                         title: String(localized: "Status"),
                         detail: pausedDetail(project),
                         chips: [SettingsChip(text: String(localized: "Paused"), style: .badge)]
                     ) {
-                        SettingsActionButton(title: String(localized: "Resume…"), symbolName: "play.fill", isEnabled: canWrite) {
+                        SettingsActionButton(
+                            title: String(localized: "Resume…"),
+                            symbolName: "play.fill",
+                            isEnabled: canWrite,
+                            isLoading: modalState.busyRowID == rowID,
+                            disabledReason: store.offlineReason
+                        ) {
                             modalState.projectResume = project
                             modalState.showsProjectResume = true
                         }
                     }
-                    Divider()
-                        .padding(.leading, 14)
+                    K9RowDivider()
                 }
                 descriptionRow(project)
                 let policy = policyChips(project)
                 if !policy.isEmpty {
-                    Divider()
-                        .padding(.leading, 14)
+                    K9RowDivider()
                     SettingsRow(title: String(localized: "Project Policy"), chips: policy) {
                         EmptyView()
                     }
                 }
-                Divider()
-                    .padding(.leading, 14)
-                ProjectDocumentRow(
-                    store: store,
-                    project: project,
-                    isConnected: isConnected,
-                    canWrite: canWrite
-                )
+                K9RowDivider()
+                ProjectDocumentRow(store: store, project: project, canWrite: canWrite)
                 ForEach(project.repos) { repo in
-                    Divider()
-                        .padding(.leading, 14)
+                    K9RowDivider()
                     repoRow(repo, in: project)
                 }
-                Divider()
-                footerRow(project)
             }
         }
     }
 
+    private func actionsMenu(_ project: ProjectSummary) -> some View {
+        K9IconMenu(label: String(localized: "Project Actions"), disabledReason: store.offlineReason) {
+            Button {
+                modalState.projectEditor = ProjectEditorContext(project: project)
+            } label: {
+                Label(String(localized: "Edit Project…"), systemImage: "pencil")
+            }
+            if !project.paused {
+                Button {
+                    modalState.setPaused(true, for: project, store: store)
+                } label: {
+                    Label(String(localized: "Pause Project"), systemImage: "pause.fill")
+                }
+                .help(String(localized: "K9 stops polling, fixing, merging and learning in this project until you resume it. Runs you start still run."))
+            }
+            Divider()
+            Button {
+                modalState.projectRemoval = project
+                modalState.showsProjectRemoval = true
+            } label: {
+                Label(String(localized: "Remove Project…"), systemImage: "xmark")
+            }
+        }
+        .disabled(store.offlineReason != nil || modalState.isBusy)
+    }
+
     private func pausedDetail(_ project: ProjectSummary) -> String {
-        guard let ago = modalState.pausedAgo(project) else {
+        guard let age = modalState.pausedAge(project) else {
             return String(localized: "K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
         }
-        return String(localized: "Paused \(ago). K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
+        return String(localized: "Paused for \(age). K9 starts, fixes and merges nothing here by itself. Runs you start still run.")
     }
 
     private func descriptionRow(_ project: ProjectSummary) -> some View {
@@ -335,10 +406,10 @@ struct ProjectSettingsView: View {
                 : project.description
         )
         .font(.k9(.caption))
-        .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : Color.primary)
+        .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : K9TextColor.primary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, K9Layout.cardInset)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -381,99 +452,82 @@ struct ProjectSettingsView: View {
         let detail = [repo.repo, repo.baseBranch, repo.repoPath]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
-        let missingClone = repo.repoPathOk == false ? String(localized: "Local clone not found") : nil
+        let missingClone = repo.repoPathOk == false ? String(localized: "Couldn't find the local clone.") : nil
+        let rowID = modalState.repoRowID(repo.key)
         return SettingsRow(
-            title: repo.key,
+            title: modalState.displayName(repo),
             detail: detail,
             chips: chips,
-            error: modalState.rowErrors[modalState.repoRowID(repo.key)] ?? missingClone
+            error: modalState.rowErrors[rowID] ?? missingClone
         ) {
-            SettingsActionButton(title: String(localized: "Edit…"), isEnabled: canWrite) {
+            SettingsActionButton(
+                title: String(localized: "Edit…"),
+                isEnabled: canWrite,
+                disabledReason: store.offlineReason
+            ) {
                 modalState.repoEditor = RepoEditorContext(project: project, repo: repo)
             }
-            SettingsActionButton(title: String(localized: "Remove"), isEnabled: canWrite) {
+            SettingsActionButton(
+                title: String(localized: "Remove…"),
+                isEnabled: canWrite,
+                isLoading: modalState.busyRowID == rowID,
+                disabledReason: store.offlineReason
+            ) {
                 modalState.repoRemoval = repo
                 modalState.showsRepoRemoval = true
             }
         }
-    }
-
-    private func footerRow(_ project: ProjectSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let error = modalState.rowErrors[modalState.projectRowID(project.id)] {
-                Text(verbatim: error)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9Hue.red.textColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(alignment: .center, spacing: 8) {
-                SettingsActionButton(title: String(localized: "Add Repository"), symbolName: "plus", isEnabled: canWrite) {
-                    modalState.repoEditor = RepoEditorContext(project: project, repo: nil)
-                }
-                Spacer(minLength: 8)
-                if !project.paused {
-                    SettingsActionButton(title: String(localized: "Pause Project"), isEnabled: canWrite) {
-                        modalState.setPaused(true, for: project, store: store)
-                    }
-                    .help(String(localized: "K9 stops polling, fixing, merging and learning in this project until you resume it. Runs you start still run."))
-                }
-                SettingsActionButton(title: String(localized: "Edit Project"), isEnabled: canWrite) {
-                    modalState.projectEditor = ProjectEditorContext(project: project)
-                }
-                SettingsActionButton(title: String(localized: "Remove Project"), isEnabled: canWrite) {
-                    modalState.projectRemoval = project
-                    modalState.showsProjectRemoval = true
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct ProjectDocumentRow: View {
     let store: K9Store
     let project: ProjectSummary
-    let isConnected: Bool
     let canWrite: Bool
 
     var body: some View {
-        let warning = project.instructionsError ?? ""
+        let hasError = project.instructionsError?.isEmpty == false
         let draft = store.projectDraft(for: project.id)
         SettingsRow(
             title: String(localized: "Shared Document"),
-            detail: warning.isEmpty ? documentDetail : nil,
-            chips: documentChips(draft)
+            detail: hasError ? nil : documentDetail,
+            chips: documentChips(draft),
+            error: project.instructionsError
         ) {
             if draft == nil, (project.instructionsChars ?? 0) == 0 {
-                SettingsActionButton(title: String(localized: "Draft with Agent"), symbolName: "sparkles", isEnabled: canWrite) {
+                SettingsActionButton(
+                    title: String(localized: "Draft with Agent…"),
+                    symbolName: "sparkles",
+                    isEnabled: canWrite,
+                    disabledReason: store.offlineReason
+                ) {
                     store.projectDraftCenter.openPanelRequest = project.id
                     store.editingDocumentProject = project
                 }
             }
-            SettingsActionButton(title: String(localized: "Edit Document"), isEnabled: canWrite) {
+            SettingsActionButton(
+                title: String(localized: "Edit Document…"),
+                isEnabled: canWrite,
+                disabledReason: store.offlineReason
+            ) {
                 store.editingDocumentProject = project
             }
             SettingsActionButton(
                 title: String(localized: "Open in Editor"),
-                symbolName: "arrow.up.forward.square",
-                isEnabled: isConnected
+                symbolName: "arrow.up.forward.app",
+                isEnabled: store.offlineReason == nil
             ) {
                 showDocument(reveal: false)
             }
-            .help(project.instructionsPath)
-            SettingsActionButton(title: String(localized: "Reveal"), symbolName: "folder", isEnabled: isConnected) {
+            .help(store.offlineReason ?? project.instructionsPath)
+            SettingsActionButton(
+                title: String(localized: "Reveal in Finder"),
+                symbolName: "folder",
+                isEnabled: store.offlineReason == nil
+            ) {
                 showDocument(reveal: true)
             }
-            .help(project.instructionsPath)
-        } footer: {
-            if !warning.isEmpty {
-                Text(verbatim: warning)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .help(store.offlineReason ?? project.instructionsPath)
         }
     }
 

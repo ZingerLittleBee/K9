@@ -5,12 +5,10 @@ struct TaskCommentsCardView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
     @K9StoredExpansion("k9.inspector.commentsExpanded") private var isExpanded = true
     @State private var showsAll = false
-    @State private var loadFailed = false
     @State private var isAppActive = true
     @State private var isCardVisible = false
     @State private var isNewestEntryVisible = false
@@ -51,6 +49,10 @@ struct TaskCommentsCardView: View {
 
     private var isConnected: Bool {
         store.connectionState.isConnected
+    }
+
+    private var loadError: String? {
+        isConnected ? store.taskCommentsLoadErrors[task.id] : nil
     }
 
     private var fetchKey: String {
@@ -107,20 +109,13 @@ struct TaskCommentsCardView: View {
             onToggle: { isExpanded.toggle() }
         ) {
             if newCount > 0 {
-                K9MetaTag(
-                    text: newCount == 1
-                        ? String(localized: "1 new")
-                        : String(localized: "\(String(newCount)) new"),
-                    hue: .blue
-                )
+                K9StatusBadge(text: String(localized: "\(newCount) New"), tone: .blue)
             }
         } content: {
             cardContent
-                .padding(12)
         }
         .onChange(of: task.id) { _, _ in
             showsAll = false
-            loadFailed = false
             isNewestEntryVisible = false
             revealFocusedComment()
         }
@@ -140,15 +135,7 @@ struct TaskCommentsCardView: View {
             isAppActive = false
         }
         .task(id: fetchKey) {
-            guard isConnected else {
-                loadFailed = true
-                return
-            }
-            loadFailed = false
-            let loaded = await store.fetchTaskComments(for: task.id)
-            if !Task.isCancelled {
-                loadFailed = !loaded
-            }
+            await store.fetchTaskComments(for: task.id)
         }
         .task(id: translationKey) {
             guard isExpanded, response != nil else { return }
@@ -167,70 +154,86 @@ struct TaskCommentsCardView: View {
     }
 
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             commentList
             if canComment {
                 if !entries.isEmpty || response == nil {
-                    Divider()
+                    K9RowDivider()
                 }
-                K9GitHubCommentComposer(store: store, task: task)
+                K9GitHubCommentComposer(store: store, task: task, isOnPage: false)
+                    .padding(K9Layout.cardInset)
             }
         }
     }
 
     @ViewBuilder
     private var commentList: some View {
-        if entries.isEmpty {
-            if response != nil {
-                if !canComment {
-                    statusLine(String(localized: "No comments to show"))
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if let loadError {
+                    failureCallout(loadError)
                 }
-            } else if loadFailed {
-                statusLine(String(localized: "Couldn't load comments"))
-            } else {
-                HStack(alignment: .center, spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(String(localized: "Loading comments…"))
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                entryList
             }
+            .padding(K9Layout.cardInset)
+        } else if response != nil {
+            if !canComment {
+                K9EmptyRow(String(localized: "Comments from GitHub show up here."))
+            }
+        } else if store.connectionState == .serverStopped {
+            K9EmptyRow(String(localized: "Comments load once the K9 server is running."))
+        } else if let loadError {
+            failureCallout(loadError)
+                .padding(K9Layout.cardInset)
         } else {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                K9CommentSummaryView(store: store, task: task)
-                ForEach(displayedEntries) { entry in
-                    if entry.id == entries.first?.id {
-                        entryRow(entry)
-                            .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                isNewestEntryVisible = visible
-                            }
-                            .onDisappear {
-                                isNewestEntryVisible = false
-                            }
-                    } else {
-                        entryRow(entry)
-                    }
-                }
+            K9LoadingRow(message: String(localized: "Loading comments…"))
+                .padding(K9Layout.cardInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
-                if entries.count > collapsedCount {
-                    Button(
-                        showsAll
-                            ? String(localized: "Show Less")
-                            : String(localized: "Show All (\(String(entries.count)))")
-                    ) {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            showsAll.toggle()
+    private var entryList: some View {
+        LazyVStack(alignment: .leading, spacing: 8) {
+            K9CommentSummaryView(store: store, task: task)
+            ForEach(displayedEntries) { entry in
+                if entry.id == entries.first?.id {
+                    entryRow(entry)
+                        .onScrollVisibilityChange(threshold: 0.5) { visible in
+                            isNewestEntryVisible = visible
                         }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9Hue.blue.textColor)
+                        .onDisappear {
+                            isNewestEntryVisible = false
+                        }
+                } else {
+                    entryRow(entry)
                 }
             }
-            .k9LoadsCommentSummary(store: store, task: task)
+
+            if entries.count > collapsedCount {
+                K9TextButton(
+                    title: showsAll
+                        ? String(localized: "Show Less")
+                        : String(localized: "Show All (\(String(entries.count)))")
+                ) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        showsAll.toggle()
+                    }
+                }
+            }
         }
+        .k9LoadsCommentSummary(store: store, task: task)
+    }
+
+    private func failureCallout(_ message: String) -> some View {
+        K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message, actions: {
+            Button {
+                Task { await store.fetchTaskComments(for: task.id) }
+            } label: {
+                K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        })
     }
 
     private func revealFocusedComment() {
@@ -246,89 +249,13 @@ struct TaskCommentsCardView: View {
         }
     }
 
-    private func statusLine(_ text: String) -> some View {
-        Text(text)
-            .font(.k9(.caption))
-            .foregroundStyle(K9TextColor.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func entryRow(_ entry: TaskCommentEntry) -> some View {
-        let isFocused = entry.id == focusedCommentId
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(verbatim: "@\(entry.author)")
-                    .font(.k9(.caption, weight: .semibold))
-                    .foregroundStyle(entry.mine ? K9TextColor.secondary : .primary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                if entry.mine {
-                    K9MetaTag(text: String(localized: "You"))
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                entry.kindText
-                    .font(.k9(.caption))
-                    .foregroundStyle(entry.kindColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let source = entry.sourceLabel {
-                    Text(source)
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                Text(verbatim: "· \(K9Formatter.formatAge(entry.createdAtDate))")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                if entry.unread {
-                    K9MetaTag(text: String(localized: "New"), hue: .blue)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                Spacer(minLength: 4)
-                if let state = entry.k9State {
-                    K9MetaTag(text: state.displayLabel, symbolName: state.symbolName, hue: state.tone.hue)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .help(state.help(reason: entry.k9Reason))
-                }
-                if let urlString = entry.url, let url = URL(string: urlString) {
-                    Link(destination: url) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.k9Icon(11))
-                            .foregroundStyle(K9TextColor.secondary)
-                    }
-                    .help(String(localized: "Open on GitHub"))
-                }
-            }
-
-            if !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                K9CommentBodyView(store: store, taskId: task.id, entry: entry)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isFocused ? Color.accentColor.opacity(0.10) : K9Surface.subtleFill(colorScheme))
-        )
-        .overlay(alignment: .leading) {
-            if entry.unread {
-                Rectangle()
-                    .fill(K9Hue.blue.symbolColor)
-                    .frame(width: 3)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    isFocused
-                        ? Color.accentColor.opacity(0.55)
-                        : (entry.unread ? K9Hue.blue.borderColor : K9Surface.hairlineBorder(colorScheme)),
-                    lineWidth: isFocused ? 1 : 0.5
-                )
+        K9CommentEntryCard(
+            store: store,
+            taskId: task.id,
+            entry: entry,
+            isFocused: entry.id == focusedCommentId,
+            showsK9State: true
         )
         .id(Self.anchorId(entry.id))
     }
