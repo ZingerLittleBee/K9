@@ -1,0 +1,69 @@
+# UI copy
+
+The words in K9.app, the web board and the terminal board. How things look is in the [Design standard](design.md).
+
+## Strings
+
+- Every visible string in K9.app is a literal key in `macos/Sources/Resources/Localizable.xcstrings`, with its `zh-Hans` value added in the same commit. That includes tooltips and accessibility labels.
+- Read the `zh-Hans` value of a key before you reuse it: "Overview" is 概览, a tab of the task, and the page is `tab.overview`, 总览. When the same English needs other Chinese, use a dotted key with `defaultValue`.
+- A state is always written with `displayLabel` from its model type. Raw values, slugs and server error codes stay out of the interface.
+- A key that no code uses any more leaves the catalog in the same commit.
+
+## Style
+
+- **Title Case** for buttons, menu items, tabs, badges, field labels, titles, and the label of an icon-only control. **Sentence case** for everything else: explanations, placeholders, tooltips that explain, notices. A title that is a sentence (an error, a question) keeps sentence case.
+- Explanations end with a period. Titles, labels and toasts do not, also when they state an error ("Archived #12", "Couldn't load comments").
+- **Buttons** are a verb and its object: "Merge PR", "Start K9 Server". The confirm button repeats the verb of the title. Remove takes something off a list and leaves it on disk or on GitHub, Delete destroys it, Clear empties a field or a whole history.
+- **Ellipsis** is `…`, one character. It ends a status line in progress ("Translating…") and a button that opens a sheet or dialog before it acts ("Reject…"). Placeholders have none.
+- **Errors** say "Couldn't <verb> <object>." (无法…), then why if K9 knows, then what to do. The button is Retry (重试).
+- **Confirmations** ask a question that names the object ("Remove Heeler?"), then say what is lost and what stays.
+- **Empty states** have a short phrase as title ("No Open Terminals", "Select a Comment") and one sentence on what will show up there. In a card that sentence stands alone.
+- **Numbers.** Ages, stamps, sizes and money go through `K9Formatter`. Plurals are separate catalog variations.
+- **Punctuation.** " · " joins facts, " › " joins a settings path, shortcuts are written ⌃⌥⇧⌘ then the key, with Return as ⏎. Use commas or periods in place of em dashes. Chinese uses full-width punctuation and “”; a shortcut in a tooltip stays in half-width brackets.
+- Speak to the person as "you" and call the app K9. Name what they see: "the server", never IPC, snapshot, daemon or a function name.
+
+## Glossary
+
+One idea has one name in each language.
+
+| English | 中文 | Meaning |
+| --- | --- | --- |
+| Task | 任务 | A PR, issue, evaluation or local job K9 tracks |
+| Run | 运行 | One agent working on a task |
+| Agent | Agent | The worker K9 starts for a run; it reads code and writes changes |
+| Engine | 引擎 | The program that worker runs on, such as Claude or Antigravity |
+| K9 Agent | K9 Agent | The assistant in the Workbench and the side chat |
+| Conversation | 对话 | An exchange with an agent |
+| Rex Session | Rex 会话 | A session in Rex; 会话 means nothing else |
+| Follow-up | 跟进 | A further message to a task's coding agent |
+| Workbench | 工作台 | |
+| Side Chat | 侧边对话 | |
+| Overview | 总览 | |
+| Your Turn | 等你 | Waits for the person at this Mac |
+| K9 Is on It | K9 在做 | |
+| Waiting on Others | 在等别人 | |
+| Project | 项目 | A group of repositories |
+| Repository | 仓库 | Its name alone in rows, `owner/name` where it is chosen |
+| Pull Request, PR | PR | The page is Pull Requests in both languages |
+| Issue | Issue | |
+| Evaluation | 评估 | |
+| Draft | 草稿 | Text for GitHub that waits for approval |
+| Quality Gate | 质量门禁 | A check a change must pass |
+| Verification | 验证 | |
+| Screenshot | 截图 | |
+| Simulator | 模拟器 | |
+| Preview | 预览 | |
+| Worktree | Worktree | |
+| Hold, Resume | 搁置、恢复 | Put one task aside, take it up again |
+| Pause, Resume | 暂停、恢复 | Stop polling or a whole project for a while |
+| Rerun | 重跑 | Start a finished or failed run again |
+| Retry | 重试 | Try a failed load or request again |
+| Approve, Reject | 批准、拒绝 | |
+| Archive, Restore | 归档、取消归档 | |
+| Merge, Auto-Merge | 合并、自动合并 | |
+| Autonomy | 自治 | The setting is 自治策略 |
+| Provider | 通道 | An API account |
+| Memory | 记忆 | |
+| Skill | Skill | |
+| K9 Server | K9 服务 | |
+| Sync, Polling | 同步、轮询 | |

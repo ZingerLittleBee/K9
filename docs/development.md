@@ -10,6 +10,8 @@ make app                   # build the Debug app into macos/build/K9.app (ad-hoc
 make run-app               # build the app if needed and open it
 ```
 
+Before you change the interface, read the [design standard](design.md) and [UI copy](ui-copy.md).
+
 The Debug app has no bundled server. It starts the `k9` it finds on your `PATH` or in `~/.local/bin`, so link the checkout's `bin/k9` once:
 
 ```bash
