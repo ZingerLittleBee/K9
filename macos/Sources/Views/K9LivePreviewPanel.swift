@@ -298,10 +298,6 @@ struct K9LivePreviewPanel: View {
         VStack(spacing: 0) {
             panelHeader
 
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
-
             GeometryReader { proxy in
                 let stageSize = CGSize(
                     width: proxy.size.width,
@@ -317,7 +313,7 @@ struct K9LivePreviewPanel: View {
                     viewportToolbar(panelWidth: proxy.size.width, layout: layout)
 
                     Rectangle()
-                        .fill(K9Surface.columnSeam(colorScheme))
+                        .fill(K9Surface.hairlineBorder(colorScheme))
                         .frame(height: 0.5)
 
                     content(availableSize: stageSize, layout: layout)
@@ -327,17 +323,17 @@ struct K9LivePreviewPanel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
+                .fill(K9Surface.hairlineBorder(colorScheme))
                 .frame(height: 0.5)
 
             footer
         }
-        .background(K9Surface.sidebarBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
     }
 
     private var panelHeader: some View {
         HStack(alignment: .center, spacing: 8) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
                 statusMark
                 Text(task?.title ?? String(localized: "Preview"))
                     .font(.k9(.caption, weight: .semibold))
@@ -355,12 +351,12 @@ struct K9LivePreviewPanel: View {
                         store.jumpToTaskDetail(task)
                     }
                 } label: {
-                    K9MetaTag(text: task.displayNumber, symbolName: "arrow.right.circle")
+                    K9LinkTag(text: task.displayTagWithoutRepo)
                 }
                 .buttonStyle(K9TagButtonStyle())
                 .help(String(localized: "Open Task"))
                 .accessibilityLabel(
-                    Text(verbatim: [String(localized: "Open Task"), task.displayNumber].joined(separator: ", "))
+                    Text(verbatim: [String(localized: "Open Task"), task.displayTagWithoutRepo].joined(separator: ", "))
                 )
             }
 
@@ -391,7 +387,7 @@ struct K9LivePreviewPanel: View {
                 }
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, K9Layout.raisedInset)
         .padding(.trailing, 8)
         .frame(height: K9Surface.topChromeHeight)
         .background(K9WindowDragArea())
@@ -405,10 +401,9 @@ struct K9LivePreviewPanel: View {
             } else {
                 Circle()
                     .fill((preview?.tone ?? .gray).symbolColor)
-                    .frame(width: 7, height: 7)
+                    .k9IconSlot(7, height: 7)
             }
         }
-        .k9IconSlot(12)
         .help(label)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -447,7 +442,8 @@ struct K9LivePreviewPanel: View {
 
             viewportReadout(layout: layout, showsDesktopDimensions: showsDesktopDimensions)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, K9Layout.raisedInset - K9SegmentedControl.compactInset)
+        .padding(.trailing, K9Layout.raisedInset)
         .frame(height: viewportToolbarHeight)
         .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: viewportPreset)
         .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: orientation)
@@ -529,7 +525,7 @@ struct K9LivePreviewPanel: View {
     private func previewStage(url: URL, availableSize: CGSize, layout: K9PreviewViewportLayout) -> some View {
         ZStack {
             if layout.isDeviceFrame {
-                K9Surface.sidebarBackground(colorScheme)
+                K9Surface.panelBackground(colorScheme)
                 deviceBezelBackground(layout: layout)
             }
 
@@ -627,6 +623,7 @@ struct K9LivePreviewPanel: View {
     private func failureState(_ preview: WebPreview) -> some View {
         K9EmptyState(
             symbolName: "exclamationmark.triangle.fill",
+            hue: .red,
             title: String(localized: "The preview stopped with an error"),
             message: preview.error ?? ""
         ) {
@@ -653,6 +650,7 @@ struct K9LivePreviewPanel: View {
                                 symbolName: "arrow.up.forward.app"
                             )
                         }
+                        .buttonStyle(K9QuietButtonStyle())
                     }
                     startButton(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                 }
@@ -695,12 +693,12 @@ struct K9LivePreviewPanel: View {
                         isLoading: store.isPerforming(.previewStop, on: task.id)
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .k9Disabled(store.offlineReason, when: store.isPerformingAction)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, K9Layout.raisedInset)
         .padding(.vertical, 8)
         .frame(minHeight: K9TextScale.shared.scaled(36))
     }

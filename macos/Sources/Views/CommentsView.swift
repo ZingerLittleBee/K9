@@ -6,7 +6,6 @@ struct CommentsPane: View {
     let isActive: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("k9.comments.listWidth") private var listWidth: Double = 400
     @State private var dragStartWidth: CGFloat?
     @State private var compactShowsThread = false
@@ -26,7 +25,6 @@ struct CommentsPane: View {
                         .frame(maxHeight: .infinity)
 
                     K9ColumnResizeDivider(
-                        seamColor: K9Surface.columnSeam(colorScheme),
                         onDragBegan: {
                             dragStartWidth = resolved
                         },
@@ -46,6 +44,7 @@ struct CommentsPane: View {
 
                     CommentThreadPane(store: store, onBack: nil)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .k9RaisedPanel()
                 }
                 .clipped()
             }
@@ -66,6 +65,7 @@ struct CommentsPane: View {
                         compactShowsThread = false
                     }
                 })
+                .k9RaisedPanel(isLeading: true)
                 .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
             } else {
                 CommentFeedColumn(
@@ -105,25 +105,17 @@ private struct CommentFeedColumn: View {
     var focusesSearchOnAppear: Binding<Bool> = .constant(false)
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var filterPillNamespace
     @FocusState private var isSearchFocused: Bool
     @State private var keyMonitor: Any?
 
-    private var isWindowKey: Bool {
-        controlActiveState == .key || controlActiveState == .active
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             content(items: store.visibleCommentFeed)
         }
-        .background(K9Surface.listBackground(colorScheme))
+        .background(K9Surface.baseBackground(colorScheme))
         .onChange(of: store.searchFocusRequestId) {
             if store.selectedTab == .comments {
                 isSearchFocused = true
@@ -150,7 +142,7 @@ private struct CommentFeedColumn: View {
                 isFocused: $isSearchFocused
             )
 
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 4, verticalSpacing: 4) {
+            K9AdaptiveRow(alignment: .center, horizontalSpacing: 2, verticalSpacing: 4) {
                 ForEach(K9CommentFilter.allCases) { filter in
                     FilterPillView(
                         title: filter.title,
@@ -158,6 +150,7 @@ private struct CommentFeedColumn: View {
                         count: filter == .unread ? unreadCount : 0,
                         namespace: filterPillNamespace,
                         colorScheme: colorScheme,
+                        inset: FilterPillView.listInset,
                         onSelect: {
                             withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
                                 store.commentFilter = filter
@@ -166,22 +159,22 @@ private struct CommentFeedColumn: View {
                     )
                 }
             } trailing: {
-                K9TextButton(
-                    title: String(localized: "Mark All as Read"),
-                    style: .meta,
-                    disabledReason: store.offlineReason
-                        ?? (unreadCount == 0 ? String(localized: "Every comment is read.") : nil)
-                ) {
+                Button(String(localized: "Mark All as Read")) {
                     Task { await store.markAllCommentsReadInScope() }
                 }
+                .buttonStyle(.k9Filled)
+                .controlSize(.small)
                 .fixedSize()
+                .k9Disabled(
+                    store.offlineReason ?? (unreadCount == 0 ? String(localized: "Every comment is read.") : nil)
+                )
             }
-            .padding(.vertical, 1)
-            .frame(minHeight: K9TextScale.shared.scaled(26), alignment: .leading)
+            .frame(minHeight: K9TextScale.shared.scaled(28), alignment: .leading)
+            .padding(.leading, K9Layout.listGutter - K9Layout.listInset - FilterPillView.listInset)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
+        .padding(.horizontal, K9Layout.listInset)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     @ViewBuilder
@@ -197,6 +190,7 @@ private struct CommentFeedColumn: View {
             } else if store.connectionState.isConnected, let loadError = store.commentFeedLoadError {
                 K9EmptyState(
                     symbolName: "exclamationmark.triangle.fill",
+                    hue: .red,
                     title: String(localized: "Couldn't load comments"),
                     message: loadError
                 ) {
@@ -215,11 +209,12 @@ private struct CommentFeedColumn: View {
                         message: K9Failure.message(String(localized: "Couldn't load the comments."), reason: loadError),
                         actions: {
                             retryFeedButton
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.k9Filled)
                                 .controlSize(.small)
                         }
                     )
-                    .padding(8)
+                    .padding(.horizontal, K9Layout.listInset)
+                    .padding(.bottom, 8)
                 }
                 loadedContent(items: items)
             }
@@ -268,7 +263,6 @@ private struct CommentFeedColumn: View {
     private func feedList(_ items: [CommentFeedItem]) -> some View {
         let sections = Self.daySections(items)
         let selectedId = store.selectedCommentId
-        let windowKey = isWindowKey
         let scheme = colorScheme
         return ScrollViewReader { proxy in
             ScrollView {
@@ -281,7 +275,6 @@ private struct CommentFeedColumn: View {
                                     line: taskLine(for: item),
                                     preview: store.translatedText(for: item.entry).map(TaskCommentEntry.plainPreview) ?? item.entry.plainPreview,
                                     isSelected: item.id == selectedId,
-                                    isWindowKey: windowKey,
                                     colorScheme: scheme,
                                     onSelect: {
                                         isSearchFocused = false
@@ -295,14 +288,18 @@ private struct CommentFeedColumn: View {
                                 .equatable()
                                 .id(item.id)
                             }
+                            Color.clear
+                                .frame(height: 16)
                         } header: {
                             dayHeader(section.title)
                         }
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, onOpenThread == nil ? 8 : K9Layout.pageBottomInset)
+                .padding(.horizontal, K9Layout.listInset)
+                .padding(.top, 1)
+                .padding(.bottom, onOpenThread == nil ? K9Layout.listInset : K9Layout.pageBottomInset)
             }
+            .k9ScrollEdgeFade(K9Surface.baseBackground(colorScheme), top: 0)
             .onChange(of: store.selectedCommentId) { _, id in
                 guard let id else { return }
                 proxy.scrollTo(id)
@@ -312,23 +309,23 @@ private struct CommentFeedColumn: View {
 
     private func dayHeader(_ title: String) -> some View {
         Text(title)
-            .font(.k9(.meta, weight: .semibold))
-            .foregroundStyle(K9TextColor.secondary)
-            .padding(.horizontal, 8)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
+            .font(.k9(.caption, weight: .semibold))
+            .foregroundStyle(K9TextColor.primary)
+            .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(K9Surface.listBackground(colorScheme))
+            .background(alignment: .bottom) {
+                K9PinnedHeaderFade(color: K9Surface.baseBackground(colorScheme))
+            }
             .accessibilityAddTraits(.isHeader)
     }
 
     private func taskLine(for item: CommentFeedItem) -> CommentTaskLine {
         guard let task = store.task(for: item.taskId) else {
-            return CommentTaskLine(octiconName: "Octicon/comment", numberText: "", title: "", archived: nil)
+            return CommentTaskLine(numberText: "", title: "", archived: nil)
         }
         return CommentTaskLine(
-            octiconName: task.kind.octiconName,
-            numberText: task.displayNumber,
+            numberText: task.isIssue ? "Issue \(task.displayNumber)" : task.displayNumber,
             title: task.title,
             archived: task.status == .archived
                 ? CommentArchivedTag(
@@ -475,7 +472,6 @@ private struct CommentArchivedTag: Equatable {
 }
 
 private struct CommentTaskLine: Equatable {
-    let octiconName: String
     let numberText: String
     let title: String
     let archived: CommentArchivedTag?
@@ -486,54 +482,51 @@ private struct CommentFeedRowView: View, Equatable {
     let line: CommentTaskLine
     let preview: String
     let isSelected: Bool
-    let isWindowKey: Bool
     let colorScheme: ColorScheme
     let onSelect: () -> Void
     let onOpenTask: () -> Void
 
     @State private var isHovered = false
 
+    private static var isDoubleClick: Bool {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp else { return false }
+        return event.clickCount >= 2
+    }
+
     static func == (lhs: CommentFeedRowView, rhs: CommentFeedRowView) -> Bool {
         lhs.item == rhs.item
             && lhs.line == rhs.line
             && lhs.preview == rhs.preview
             && lhs.isSelected == rhs.isSelected
-            && lhs.isWindowKey == rhs.isWindowKey
             && lhs.colorScheme == rhs.colorScheme
     }
 
     var body: some View {
         let entry = item.entry
-        let isEmphasized = isSelected && isWindowKey
-        let primary: Color = isEmphasized ? .white : K9TextColor.primary
-        let secondary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary
-        let tertiary: Color = isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary
-        let avatarSide = K9TextScale.shared.scaled(26)
+        let primary: Color = K9TextColor.primary
+        let secondary: Color = K9TextColor.secondary
+        let tertiary: Color = K9TextColor.tertiary
 
         Button {
-            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+            if Self.isDoubleClick {
                 onOpenTask()
             } else {
                 onSelect()
             }
         } label: {
-            HStack(alignment: .top, spacing: 8) {
-                Circle()
-                    .fill(entry.unread ? (isEmphasized ? Color.white : K9Hue.blue.symbolColor) : Color.clear)
-                    .frame(width: 7, height: 7)
-                    .frame(height: avatarSide)
-                    .accessibilityHidden(true)
-                K9AvatarView(login: entry.author, size: 26, inverted: isEmphasized)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 10) {
+                K9AvatarView(login: entry.author, size: 24)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(verbatim: entry.author)
-                            .font(.k9(.caption, weight: entry.unread ? .semibold : .medium))
+                            .font(.k9(.caption, weight: entry.unread ? .semibold : .regular))
                             .foregroundStyle(primary)
                             .lineLimit(1)
                             .layoutPriority(1)
                         entry.kindText
                             .font(.k9(.caption))
-                            .foregroundStyle(isEmphasized ? secondary : entry.kindColor)
+                            .foregroundStyle(entry.kindColor)
                             .lineLimit(1)
                         if let source = entry.sourceLabel {
                             Text(source)
@@ -542,6 +535,14 @@ private struct CommentFeedRowView: View, Equatable {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 6)
+                        if entry.unread {
+                            Circle()
+                                .fill(K9Hue.blue.symbolColor)
+                                .k9IconSlot(6, height: 6)
+                                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 }
+                                .padding(.trailing, 2)
+                                .accessibilityHidden(true)
+                        }
                         Text(K9Formatter.formatTime(entry.createdAtDate))
                             .font(.k9(.meta))
                             .monospacedDigit()
@@ -549,43 +550,38 @@ private struct CommentFeedRowView: View, Equatable {
                             .fixedSize()
                     }
                     HStack(alignment: .center, spacing: 4) {
-                        K9Octicon(name: line.octiconName)
-                            .foregroundStyle(tertiary)
                         Text(verbatim: line.numberText)
-                            .font(.k9(.meta, weight: .medium))
+                            .font(.k9(.meta))
                             .monospacedDigit()
-                            .foregroundStyle(secondary)
+                            .foregroundStyle(tertiary)
                             .fixedSize()
                         Text(verbatim: line.title)
                             .font(.k9(.meta))
-                            .foregroundStyle(secondary)
+                            .foregroundStyle(tertiary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         if let archived = line.archived {
                             K9MiniTag(
                                 text: archived.label,
                                 symbolName: archived.symbolName,
-                                hue: archived.tone.hue,
-                                inverted: isEmphasized,
-                                colorScheme: colorScheme
+                                hue: archived.tone.hue
                             )
                         }
                     }
                     if !preview.isEmpty {
                         Text(verbatim: preview)
                             .font(.k9(.caption))
-                            .foregroundStyle(isEmphasized ? secondary : (entry.unread ? K9TextColor.primary : K9TextColor.secondary))
+                            .foregroundStyle((entry.unread ? K9TextColor.primary : K9TextColor.secondary))
                             .lineLimit(2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 K9RowBackground(
-                    kind: .content(isWindowKey: isWindowKey),
                     isSelected: isSelected,
                     isHovered: isHovered,
                     colorScheme: colorScheme
@@ -648,7 +644,7 @@ private struct CommentThreadPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
     }
 
     private var placeholder: some View {
@@ -685,14 +681,6 @@ private struct CommentThreadView: View {
         "\(task.id)|\(task.latestCommentAt ?? "")|\(task.unreadCommentCount)|\(task.commentsReadAt ?? "")|\(store.connectionState.isConnected)"
     }
 
-    private var horizontalPadding: CGFloat {
-        K9Layout.pageGutter(for: width)
-    }
-
-    private var columnWidth: CGFloat {
-        K9Layout.readingWidth + 2 * (horizontalPadding + K9Layout.cardInset)
-    }
-
     private var loadError: String? {
         store.connectionState.isConnected ? store.taskCommentsLoadErrors[task.id] : nil
     }
@@ -701,25 +689,21 @@ private struct CommentThreadView: View {
         let entries = thread
         VStack(spacing: 0) {
             headerBar
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: K9Layout.cardGap) {
+                    VStack(alignment: .leading, spacing: 24) {
                         titleBlock
-                        K9CommentSummaryView(store: store, task: task, isOnPage: true)
                         threadHeader(count: entries.count)
                         if let loadError {
                             failureCallout(loadError)
                         }
+                        K9CommentSummaryView(store: store, task: task)
                         ForEach(entries) { entry in
                             K9CommentEntryCard(
                                 store: store,
                                 taskId: task.id,
                                 entry: entry,
-                                isFocused: entry.id == item.id,
-                                isOnPage: true
+                                isFocused: entry.id == item.id
                             )
                             .id(entry.id)
                         }
@@ -738,17 +722,14 @@ private struct CommentThreadView: View {
                         }
                         if task.acceptsGitHubComments {
                             K9GitHubCommentComposer(store: store, task: task)
-                                .padding(K9Layout.cardInset)
-                                .k9CardSurface()
                         }
                     }
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.top, 12)
+                    .padding(.top, 16)
                     .padding(.bottom, K9Layout.pageBottomInset)
-                    .frame(maxWidth: columnWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .k9PageColumn(width: width)
                     .k9LoadsCommentSummary(store: store, task: task)
                 }
+                .k9ScrollEdgeFade(K9Surface.panelBackground(colorScheme))
                 .task(id: "\(item.id)|\(response != nil)") {
                     try? await Task.sleep(for: .milliseconds(60))
                     guard !Task.isCancelled else { return }
@@ -792,18 +773,16 @@ private struct CommentThreadView: View {
         return HStack(alignment: .center, spacing: 8) {
             if let onBack {
                 K9CompactBackButton(title: String(localized: "Comments"), action: onBack)
+                    .padding(.leading, -K9QuietButtonStyle.inset)
             }
-            K9Octicon(name: task.kind.octiconName, size: 16)
+            Text(verbatim: [[kindPrefix, task.displayNumber].compactMap { $0 }.joined(separator: " "), store.repoTag(for: task)]
+                .compactMap { $0 }
+                .joined(separator: " · "))
+                .font(.k9(.caption))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
-            Text(verbatim: [kindPrefix, task.displayNumber].compactMap { $0 }.joined(separator: " "))
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
-                .fixedSize()
-            if let repo = store.repoTag(for: task) {
-                K9MetaTag(text: repo)
-                    .fixedSize()
-            }
+                .truncationMode(.middle)
             Spacer(minLength: 8)
             if let link {
                 if width < 520 {
@@ -816,8 +795,7 @@ private struct CommentThreadView: View {
                     } label: {
                         K9ActionButtonLabel(title: String(localized: "Open on GitHub"), symbolName: "arrow.up.right.square")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(K9QuietButtonStyle())
                     .fixedSize()
                     .help(String(localized: "Open this comment on GitHub"))
                 }
@@ -825,14 +803,14 @@ private struct CommentThreadView: View {
             Button {
                 store.openCommentTask(item)
             } label: {
-                K9ActionButtonLabel(title: String(localized: "Open Task"), symbolName: "arrow.right.circle", weight: .semibold)
+                K9ActionButtonLabel(title: String(localized: "Open Task"), symbolName: "arrow.right.circle")
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(K9QuietButtonStyle())
             .fixedSize()
             .help(onBack == nil ? String(localized: "Open Task (⏎)") : String(localized: "Open Task"))
+            .padding(.trailing, -K9QuietButtonStyle.inset)
         }
-        .padding(.horizontal, horizontalPadding)
+        .k9PageColumn(width: width)
         .frame(height: K9TextScale.shared.scaled(42))
     }
 
@@ -844,7 +822,7 @@ private struct CommentThreadView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            K9FlowLayout(spacing: 8, lineSpacing: 6) {
+            K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 6) {
                 if let turn = store.turnGroup(for: task) {
                     K9StatusBadge(text: turn.title, tone: turn.tone)
                         .fixedSize()
@@ -875,10 +853,10 @@ private struct CommentThreadView: View {
     }
 
     private func threadHeader(count: Int) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(String(localized: "Comments"))
-                .font(.k9(.meta, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
+                .font(.k9(.headline, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
                 .accessibilityAddTraits(.isHeader)
             if response != nil {
                 K9CountBadge(count: count)
@@ -896,8 +874,8 @@ private struct CommentThreadView: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .buttonStyle(.k9Filled)
+            .controlSize(.small)
         })
     }
 }

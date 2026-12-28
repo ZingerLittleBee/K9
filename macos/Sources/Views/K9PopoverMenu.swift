@@ -46,7 +46,6 @@ struct K9PopoverMenuRow<Leading: View>: View {
     let title: String
     var titleText: Text? = nil
     var subtitle: String? = nil
-    var symbolName: String? = nil
     var tone: K9StatusTone? = nil
     var toneLabel: String? = nil
     var count: Int? = nil
@@ -68,13 +67,6 @@ struct K9PopoverMenuRow<Leading: View>: View {
                     toneDot(tone)
                 }
                 leading()
-                if let symbolName {
-                    Image(systemName: symbolName)
-                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .k9IconSlot(16, height: 16)
-                        .accessibilityHidden(true)
-                }
                 VStack(alignment: .leading, spacing: 1) {
                     (titleText ?? Text(title))
                         .font(.k9(.caption, weight: .medium))
@@ -102,7 +94,7 @@ struct K9PopoverMenuRow<Leading: View>: View {
                 }
                 Image(systemName: "checkmark")
                     .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(K9TextColor.primary)
                     .k9IconSlot(14, height: 14)
                     .opacity(isSelected ? 1 : 0)
                     .accessibilityHidden(true)
@@ -127,7 +119,7 @@ struct K9PopoverMenuRow<Leading: View>: View {
     private func toneDot(_ tone: K9StatusTone) -> some View {
         Circle()
             .fill(tone.symbolColor)
-            .frame(width: 7, height: 7)
+            .k9IconSlot(7, height: 7)
             .k9Help(toneLabel)
             .accessibilityLabel(toneLabel ?? "")
             .accessibilityHidden(toneLabel == nil)
@@ -139,7 +131,6 @@ extension K9PopoverMenuRow where Leading == EmptyView {
         title: String,
         titleText: Text? = nil,
         subtitle: String? = nil,
-        symbolName: String? = nil,
         tone: K9StatusTone? = nil,
         toneLabel: String? = nil,
         count: Int? = nil,
@@ -152,7 +143,6 @@ extension K9PopoverMenuRow where Leading == EmptyView {
             title: title,
             titleText: titleText,
             subtitle: subtitle,
-            symbolName: symbolName,
             tone: tone,
             toneLabel: toneLabel,
             count: count,
@@ -177,13 +167,5 @@ struct K9PopoverMenuSectionHeader: View {
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 2)
-    }
-}
-
-struct K9PopoverMenuDivider: View {
-    var body: some View {
-        Divider()
-            .padding(.horizontal, 4)
-            .padding(.vertical, 4)
     }
 }

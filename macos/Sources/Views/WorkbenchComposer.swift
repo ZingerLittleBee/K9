@@ -465,7 +465,6 @@ struct WorkbenchCommand: Identifiable {
 
     let id: String
     let title: String
-    let symbolName: String
     let action: Action
 }
 
@@ -625,6 +624,7 @@ struct WorkbenchComposer: View {
                 .zIndex(1)
             card
         }
+        .padding(.horizontal, -K9Layout.raisedInset)
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: suggestions.map(\.id))
         .onChange(of: focusRequest) {
             if focusRequest > 0 {
@@ -678,21 +678,14 @@ struct WorkbenchComposer: View {
                     .transition(.opacity)
             }
             editor
-                .padding(.horizontal, compact ? 12 : 14)
+                .padding(.horizontal, K9Layout.raisedInset)
                 .padding(.top, compact ? 8 : 12)
                 .padding(.bottom, compact ? 4 : 6)
             toolbar
                 .padding(.horizontal, compact ? 6 : 8)
                 .padding(.bottom, compact ? 6 : 8)
         }
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: isDropTargeted ? 2 : 0.5)
-        )
+        .k9ComposerSurface(isDropTargeted: isDropTargeted)
         .dropDestination(for: WorkbenchDropItem.self) { items, _ in
             handleDrop(items)
         } isTargeted: { targeted in
@@ -708,13 +701,6 @@ struct WorkbenchComposer: View {
                 composerWidth = width
             }
         }
-    }
-
-    private var borderColor: Color {
-        if isDropTargeted {
-            return Color.accentColor
-        }
-        return K9Surface.hairlineBorder(colorScheme)
     }
 
     private var editor: some View {
@@ -856,7 +842,7 @@ struct WorkbenchComposer: View {
                     cancelQueued(sessionId)
                 }
             }
-            .padding(.leading, compact ? 12 : 14)
+            .padding(.leading, K9Layout.raisedInset)
             .padding(.trailing, compact ? 6 : 8)
             .padding(.vertical, 4)
             Rectangle()
@@ -896,11 +882,14 @@ struct WorkbenchComposer: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .truncationMode(.head)
-                    .offset(y: metaOpticalYOffset)
                     .frame(minHeight: 28, alignment: .center)
                     .padding(.trailing, 6)
             } else if let provider = store.workbench.provider, composerWidth >= 360 {
-                providerLabel(K9HarnessMark.modelTitle(for: provider))
+                Text(verbatim: K9HarnessMark.modelTitle(for: provider))
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .padding(.trailing, 6)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
             }
@@ -918,47 +907,6 @@ struct WorkbenchComposer: View {
             if !isBusy || !draft.isEmpty {
                 submitButton
             }
-        }
-    }
-
-    private var metaOpticalYOffset: CGFloat {
-        let font = NSFont.systemFont(ofSize: K9TextStyle.meta.pointSize)
-        return -((font.ascender + font.descender) / 2 - font.xHeight / 2)
-    }
-
-    @ViewBuilder
-    private func providerLabel(_ provider: String) -> some View {
-        let parts = provider.components(separatedBy: " · ")
-        let offset = metaOpticalYOffset
-        if parts.count == 2 {
-            let dotSize = max(2, (K9TextStyle.meta.pointSize * 0.21 * 2).rounded() / 2)
-            HStack(alignment: .center, spacing: 4) {
-                Text(verbatim: parts[0])
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-                    .offset(y: offset)
-                Circle()
-                    .fill(K9TextColor.tertiary)
-                    .frame(width: dotSize, height: dotSize)
-                Text(verbatim: parts[1])
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .offset(y: offset)
-            }
-            .font(.k9(.meta))
-            .foregroundStyle(K9TextColor.tertiary)
-            .frame(minHeight: 28, alignment: .center)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: provider))
-        } else {
-            Text(verbatim: provider)
-                .font(.k9(.meta))
-                .foregroundStyle(K9TextColor.tertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .offset(y: offset)
-                .frame(minHeight: 28, alignment: .center)
         }
     }
 
@@ -1018,9 +966,6 @@ struct WorkbenchComposer: View {
         let isMention = trigger?.kind == .mention
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: isMention ? "at" : "slash.circle")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .accessibilityHidden(true)
                 Text(isMention ? String(localized: "Mention a Task") : String(localized: "Commands"))
                     .font(.k9(.meta, weight: .semibold))
                 Spacer(minLength: 8)
@@ -1030,9 +975,9 @@ struct WorkbenchComposer: View {
                         .lineLimit(1)
                 }
             }
-            .foregroundStyle(K9TextColor.tertiary)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .foregroundStyle(K9TextColor.secondary)
+            .padding(.horizontal, K9Layout.raisedInset)
+            .padding(.top, 10)
             .padding(.bottom, 4)
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
@@ -1062,11 +1007,10 @@ struct WorkbenchComposer: View {
                 }
             }
         }
-        .padding(.bottom, 4)
+        .padding(.bottom, 6)
         .frame(maxWidth: 520, alignment: .leading)
         .k9FloatingSurface(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
     }
 
     private func suggestionListHeight(_ count: Int) -> CGFloat {
@@ -1095,15 +1039,10 @@ struct WorkbenchComposer: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
                 Text(task.status.displayLabel)
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(task.status.tone.textColor)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.secondary)
                     .fixedSize()
             case .command(let command):
-                Image(systemName: command.symbolName)
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .k9IconSlot(18)
-                    .accessibilityHidden(true)
                 Text(verbatim: "/\(command.id)")
                     .font(.k9(.caption, weight: .medium, design: .monospaced))
                     .foregroundStyle(K9TextColor.primary)
@@ -1121,13 +1060,13 @@ struct WorkbenchComposer: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, K9Layout.raisedInset - 6)
         .frame(height: Self.suggestionRowHeight)
         .background(
-            K9RowBackground(kind: .place, isSelected: isHighlighted, isHovered: false, colorScheme: colorScheme)
+            K9RowBackground(isSelected: isHighlighted, isHovered: false, colorScheme: colorScheme)
         )
         .contentShape(Rectangle())
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 6)
     }
 
     private func commandKindLabel(_ command: WorkbenchCommand) -> String {
@@ -1140,32 +1079,32 @@ struct WorkbenchComposer: View {
 
     private var commands: [WorkbenchCommand] {
         var list: [WorkbenchCommand] = [
-            WorkbenchCommand(id: "status", title: String(localized: "How is K9 doing right now?"), symbolName: "gauge.with.dots.needle.33percent", action: .send(String(localized: "How is K9 doing right now?"))),
-            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), symbolName: "exclamationmark.triangle.fill", action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
-            WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), symbolName: "tray.full", action: .send(String(localized: "What is waiting on my decision?"))),
-            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), symbolName: "text.alignleft", action: .send(String(localized: "Anything unusual in the recent server log?"))),
-            WorkbenchCommand(id: "task", title: String(localized: "Start a new task: "), symbolName: "play.fill", action: .fill(String(localized: "Start a new task: ")))
+            WorkbenchCommand(id: "status", title: String(localized: "How is K9 doing right now?"), action: .send(String(localized: "How is K9 doing right now?"))),
+            WorkbenchCommand(id: "stuck", title: String(localized: "Which tasks are stuck or failed, and why?"), action: .send(String(localized: "Which tasks are stuck or failed, and why?"))),
+            WorkbenchCommand(id: "decisions", title: String(localized: "What is waiting on my decision?"), action: .send(String(localized: "What is waiting on my decision?"))),
+            WorkbenchCommand(id: "logs", title: String(localized: "Anything unusual in the recent server log?"), action: .send(String(localized: "Anything unusual in the recent server log?"))),
+            WorkbenchCommand(id: "task", title: String(localized: "Start a new task: "), action: .fill(String(localized: "Start a new task: ")))
         ]
         if store.scopeHasGitHubRepo {
             list.append(contentsOf: [
-                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), symbolName: "hammer.fill", action: .fill(String(localized: "Implement Issue #"))),
-                WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), symbolName: "checkmark.seal", action: .fill(String(localized: "Verify PR # again"))),
-                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), symbolName: "pause.fill", action: .fill(String(localized: "Pause GitHub polling"))),
-                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), symbolName: "play.fill", action: .fill(String(localized: "Resume GitHub polling"))),
-                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), symbolName: "arrow.clockwise", action: .fill(String(localized: "Sync with GitHub now")))
+                WorkbenchCommand(id: "implement", title: String(localized: "Implement Issue #"), action: .fill(String(localized: "Implement Issue #"))),
+                WorkbenchCommand(id: "verify", title: String(localized: "Verify PR # again"), action: .fill(String(localized: "Verify PR # again"))),
+                WorkbenchCommand(id: "pause", title: String(localized: "Pause GitHub polling"), action: .fill(String(localized: "Pause GitHub polling"))),
+                WorkbenchCommand(id: "resume", title: String(localized: "Resume GitHub polling"), action: .fill(String(localized: "Resume GitHub polling"))),
+                WorkbenchCommand(id: "sync", title: String(localized: "Sync with GitHub now"), action: .fill(String(localized: "Sync with GitHub now")))
             ])
         } else {
             list.append(contentsOf: [
-                WorkbenchCommand(id: "eval", title: String(localized: "Evaluate a feature: "), symbolName: "lightbulb.max", action: .fill(String(localized: "Evaluate a feature: "))),
-                WorkbenchCommand(id: "local", title: String(localized: "Review local branch "), symbolName: "arrow.triangle.branch", action: .fill(String(localized: "Review local branch "))),
-                WorkbenchCommand(id: "merge", title: String(localized: "Merge task "), symbolName: "arrow.triangle.merge", action: .fill(String(localized: "Merge task ")))
+                WorkbenchCommand(id: "eval", title: String(localized: "Evaluate a feature: "), action: .fill(String(localized: "Evaluate a feature: "))),
+                WorkbenchCommand(id: "local", title: String(localized: "Review local branch "), action: .fill(String(localized: "Review local branch "))),
+                WorkbenchCommand(id: "merge", title: String(localized: "Merge task "), action: .fill(String(localized: "Merge task ")))
             ])
         }
-        list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), symbolName: "square.and.pencil", action: .newConversation))
+        list.append(WorkbenchCommand(id: "new", title: String(localized: "New Conversation"), action: .newConversation))
         if sessionId != nil {
-            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename Conversation"), symbolName: "pencil", action: .rename))
+            list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename Conversation"), action: .rename))
             if !isBusy {
-                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), symbolName: "archivebox", action: .archive))
+                list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), action: .archive))
             }
         }
         return list

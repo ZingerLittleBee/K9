@@ -26,9 +26,8 @@ struct IssueOverviewCardView: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: task.isFeatureEval ? String(localized: "Requirement Overview") : String(localized: "Issue Overview"),
-            symbolName: task.isFeatureEval ? "lightbulb.max" : "text.alignleft",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -72,54 +71,31 @@ struct IssueOverviewCardView: View {
     @ViewBuilder
     private func summarySections(_ brief: IssueBrief) -> some View {
         if !brief.request.isEmpty {
-            section(
-                title: task.kind == .issueBug ? String(localized: "Reported Problem") : String(localized: "Request"),
-                symbolName: task.kind.symbolName
-            ) {
+            K9LabeledRow(title: task.kind == .issueBug ? String(localized: "Reported Problem") : String(localized: "Request")) {
                 prose(brief.request)
             }
         }
         if !brief.motivation.isEmpty {
-            section(title: String(localized: "Why It Matters"), symbolName: "person.wave.2") {
+            K9LabeledRow(title: String(localized: "Why It Matters")) {
                 prose(brief.motivation)
             }
         }
         if !brief.keyPoints.isEmpty {
-            section(title: String(localized: "Key Points"), symbolName: "list.bullet") {
+            K9LabeledRow(title: String(localized: "Key Points")) {
                 IssueBulletList(items: brief.keyPoints)
             }
         }
         if !brief.openQuestions.isEmpty && task.status != .needsDecision {
-            section(title: String(localized: "Open Questions"), symbolName: "questionmark.circle") {
+            K9LabeledRow(title: String(localized: "Open Questions")) {
                 IssueBulletList(items: brief.openQuestions)
             }
-        }
-    }
-
-    private func section<Content: View>(
-        title: String,
-        symbolName: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: symbolName)
-                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                    .k9IconSlot(14, height: 14)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.k9(.meta, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .foregroundStyle(K9TextColor.secondary)
-            content()
         }
     }
 
     private func prose(_ text: String) -> some View {
         Text(K9MarkdownBlock.inline(text))
             .font(.k9(.body))
-            .lineSpacing(3.5)
+            .lineSpacing(3)
             .foregroundStyle(K9TextColor.primary)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -154,14 +130,15 @@ struct IssueOverviewCardView: View {
 
 struct IssueBulletList: View {
     let items: [String]
+    var isVerified: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("•")
-                        .font(.k9(.body, weight: .semibold))
-                        .foregroundStyle(K9TextColor.tertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    marker
+                        .frame(width: K9TextScale.shared.scaled(10), alignment: .leading)
+                        .accessibilityHidden(true)
                     Text(K9MarkdownBlock.inline(item))
                         .font(.k9(.body))
                         .lineSpacing(3)
@@ -170,6 +147,19 @@ struct IssueBulletList: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var marker: some View {
+        if isVerified {
+            Image(systemName: "checkmark")
+                .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                .foregroundStyle(K9Hue.green.symbolColor)
+        } else {
+            Text(verbatim: "•")
+                .font(.k9(.body))
+                .foregroundStyle(K9TextColor.tertiary)
         }
     }
 }
@@ -608,6 +598,9 @@ struct K9MarkdownBody: View, Equatable {
                 colorScheme: colorScheme,
                 openURL: openURL
             )
+            .alignmentGuide(.firstTextBaseline) { _ in
+                NSFont.systemFont(ofSize: K9TextStyle.body.pointSize).ascender
+            }
             .padding(.top, blocks.first?.isHeading == true ? 4 : 0)
         case .code(let language, let text):
             K9MarkdownCodeBlockView(language: language, code: text)
@@ -623,7 +616,6 @@ private struct K9MarkdownCodeBlockView: View {
     let language: String?
     let code: String
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var copied = false
 
     private var displayLanguage: String {
@@ -637,7 +629,7 @@ private struct K9MarkdownCodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 Text(displayLanguage)
-                    .font(.k9(.micro, weight: .medium))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -648,14 +640,9 @@ private struct K9MarkdownCodeBlockView: View {
                     isCopied: $copied
                 )
             }
-            .padding(.leading, 9)
+            .padding(.leading, K9Layout.wellInset)
             .padding(.trailing, 4)
-            .frame(minHeight: K9TextScale.shared.scaled(26))
-            .background(K9Surface.cardHeaderFill(colorScheme))
-
-            Rectangle()
-                .fill(K9Surface.hairlineBorder(colorScheme))
-                .frame(height: 0.5)
+            .padding(.top, 4)
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
@@ -664,12 +651,14 @@ private struct K9MarkdownCodeBlockView: View {
                     .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
-                    .padding(9)
+                    .padding(.horizontal, K9Layout.wellInset)
+                    .padding(.top, 2)
+                    .padding(.bottom, K9Layout.wellInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .k9InputSurface()
-        .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+        .k9WellSurface()
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
     }
 }
 
@@ -711,15 +700,6 @@ private struct K9MarkdownTableView: View {
                 }
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
     }
 
     private func cellView(_ cell: Cell) -> some View {
@@ -728,18 +708,18 @@ private struct K9MarkdownTableView: View {
         return Text(K9MarkdownBlock.inline(cell.text))
             .font(isHeader ? .k9(.caption, weight: .semibold) : .k9(.caption))
             .lineSpacing(isHeader ? 0 : 2)
-            .foregroundStyle(K9TextColor.primary)
+            .foregroundStyle(isHeader ? K9TextColor.secondary : K9TextColor.primary)
             .multilineTextAlignment(colAlign.textAlignment)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 10)
-            .padding(.vertical, isHeader ? 7 : 6)
+            .padding(.leading, cell.column == 0 ? 0 : 12)
+            .padding(.trailing, 12)
+            .padding(.vertical, 6)
             .frame(
                 maxWidth: .infinity,
                 maxHeight: .infinity,
                 alignment: Alignment(horizontal: colAlign.horizontalAlignment, vertical: .top)
             )
-            .background(rowFill(cell.row))
             .overlay(alignment: .top) {
                 if !isHeader {
                     Rectangle()
@@ -747,13 +727,6 @@ private struct K9MarkdownTableView: View {
                         .frame(height: 0.5)
                 }
             }
-    }
-
-    private func rowFill(_ row: Int) -> Color {
-        if row == 0 {
-            return K9Surface.cardHeaderFill(colorScheme)
-        }
-        return row % 2 == 0 ? K9Surface.subtleFill(colorScheme) : Color.clear
     }
 }
 

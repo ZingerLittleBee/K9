@@ -9,7 +9,6 @@ struct LiveRexView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.controlActiveState) private var controlActiveState
     @State private var collapsedRexSessionIds: Set<String> = LiveRexView.loadCollapsedRexSessionIds()
     @State private var viewWidth: CGFloat = 960
     @State private var isCompactRailPresented: Bool = false
@@ -36,10 +35,6 @@ struct LiveRexView: View {
 
     private var isLoadingSessions: Bool {
         store.snapshot == nil && !isServerStopped
-    }
-
-    private var isWindowKey: Bool {
-        controlActiveState == .key || controlActiveState == .active
     }
 
     private var manager: K9TerminalManager {
@@ -180,19 +175,16 @@ struct LiveRexView: View {
             HStack(spacing: 0) {
                 if !usesCompactRail && !manager.isRailCollapsed {
                     terminalRail
-                        .frame(width: 248)
-                        .background(K9Surface.listBackground(colorScheme))
+                        .frame(width: K9Layout.sidebarWidth)
                         .transition(
                             reduceMotion
                                 ? .opacity
                                 : .move(edge: .leading).combined(with: .opacity)
                         )
-                    Rectangle()
-                        .fill(K9Surface.columnSeam(colorScheme))
-                        .frame(width: 0.5)
                 }
 
                 terminalCanvas
+                    .k9RaisedPanel(isLeading: isTerminalListHidden)
             }
 
             if usesCompactRail && isCompactRailPresented {
@@ -209,24 +201,19 @@ struct LiveRexView: View {
                     .accessibilityLabel(String(localized: "Hide Terminal List"))
                     .transition(.opacity)
 
-                    HStack(spacing: 0) {
-                        terminalRail
-                            .frame(width: min(260, max(220, viewWidth - 48)))
-                        Rectangle()
-                            .fill(K9Surface.columnSeam(colorScheme))
-                            .frame(width: 0.5)
-                    }
-                    .background {
-                        K9Surface.listBackground(colorScheme)
-                            .k9Elevation(.drawer(.leading))
-                    }
+                    terminalRail
+                        .frame(width: min(260, max(220, viewWidth - 48)))
+                        .background {
+                            K9Surface.baseBackground(colorScheme)
+                                .k9Elevation(.drawer)
+                        }
                     .transition(reduceMotion ? .opacity : .move(edge: .leading))
                 }
                 .zIndex(15)
             }
         }
         .clipped()
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.baseBackground(colorScheme))
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: manager.isRailCollapsed)
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isCompactRailPresented)
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -395,19 +382,12 @@ struct LiveRexView: View {
     private var terminalRail: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "terminal")
-                        .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .k9IconSlot(18)
-                        .accessibilityHidden(true)
-                    Text("Live Rex")
-                        .font(.k9(.body, weight: .semibold))
-                        .foregroundStyle(K9TextColor.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text("Terminals")
+                    .font(.k9(.body, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityAddTraits(.isHeader)
 
                 if railTabCount > 0 {
                     K9CountBadge(count: railTabCount)
@@ -435,10 +415,9 @@ struct LiveRexView: View {
                     )
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, K9Layout.listGutter)
+            .padding(.trailing, K9Layout.listInset)
             .frame(height: LiveRexPaneHeader.scaledHeight)
-
-            Divider()
 
             railContent
         }
@@ -448,14 +427,16 @@ struct LiveRexView: View {
     private var railContent: some View {
         if manager.showsHostHeaders || !thisMacDescriptors.isEmpty {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     if manager.showsHostHeaders {
                         hostSections
                     } else {
                         localRailGroups
                     }
                 }
-                .padding(8)
+                .padding(.horizontal, K9Layout.listInset)
+                .padding(.top, 8)
+                .padding(.bottom, K9Layout.pageBottomInset)
             }
         } else if isLoadingSessions {
             K9Spinner(size: .area)
@@ -674,7 +655,6 @@ struct LiveRexView: View {
                 title: group.sessionLabel,
                 count: group.descriptors.count,
                 isExpanded: isExpanded,
-                isNested: manager.showsHostHeaders,
                 onToggle: {
                     toggleRexSessionGroup(group.sessionId)
                 }
@@ -686,6 +666,7 @@ struct LiveRexView: View {
                 }
             }
         }
+        .padding(.bottom, 12)
     }
 
     private func railSection(
@@ -693,20 +674,22 @@ struct LiveRexView: View {
         descriptors: [K9TerminalDescriptor]
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.caption, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
                 K9CountBadge(count: descriptors.count)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
+            .padding(.vertical, 4)
 
             ForEach(descriptors) { descriptor in
                 railRow(descriptor)
             }
         }
+        .padding(.bottom, 12)
     }
 
     private func railRow(
@@ -778,13 +761,14 @@ struct LiveRexView: View {
             }
             return String(localized: "Unread")
         }()
+        let title = windowMeta?.displayTitle ?? descriptor.title
         let subtitle = showsSessionLabel ? descriptor.subtitle : (linkedTask?.title ?? "")
         let sessionLabel = showsSessionLabel && !descriptor.isK9Session && linkedTask == nil
             ? descriptor.sessionLabel
             : nil
         return LiveRexRailRowView(
             descriptor: descriptor,
-            title: windowMeta?.displayTitle ?? descriptor.title,
+            title: linkedTask?.status == .awaitingInput && title.hasPrefix("⚠ ") ? String(title.dropFirst(2)) : title,
             subtitle: subtitle.isEmpty ? nil : subtitle,
             sessionLabel: sessionLabel,
             taskStatus: linkedTask?.status,
@@ -803,7 +787,6 @@ struct LiveRexView: View {
                 )
             },
             isSelected: manager.activeTabId == descriptor.id,
-            isWindowKey: isWindowKey,
             colorScheme: colorScheme,
             onSelect: {
                 let previousTabId = manager.activeTabId
@@ -855,12 +838,17 @@ struct LiveRexView: View {
         .equatable()
     }
 
+    private var reservesPillStrip: Bool {
+        guard !store.isSideChatSuppressed, store.sideChatDockVerticalOffset < 1 else { return false }
+        return store.sideChatDockSide == .right || isTerminalListHidden
+    }
+
     private var terminalCanvas: some View {
         ZStack {
             if let activeSession = activeFocusedSession {
                 LiveRexCanvasBackground(viewState: activeSession.viewState)
             } else {
-                K9Surface.canvasBackground(colorScheme)
+                K9Surface.panelBackground(colorScheme)
             }
 
             if isLiveRexActive {
@@ -872,6 +860,7 @@ struct LiveRexView: View {
                         tabId: tabId,
                         descriptor: allDescriptors.first { $0.id == tabId },
                         isActiveTab: isActive,
+                        bottomInset: reservesPillStrip ? SideChatView.pillStripHeight : 0,
                         onToggleTerminalList: isTerminalListHidden ? toggleTerminalList : nil
                     )
                     .opacity(isActive ? 1 : 0)
@@ -881,7 +870,7 @@ struct LiveRexView: View {
 
             if activeFocusedSession == nil {
                 ZStack {
-                    K9Surface.canvasBackground(colorScheme)
+                    K9Surface.panelBackground(colorScheme)
                     emptyCanvasState
                 }
                 .overlay(alignment: .topLeading) {
@@ -916,7 +905,7 @@ struct LiveRexView: View {
                     ? String(localized: "Open a new tab or a local shell to start.")
                     : String(localized: "Pick a tab in the list, or open a new one.")
             ) {
-                K9FlowLayout(spacing: 8, lineSpacing: 8, centersLines: true) {
+                K9FlowLayout(spacing: 8, lineSpacing: 8, lineAlignment: .center) {
                     Button(action: createTab) {
                         K9ActionButtonLabel(
                             title: String(localized: "New Tab"),
@@ -952,31 +941,26 @@ private struct LiveRexSessionGroupHeader: View {
     let title: String
     let count: Int
     let isExpanded: Bool
-    let isNested: Bool
     let onToggle: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
         Button(action: onToggle) {
-            HStack(alignment: .center, spacing: 6) {
-                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: title)
-                    .font(.k9(isNested ? .meta : .body, weight: .semibold))
-                    .foregroundStyle(isNested && !isHovered ? K9TextColor.secondary : K9TextColor.primary)
+                    .font(.k9(.caption, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .help(title)
-                Spacer(minLength: 4)
                 K9CountBadge(count: count)
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
             .padding(.vertical, 4)
-            .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1078,156 +1062,6 @@ extension LiveRexTrailingStatus {
     }
 }
 
-private struct LiveRexProgramBadge: View {
-    let programKey: String?
-    let isSelected: Bool
-    var size: CGFloat = 18
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let side = K9TextScale.shared.scaled(size)
-        let artwork = K9HarnessMark.artwork(for: programKey)
-        if let artwork, !isSelected {
-            K9HarnessBadge(name: artwork.key, size: size)
-        } else {
-            let shape = RoundedRectangle(cornerRadius: (side * 0.27).rounded(), style: .continuous)
-            ZStack {
-                if let artwork, artwork.artName != nil {
-                    shape
-                        .fill(K9Surface.canvasBackground(colorScheme))
-                    K9HarnessIcon(name: artwork.key, size: (size * 0.66).rounded())
-                } else {
-                    shape
-                        .fill(isSelected ? Color.white.opacity(0.22) : K9Surface.subtleFill(colorScheme))
-                    if let artwork {
-                        Image(artwork.templateName)
-                            .renderingMode(.template)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .frame(width: (side * 0.64).rounded(), height: (side * 0.64).rounded())
-                            .foregroundStyle(Color.white)
-                    } else {
-                        Image(systemName: LiveRexProgramSymbol.name(for: programKey) ?? "apple.terminal")
-                            .font(.k9Icon((size * 0.52).rounded(), weight: .semibold))
-                            .foregroundStyle(isSelected ? K9TextColor.onSelection : K9TextColor.secondary)
-                    }
-                }
-            }
-            .frame(width: side, height: side)
-        }
-    }
-}
-
-private struct LiveRexStackedProgramBadge: View {
-    let programKeys: [String?]
-    let paneCount: Int
-    let isSelected: Bool
-    var size: CGFloat = 18
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let clampedCount = max(1, paneCount)
-        let side = K9TextScale.shared.scaled(size)
-        let slotWidth = K9TextScale.shared.scaled(size + 4)
-        if clampedCount <= 1 {
-            LiveRexProgramBadge(
-                programKey: programKeys.first ?? nil,
-                isSelected: isSelected,
-                size: size
-            )
-            .frame(width: slotWidth, height: side, alignment: .center)
-        } else {
-            let visibleCount = min(clampedCount, 3)
-            let cardSize = max(12, size - 2)
-            let cardSide = K9TextScale.shared.scaled(cardSize)
-            let spread = CGFloat(K9TextScale.shared.percent) / 100
-            let corner = (cardSide * 0.27).rounded()
-
-            ZStack {
-                ForEach((0..<visibleCount).reversed(), id: \.self) { depth in
-                    let key: String? = depth < programKeys.count ? programKeys[depth] : nil
-                    ZStack {
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .fill(isSelected ? K9Surface.selectedContentFill : K9Surface.listBackground(colorScheme))
-
-                        LiveRexProgramBadge(
-                            programKey: key,
-                            isSelected: isSelected,
-                            size: cardSize
-                        )
-                        .opacity(depth == 0 ? 1 : (depth == 1 ? 0.94 : 0.88))
-
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(cardRimColor(depth: depth), lineWidth: 0.5)
-                    }
-                    .frame(width: cardSide, height: cardSide)
-                    .scaleEffect(cardScale(forDepth: depth))
-                    .rotationEffect(.degrees(cardRotation(forDepth: depth, total: visibleCount)))
-                    .offset(
-                        x: cardXOffset(forDepth: depth, total: visibleCount) * spread,
-                        y: cardYOffset(forDepth: depth, total: visibleCount) * spread
-                    )
-                }
-            }
-            .frame(width: slotWidth, height: side, alignment: .center)
-        }
-    }
-
-    private func cardScale(forDepth depth: Int) -> CGFloat {
-        switch depth {
-        case 0: return 1.0
-        case 1: return 0.88
-        default: return 0.78
-        }
-    }
-
-    private func cardRotation(forDepth depth: Int, total: Int) -> Double {
-        if total == 2 {
-            return depth == 0 ? 0 : 7.0
-        }
-        switch depth {
-        case 0: return 0
-        case 1: return 5.5
-        default: return 11.0
-        }
-    }
-
-    private func cardXOffset(forDepth depth: Int, total: Int) -> CGFloat {
-        if total == 2 {
-            return depth == 0 ? -2.2 : 2.6
-        }
-        switch depth {
-        case 0: return -2.8
-        case 1: return 0.8
-        default: return 3.6
-        }
-    }
-
-    private func cardYOffset(forDepth depth: Int, total: Int) -> CGFloat {
-        if total == 2 {
-            return depth == 0 ? 0.8 : -1.0
-        }
-        switch depth {
-        case 0: return 1.0
-        case 1: return -0.3
-        default: return -1.5
-        }
-    }
-
-    private func cardRimColor(depth: Int) -> Color {
-        if isSelected {
-            return Color.white.opacity(depth == 0 ? 0.42 : 0.24)
-        }
-        if colorScheme == .dark {
-            return Color.white.opacity(depth == 0 ? 0.22 : 0.14)
-        }
-        return Color.black.opacity(depth == 0 ? 0.14 : 0.10)
-    }
-}
-
 struct LiveRexCanvasBackground: View {
     @ObservedObject var viewState: TerminalViewState
 
@@ -1260,7 +1094,7 @@ struct LiveRexSurfaceContainer: View {
                                 symbolName: "arrow.clockwise"
                             )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.k9Filled)
                         .controlSize(.small)
                     }
                 }
@@ -1306,8 +1140,8 @@ private struct LiveRexRenameTabSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            K9SheetHeader(symbolName: "pencil", title: String(localized: "Rename Tab"), onClose: onCancel) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
+            K9SheetHeader(title: String(localized: "Rename Tab"), onClose: onCancel) {
                 EmptyView()
             }
 
@@ -1316,7 +1150,7 @@ private struct LiveRexRenameTabSheet: View {
                 hint: String(localized: "Leave empty to restore the default title.")
             ) {
                 TextField("", text: $titleText)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(K9FieldStyle())
                     .font(.k9(.body))
                     .focused($isFieldFocused)
                     .onSubmit {
@@ -1324,11 +1158,8 @@ private struct LiveRexRenameTabSheet: View {
                     }
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Rename Tab"),
-                primarySymbol: "pencil",
                 onCancel: onCancel,
                 onPrimary: {
                     onSubmit(titleText)
@@ -1360,7 +1191,6 @@ private struct LiveRexRailRowView: View, Equatable {
     let canMoveDown: Bool
     let destinations: [LiveRexSessionDestination]
     let isSelected: Bool
-    let isWindowKey: Bool
     let colorScheme: ColorScheme
     let onSelect: () -> Void
     let onRename: () -> Void
@@ -1390,59 +1220,21 @@ private struct LiveRexRailRowView: View, Equatable {
             && lhs.canMoveDown == rhs.canMoveDown
             && lhs.destinations == rhs.destinations
             && lhs.isSelected == rhs.isSelected
-            && lhs.isWindowKey == rhs.isWindowKey
             && lhs.colorScheme == rhs.colorScheme
-    }
-
-    private var isEmphasized: Bool {
-        isSelected && isWindowKey
     }
 
     var body: some View {
         Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 8) {
-                unreadDot
-
-                LiveRexStackedProgramBadge(
-                    programKeys: paneProgramKeys,
-                    paneCount: paneCount,
-                    isSelected: isEmphasized,
-                    size: 18
-                )
-
-                Group {
-                    if let taskStatus {
-                        ViewThatFits(in: .horizontal) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    titleLine
-                                    statusTag(taskStatus)
-                                }
-                                subtitleLine
-                            }
-                            VStack(alignment: .leading, spacing: 2) {
-                                titleLine
-                                subtitleLine
-                                statusTag(taskStatus)
-                            }
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            titleLine
-                            subtitleLine
-                        }
-                    }
-                }
-                .mask {
-                    K9TrailingFadeMask(isActive: isHovered)
-                }
-            }
-            .padding(.horizontal, 8)
+            lines
+            .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                unreadDot
+                    .padding(.leading, 2)
+            }
             .background(
                 K9RowBackground(
-                    kind: .content(isWindowKey: isWindowKey),
                     isSelected: isSelected,
                     isHovered: isHovered,
                     colorScheme: colorScheme
@@ -1452,15 +1244,15 @@ private struct LiveRexRailRowView: View, Equatable {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: subtitle == nil ? .trailing : .bottomTrailing) {
             if isHovered {
                 K9RowHoverButton(
                     symbolName: "xmark",
                     help: String(localized: "Close Tab"),
-                    isOnAccent: isEmphasized,
                     action: onClose
                 )
                 .padding(.trailing, 6)
+                .padding(.bottom, subtitle == nil ? 0 : 5)
                 .transition(.opacity)
             }
         }
@@ -1477,17 +1269,50 @@ private struct LiveRexRailRowView: View, Equatable {
     }
 
     private var secondaryColor: Color {
-        isEmphasized ? K9TextColor.onSelection : K9TextColor.secondary
+        K9TextColor.secondary
+    }
+
+    @ViewBuilder
+    private var lines: some View {
+        if let taskStatus {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        titleLine
+                        statusTag(taskStatus)
+                    }
+                    subtitleLine
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    titleLine
+                    subtitleLine
+                    statusTag(taskStatus)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                if subtitle == nil, isHovered {
+                    titleLine.mask(K9TrailingFadeMask(isActive: true))
+                } else {
+                    titleLine
+                }
+                subtitleLine
+            }
+        }
     }
 
     private var titleLine: some View {
         HStack(spacing: 6) {
             Text(verbatim: title)
                 .font(.k9(.body, weight: .medium))
-                .foregroundStyle(isEmphasized ? Color.white : K9TextColor.primary)
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
+
+            if subtitle == nil {
+                programGlyphs
+            }
 
             Spacer(minLength: 0)
 
@@ -1503,8 +1328,7 @@ private struct LiveRexRailRowView: View, Equatable {
                 K9AgentIndicatorView(
                     mark: agentStatus.mark,
                     label: agentStatus.label,
-                    message: agentStatus.message,
-                    inverted: isEmphasized
+                    message: agentStatus.message
                 )
             }
 
@@ -1521,12 +1345,40 @@ private struct LiveRexRailRowView: View, Equatable {
     private var subtitleLine: some View {
         if let subtitle {
             let isLocalShell = descriptor.kind.isLocalShell
-            Text(verbatim: subtitle)
-                .font(.k9(.meta, design: isLocalShell ? .monospaced : nil))
+            HStack(spacing: 5) {
+                programGlyphs
+                let text = Text(verbatim: subtitle)
+                    .font(.k9(.meta, design: isLocalShell ? .monospaced : nil))
+                    .foregroundStyle(secondaryColor)
+                    .lineLimit(1)
+                    .truncationMode(isLocalShell ? .middle : .tail)
+                    .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if isHovered {
+                    text.mask(K9TrailingFadeMask(isActive: true))
+                } else {
+                    text
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var programGlyphs: some View {
+        let panes = (0..<min(max(1, paneCount), 3)).map { $0 < paneProgramKeys.count ? paneProgramKeys[$0] : nil }
+        let hasKnownProgram = panes.contains { LiveRexProgramGlyph.isKnown($0) }
+        if panes.count > 1, !hasKnownProgram {
+            Image(systemName: "rectangle.split.2x1")
+                .font(.k9Icon(K9IconSize.mini, weight: .medium))
+                .k9IconSlot(12, height: 12)
                 .foregroundStyle(secondaryColor)
-                .lineLimit(1)
-                .truncationMode(isLocalShell ? .middle : .tail)
-                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
+        } else if hasKnownProgram {
+            HStack(spacing: 3) {
+                ForEach(panes.indices, id: \.self) { index in
+                    LiveRexProgramGlyph(programKey: panes[index], size: 12)
+                }
+            }
+            .foregroundStyle(secondaryColor)
         }
     }
 
@@ -1534,16 +1386,14 @@ private struct LiveRexRailRowView: View, Equatable {
         K9MiniTag(
             text: status.displayLabel,
             symbolName: status.symbolName,
-            hue: status.tone.hue,
-            inverted: isEmphasized,
-            colorScheme: colorScheme
+            hue: status.tone.hue
         )
     }
 
     private var unreadDot: some View {
         Circle()
-            .fill(isEmphasized ? Color.white : K9Hue.blue.symbolColor)
-            .frame(width: 7, height: 7)
+            .fill(K9Hue.blue.symbolColor)
+            .k9IconSlot(6, height: 6)
             .opacity(unreadHelp == nil ? 0 : 1)
             .k9Help(unreadHelp)
             .accessibilityElement(children: .ignore)

@@ -54,7 +54,6 @@ struct ProjectDocumentChangesView: View {
                 Text(verbatim: sign(line.kind))
                     .frame(width: K9TextScale.shared.scaled(10), alignment: .leading)
                 Text(verbatim: line.text.isEmpty ? " " : line.text)
-                    .strikethrough(line.kind == .removed)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.k9(.caption, design: .monospaced))

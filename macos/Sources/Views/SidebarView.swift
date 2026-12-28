@@ -2,45 +2,28 @@ import SwiftUI
 
 struct SidebarView: View {
     @Bindable var store: K9Store
-    var showsTopWordmark: Bool = false
     var onSelectNavigation: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.controlActiveState) private var controlActiveState
     @State private var isSearchingConversations = false
     @State private var conversationQuery = ""
     @FocusState private var isConversationSearchFocused: Bool
 
-    private var isWindowKey: Bool {
-        controlActiveState == .key || controlActiveState == .active
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .leading) {
-                K9WindowDragArea()
-                if showsTopWordmark {
-                    Text("K9")
-                        .font(.k9(.micro, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .padding(.leading, 112)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(height: K9Surface.topChromeHeight)
+            K9WindowDragArea()
+                .frame(height: K9Surface.topChromeHeight)
 
             SidebarScopeSwitcher(
                 store: store,
                 onSelectNavigation: onSelectNavigation
             )
             .padding(.horizontal, 8)
-            .padding(.top, 2)
-            .padding(.bottom, 10)
+            .padding(.bottom, 12)
 
             let previews = visiblePreviews
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 20) {
                 queuesSection
                 if !previews.isEmpty {
                     previewsSection(previews)
@@ -50,18 +33,15 @@ struct SidebarView: View {
 
             conversationsHeader
                 .padding(.horizontal, 8)
-                .padding(.top, 14)
+                .padding(.top, 20)
 
             ScrollView(.vertical, showsIndicators: false) {
                 conversationsList
                     .padding(.horizontal, 8)
                     .padding(.bottom, 14)
             }
+            .k9ScrollEdgeFade(K9Surface.baseBackground(colorScheme), top: 28, bottom: 40)
             .frame(maxHeight: .infinity)
-
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
 
             VStack(alignment: .leading, spacing: 2) {
                 if store.showsFinishSetup {
@@ -85,10 +65,10 @@ struct SidebarView: View {
                 )
             }
             .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
         }
-        .background(K9Surface.sidebarBackground(colorScheme))
+        .background(K9Surface.baseBackground(colorScheme))
     }
 
     private var queuesSection: some View {
@@ -116,11 +96,11 @@ struct SidebarView: View {
 
     private func navSectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.k9(.micro, weight: .semibold))
-            .foregroundStyle(K9TextColor.secondary)
+            .font(.k9(.meta, weight: .medium))
+            .foregroundStyle(K9TextColor.tertiary)
             .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
+            .padding(.top, 18)
+            .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -153,8 +133,8 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 2) {
                 Text(store.showsArchivedWorkbenchSessions ? String(localized: "Archived Conversations") : K9Tab.workbench.title)
-                    .font(.k9(.micro, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
@@ -185,6 +165,7 @@ struct SidebarView: View {
                 }
             }
             .padding(.leading, 8)
+            .padding(.trailing, 3)
             .frame(minHeight: 24)
 
             if isSearchingConversations {
@@ -226,7 +207,6 @@ struct SidebarView: View {
         let unreadIds = store.unreadWorkbenchSessionIds
         let offlineReason = store.offlineReason
         let isServerStopped = store.connectionState == .serverStopped
-        let windowKey = isWindowKey
         let scheme = colorScheme
         let reduced = reduceMotion
 
@@ -238,7 +218,6 @@ struct SidebarView: View {
                 SidebarConversationRow(
                     session: session,
                     isSelected: isWorkbenchTab && selectedSessionId == session.id,
-                    isWindowKey: windowKey,
                     isUnread: unreadIds.contains(session.id),
                     isServerStopped: isServerStopped,
                     offlineReason: offlineReason,
@@ -299,7 +278,6 @@ struct SidebarView: View {
             isSelected: true,
             isHovered: false,
             isUnread: false,
-            isWindowKey: isWindowKey,
             colorScheme: colorScheme,
             reduceMotion: reduceMotion
         ) {
@@ -326,14 +304,14 @@ struct SidebarView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(String(localized: "Previews"))
-                    .font(.k9(.micro, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Text(verbatim: "\(String(activeCount))/\(String(previews.count))")
-                    .font(.k9(.micro))
+                    .font(.k9(.meta))
                     .monospacedDigit()
-                    .foregroundStyle(K9TextColor.secondary)
+                    .foregroundStyle(K9TextColor.tertiary)
                     .help(activeCountText)
                     .accessibilityLabel(activeCountText)
             }
@@ -440,12 +418,12 @@ private struct SidebarTabRow: View, Equatable {
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: tab.symbolName)
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
                     .foregroundStyle(isSelected ? K9TextColor.primary : K9TextColor.secondary)
                     .k9IconSlot(18)
 
                 Text(tab.title)
-                    .font(.k9(.body, weight: .medium))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -454,7 +432,7 @@ private struct SidebarTabRow: View, Equatable {
                 if let dot {
                     Circle()
                         .fill(dot.hue.symbolColor)
-                        .frame(width: 6, height: 6)
+                        .k9IconSlot(6, height: 6)
                         .help(dot.label)
                         .accessibilityLabel(dot.label)
                 }
@@ -466,10 +444,9 @@ private struct SidebarTabRow: View, Equatable {
                 }
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: 30)
+            .frame(minHeight: K9TextScale.shared.scaled(30))
             .background(
                 K9RowBackground(
-                    kind: .place,
                     isSelected: isSelected,
                     isHovered: isHovered,
                     colorScheme: colorScheme
@@ -495,7 +472,6 @@ private struct SidebarTabRow: View, Equatable {
 private struct SidebarConversationRow: View, Equatable {
     let session: WorkbenchSessionSummary
     let isSelected: Bool
-    let isWindowKey: Bool
     let isUnread: Bool
     let isServerStopped: Bool
     let offlineReason: String?
@@ -510,7 +486,6 @@ private struct SidebarConversationRow: View, Equatable {
     static func == (lhs: SidebarConversationRow, rhs: SidebarConversationRow) -> Bool {
         lhs.session == rhs.session
             && lhs.isSelected == rhs.isSelected
-            && lhs.isWindowKey == rhs.isWindowKey
             && lhs.isUnread == rhs.isUnread
             && lhs.isServerStopped == rhs.isServerStopped
             && lhs.offlineReason == rhs.offlineReason
@@ -519,7 +494,6 @@ private struct SidebarConversationRow: View, Equatable {
     }
 
     var body: some View {
-        let isEmphasized = isSelected && isWindowKey
         let stamp = K9Formatter.formatListStamp(session.updatedAt)
 
         Button(action: onSelect) {
@@ -529,11 +503,10 @@ private struct SidebarConversationRow: View, Equatable {
                 isSelected: isSelected,
                 isHovered: isHovered,
                 isUnread: isUnread,
-                isWindowKey: isWindowKey,
                 colorScheme: colorScheme,
                 reduceMotion: reduceMotion
             ) {
-                indicator(isEmphasized: isEmphasized)
+                indicator
             }
         }
         .buttonStyle(.plain)
@@ -571,17 +544,16 @@ private struct SidebarConversationRow: View, Equatable {
     }
 
     @ViewBuilder
-    private func indicator(isEmphasized: Bool) -> some View {
+    private var indicator: some View {
         if let waitingText {
-            K9AgentIndicatorView(mark: .blocked, label: waitingText, inverted: isEmphasized)
+            K9AgentIndicatorView(mark: .blocked, label: waitingText)
         } else if isWorking {
             K9AgentIndicatorView(
                 mark: .working,
-                label: WorkbenchFormat.activityLabel(session.activity),
-                inverted: isEmphasized
+                label: WorkbenchFormat.activityLabel(session.activity)
             )
         } else if isUnread {
-            K9AgentIndicatorView(mark: .replied, label: String(localized: "New reply"), inverted: isEmphasized)
+            K9AgentIndicatorView(mark: .replied, label: String(localized: "New reply"))
         }
     }
 
@@ -605,37 +577,30 @@ private struct SidebarConversationRowLabel<Indicator: View>: View {
     let isSelected: Bool
     let isHovered: Bool
     let isUnread: Bool
-    let isWindowKey: Bool
     let colorScheme: ColorScheme
     let reduceMotion: Bool
     @ViewBuilder let indicator: () -> Indicator
 
     var body: some View {
-        let isEmphasized = isSelected && isWindowKey
-        HStack(alignment: .center, spacing: 6) {
-            ZStack {
-                indicator()
-            }
-            .k9IconSlot(12, height: 12)
+        HStack(alignment: .center, spacing: 8) {
             Text(title)
-                .font(.k9(.body, weight: isUnread ? .semibold : .medium))
-                .foregroundStyle(isEmphasized ? Color.white : K9TextColor.primary)
+                .font(.k9(.body, weight: isUnread ? .semibold : .regular))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            indicator()
             Text(stamp)
                 .font(.k9(.meta))
                 .monospacedDigit()
-                .foregroundStyle(isEmphasized ? K9TextColor.onSelection : K9TextColor.tertiary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
                 .fixedSize()
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 8)
-        .frame(minHeight: 28)
+        .padding(.horizontal, 8)
+        .frame(minHeight: K9TextScale.shared.scaled(30))
         .background(
             K9RowBackground(
-                kind: .content(isWindowKey: isWindowKey),
                 isSelected: isSelected,
                 isHovered: isHovered,
                 colorScheme: colorScheme
@@ -663,28 +628,27 @@ private struct SidebarArchiveToggleRow: View, Equatable {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: showsArchived ? "chevron.left" : "archivebox")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .k9IconSlot(12, height: 12)
+                if showsArchived {
+                    Image(systemName: "chevron.left")
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                }
                 Text(showsArchived ? String(localized: "Back to Conversations") : String(localized: "Archived"))
                     .font(.k9(.caption))
                     .lineLimit(1)
+                Spacer(minLength: 0)
                 if count > 0 {
                     K9CountBadge(count: count)
                 }
-                Spacer(minLength: 0)
             }
             .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
-            .padding(.leading, 6)
-            .padding(.trailing, 8)
-            .frame(minHeight: 26)
+            .padding(.horizontal, 8)
+            .frame(minHeight: K9TextScale.shared.scaled(30))
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
         .buttonStyle(.plain)
-        .padding(.top, 2)
         .onHover { hovering in
             if isHovered != hovering {
                 isHovered = hovering
@@ -703,12 +667,12 @@ private struct SidebarFinishSetupRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "checklist")
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
                     .foregroundStyle(K9TextColor.secondary)
                     .k9IconSlot(18)
 
                 Text("Finish Setup")
-                    .font(.k9(.body, weight: .medium))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -716,13 +680,13 @@ private struct SidebarFinishSetupRow: View {
 
                 Circle()
                     .fill(K9Hue.amber.symbolColor)
-                    .frame(width: 6, height: 6)
+                    .k9IconSlot(6, height: 6)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: 30)
+            .frame(minHeight: K9TextScale.shared.scaled(30))
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
@@ -760,13 +724,13 @@ private struct SidebarPreviewRow: View, Equatable {
         Button(action: onToggle) {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "globe")
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
                     .foregroundStyle(isActive ? K9TextColor.primary : K9TextColor.secondary)
                     .k9IconSlot(18)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.k9(.body, weight: .medium))
+                        .font(.k9(.body))
                         .foregroundStyle(K9TextColor.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -786,7 +750,7 @@ private struct SidebarPreviewRow: View, Equatable {
                 } else {
                     Circle()
                         .fill(preview.tone.symbolColor)
-                        .frame(width: 6, height: 6)
+                        .k9IconSlot(6, height: 6)
                         .help(preview.displayLabel)
                         .accessibilityHidden(true)
                 }
@@ -795,7 +759,6 @@ private struct SidebarPreviewRow: View, Equatable {
             .padding(.vertical, 6)
             .background(
                 K9RowBackground(
-                    kind: .place,
                     isSelected: isActive,
                     isHovered: isHovered,
                     colorScheme: colorScheme
@@ -852,7 +815,6 @@ private struct SidebarSimulatorRow: View {
         K9PopoverMenuRow(
             title: sim.name,
             subtitle: "\(numberText ?? String(sim.udid.prefix(8))) · \(sim.displayLabel)",
-            symbolName: "iphone",
             tone: sim.tone,
             toneLabel: sim.displayLabel,
             isSelected: isActive,
@@ -891,12 +853,12 @@ private struct SidebarSimulatorFooterRow: View {
         } label: {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: "iphone")
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
                     .foregroundStyle(K9TextColor.secondary)
                     .k9IconSlot(18)
                 Text(String(localized: "Simulators"))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.primary)
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Spacer(minLength: 0)
@@ -908,14 +870,13 @@ private struct SidebarSimulatorFooterRow: View {
                 }
                 .font(.k9(.meta))
                 .monospacedDigit()
-                .foregroundStyle(K9TextColor.secondary)
+                .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: 28)
+            .frame(minHeight: K9TextScale.shared.scaled(28))
             .background(
                 K9RowBackground(
-                    kind: .place,
                     isSelected: isSimulatorPopoverPresented,
                     isHovered: isHovered,
                     colorScheme: colorScheme
@@ -996,7 +957,8 @@ private struct SidebarServerFooterView: View {
             settingsButton
         }
         .padding(.leading, 8)
-        .frame(minHeight: 28)
+        .padding(.trailing, 3)
+        .frame(minHeight: K9TextScale.shared.scaled(28))
     }
 
     private var isInTransit: Bool {
@@ -1019,31 +981,32 @@ private struct SidebarServerFooterView: View {
                     } else {
                         Circle()
                             .fill(store.connectionState.tone.symbolColor)
-                            .frame(width: 7, height: 7)
+                            .k9IconSlot(7, height: 7)
                     }
                 }
                 .k9IconSlot(18)
 
                 Text(isInTransit ? store.connectionState.statusLine : String(localized: "K9 Server"))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.primary)
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .padding(.leading, 10)
                     .layoutPriority(1)
 
-                Spacer(minLength: 4)
-
                 if !isInTransit {
                     ViewThatFits(in: .horizontal) {
                         Text(store.connectionState.statusLine)
                             .font(.k9(.meta))
-                            .foregroundStyle(K9TextColor.secondary)
+                            .foregroundStyle(K9TextColor.tertiary)
                             .lineLimit(1)
                         Color.clear
                             .frame(width: 0, height: 0)
                     }
+                    .padding(.leading, 8)
                 }
+
+                Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
             .help(statusText)
@@ -1073,12 +1036,10 @@ private struct SidebarServerFooterView: View {
                     .hidden()
                 Text(isConnected ? String(localized: "Stop") : String(localized: "Start"))
             }
-            .font(.k9(.caption, weight: .medium))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.k9Filled)
         .controlSize(.small)
         .fixedSize()
-        .padding(.leading, 4)
         .layoutPriority(2)
         .disabled(store.isPerformingAction)
         .help(label)
@@ -1105,7 +1066,7 @@ private struct SidebarServerFooterView: View {
             if problemCount > 0 {
                 Circle()
                     .fill(K9Hue.amber.symbolColor)
-                    .frame(width: 6, height: 6)
+                    .k9IconSlot(6, height: 6)
                     .padding(2)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)

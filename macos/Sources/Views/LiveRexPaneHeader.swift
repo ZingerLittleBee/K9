@@ -394,9 +394,13 @@ struct LiveRexPaneHeader: View {
     }
 }
 
-private struct LiveRexProgramGlyph: View {
+struct LiveRexProgramGlyph: View {
     let programKey: String?
     let size: CGFloat
+
+    static func isKnown(_ programKey: String?) -> Bool {
+        K9HarnessMark.artwork(for: programKey) != nil || LiveRexProgramSymbol.name(for: programKey) != nil
+    }
 
     var body: some View {
         let side = K9TextScale.shared.scaled(size)

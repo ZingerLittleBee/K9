@@ -27,7 +27,7 @@ struct DiskAuditCardView: View {
     }
 
     var body: some View {
-        K9SectionCard(title: String(localized: "Worktree & Simulator Disk Audit"), symbolName: "internaldrive") {
+        K9Section(title: String(localized: "Worktree & Simulator Disk Audit")) {
             K9FlowLayout(spacing: 8, lineSpacing: 6) {
                 if let report {
                     K9MetaTag(text: String(localized: "\(K9Formatter.formatBytes(report.reclaimableBytes)) reclaimable"))
@@ -42,7 +42,7 @@ struct DiskAuditCardView: View {
                         isLoading: store.isAuditingDisk
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
                 .k9Disabled(store.offlineReason, when: store.isAuditingDisk || store.isCleaningDisk)
@@ -56,7 +56,7 @@ struct DiskAuditCardView: View {
                         isLoading: store.isCleaningDisk
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .fixedSize(horizontal: true, vertical: false)
                 .k9Disabled(cleanUpDisabledReason, when: store.isAuditingDisk || store.isCleaningDisk)
@@ -193,7 +193,7 @@ struct DiskAuditCardView: View {
     }
 
     private func safeItemsList(_ report: DiskAuditReport) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(report.worktrees.filter { $0.bucket == .safe }) { item in
                 auditItemRow(
                     category: String(localized: "Worktree"),
@@ -234,7 +234,7 @@ struct DiskAuditCardView: View {
     private func tile(_ label: String, value: String, detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.k9(.meta, weight: .semibold))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Text(value)
@@ -249,9 +249,7 @@ struct DiskAuditCardView: View {
                     .lineLimit(1)
             }
         }
-        .padding(K9Layout.wellInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .k9WellSurface()
         .accessibilityElement(children: .combine)
     }
 
@@ -263,14 +261,13 @@ struct DiskAuditCardView: View {
         bytes: Int64
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            K9MetaTag(text: category)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(.k9(.caption, weight: .medium, design: isMonospaced ? .monospaced : .default))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(detail)
+                Text(verbatim: "\(category) · \(detail)")
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
@@ -284,7 +281,5 @@ struct DiskAuditCardView: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-        .padding(K9Layout.wellInset)
-        .k9WellSurface()
     }
 }

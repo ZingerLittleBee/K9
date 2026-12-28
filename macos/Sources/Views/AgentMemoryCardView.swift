@@ -11,7 +11,7 @@ struct AgentMemoryLoadErrorCallout: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
             .k9Disabled(store.offlineReason)
         }
@@ -49,9 +49,8 @@ struct AgentMemoryCardView: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "Agent Memory"),
-            symbolName: "brain",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
@@ -69,13 +68,15 @@ struct AgentMemoryCardView: View {
                         symbolName: "xmark.circle.fill"
                     )
                 }
-                K9MetaTag(text: String(localized: "\(String(count(.active))) in use"))
-                K9MetaTag(text: String(localized: "\(String(count(.watch))) watched"))
+                K9MetaTag(text: [
+                    String(localized: "\(String(count(.active))) in use"),
+                    String(localized: "\(String(count(.watch))) watched")
+                ].joined(separator: " · "))
             } else {
                 K9StatusBadge(text: String(localized: "Off"), tone: .gray)
             }
         } content: {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                 if let loadError = store.agentMemoryLoadError {
                     AgentMemoryLoadErrorCallout(store: store, message: loadError)
                 }
@@ -141,7 +142,7 @@ struct AgentMemoryCardView: View {
         } label: {
             K9ActionButtonLabel(title: String(localized: "Open Settings"), symbolName: K9Tab.settings.symbolName)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.k9Filled)
         .controlSize(.small)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -182,12 +183,17 @@ struct AgentMemoryCardView: View {
     @ViewBuilder
     private func entryGroup(_ title: String, _ project: AgentMemoryProject, _ entries: [AgentMemoryEntry]) -> some View {
         if !entries.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: report.projects.count > 1 ? "\(project.name) · \(title)" : title)
-                    .font(.k9(.meta, weight: .semibold))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                     .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 2)
                 ForEach(entries) { entry in
+                    if entry.id != entries.first?.id {
+                        K9RowDivider()
+                            .padding(.horizontal, -K9Layout.cardInset)
+                    }
                     AgentMemoryRow(
                         entry: entry,
                         repositoryLabel: repositoryLabel(for: entry),
@@ -231,18 +237,8 @@ private struct AgentMemoryRow: View {
                             .foregroundStyle(K9TextColor.primary)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                            K9MetaTag(text: entry.topic)
-                            if entry.source == .maintainer {
-                                K9MetaTag(text: String(localized: "Your Words"))
-                            }
-                            if let repositoryLabel {
-                                K9MetaTag(text: repositoryLabel)
-                            }
-                            K9MetaTag(text: String(localized: "Seen \(String(entry.evidence.count))×"))
-                            if entry.shown > 0 {
-                                K9MetaTag(text: String(localized: "Given to \(entry.shown) runs"))
-                            }
+                        K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
+                            K9MetaTag(text: facts)
                             if entry.recurred > 0 {
                                 K9MetaTag(
                                     text: String(localized: "Failed again in \(entry.recurred) runs"),
@@ -268,9 +264,20 @@ private struct AgentMemoryRow: View {
                     .padding(.leading, K9TextScale.shared.scaled(12) + 8)
             }
         }
-        .padding(K9Layout.wellInset)
+        .padding(.vertical, K9Layout.wellInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .k9WellSurface()
+    }
+
+    private var facts: String {
+        [
+            entry.topic,
+            entry.source == .maintainer ? String(localized: "Your Words") : nil,
+            repositoryLabel,
+            String(localized: "Seen \(String(entry.evidence.count))×"),
+            entry.shown > 0 ? String(localized: "Given to \(entry.shown) runs") : nil
+        ]
+        .compactMap(\.self)
+        .joined(separator: " · ")
     }
 
     private var details: some View {

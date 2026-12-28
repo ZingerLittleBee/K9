@@ -36,6 +36,7 @@ struct ProjectDocumentEditor: View {
     let project: ProjectSummary
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var document: ProjectDocumentPayload?
     @State private var text: String = ""
@@ -196,9 +197,8 @@ struct ProjectDocumentEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             K9SheetHeader(
-                symbolName: "doc.text",
                 title: String(localized: "Shared Document"),
                 onClose: requestClose
             ) {
@@ -207,8 +207,7 @@ struct ProjectDocumentEditor: View {
                         .lineLimit(1)
                     if !project.instructionsPath.isEmpty {
                         Text(verbatim: project.instructionsPath)
-                            .font(.k9(.meta, weight: .medium, design: .monospaced))
-                            .foregroundStyle(K9TextColor.tertiary)
+                            .font(.k9(.meta, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -220,6 +219,7 @@ struct ProjectDocumentEditor: View {
                 K9SegmentedControl(options: modeOptions, selection: mode.rawValue) { id in
                     mode = Mode(rawValue: id) ?? .edit
                 }
+                .padding(.leading, -K9SegmentedControl.inset)
                 if isLoading, document != nil {
                     K9Spinner()
                 }
@@ -240,6 +240,7 @@ struct ProjectDocumentEditor: View {
                 SettingsActionButton(
                     title: String(localized: "Open in Editor"),
                     symbolName: "arrow.up.forward.app",
+                    isQuiet: true,
                     isEnabled: store.offlineReason == nil,
                     disabledReason: store.offlineReason
                 ) {
@@ -248,11 +249,13 @@ struct ProjectDocumentEditor: View {
                 SettingsActionButton(
                     title: String(localized: "Reveal in Finder"),
                     symbolName: "folder",
+                    isQuiet: true,
                     isEnabled: store.offlineReason == nil,
                     disabledReason: store.offlineReason
                 ) {
                     showFile(reveal: true)
                 }
+                .padding(.trailing, -K9QuietButtonStyle.inset)
             }
 
             if isDraftPanelVisible {
@@ -305,11 +308,8 @@ struct ProjectDocumentEditor: View {
                 K9InlineError(message: saveError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Save"),
-                primarySymbol: "checkmark",
                 isSubmitting: isSaving,
                 isPrimaryEnabled: canSave,
                 primaryHelp: saveBlockedReason,
@@ -392,23 +392,37 @@ struct ProjectDocumentEditor: View {
             } else {
                 switch mode {
                 case .edit:
-                    TextEditor(text: $text)
-                        .font(.k9(.caption, design: .monospaced))
-                        .padding(6)
-                        .scrollContentBackground(.hidden)
-                        .disabled(isDrafting)
+                    textEditor
                 case .preview:
                     preview
+                        .k9ScrollEdgeFade(K9Surface.wellBackground(colorScheme))
                 case .changes:
                     ProjectDocumentChangesView(
                         old: showingOriginal ? text : (textBeforeDraft ?? text),
                         new: showingOriginal ? (draftText ?? text) : text
                     )
+                    .k9ScrollEdgeFade(K9Surface.wellBackground(colorScheme))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .k9InputSurface(isEditor: true)
+        .clipShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
+        .k9InputSurface(radius: K9Radius.block)
+    }
+
+    private var textEditor: some View {
+        let color = K9Surface.wellBackground(colorScheme)
+        let bottomHeight = K9TextScale.shared.scaled(28)
+        return TextEditor(text: $text)
+            .font(.k9(.caption, design: .monospaced))
+            .contentMargins(.bottom, bottomHeight, for: .scrollContent)
+            .padding(.horizontal, 6)
+            .padding(.top, 10)
+            .scrollContentBackground(.hidden)
+            .disabled(isDrafting)
+            .overlay(alignment: .bottom) {
+                K9EdgeFade(color: color, side: .bottom, height: bottomHeight, solidFraction: 0)
+            }
     }
 
     @ViewBuilder

@@ -34,38 +34,6 @@ struct SideChatStarGlyph: Shape {
     }
 }
 
-private enum SideChatPalette {
-    static func islandTint(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 34 / 255, green: 37 / 255, blue: 45 / 255).opacity(0.70)
-            : Color.white.opacity(0.78)
-    }
-
-    static func islandHoverTint(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 30 / 255, green: 32 / 255, blue: 39 / 255).opacity(0.86)
-            : Color(red: 252 / 255, green: 253 / 255, blue: 255 / 255).opacity(0.92)
-    }
-
-    static func floatingTint(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 29 / 255, green: 30 / 255, blue: 34 / 255).opacity(0.88)
-            : Color(red: 252 / 255, green: 252 / 255, blue: 254 / 255).opacity(0.92)
-    }
-
-    static func glassBorder(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color.white.opacity(0.16)
-            : Color.black.opacity(0.11)
-    }
-
-    static func specularTop(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color.white.opacity(0.28)
-            : Color.white.opacity(0.96)
-    }
-}
-
 struct SideChatView: View {
     @Bindable var store: K9Store
     let windowWidth: CGFloat
@@ -93,7 +61,6 @@ struct SideChatView: View {
     @State private var idleDockTask: Task<Void, Never>?
     @State private var outsideClickMonitor: Any?
     @State private var interactionNonce: Int = 0
-    @State private var sheenAngle: Double = 0
 
     private static let stageCoordinateSpace = "k9-sidechat-stage"
     private static let idleAutoDockSeconds: Double = 6.0
@@ -101,7 +68,10 @@ struct SideChatView: View {
     private static let defaultFloatingHeight: CGFloat = 520
     private static let minFloatingWidth: CGFloat = 320
     private static let minFloatingHeight: CGFloat = 340
-    private static let edgeInset: CGFloat = 12
+    private static let edgeInset: CGFloat = K9Layout.floatingInset
+    private static var pillHeight: CGFloat { K9TextScale.shared.scaled(28) }
+    static var pillStripHeight: CGFloat { pillHeight + 12 }
+    private static let panelRadius = K9Radius.panel + K9Layout.panelMargin
 
     private var stageMinX: CGFloat {
         sidebarOccupiedWidth
@@ -119,11 +89,36 @@ struct SideChatView: View {
         K9Surface.topChromeHeight + 12
     }
 
+    private var isOnTaskPage: Bool {
+        store.selectedTab.showsTaskList && store.activeInspectorTask != nil
+    }
+
+    private var isInActionBar: Bool {
+        isOnTaskPage && store.isSideChatPillInActionBar && !isDraggingIsland
+    }
+
     private var dockedBottomSafeInset: CGFloat {
-        if store.selectedTab.showsTaskList && store.activeInspectorTask != nil {
-            return store.inspectorTab == .agent ? 140 + K9TextScale.shared.scaled(stageWidth < 760 ? 88 : 58) : 64
+        if store.selectedTab == .liveRex {
+            return K9Layout.panelMargin + (Self.pillStripHeight - Self.pillHeight) / 2
         }
-        return Self.edgeInset
+        guard isOnTaskPage else { return Self.edgeInset }
+        if store.sideChatDockSide == .right {
+            return K9Layout.panelMargin + (K9Layout.actionBarHeight - Self.pillHeight) / 2
+        }
+        let aboveBar = K9Layout.panelMargin + K9Layout.actionBarHeight + 8
+        return store.inspectorTab == .agent
+            ? aboveBar + 76 + K9TextScale.shared.scaled(stageWidth < 760 ? 88 : 58)
+            : aboveBar
+    }
+
+    private var expandedBottomInset: CGFloat {
+        isOnTaskPage ? K9Layout.panelMargin + K9Layout.actionBarHeight : Self.edgeInset
+    }
+
+    private var dockedTrailingInset: CGFloat {
+        isOnTaskPage
+            ? K9Layout.panelMargin + K9Layout.pageColumnInset(for: stageWidth - K9Layout.panelMargin)
+            : Self.edgeInset
     }
 
     private var maxDockedVerticalOffset: CGFloat {
@@ -143,7 +138,7 @@ struct SideChatView: View {
             height: CGFloat(store.sideChatFloatingHeight)
         )
         let maxW = max(Self.minFloatingWidth, stageWidth - Self.edgeInset * 2)
-        let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset * 2)
+        let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset - expandedBottomInset)
         return CGSize(
             width: min(max(Self.minFloatingWidth, desired.width), maxW),
             height: min(max(Self.minFloatingHeight, desired.height), maxH)
@@ -156,7 +151,7 @@ struct SideChatView: View {
         let x: CGFloat = store.sideChatDockSide == .left
             ? min(stageMinX + Self.edgeInset, maxAllowedX)
             : max(Self.edgeInset, stageMaxX - Self.edgeInset - size.width)
-        let y: CGFloat = max(topSafeInset, windowHeight - Self.edgeInset - size.height)
+        let y: CGFloat = max(topSafeInset, windowHeight - expandedBottomInset - size.height)
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
@@ -331,7 +326,7 @@ struct SideChatView: View {
         let isLeft = store.sideChatDockSide == .left
         let dragX = isDraggingIsland ? islandDragTranslation.width : 0
         let horizontalLeading = isLeft ? stageMinX + Self.edgeInset : 0
-        let horizontalTrailing = isLeft ? 0 : (windowWidth - stageMaxX) + Self.edgeInset
+        let horizontalTrailing = isLeft ? 0 : (windowWidth - stageMaxX) + dockedTrailingInset
 
         return VStack {
             Spacer(minLength: 0)
@@ -397,10 +392,6 @@ struct SideChatView: View {
         let railHeight = max(120, windowHeight - topSafeInset - 36)
         return ZStack {
             Capsule(style: .continuous)
-                .fill(K9Hue.blue.symbolColor.opacity(0.24))
-                .frame(width: 12, height: railHeight)
-                .blur(radius: 6)
-            Capsule(style: .continuous)
                 .fill(K9Hue.blue.symbolColor.opacity(0.85))
                 .frame(width: 3.5, height: railHeight)
         }
@@ -414,10 +405,19 @@ struct SideChatView: View {
         Group {
             if showsHoverBloom {
                 islandHoverBloom
-            } else if agentStatus.isBusy {
-                islandBusyPill
             } else {
-                islandCompactPill
+                Group {
+                    if agentStatus.isBusy {
+                        islandBusyPill
+                    } else {
+                        islandCompactPill
+                    }
+                }
+                .onGeometryChange(for: Double.self) { proxy in
+                    proxy.size.width.rounded(.up)
+                } action: { width in
+                    store.sideChatPillWidth = width
+                }
             }
         }
         .onHover { hovering in
@@ -447,7 +447,7 @@ struct SideChatView: View {
     private var unreadDot: some View {
         Circle()
             .fill(K9Hue.blue.symbolColor)
-            .frame(width: 6, height: 6)
+            .k9IconSlot(6, height: 6)
             .help(String(localized: "Unread Reply"))
             .accessibilityLabel(String(localized: "Unread Reply"))
     }
@@ -456,8 +456,8 @@ struct SideChatView: View {
         HStack(alignment: .center, spacing: 6) {
             statusCueView(for: agentStatus)
             SideChatStarGlyph()
-                .fill(Color.primary.opacity(0.92))
-                .frame(width: 12.5, height: 12.5)
+                .fill(K9TextColor.primary)
+                .k9IconSlot(12.5, height: 12.5)
             Text(agentStatus.displayLabel)
                 .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.primary)
@@ -466,105 +466,24 @@ struct SideChatView: View {
                 unreadDot
             }
             if case .idle = agentStatus {
-                kbdChip("⌘J")
+                shortcutHint
             }
         }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 32)
-        .background(
-            ZStack {
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                Capsule(style: .continuous)
-                    .fill(SideChatPalette.islandTint(colorScheme))
-            }
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(SideChatPalette.glassBorder(colorScheme), lineWidth: 0.75)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [SideChatPalette.specularTop(colorScheme), Color.clear],
-                        startPoint: .top,
-                        endPoint: .center
-                    ),
-                    lineWidth: 0.75
-                )
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? (isDraggingIsland ? 0.56 : 0.44) : (isDraggingIsland ? 0.22 : 0.14)),
-            radius: isDraggingIsland ? 20 : 12,
-            y: isDraggingIsland ? 10 : 5
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.26 : 0.06),
-            radius: 3,
-            y: 1
-        )
-        .contentShape(Capsule(style: .continuous))
+        .modifier(SideChatPillSurface(height: Self.pillHeight, isInActionBar: isInActionBar))
     }
 
     private var islandBusyPill: some View {
-        let accent = agentStatus.tone.symbolColor
-        return ZStack {
-            Capsule(style: .continuous)
-                .fill(
-                    AngularGradient(
-                        gradient: Gradient(stops: [
-                            .init(color: accent.opacity(0.28), location: 0.0),
-                            .init(color: accent.opacity(0.28), location: 0.55),
-                            .init(color: accent, location: 0.78),
-                            .init(color: Color.white.opacity(colorScheme == .dark ? 0.85 : 0.95), location: 0.90),
-                            .init(color: accent.opacity(0.28), location: 1.0)
-                        ]),
-                        center: .center,
-                        angle: .degrees(sheenAngle)
-                    )
-                )
-            HStack(alignment: .center, spacing: 6) {
-                statusCueView(for: agentStatus)
-                SideChatStarGlyph()
-                    .fill(Color.primary.opacity(0.92))
-                    .frame(width: 12.5, height: 12.5)
-                Text(agentStatus.displayLabel)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9TextColor.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 168, alignment: .leading)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .frame(minHeight: 30)
-            .background(
-                ZStack {
-                    Capsule(style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    Capsule(style: .continuous)
-                        .fill(SideChatPalette.islandHoverTint(colorScheme))
-                }
-            )
-            .padding(1.5)
+        HStack(alignment: .center, spacing: 8) {
+            statusCueView(for: agentStatus)
+            Text(agentStatus.displayLabel)
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 128, alignment: .leading)
         }
         .fixedSize(horizontal: true, vertical: true)
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.50 : 0.16),
-            radius: 16,
-            y: 6
-        )
-        .contentShape(Capsule(style: .continuous))
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
-                sheenAngle = 360
-            }
-        }
-        .onDisappear {
-            sheenAngle = 0
-        }
+        .modifier(SideChatPillSurface(height: Self.pillHeight, isInActionBar: isInActionBar))
     }
 
     private var islandHoverBloom: some View {
@@ -572,8 +491,8 @@ struct SideChatView: View {
             HStack(alignment: .center, spacing: 6) {
                 statusCueView(for: agentStatus)
                 SideChatStarGlyph()
-                    .fill(Color.primary.opacity(0.92))
-                    .frame(width: 12.5, height: 12.5)
+                    .fill(K9TextColor.primary)
+                    .k9IconSlot(12.5, height: 12.5)
                 Text(session?.title ?? String(localized: "New Conversation"))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.primary)
@@ -583,7 +502,7 @@ struct SideChatView: View {
                 if store.isSideChatUnread {
                     unreadDot
                 }
-                kbdChip("⌘J")
+                shortcutHint
             }
             HStack(alignment: .center, spacing: 8) {
                 if let ctx = activeContext {
@@ -600,35 +519,8 @@ struct SideChatView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(minWidth: 224, maxWidth: 268, alignment: .leading)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(SideChatPalette.islandHoverTint(colorScheme))
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.75)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [SideChatPalette.specularTop(colorScheme), Color.clear],
-                        startPoint: .top,
-                        endPoint: .center
-                    ),
-                    lineWidth: 0.75
-                )
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.56 : 0.18),
-            radius: 18,
-            y: 8
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .k9FloatingSurface(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
     }
 
     private var floatingPanelContainer: some View {
@@ -645,18 +537,15 @@ struct SideChatView: View {
                 store.isSideChatFocused = true
                 noteInteraction()
             }
-            .clipShape(RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous))
 
             VStack(spacing: 0) {
                 floatingHeader
                     .padding(.horizontal, gutter)
-                Rectangle()
-                    .fill(K9Surface.hairlineBorder(colorScheme))
-                    .frame(height: 0.5)
                 floatingBody(width: width, gutter: gutter)
                 if let activeContext {
                     contextBar(activeContext)
-                        .padding(.horizontal, gutter)
+                        .padding(.horizontal, gutter - K9Layout.raisedInset)
                         .padding(.top, 6)
                 }
                 WorkbenchComposer(
@@ -694,36 +583,17 @@ struct SideChatView: View {
                 )
                 .padding(.horizontal, gutter)
                 .padding(.top, 6)
-                .padding(.bottom, 12)
+                .padding(.bottom, K9Layout.panelMargin)
             }
             .coordinateSpace(.named(WorkbenchComposer.popupSpace))
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
-                        .fill(SideChatPalette.floatingTint(colorScheme))
-                }
-            )
-            .clipShape(RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous))
+            .background(K9Surface.panelBackground(colorScheme))
+            .clipShape(RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous)
                     .strokeBorder(
-                        isPanelDropTargeted ? Color.accentColor : SideChatPalette.glassBorder(colorScheme),
-                        lineWidth: isPanelDropTargeted ? 2 : 0.75
+                        isPanelDropTargeted ? Color.accentColor : K9Surface.strongBorder(colorScheme),
+                        lineWidth: isPanelDropTargeted ? 2 : 0.5
                     )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.bubble, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [SideChatPalette.specularTop(colorScheme).opacity(0.65), Color.clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        ),
-                        lineWidth: 0.75
-                    )
-                    .allowsHitTesting(false)
             )
             .shadow(
                 color: Color.black.opacity(colorScheme == .dark ? 0.56 : 0.18),
@@ -759,8 +629,8 @@ struct SideChatView: View {
     private var floatingHeader: some View {
         HStack(alignment: .center, spacing: 6) {
             SideChatStarGlyph()
-                .fill(Color.primary.opacity(0.92))
-                .frame(width: 13, height: 13)
+                .fill(K9TextColor.primary)
+                .k9IconSlot(13, height: 13)
 
             SideChatSessionMenu(
                 store: store,
@@ -802,15 +672,9 @@ struct SideChatView: View {
     private var headerStatus: some View {
         Group {
             if agentStatus.tone == .blue {
-                HStack(alignment: .center, spacing: 4) {
-                    K9Spinner()
-                    Text(agentStatus.displayLabel)
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .accessibilityElement(children: .combine)
+                K9Spinner()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(agentStatus.displayLabel)
             } else {
                 K9StatusBadge(text: agentStatus.displayLabel, tone: agentStatus.tone, style: .subtleDot)
             }
@@ -836,7 +700,6 @@ struct SideChatView: View {
                 columnWidth: width,
                 horizontalPadding: gutter,
                 topPadding: 12,
-                showsTopFade: false,
                 onOpenTask: { task in
                     store.jumpToTaskDetail(task)
                 },
@@ -871,53 +734,34 @@ struct SideChatView: View {
     private var startScreen: some View {
         let prompts: [(String, String, String)] = [
             (String(localized: "How is K9 doing right now?"), "gauge.with.dots.needle.33percent", String(localized: "Check Status")),
-            (String(localized: "Which tasks are stuck or failed, and why?"), "exclamationmark.triangle.fill", String(localized: "Find Stuck Tasks")),
+            (String(localized: "Which tasks are stuck or failed, and why?"), "exclamationmark.triangle", String(localized: "Find Stuck Tasks")),
             (String(localized: "What is waiting on my decision?"), "tray.full", String(localized: "Show What Waits for You"))
         ]
-        return VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-                    .frame(width: 36, height: 36)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-                    )
-                SideChatStarGlyph()
-                    .fill(Color.primary.opacity(0.9))
-                    .frame(width: 18, height: 18)
-            }
-            .accessibilityHidden(true)
-
+        return VStack(alignment: .leading, spacing: 6) {
             Text(String(localized: "workbench.intro.title", defaultValue: "Ask K9 Agent"))
-                .font(.k9(.body, weight: .semibold))
+                .font(.k9(.headline, weight: .semibold))
                 .foregroundStyle(K9TextColor.primary)
                 .accessibilityAddTraits(.isHeader)
 
             Text(String(localized: "Ask about the current terminal, task, or logs without leaving this page."))
                 .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.secondary)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 320)
 
-            VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(prompts, id: \.0) { prompt, symbol, title in
-                    Button {
+                    WorkbenchSuggestionRow(title: title, symbolName: symbol) {
                         sendQuickPrompt(prompt)
-                    } label: {
-                        K9ActionButtonLabel(title: title, symbolName: symbol)
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(store.isSendingWorkbenchMessage)
                     .help(prompt)
                 }
             }
-            .frame(maxWidth: 240)
-            .padding(.top, 4)
+            .padding(.horizontal, -12)
+            .padding(.top, 8)
         }
-        .multilineTextAlignment(.center)
+        .frame(maxWidth: 360, alignment: .leading)
         .frame(maxWidth: .infinity)
         .padding(20)
     }
@@ -961,7 +805,7 @@ struct SideChatView: View {
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Attach Context"), symbolName: "paperclip")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .help(context.label)
             } else {
@@ -981,8 +825,8 @@ struct SideChatView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("k9.sideChat.contextChip")
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -1050,7 +894,7 @@ struct SideChatView: View {
                     resizeStartSize = currentSize
                 }
                 let maxW = max(Self.minFloatingWidth, stageWidth - Self.edgeInset * 2)
-                let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset * 2)
+                let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset - expandedBottomInset)
                 let nextW = min(max(Self.minFloatingWidth, resizeStartSize.width + value.translation.width * horizontalSign), maxW)
                 let nextH = min(max(Self.minFloatingHeight, resizeStartSize.height + value.translation.height * verticalSign), maxH)
                 liveFloatingSize = CGSize(width: nextW, height: nextH)
@@ -1072,15 +916,10 @@ struct SideChatView: View {
         switch status {
         case .offline(.connecting), .offline(.disconnected):
             K9Spinner()
-        case .offline, .watching:
+        case .offline, .watching, .idle, .error:
             Circle()
                 .fill(status.tone.symbolColor)
-                .frame(width: 7, height: 7)
-        case .idle, .error:
-            Circle()
-                .fill(status.tone.symbolColor)
-                .frame(width: 7, height: 7)
-                .shadow(color: status.tone.symbolColor.opacity(0.45), radius: 3)
+                .k9IconSlot(7, height: 7)
         case .thinking:
             SideChatBreathingDot(color: status.tone.symbolColor)
         case .tool:
@@ -1090,20 +929,10 @@ struct SideChatView: View {
         }
     }
 
-    private func kbdChip(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.k9(.micro, weight: .medium))
+    private var shortcutHint: some View {
+        Text(verbatim: "⌘J")
+            .font(.k9(.meta, weight: .medium))
             .foregroundStyle(K9TextColor.tertiary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
-            )
     }
 
     private func noteInteraction() {
@@ -1272,6 +1101,28 @@ private struct SideChatSessionMenu: View {
     }
 }
 
+private struct SideChatPillSurface: ViewModifier {
+    let height: CGFloat
+    let isInActionBar: Bool
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .frame(minHeight: height)
+            .background {
+                Capsule(style: .circular)
+                    .fill(K9Surface.raisedFill(colorScheme))
+                    .k9Elevation(isInActionBar ? nil : .floating)
+            }
+            .overlay {
+                K9SurfaceEdge(shape: Capsule(style: .circular), color: K9Surface.raisedEdge(colorScheme))
+            }
+            .contentShape(Capsule(style: .circular))
+    }
+}
+
 private struct SideChatBreathingDot: View {
     let color: Color
 
@@ -1281,10 +1132,9 @@ private struct SideChatBreathingDot: View {
     var body: some View {
         Circle()
             .fill(color)
-            .frame(width: 7, height: 7)
+            .k9IconSlot(7, height: 7)
             .scaleEffect(isDimmed ? 0.82 : 1.0)
             .opacity(isDimmed ? 0.48 : 1.0)
-            .shadow(color: color.opacity(0.55), radius: 3)
             .onAppear {
                 guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) {

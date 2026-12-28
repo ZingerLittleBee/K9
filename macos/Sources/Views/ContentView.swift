@@ -76,14 +76,14 @@ struct ContentView: View {
     }
 
     private var sidebarOccupiedWidth: CGFloat {
-        showsInlineSidebar ? Self.sidebarWidth + 0.5 : 0
+        showsInlineSidebar ? K9Layout.sidebarWidth : 0
     }
 
     private var secondarySidebarOccupiedWidth: CGFloat {
         switch store.selectedTab {
         case .liveRex:
             if rightPaneWidth >= 700 && !store.terminalManager.isRailCollapsed {
-                return 248.5
+                return K9Layout.sidebarWidth
             }
             return 0
         case .overview, .prs, .issues, .evaluations, .local:
@@ -93,25 +93,31 @@ struct ContentView: View {
             let minListWidth: CGFloat = rightPaneWidth < 760 ? 228 : 260
             let minDetailWidth: CGFloat = rightPaneWidth < 760 ? 340 : 420
             let maxAllowedList = max(minListWidth, min(460, rightPaneWidth - minDetailWidth))
-            return min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList) + 1
+            return min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList)
         case .comments:
             guard rightPaneWidth >= 640 else { return 0 }
             let minList: CGFloat = 300
             let maxList = max(minList, min(560, rightPaneWidth - 400))
-            return min(max(CGFloat(commentsListWidth), minList), maxList) + 1
+            return min(max(CGFloat(commentsListWidth), minList), maxList)
         case .workbench, .runtime, .settings:
             return 0
         }
     }
 
     private var sideChatStageLeadingWidth: CGFloat {
-        sidebarOccupiedWidth + secondarySidebarOccupiedWidth
+        sidebarOccupiedWidth + (secondarySidebarOccupiedWidth > 0 ? secondarySidebarOccupiedWidth : leadingPanelMargin)
+    }
+
+    private var statusStripLeadingInset: CGFloat {
+        [.workbench, .runtime].contains(store.selectedTab) ? leadingPanelMargin : K9Layout.listInset
+    }
+
+    private var leadingPanelMargin: CGFloat {
+        showsInlineSidebar ? 0 : K9Layout.panelMargin
     }
 
     private var rightPaneWidth: CGFloat {
-        let sidebarReservation: CGFloat = showsInlineSidebar ? Self.sidebarWidth + 0.5 : 0
-        let livePanelReservation: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 0.5 : 0
-        return max(0, windowWidth - sidebarReservation - livePanelReservation)
+        max(0, windowWidth - sidebarOccupiedWidth - dockedLivePanelWidth)
     }
 
     private var showsNavigationControls: Bool {
@@ -120,7 +126,7 @@ struct ContentView: View {
 
     private var topBarTitleLeading: CGFloat {
         if showsInlineSidebar {
-            return 14
+            return K9Layout.listGutter
         }
         return showsNavigationControls ? Self.collapsedTitleLeading : Self.compactTitleLeading
     }
@@ -140,13 +146,9 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
                     if showsInlineSidebar {
-                        SidebarView(store: store, showsTopWordmark: true)
-                            .frame(width: Self.sidebarWidth)
+                        SidebarView(store: store)
+                            .frame(width: K9Layout.sidebarWidth)
                             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
-
-                        Rectangle()
-                            .fill(K9Surface.columnSeam(colorScheme))
-                            .frame(width: 0.5)
                     }
 
                     rightPane
@@ -154,19 +156,13 @@ struct ContentView: View {
                         .clipped()
 
                     if isLiveSimulatorDocked, let activeSimUdid = store.activeSimulatorUdid {
-                        Rectangle()
-                            .fill(K9Surface.columnSeam(colorScheme))
-                            .frame(width: 0.5)
-
                         K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
+                            .k9RaisedPanel(topInset: K9Layout.panelMargin)
                             .frame(width: dockedLivePanelWidth)
                             .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     } else if isLivePreviewDocked, let previewTaskId = store.activePreviewTaskId {
-                        Rectangle()
-                            .fill(K9Surface.columnSeam(colorScheme))
-                            .frame(width: 0.5)
-
                         K9LivePreviewPanel(store: store, taskId: previewTaskId)
+                            .k9RaisedPanel(topInset: K9Layout.panelMargin)
                             .frame(width: dockedLivePanelWidth)
                             .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     }
@@ -236,7 +232,8 @@ struct ContentView: View {
             .zIndex(40)
         }
         .environment(\.k9LayoutMode, layoutMode)
-        .background(K9Surface.canvasBackground(colorScheme).ignoresSafeArea())
+        .environment(\.k9LeadingPanelMargin, leadingPanelMargin)
+        .background(K9Surface.baseBackground(colorScheme).ignoresSafeArea())
         .background(K9FramelessWindowConfigurator(colorScheme: colorScheme))
         .focusEffectDisabled()
         .k9PreventInitialAutoFocus()
@@ -422,7 +419,7 @@ struct ContentView: View {
     }
 
     private var sidebarDrawerOverlay: some View {
-        let drawerWidth = min(Self.sidebarWidth, max(220, windowWidth - 52))
+        let drawerWidth = min(K9Layout.sidebarWidth, max(220, windowWidth - 52))
         return ZStack(alignment: .leading) {
             scrimButton(label: String(localized: "Hide Sidebar")) {
                 isSidebarDrawerPresented = false
@@ -431,21 +428,17 @@ struct ContentView: View {
             .transition(.opacity)
 
             HStack(spacing: 0) {
-                SidebarView(store: store, showsTopWordmark: false) {
+                SidebarView(store: store) {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         isSidebarDrawerPresented = false
                     }
                 }
                 .frame(width: drawerWidth)
-
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(width: 0.5)
             }
             .background {
-                K9Surface.sidebarBackground(colorScheme)
+                K9Surface.baseBackground(colorScheme)
                     .ignoresSafeArea()
-                    .k9Elevation(.drawer(.leading))
+                    .k9Elevation(.drawer)
             }
             .transition(reduceMotion ? .opacity : .move(edge: .leading))
         }
@@ -464,14 +457,13 @@ struct ContentView: View {
         .accessibilityLabel(label)
     }
 
-    fileprivate static let sidebarWidth: CGFloat = 248
     fileprivate static let workbenchPanelWidth: CGFloat = 300
     fileprivate static let workbenchPanelMinimumPaneWidth: CGFloat = 800
     private static let sidebarToggleLeading: CGFloat = 78
     private static let chromeButtonWidth: CGFloat = 26
     fileprivate static let navigationButtonSpacing: CGFloat = 2
     private static let navigationWidth = chromeButtonWidth * 2 + navigationButtonSpacing
-    private static let expandedNavigationLeading = sidebarWidth - 10 - navigationWidth
+    private static let expandedNavigationLeading = K9Layout.sidebarWidth - 10 - navigationWidth
     private static let collapsedNavigationLeading = sidebarToggleLeading + chromeButtonWidth + 6
     private static let collapsedTitleLeading = collapsedNavigationLeading + navigationWidth + 12
     private static let compactTitleLeading = sidebarToggleLeading + chromeButtonWidth + 10
@@ -486,6 +478,7 @@ struct ContentView: View {
             )
 
             ContentStatusBannersView(store: store)
+                .environment(\.k9LeadingPanelMargin, statusStripLeadingInset)
 
             ZStack {
                 ContentTabHostView(
@@ -538,7 +531,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: hasOverlayLivePanel)
         }
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.baseBackground(colorScheme))
     }
 
     @ViewBuilder
@@ -560,13 +553,7 @@ struct ContentView: View {
                 .transition(.opacity)
             }
 
-            HStack(spacing: 0) {
-                if !isFullWidthOverlay {
-                    Rectangle()
-                        .fill(K9Surface.columnSeam(colorScheme))
-                        .frame(width: 0.5)
-                }
-
+            Group {
                 if let activeSimUdid = store.activeSimulatorUdid {
                     K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
                         .frame(width: isFullWidthOverlay ? nil : min(340, max(280, windowWidth - 44)))
@@ -577,10 +564,13 @@ struct ContentView: View {
                         .frame(maxWidth: isFullWidthOverlay ? .infinity : nil, maxHeight: .infinity)
                 }
             }
+            .k9RaisedPanel(isLeading: isFullWidthOverlay)
+            .environment(\.k9LeadingPanelMargin, K9Layout.panelMargin)
             .background {
-                K9Surface.sidebarBackground(colorScheme)
-                    .ignoresSafeArea()
-                    .k9Elevation(isFullWidthOverlay ? nil : .drawer(.trailing))
+                if isFullWidthOverlay {
+                    K9Surface.baseBackground(colorScheme)
+                        .ignoresSafeArea()
+                }
             }
             .transition(reduceMotion ? .opacity : .move(edge: .trailing))
         }
@@ -1113,14 +1103,13 @@ private struct TopChromeBarView: View {
     @Binding var isEnqueueSheetPresented: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     private var showsHeaderSubtitle: Bool {
-        topBarContentWidth >= 680
+        topBarContentWidth >= K9TextScale.shared.scaled(740)
     }
 
     private var usesCompactHarnessMenus: Bool {
-        topBarContentWidth < 530
+        topBarContentWidth < K9TextScale.shared.scaled(600)
     }
 
     private var isSyncing: Bool {
@@ -1132,7 +1121,7 @@ private struct TopChromeBarView: View {
     }
 
     private var collapsesTopActionsIntoMenu: Bool {
-        topBarContentWidth < 370
+        topBarContentWidth < K9TextScale.shared.scaled(370)
     }
 
     private var isServerStopped: Bool {
@@ -1204,9 +1193,9 @@ private struct TopChromeBarView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(store.selectedTab.title)
-                    .font(.k9(.body, weight: .semibold))
+                    .font(.k9(.headline, weight: .semibold))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1216,13 +1205,14 @@ private struct TopChromeBarView: View {
                     Text(headerSubtitleText)
                         .font(.k9(.caption, weight: .regular))
                         .monospacedDigit()
-                        .foregroundStyle(K9TextColor.secondary)
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
                 if store.isPerformingAction {
                     K9Spinner()
+                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -1236,7 +1226,8 @@ private struct TopChromeBarView: View {
                     options: store.availableProviders,
                     chainLabel: store.providerChainLabel,
                     effort: store.providerEffort,
-                    fallbackSymbol: "cpu",
+                    role: String(localized: "Provider"),
+                    roleSymbolName: "cpu",
                     label: String(localized: "API Provider: \(store.providerChainLabel ?? String(localized: "Not Configured"))"),
                     offlineReason: store.offlineReason,
                     compact: usesCompactHarnessMenus,
@@ -1252,7 +1243,8 @@ private struct TopChromeBarView: View {
                     options: store.availableEngines,
                     chainLabel: store.engineChainLabel,
                     effort: store.engineEffort,
-                    fallbackSymbol: "engine.combustion",
+                    role: String(localized: "Engine"),
+                    roleSymbolName: "engine.combustion",
                     label: String(localized: "Engine: \(store.engineChainLabel ?? String(localized: "Not Configured"))"),
                     offlineReason: store.offlineReason,
                     compact: usesCompactHarnessMenus,
@@ -1297,14 +1289,6 @@ private struct TopChromeBarView: View {
                     }
                 }
 
-                if !collapsesTopActionsIntoMenu {
-                    Rectangle()
-                        .fill(K9Surface.hairlineBorder(colorScheme))
-                        .frame(width: 0.5, height: 14)
-                        .padding(.horizontal, 4)
-                        .allowsHitTesting(false)
-                }
-
                 K9IconButton(
                     symbolName: "plus",
                     label: String(localized: "New Task"),
@@ -1314,6 +1298,7 @@ private struct TopChromeBarView: View {
                     isEnqueueSheetPresented = true
                 }
                 .disabled(!store.connectionState.isConnected)
+                .padding(.leading, collapsesTopActionsIntoMenu ? 0 : 12)
 
                 if store.scopeHasGitHubRepo {
                     if collapsesTopActionsIntoMenu {
@@ -1380,7 +1365,8 @@ private struct TopHarnessMenuButton: View {
     let options: [String]
     let chainLabel: String?
     let effort: String?
-    let fallbackSymbol: String
+    let role: String
+    let roleSymbolName: String
     let label: String
     let offlineReason: String?
     let compact: Bool
@@ -1392,6 +1378,9 @@ private struct TopHarnessMenuButton: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+        let canPress = offlineReason == nil && !isDisabled
+        let isHighlighted = isHovered && canPress
+        let tone = canPress ? (isHighlighted ? K9TextColor.primary : K9TextColor.secondary) : K9TextColor.disabled
         Menu {
             K9HarnessPickerMenuContent(
                 sectionTitle: sectionTitle,
@@ -1399,29 +1388,34 @@ private struct TopHarnessMenuButton: View {
                 options: options,
                 chainLabel: chainLabel,
                 effort: effort,
-                fallbackSymbol: fallbackSymbol,
+                fallbackSymbol: roleSymbolName,
                 onSelect: onSelect
             )
         } label: {
-            HStack(alignment: .center, spacing: 4) {
-                K9HarnessIcon(name: activeValue, size: 13, fallbackSymbol: fallbackSymbol)
-                if !compact {
-                    Text(K9HarnessMark.displayTitle(for: activeValue))
-                        .font(.k9(.caption, weight: .medium))
-                        .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
+            HStack(alignment: .center, spacing: 5) {
+                if compact {
+                    K9HarnessIcon(name: activeValue, size: 14, fallbackSymbol: roleSymbolName, color: tone)
+                } else {
+                    Text(role)
+                        .foregroundStyle(canPress ? K9TextColor.tertiary : K9TextColor.disabled)
                         .lineLimit(1)
+                    Text(K9HarnessMark.displayTitle(for: activeValue))
+                        .foregroundStyle(tone)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.k9Icon(K9IconSize.mini, weight: .medium))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .accessibilityHidden(true)
                 }
-                Image(systemName: "chevron.down")
-                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
             }
-            .padding(.horizontal, compact ? 4 : 8)
-            .frame(minHeight: 24)
-            .background(shape.fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear))
+            .font(.k9(.caption))
+            .padding(.horizontal, compact ? 5 : 8)
+            .frame(minHeight: K9TextScale.shared.scaled(26))
+            .background(shape.fill(isHighlighted ? K9Surface.hoverFill(colorScheme) : Color.clear))
             .contentShape(shape)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(K9BareButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
         .k9Disabled(offlineReason, when: isDisabled, help: label)
@@ -1592,6 +1586,7 @@ private struct ContentTabHostView: View {
             if hasRuntimePane {
                 ContentTabPane(isActive: activeTab == .runtime, isSidebarCollapsed: isSidebarCollapsed) {
                     RuntimeView(store: store)
+                        .k9RaisedPanel(isLeading: true)
                 }
             }
 
@@ -1725,6 +1720,7 @@ private struct ContentWorkbenchPane: View {
                     canShowTaskPanel: canShowPanel,
                     isSidePaneVisible: sidePane != .hidden
                 )
+                .k9RaisedPanel(isLeading: true)
                 .frame(width: sidePane == .task && !coversConversation ? conversationWidth : nil)
                 .frame(maxWidth: sidePane == .task && !coversConversation ? nil : .infinity, maxHeight: .infinity)
                 .k9SettlesWhenColumnToggles(sidePane)
@@ -1734,7 +1730,6 @@ private struct ContentWorkbenchPane: View {
                 switch sidePane {
                 case .task where !coversConversation:
                     K9ColumnResizeDivider(
-                        seamColor: K9Surface.columnSeam(colorScheme),
                         onDragBegan: {
                             dragStartWidth = conversationWidth
                         },
@@ -1749,12 +1744,8 @@ private struct ContentWorkbenchPane: View {
                             storedConversationWidth = 0
                         }
                     )
-                    taskPane(task)
+                    taskPane(task, coversConversation: false)
                 case .overview:
-                    Rectangle()
-                        .fill(K9Surface.columnSeam(colorScheme))
-                        .frame(width: 0.5)
-
                     WorkbenchContextPanel(store: store)
                         .frame(width: ContentView.workbenchPanelWidth)
                         .frame(maxHeight: .infinity)
@@ -1765,7 +1756,7 @@ private struct ContentWorkbenchPane: View {
             }
             .overlay {
                 if coversConversation {
-                    taskPane(task)
+                    taskPane(task, coversConversation: true)
                 }
             }
             .clipped()
@@ -1778,7 +1769,7 @@ private struct ContentWorkbenchPane: View {
     }
 
     @ViewBuilder
-    private func taskPane(_ task: TaskRecord?) -> some View {
+    private func taskPane(_ task: TaskRecord?, coversConversation: Bool) -> some View {
         if let task {
             WorkbenchTaskPane(
                 store: store,
@@ -1787,6 +1778,8 @@ private struct ContentWorkbenchPane: View {
                 onOpenLightbox: onOpenLightbox
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .k9RaisedPanel(isLeading: coversConversation)
+            .background(K9Surface.baseBackground(colorScheme))
             .transition(slide)
         }
     }
@@ -1818,7 +1811,6 @@ private struct ContentTaskSplitPane: View {
     var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @State private var taskListDragStartWidth: CGFloat?
     @State private var compactShowsDetail = false
     @State private var lastOpenedTaskId: String?
@@ -1849,7 +1841,6 @@ private struct ContentTaskSplitPane: View {
                         )
 
                         K9ColumnResizeDivider(
-                            seamColor: K9Surface.columnSeam(colorScheme),
                             onDragBegan: {
                                 taskListDragStartWidth = resolvedListWidth
                             },
@@ -1869,7 +1860,7 @@ private struct ContentTaskSplitPane: View {
                         )
                     }
 
-                    detailPaneView(onBackToList: nil)
+                    detailPaneView(isLeading: isSecondaryCollapsed, onBackToList: nil)
                         .k9SettlesWhenColumnToggles(store.isSecondarySidebarCollapsed)
                 }
                 .clipped()
@@ -1915,7 +1906,7 @@ private struct ContentTaskSplitPane: View {
 
         ZStack {
             if showDetail {
-                detailPaneView(onBackToList: {
+                detailPaneView(isLeading: true, onBackToList: {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         compactShowsDetail = false
                     }
@@ -1939,7 +1930,7 @@ private struct ContentTaskSplitPane: View {
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showDetail)
     }
 
-    private func detailPaneView(onBackToList: (() -> Void)?) -> some View {
+    private func detailPaneView(isLeading: Bool, onBackToList: (() -> Void)?) -> some View {
         InspectorView(
             store: store,
             onOpenLightbox: onOpenLightbox,
@@ -1955,6 +1946,7 @@ private struct ContentTaskSplitPane: View {
             backLabel: store.selectedTab.title
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .k9RaisedPanel(isLeading: isLeading)
     }
 }
 
@@ -1968,24 +1960,23 @@ private struct ContentToastOverlayView: View {
 
     var body: some View {
         let toastMaxWidth = min(380, max(220, windowWidth - 28))
-        let baseTrailing: CGFloat = dockedLivePanelWidth > 0 ? dockedLivePanelWidth + 18 : 14
+        let baseTrailing: CGFloat = dockedLivePanelWidth + K9Layout.floatingInset
         let isSideChatOnRight = !store.isSideChatSuppressed && store.sideChatDockSide == .right
         let sideChatFloatingW = min(max(320, CGFloat(store.sideChatFloatingWidth)), max(320, windowWidth - dockedLivePanelWidth - 48))
         let sideChatFloatingH = min(max(340, CGFloat(store.sideChatFloatingHeight)), max(340, windowHeight - K9Surface.topChromeHeight - 48))
         let fitsBesideExpanded = (windowWidth - dockedLivePanelWidth - sideChatFloatingW - 44) >= 260
         let toastTrailing: CGFloat = {
             if isSideChatOnRight && store.isSideChatExpanded && fitsBesideExpanded {
-                return dockedLivePanelWidth + sideChatFloatingW + 24
+                return dockedLivePanelWidth + sideChatFloatingW + K9Layout.floatingInset + 12
             }
             return baseTrailing
         }()
         let toastBottom: CGFloat = {
-            guard isSideChatOnRight else { return 58 }
+            guard isSideChatOnRight else { return 64 }
             if store.isSideChatExpanded {
-                return fitsBesideExpanded ? 18 : sideChatFloatingH + 22
+                return fitsBesideExpanded ? K9Layout.floatingInset : sideChatFloatingH + K9Layout.floatingInset + 8
             }
-            let islandBaseBottom: CGFloat = (store.selectedTab.showsTaskList && store.activeInspectorTask != nil) ? 64 : 12
-            return max(58, islandBaseBottom + CGFloat(store.sideChatDockVerticalOffset) + 46)
+            return 64 + CGFloat(store.sideChatDockVerticalOffset)
         }()
 
         VStack(alignment: .trailing, spacing: 8) {

@@ -101,9 +101,8 @@ struct TaskCommentsCardView: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "Comments"),
-            symbolName: "bubble.left.and.bubble.right",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
@@ -157,10 +156,7 @@ struct TaskCommentsCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             commentList
             if canComment {
-                if !entries.isEmpty || response == nil {
-                    K9RowDivider()
-                }
-                K9GitHubCommentComposer(store: store, task: task, isOnPage: false)
+                K9GitHubCommentComposer(store: store, task: task)
                     .padding(K9Layout.cardInset)
             }
         }
@@ -175,7 +171,9 @@ struct TaskCommentsCardView: View {
                 }
                 entryList
             }
-            .padding(K9Layout.cardInset)
+            .padding(.horizontal, K9Layout.cardInset)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
         } else if response != nil {
             if !canComment {
                 K9EmptyRow(String(localized: "Comments from GitHub show up here."))
@@ -193,7 +191,7 @@ struct TaskCommentsCardView: View {
     }
 
     private var entryList: some View {
-        LazyVStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: 20) {
             K9CommentSummaryView(store: store, task: task)
             ForEach(displayedEntries) { entry in
                 if entry.id == entries.first?.id {
@@ -231,7 +229,7 @@ struct TaskCommentsCardView: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
         })
     }

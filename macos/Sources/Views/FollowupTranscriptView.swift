@@ -87,7 +87,7 @@ struct FollowupRunActivityView: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
             .k9Disabled(store.offlineReason)
         })
@@ -346,8 +346,6 @@ private struct TranscriptToolGroupRow: View {
     let isOpen: Bool
     let toggle: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     private var isRunning: Bool {
         tools.contains { $0.status == .running }
     }
@@ -371,9 +369,7 @@ private struct TranscriptToolGroupRow: View {
                 K9MiniTag(
                     text: String(localized: "\(failedCount) Failed"),
                     symbolName: "xmark.circle.fill",
-                    hue: .red,
-                    inverted: false,
-                    colorScheme: colorScheme
+                    hue: .red
                 )
             }
         }
@@ -479,17 +475,13 @@ private struct TranscriptToolRow: View {
             K9MiniTag(
                 text: tool.exitCode.map { String(localized: "Exit \($0)") } ?? String(localized: "Failed"),
                 symbolName: "xmark.circle.fill",
-                hue: .red,
-                inverted: false,
-                colorScheme: colorScheme
+                hue: .red
             )
         case .noResult:
             K9MiniTag(
                 text: String(localized: "No Result"),
                 symbolName: "minus.circle",
-                hue: nil,
-                inverted: false,
-                colorScheme: colorScheme
+                hue: nil
             )
         }
     }
@@ -527,7 +519,7 @@ private struct TranscriptToolRow: View {
                     )
                     .background(
                         RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                            .fill(K9Surface.canvasBackground(colorScheme))
+                            .fill(K9Surface.panelBackground(colorScheme))
                     )
                     .padding(4)
                 }

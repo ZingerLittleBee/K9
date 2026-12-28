@@ -969,23 +969,6 @@
         }
       }
     },
-    "Action Needed in Rex": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Action Needed in Rex"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要在 Rex 中处理"
-          }
-        }
-      }
-    },
     "Active": {
       "extractionState": "manual",
       "localizations": {
@@ -2125,6 +2108,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "后退"
+          }
+        }
+      }
+    },
+    "Back to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回“%@”"
           }
         }
       }
@@ -16766,22 +16766,6 @@
         }
       }
     },
-    "Base branch: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Base branch: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基准分支：%@"
-          }
-        }
-      }
-    },
     "Blast Radius": {
       "localizations": {
         "en": {
@@ -20739,7 +20723,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "实测"
+            "value": "建议实测"
           }
         }
       }
@@ -21216,23 +21200,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在决定实现前，对新想法或 GitHub Issue 进行轻量只读评估。"
-          }
-        }
-      }
-    },
-    "Tested": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tested"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已实测"
           }
         }
       }
@@ -22956,23 +22923,6 @@
         }
       }
     },
-    "Implementing Locally": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Implementing Locally"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在本地实现"
-          }
-        }
-      }
-    },
     "Instructions": {
       "extractionState": "manual",
       "localizations": {
@@ -24210,40 +24160,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "对比 %1$@ / %2$@"
-          }
-        }
-      }
-    },
-    "Unpaired · Shot %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpaired · Shot %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未配对 · 图 %@"
-          }
-        }
-      }
-    },
-    "Shot %@ ↔ Shot %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shot %@ ↔ Shot %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图 %1$@ ↔ 图 %2$@"
           }
         }
       }
@@ -25625,6 +25541,23 @@
         }
       }
     },
+    "Write a GitHub comment in any language. K9 translates it into %@ for you to check before posting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write a GitHub comment in any language. K9 translates it into %@ for you to check before posting."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用任何语言写 GitHub 评论，K9 会翻译成 %@，你确认后再发布。"
+          }
+        }
+      }
+    },
     "Comment on GitHub": {
       "extractionState": "manual",
       "localizations": {
@@ -25638,57 +25571,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 GitHub 上评论"
-          }
-        }
-      }
-    },
-    "Posted in %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Posted in %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "以 %@ 发布"
-          }
-        }
-      }
-    },
-    "Write what you want to say, in any language. K9 translates it into %@ for you to check before posting.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Write what you want to say, in any language. K9 translates it into %@ for you to check before posting."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用任何语言写下你想说的，K9 会翻译成 %@，你确认后再发布。"
-          }
-        }
-      }
-    },
-    "What you want to say": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What you want to say"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你想说的内容"
           }
         }
       }
@@ -27502,23 +27384,6 @@
         }
       }
     },
-    "Status": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Status"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态"
-          }
-        }
-      }
-    },
     "Waiting: project %@ is paused": {
       "extractionState": "manual",
       "localizations": {
@@ -27713,6 +27578,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端"
+          }
+        }
+      }
+    },
+    "Terminals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminals"
           }
         },
         "zh-Hans": {
@@ -38187,91 +38069,6 @@
         }
       }
     },
-    "Implementing, Then Creating a PR": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Implementing, Then Creating a PR"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在实现，完成后创建 PR"
-          }
-        }
-      }
-    },
-    "Hands-on Test in Progress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hands-on Test in Progress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在实测"
-          }
-        }
-      }
-    },
-    "Read-Only Evaluation in Progress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read-Only Evaluation in Progress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在进行只读评估"
-          }
-        }
-      }
-    },
-    "Approved. K9 implements it and then creates a PR. Now: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approved. K9 implements it and then creates a PR. Now: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已批准。K9 会实现它，然后创建 PR。当前：%@"
-          }
-        }
-      }
-    },
-    "Approved. K9 implements it locally. Now: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approved. K9 implements it locally. Now: %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已批准。K9 正在本地实现。当前：%@"
-          }
-        }
-      }
-    },
     "Approved. K9 implements it, commits locally, and creates a PR when it is done.": {
       "extractionState": "manual",
       "localizations": {
@@ -41990,23 +41787,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "写到这里停下，先处理你的新消息。"
-          }
-        }
-      }
-    },
-    "An action waits for your confirmation in the Workbench.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "An action waits for your confirmation in the Workbench."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有一个操作在工作台等你确认。"
           }
         }
       }

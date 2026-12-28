@@ -84,9 +84,15 @@ struct WorkbenchReportText: Hashable {
         }
     }
 
-    static func inline(_ markdown: String) -> AttributedString {
+    static func inline(_ markdown: String, codeFont: Font? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        var text = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        guard let codeFont else { return text }
+        let codeRanges = text.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
+        for range in codeRanges {
+            text[range].font = codeFont
+        }
+        return text
     }
 }
 
@@ -102,19 +108,21 @@ struct WorkbenchTaskPill: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(alignment: .center, spacing: 4) {
-                K9Octicon(name: task.kind.octiconName, size: 12)
-                    .foregroundStyle(K9TextColor.secondary)
                 Text(task.workbenchReferenceLabel)
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(K9IconSize.link, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
                 if showsStatus {
                     Image(systemName: task.workbenchStatusSymbolName)
                         .font(.k9Icon(K9IconSize.mini, weight: .semibold))
                         .foregroundStyle(task.workbenchStatusTone.symbolColor)
                         .padding(.leading, 4)
                     Text(task.workbenchStatusText)
-                        .font(.k9(.meta, weight: .medium))
+                        .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
@@ -130,6 +138,7 @@ struct WorkbenchTaskPill: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .padding(.horizontal, -8)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -142,9 +151,9 @@ struct WorkbenchTaskPill: View {
 
     private var fill: Color {
         if isOpen {
-            return K9Surface.sidebarSelectedFill(colorScheme)
+            return K9Surface.activeFill(colorScheme)
         }
-        return isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme)
+        return isHovered ? K9Surface.hoverFill(colorScheme) : .clear
     }
 
     private var accessibilityText: String {
@@ -166,8 +175,8 @@ struct WorkbenchTranscriptDivider: View {
                 line
             }
             Text(text)
-                .font(.k9(.meta, weight: .semibold))
-                .foregroundStyle(showsLine ? K9TextColor.primary : K9TextColor.secondary)
+                .font(.k9(.meta))
+                .foregroundStyle(showsLine ? K9TextColor.secondary : K9TextColor.tertiary)
                 .monospacedDigit()
                 .fixedSize()
             if showsLine {
@@ -180,7 +189,7 @@ struct WorkbenchTranscriptDivider: View {
 
     private var line: some View {
         Rectangle()
-            .fill(K9Surface.strongBorder(colorScheme))
+            .fill(K9Surface.hairlineBorder(colorScheme))
             .frame(height: 0.5)
             .frame(maxWidth: .infinity)
     }

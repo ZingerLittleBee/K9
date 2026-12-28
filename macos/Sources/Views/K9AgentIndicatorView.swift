@@ -13,14 +13,10 @@ struct K9AgentIndicatorView: View {
     let mark: Mark
     let label: String
     let tooltip: String
-    let inverted: Bool
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    init(mark: Mark, label: String, message: String? = nil, inverted: Bool = false) {
+    init(mark: Mark, label: String, message: String? = nil) {
         self.mark = mark
         self.label = label
-        self.inverted = inverted
         if let message, !message.isEmpty {
             tooltip = "\(label)\n\(message)"
         } else {
@@ -28,19 +24,18 @@ struct K9AgentIndicatorView: View {
         }
     }
 
-    init(indicator: K9AgentIndicator, inverted: Bool) {
+    init(indicator: K9AgentIndicator) {
         let label = Self.label(indicator)
         switch indicator {
         case .working(let status):
-            self.init(mark: .working, label: label, message: status.message, inverted: inverted)
+            self.init(mark: .working, label: label, message: status.message)
         case .blocked(let status):
-            self.init(mark: .blocked, label: label, message: status.message, inverted: inverted)
+            self.init(mark: .blocked, label: label, message: status.message)
         case .replied(let status):
             self.init(
                 mark: status?.state == .error ? .failed : .replied,
                 label: label,
-                message: status?.message,
-                inverted: inverted
+                message: status?.message
             )
         }
     }
@@ -60,29 +55,22 @@ struct K9AgentIndicatorView: View {
         switch mark {
         case .working, .progress:
             K9Spinner()
-                .tint(inverted ? Color.white : nil)
-                .environment(\.colorScheme, inverted ? .dark : colorScheme)
         case .blocked:
-            dot(K9Hue.amber.symbolColor, isRinged: inverted)
+            dot(K9Hue.amber.symbolColor)
         case .replied:
-            dot(inverted ? Color.white : K9Hue.blue.symbolColor)
+            dot(K9Hue.blue.symbolColor)
         case .finished:
-            dot(inverted ? Color.white : K9Hue.green.symbolColor)
+            dot(K9Hue.green.symbolColor)
         case .failed:
-            dot(K9Hue.red.symbolColor, isRinged: inverted)
+            dot(K9Hue.red.symbolColor)
         }
     }
 
-    private func dot(_ color: Color, isRinged: Bool = false) -> some View {
+    private func dot(_ color: Color) -> some View {
         let side = K9TextScale.shared.scaled(7)
         return Circle()
             .fill(color)
             .frame(width: side, height: side)
-            .overlay(
-                Circle()
-                    .strokeBorder(isRinged ? Color.white : Color.clear, lineWidth: 1.5)
-                    .frame(width: side + 2, height: side + 2)
-            )
     }
 
     static func label(_ indicator: K9AgentIndicator) -> String {

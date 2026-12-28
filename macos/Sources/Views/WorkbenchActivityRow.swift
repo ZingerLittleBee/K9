@@ -45,8 +45,6 @@ struct WorkbenchActivityRow: View {
                     row(detail: nil, now: context.date)
                 }
             }
-            .padding(K9Layout.wellInset)
-            .k9WellSurface()
         }
     }
 

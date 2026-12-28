@@ -3,7 +3,7 @@ import Charts
 import SwiftUI
 
 enum ApiUsagePalette {
-    private static let hues: [K9Hue] = [.blue, .purple, .green, .cyan, .indigo, .yellow, .amber, .red]
+    private static let hues: [K9Hue] = [.blue, .green, .indigo, .amber, .cyan, .yellow, .purple, .red]
 
     static func providers(in report: ApiUsageReport) -> [String] {
         var names = report.channels.map(\.provider)
@@ -32,7 +32,7 @@ struct ApiUsageSummaryTiles: View {
     let report: ApiUsageReport
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 20) {
             tile(String(localized: "Today"), report.today)
             tile(String(localized: "This Month"), report.month)
             tile(String(localized: "All Time"), report.total)
@@ -43,7 +43,7 @@ struct ApiUsageSummaryTiles: View {
     private func tile(_ title: String, _ totals: ApiUsageTotals) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.k9(.meta, weight: .semibold))
+                .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
             Text(verbatim: totals.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(totals.costUsd))
@@ -59,9 +59,7 @@ struct ApiUsageSummaryTiles: View {
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .k9WellSurface()
         .help(totals.breakdownText)
     }
 }
@@ -174,10 +172,10 @@ struct ApiUsageDailyChart: View, Equatable {
     var body: some View {
         let data = Self.preparedData(for: report)
         let selected = selectedDate.flatMap { data.daySet.contains($0) ? $0 : nil }
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Last 30 Days")
-                    .font(.k9(.meta, weight: .semibold))
+                    .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Spacer(minLength: 8)
                 if let selected {
@@ -206,19 +204,26 @@ struct ApiUsageDailyChart: View, Equatable {
             .chartXAxis {
                 AxisMarks(values: .stride(by: .day, count: 7)) { value in
                     if let day = value.as(Date.self), data.end.timeIntervalSince(day) > Self.minLabelRoom {
-                        AxisGridLine()
                         AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                            .font(.k9(.micro))
+                            .font(.k9(.meta))
+                            .foregroundStyle(K9TextColor.tertiary)
                     }
                 }
             }
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-                    AxisGridLine()
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                        .foregroundStyle(
+                            value.index == 0
+                                ? K9Surface.strongBorder(colorScheme)
+                                : K9Surface.hairlineBorder(colorScheme)
+                        )
                     AxisValueLabel {
                         if let amount = value.as(Double.self) {
-                            Text(verbatim: K9Formatter.usd(amount))
-                                .font(.k9(.micro))
+                            Text(verbatim: Self.axisLabel(amount))
+                                .font(.k9(.meta))
+                                .monospacedDigit()
+                                .foregroundStyle(K9TextColor.tertiary)
                         }
                     }
                 }
@@ -254,16 +259,20 @@ struct ApiUsageDailyChart: View, Equatable {
         .padding(K9Layout.cardInset)
     }
 
+    private static func axisLabel(_ amount: Double) -> String {
+        amount == amount.rounded() ? "$\(Int(amount))" : K9Formatter.usd(amount)
+    }
+
     private func legend(_ data: PreparedData) -> some View {
-        K9FlowLayout(spacing: 10, lineSpacing: 4) {
+        K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
             ForEach(data.providers.indices, id: \.self) { index in
                 HStack(alignment: .center, spacing: 4) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(data.providerColors[index])
-                        .frame(width: 8, height: 8)
+                        .k9IconSlot(8, height: 8)
                         .accessibilityHidden(true)
                     Text(verbatim: data.legendTitles[index])
-                        .font(.k9(.micro))
+                        .font(.k9(.meta))
                         .foregroundStyle(K9TextColor.secondary)
                         .lineLimit(1)
                 }
@@ -456,7 +465,7 @@ struct ApiUsagePurposeList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("This Month by Purpose")
-                .font(.k9(.meta, weight: .semibold))
+                .font(.k9(.caption, weight: .medium))
                 .foregroundStyle(K9TextColor.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                 ForEach(purposes) { item in
@@ -472,7 +481,7 @@ struct ApiUsagePurposeList: View {
                             .foregroundStyle(K9TextColor.tertiary)
                             .gridColumnAlignment(.trailing)
                         Text(verbatim: item.isFullySubscription ? String(localized: "Subscription") : K9Formatter.usd(item.costUsd))
-                            .font(.k9(.caption, weight: .medium))
+                            .font(.k9(.caption))
                             .foregroundStyle(K9TextColor.primary)
                             .monospacedDigit()
                             .gridColumnAlignment(.trailing)
@@ -498,15 +507,14 @@ struct TaskApiUsageCardView: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "API Usage"),
-            symbolName: "chart.bar",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { isExpanded.toggle() }
         ) {
             Text(verbatim: "\(amount) · \(String(localized: "\(usage.totals.calls) calls"))")
-                .font(.k9(.meta, weight: .semibold))
+                .font(.k9(.meta))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
@@ -553,7 +561,7 @@ struct TaskApiUsageCardView: View {
             }
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 2) {
                 Text(verbatim: "\(K9HarnessMark.displayTitle(for: entry.provider)) · \(entry.model)")
-                    .font(.k9(.meta, design: .monospaced))
+                    .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)

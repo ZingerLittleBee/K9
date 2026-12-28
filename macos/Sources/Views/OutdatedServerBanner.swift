@@ -27,7 +27,7 @@ struct OutdatedServerBanner: View {
                     weight: .semibold
                 )
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.k9Primary)
             .disabled(store.isPerformingAction)
         }
     }

@@ -10,9 +10,9 @@ extension TaskRecord {
 struct K9GitHubCommentComposer: View {
     @Bindable var store: K9Store
     let task: TaskRecord
-    var isOnPage: Bool = true
 
     @State private var focusedField: Field?
+    @State private var stacksComposeButton = false
 
     private enum Field: Hashable {
         case notes
@@ -63,8 +63,8 @@ struct K9GitHubCommentComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            header
             if draft.body != nil {
+                reviewHeader
                 reviewStage
             } else {
                 writingStage
@@ -86,20 +86,15 @@ struct K9GitHubCommentComposer: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.k9Icon(isOnPage ? K9IconSize.standard : K9IconSize.compact, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .accessibilityHidden(true)
-            Text(draft.body != nil ? String(localized: "Comment in \(languageTitle)") : String(localized: "Comment on GitHub"))
-                .font(.k9(isOnPage ? .body : .meta, weight: .semibold))
-                .foregroundStyle(isOnPage ? K9TextColor.primary : K9TextColor.secondary)
+    private var reviewHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(String(localized: "Comment in \(languageTitle)"))
+                .font(.k9(.body, weight: .medium))
+                .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            Text(draft.body != nil ? String(localized: "Edit it before posting if you like.") : String(localized: "Posted in \(languageTitle)"))
+            Text(String(localized: "Edit it before posting if you like."))
                 .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
                 .lineLimit(1)
@@ -107,15 +102,19 @@ struct K9GitHubCommentComposer: View {
     }
 
     private var writingStage: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let layout = stacksComposeButton
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
+        return layout {
             K9GrowingTextEditor(
                 text: notesBinding,
-                placeholder: String(localized: "Write what you want to say, in any language. K9 translates it into \(languageTitle) for you to check before posting."),
-                accessibilityLabel: String(localized: "What you want to say"),
-                minHeight: 64,
+                placeholder: String(localized: "Write a GitHub comment in any language. K9 translates it into \(languageTitle) for you to check before posting."),
+                accessibilityLabel: String(localized: "Comment on GitHub"),
+                minHeight: K9TextScale.shared.scaled(40),
                 maxHeight: 200,
                 isDisabled: isBusy || !isConnected,
                 isFocused: focusedField == .notes,
+                showsSurface: false,
                 onFocusChange: { focused in
                     if focused {
                         focusedField = .notes
@@ -124,21 +123,7 @@ struct K9GitHubCommentComposer: View {
                     }
                 }
             )
-
-            HStack(alignment: .center, spacing: 8) {
-                Spacer(minLength: 0)
-                Button {
-                    Task { await store.composeGitHubComment(taskId: task.id) }
-                } label: {
-                    K9ActionButtonLabel(
-                        title: String(localized: "Translate to \(languageTitle)"),
-                        symbolName: "translate",
-                        weight: .semibold,
-                        isLoading: draft.isComposing
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            composeButton
                 .fixedSize()
                 .keyboardShortcut(focusedField == .notes ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .k9Disabled(
@@ -146,8 +131,28 @@ struct K9GitHubCommentComposer: View {
                     when: trimmedNotes.isEmpty || isBusy,
                     help: trimmedNotes.isEmpty ? String(localized: "Write something first.") : String(localized: "Translate (⌘⏎)")
                 )
-            }
+                .padding(.trailing, 6)
+                .frame(minHeight: K9TextScale.shared.scaled(40))
         }
+        .k9InputSurface(radius: K9Radius.card)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width < K9TextScale.shared.scaled(480)
+        } action: { isNarrow in
+            stacksComposeButton = isNarrow
+        }
+        .padding(.horizontal, -K9Layout.raisedInset)
+    }
+
+    private var composeButton: some View {
+        Button {
+            Task { await store.composeGitHubComment(taskId: task.id) }
+        } label: {
+            K9ActionButtonLabel(
+                title: String(localized: "Translate to \(languageTitle)"),
+                isLoading: draft.isComposing
+            )
+        }
+        .buttonStyle(.k9Primary)
     }
 
     private var reviewStage: some View {
@@ -168,6 +173,7 @@ struct K9GitHubCommentComposer: View {
                     }
                 }
             )
+            .padding(.horizontal, -K9Layout.raisedInset)
 
             if !trimmedNotes.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -198,8 +204,7 @@ struct K9GitHubCommentComposer: View {
                         symbolName: "pencil"
                     )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.k9Filled)
                 .fixedSize()
                 .disabled(isBusy)
 
@@ -213,8 +218,7 @@ struct K9GitHubCommentComposer: View {
                             isLoading: draft.isComposing
                         )
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.k9Filled)
                     .fixedSize()
                     .k9Disabled(
                         store.offlineReason,
@@ -235,8 +239,7 @@ struct K9GitHubCommentComposer: View {
                         isLoading: draft.isPosting
                     )
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(.k9Primary)
                 .fixedSize()
                 .keyboardShortcut(focusedField == .body ? KeyboardShortcut(.return, modifiers: .command) : nil)
                 .k9Disabled(
@@ -346,8 +349,10 @@ private struct K9GrowingTextViewRepresentable: NSViewRepresentable {
     let onFocusChange: (Bool) -> Void
     let onMarkedTextChange: (Bool) -> Void
 
-    static let horizontalInset: CGFloat = 13
-    static let verticalInset: CGFloat = 10
+    static let horizontalInset = K9Layout.raisedInset
+    static var verticalInset: CGFloat {
+        K9TextScale.shared.scaled(11.5)
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -407,6 +412,7 @@ private struct K9GrowingTextViewRepresentable: NSViewRepresentable {
         var needsHeightRecalc = !coordinator.hasMeasuredInitially
         if textView.font?.pointSize != fontSize {
             textView.font = .systemFont(ofSize: fontSize)
+            textView.textContainerInset = NSSize(width: Self.horizontalInset, height: Self.verticalInset)
             needsHeightRecalc = true
         }
         if textView.string != text && !textView.hasMarkedText() {
@@ -474,6 +480,7 @@ struct K9GrowingTextEditor: View {
     let maxHeight: CGFloat
     var isDisabled = false
     var isFocused = false
+    var showsSurface = true
     var onFocusChange: (Bool) -> Void = { _ in }
 
     @State private var measuredHeight: CGFloat = 0
@@ -508,8 +515,20 @@ struct K9GrowingTextEditor: View {
             )
             .frame(height: min(max(measuredHeight, minHeight), maxHeight))
         }
-        .k9InputSurface(isEditor: true)
+        .modifier(K9GrowingTextEditorSurface(isShown: showsSurface))
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.7 : 1)
+    }
+}
+
+private struct K9GrowingTextEditorSurface: ViewModifier {
+    let isShown: Bool
+
+    func body(content: Content) -> some View {
+        if isShown {
+            content.k9InputSurface(radius: K9Radius.card)
+        } else {
+            content
+        }
     }
 }

@@ -7,7 +7,6 @@ struct K9CommentEntryCard: View {
     let entry: TaskCommentEntry
     let isFocused: Bool
     var showsK9State: Bool = false
-    var isOnPage: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -15,28 +14,30 @@ struct K9CommentEntryCard: View {
         entry.url.flatMap(URL.init(string:))
     }
 
+    private static let avatarSize: CGFloat = 22
+
     private var hasBody: Bool {
         !entry.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: isOnPage ? K9Radius.card : K9Radius.block, style: .continuous)
-        let restingFill = isOnPage ? K9Surface.cardFill(colorScheme) : K9Surface.subtleFill(colorScheme)
-        VStack(alignment: .leading, spacing: 8) {
-            header
-            if hasBody {
-                K9CommentBodyView(store: store, taskId: taskId, entry: entry)
+        HStack(alignment: .top, spacing: 8) {
+            K9AvatarView(login: entry.author, size: Self.avatarSize)
+            VStack(alignment: .leading, spacing: 8) {
+                header
+                if hasBody {
+                    K9CommentBodyView(store: store, taskId: taskId, entry: entry)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background {
+            if isFocused {
+                RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous)
+                    .fill(K9Surface.subtleFill(colorScheme))
+                    .padding(-12)
             }
         }
-        .padding(isOnPage ? K9Layout.cardInset : K9Layout.wellInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(isFocused ? K9Hue.blue.calloutFillColor : restingFill))
-        .overlay(
-            shape.strokeBorder(
-                isFocused ? K9Hue.blue.borderColor : K9Surface.hairlineBorder(colorScheme),
-                lineWidth: isFocused ? 1 : 0.5
-            )
-        )
         .contextMenu {
             if let link {
                 Button(String(localized: "Open on GitHub")) {
@@ -51,10 +52,10 @@ struct K9CommentEntryCard: View {
     }
 
     private var header: some View {
-        K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
-            K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                HStack(alignment: .center, spacing: 6) {
-                    K9AvatarView(login: entry.author, size: 22)
+        let lineHeight = K9TextScale.shared.scaled(Self.avatarSize)
+        return K9AdaptiveRow(alignment: .top, horizontalSpacing: 6, verticalSpacing: 4) {
+            K9FlowLayout(spacing: 8, lineSpacing: 2) {
+                HStack(alignment: .center, spacing: 8) {
                     Text(verbatim: entry.author)
                         .font(.k9(.caption, weight: .semibold))
                         .foregroundStyle(entry.mine ? K9TextColor.secondary : K9TextColor.primary)
@@ -64,7 +65,8 @@ struct K9CommentEntryCard: View {
                             .fixedSize()
                     }
                 }
-                HStack(alignment: .center, spacing: 6) {
+                .frame(minHeight: lineHeight)
+                HStack(alignment: .center, spacing: 4) {
                     entry.kindText
                         .font(.k9(.caption))
                         .foregroundStyle(entry.kindColor)
@@ -97,6 +99,7 @@ struct K9CommentEntryCard: View {
                     style: .subtleDot
                 )
                 .fixedSize()
+                .frame(minHeight: lineHeight)
                 .help(state.help(reason: entry.k9Reason))
             }
             if let link {
@@ -107,6 +110,8 @@ struct K9CommentEntryCard: View {
                 ) {
                     NSWorkspace.shared.open(link)
                 }
+                .frame(minHeight: lineHeight)
+                .padding(.trailing, -5)
             }
         }
     }
@@ -172,32 +177,19 @@ struct K9CommentBodyView: View {
 struct K9CommentSummaryView: View {
     @Bindable var store: K9Store
     let task: TaskRecord
-    var isOnPage: Bool = false
 
     var body: some View {
         if let state = store.commentSummaries[task.id], state.summary != nil || state.isLoading || state.error != nil {
-            if isOnPage {
-                content(state)
-                    .padding(K9Layout.cardInset)
-                    .k9CardSurface()
-            } else {
-                content(state)
-                    .padding(K9Layout.wellInset)
-                    .k9WellSurface()
-            }
+            content(state)
         }
     }
 
     private func content(_ state: K9CommentSummaryState) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.k9Icon(isOnPage ? K9IconSize.standard : K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .accessibilityHidden(true)
                 Text(String(localized: "Discussion Summary"))
-                    .font(.k9(isOnPage ? .body : .meta, weight: .semibold))
-                    .foregroundStyle(isOnPage ? K9TextColor.primary : K9TextColor.secondary)
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 if state.isLoading, state.summary != nil {

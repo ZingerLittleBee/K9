@@ -14,7 +14,7 @@ struct AgentMemoryNoticeBanner: View {
     var body: some View {
         K9StatusStrip(
             hue: .blue,
-            symbolName: SettingsCardKind.memory.symbolName,
+            symbolName: "brain",
             message: String(localized: "Agent memory is on. K9 learns from your messages and from failed commands, so that later runs repeat fewer mistakes."),
             detail: cost
         ) {
@@ -27,7 +27,7 @@ struct AgentMemoryNoticeBanner: View {
                     symbolName: K9Tab.settings.symbolName
                 )
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             K9RowHoverButton(symbolName: "xmark", help: String(localized: "Dismiss Notice"), action: setSeen)
         }
     }

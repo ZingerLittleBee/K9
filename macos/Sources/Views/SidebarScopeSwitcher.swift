@@ -5,16 +5,11 @@ struct SidebarScopeSwitcher: View {
     var onSelectNavigation: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPopoverPresented = false
     @State private var isCardHovered = false
 
     private var isInteractive: Bool {
         store.canOpenScopeSwitcher
-    }
-
-    private var isAllProjects: Bool {
-        store.showsProjectSwitcher && store.scopeProject == nil
     }
 
     private var isRepoFiltered: Bool {
@@ -30,12 +25,6 @@ struct SidebarScopeSwitcher: View {
             return "K9"
         }
         return store.repoName.split(separator: "/").last.map(String.init) ?? store.repoName
-    }
-
-    private var projectInitial: String {
-        let trimmed = displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "K" }
-        return String(first).uppercased()
     }
 
     private var unfilteredSubtitle: String {
@@ -92,10 +81,8 @@ struct SidebarScopeSwitcher: View {
 
     private var staticSingleRepoRow: some View {
         HStack(alignment: .center, spacing: 8) {
-            monogramBadge
             Text(displayTitle)
-                .font(.k9(.caption, weight: .semibold))
-                .tracking(-0.15)
+                .font(.k9(.headline, weight: .semibold))
                 .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -114,23 +101,23 @@ struct SidebarScopeSwitcher: View {
             Button {
                 isPopoverPresented.toggle()
             } label: {
-                HStack(alignment: .center, spacing: 8) {
-                    monogramBadge
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(displayTitle)
-                                .font(.k9(.caption, weight: .semibold))
-                                .tracking(-0.15)
-                                .foregroundStyle(K9TextColor.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            if store.scopeHasGitHubRepo && store.serverPaused == true {
-                                pausedPill
-                            }
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .center, spacing: 6) {
+                        Text(displayTitle)
+                            .font(.k9(.headline, weight: .semibold))
+                            .foregroundStyle(K9TextColor.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                            .foregroundStyle(isCardHovered || isPopoverPresented ? K9TextColor.secondary : K9TextColor.tertiary)
+                            .accessibilityHidden(true)
+                        if store.scopeHasGitHubRepo && store.serverPaused == true {
+                            pausedPill
+                                .padding(.leading, 4)
                         }
-                        subtitleLine
                     }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    subtitleLine
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -147,33 +134,12 @@ struct SidebarScopeSwitcher: View {
                     store.setRepoFilter(nil)
                 }
             }
-
-            Button {
-                isPopoverPresented.toggle()
-            } label: {
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-                    .foregroundStyle(isCardHovered || isPopoverPresented ? K9TextColor.secondary : K9TextColor.tertiary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
         }
         .padding(.leading, 8)
         .padding(.trailing, 4)
-        .frame(height: K9TextScale.shared.scaled(42))
+        .frame(height: K9TextScale.shared.scaled(46))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            shape.fill(isRepoFiltered ? K9Surface.toggledFill : K9Surface.subtleFill(colorScheme))
-            shape.fill(isPopoverPresented || isCardHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
-        }
-        .overlay(
-            shape.strokeBorder(
-                isPopoverPresented ? K9Surface.strongBorder(colorScheme) : K9Surface.hairlineBorder(colorScheme),
-                lineWidth: 0.5
-            )
-        )
+        .background(shape.fill(cardFill))
         .contentShape(shape)
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
@@ -195,6 +161,16 @@ struct SidebarScopeSwitcher: View {
         }
     }
 
+    private var cardFill: Color {
+        if isPopoverPresented {
+            return K9Surface.activeFill(colorScheme)
+        }
+        if isCardHovered {
+            return K9Surface.hoverFill(colorScheme)
+        }
+        return isRepoFiltered ? K9Surface.subtleFill(colorScheme) : .clear
+    }
+
     private var cardAccessibilityLabel: String {
         if let repoFilterKey = store.repoFilterKey {
             return "\(displayTitle), \(repoFilterKey)"
@@ -206,36 +182,16 @@ struct SidebarScopeSwitcher: View {
         (activeRepoSplit?.text ?? Text(unfilteredSubtitle))
             .font(.k9(.meta, weight: isRepoFiltered ? .medium : .regular))
             .monospacedDigit()
-            .foregroundStyle(K9TextColor.secondary)
+            .foregroundStyle(isRepoFiltered ? K9TextColor.primary : K9TextColor.tertiary)
             .lineLimit(1)
             .truncationMode(.middle)
-    }
-
-    private var monogramBadge: some View {
-        let shape = RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-        return Group {
-            if isAllProjects {
-                Image(systemName: "square.stack.3d.up")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-            } else {
-                Text(projectInitial)
-                    .font(.k9(.micro, weight: .semibold))
-            }
-        }
-        .foregroundStyle(K9TextColor.secondary)
-        .k9IconSlot(24, height: 24)
-        .background(shape.fill(K9Surface.subtleFill(colorScheme)))
-        .overlay(shape.strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
-        .accessibilityHidden(true)
     }
 
     private var pausedPill: some View {
         K9MiniTag(
             text: String(localized: "Paused"),
             symbolName: "pause.fill",
-            hue: nil,
-            inverted: false,
-            colorScheme: colorScheme
+            hue: nil
         )
     }
 }
@@ -346,12 +302,11 @@ private struct SidebarScopePopoverContent: View {
             .onSubmit {
                 activateHighlightedItem()
             }
-            .padding(8)
-            Divider()
+            .padding([.horizontal, .top], 8)
+            .padding(.bottom, store.showsProjectSwitcher ? 2 : 0)
 
             if store.showsProjectSwitcher {
                 projectPillBar
-                Divider()
             }
 
             ScrollViewReader { proxy in
@@ -459,7 +414,6 @@ private struct SidebarScopePopoverContent: View {
         if showsAllRepositoriesRow {
             K9PopoverMenuRow(
                 title: String(localized: "All Repositories"),
-                symbolName: "shippingbox",
                 count: visibleCount(store.activeTaskCountInCurrentProjectScope),
                 isSelected: store.repoFilterKey == nil,
                 isHighlighted: highlightedItem == .allRepositories
@@ -468,8 +422,6 @@ private struct SidebarScopePopoverContent: View {
                 onDismiss()
             }
             .id(ScopePopoverItem.allRepositories)
-
-            K9PopoverMenuDivider()
         }
 
         if groupedBrowseRepos.isEmpty {
@@ -505,7 +457,6 @@ private struct SidebarScopePopoverContent: View {
                     let item = ScopePopoverItem.project(project.id)
                     K9PopoverMenuRow(
                         title: project.name,
-                        symbolName: "square.stack.3d.up",
                         trailingText: String(localized: "\(project.repos.count) repositories"),
                         isSelected: store.projectScopeId == project.id,
                         isHighlighted: highlightedItem == item
@@ -514,9 +465,6 @@ private struct SidebarScopePopoverContent: View {
                         searchQuery = ""
                     }
                     .id(item)
-                }
-                if !groupedSearchRepos.isEmpty {
-                    K9PopoverMenuDivider()
                 }
             }
 
@@ -537,7 +485,6 @@ private struct SidebarScopePopoverContent: View {
         return K9PopoverMenuRow(
             title: repo.key,
             titleText: split?.text,
-            symbolName: "shippingbox",
             count: visibleCount(store.activeTaskCount(forRepoKey: repo.key)),
             trailingText: platformText(repo),
             isSelected: isRepoSelected(repo),
@@ -570,14 +517,14 @@ private struct SidebarScopePopoverContent: View {
 
     private var footerBar: some View {
         HStack(alignment: .center, spacing: 8) {
-            K9PopoverMenuRow(title: String(localized: "Manage Projects"), symbolName: "gearshape") {
+            K9PopoverMenuRow(title: String(localized: "Manage Projects")) {
                 store.openSettings(at: .section(.projects))
                 onDismiss()
                 onSelectNavigation?()
             }
 
             Text(verbatim: "↑↓ ⏎")
-                .font(.k9(.micro, weight: .medium))
+                .font(.k9(.meta, weight: .medium))
                 .foregroundStyle(K9TextColor.tertiary)
                 .accessibilityHidden(true)
         }

@@ -207,20 +207,19 @@ struct ProjectSettingsModalHost: ViewModifier {
 struct ProjectSettingsView: View {
     @Bindable var store: K9Store
     let modalState: ProjectSettingsModalState
-    @State private var copiedOriginCommand = false
 
     private var canWrite: Bool {
         store.offlineReason == nil && !modalState.isBusy
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: K9Layout.cardGap) {
+        VStack(alignment: .leading, spacing: 28) {
             if let settings = store.settings, let projects = settings.projects {
                 if let problems = settings.configProblems, !problems.isEmpty {
                     problemsCallout(problems)
                 }
                 if projects.isEmpty {
-                    SettingsCard(kind: .projects) {
+                    SettingsGroup(kind: .projects, showsTitle: false) {
                         K9EmptyRow(String(localized: "No projects yet. Add a project, then add its repositories."))
                     }
                 }
@@ -231,16 +230,8 @@ struct ProjectSettingsView: View {
                         originUpdate: project.id == originUpdateProjectID ? modalState.originUpdate : nil
                     )
                 }
-                SettingsActionButton(
-                    title: String(localized: "Add Project…"),
-                    symbolName: "plus",
-                    isEnabled: canWrite,
-                    disabledReason: store.offlineReason
-                ) {
-                    modalState.projectEditor = ProjectEditorContext(project: nil)
-                }
             } else {
-                SettingsCard(kind: .projects) {
+                SettingsGroup(kind: .projects, showsTitle: false) {
                     unavailableRow
                 }
             }
@@ -270,9 +261,10 @@ struct ProjectSettingsView: View {
             message: ([String(localized: "K9 found these problems while loading config.toml. Fix them in the file.")] + problems)
                 .joined(separator: "\n")
         ) {
-            SettingsActionButton(title: String(localized: "Open config.toml"), symbolName: "arrow.up.forward.app") {
+            SettingsActionButton(title: String(localized: "Open config.toml"), symbolName: "arrow.up.forward.app", isQuiet: true) {
                 store.openConfigFile()
             }
+            .padding(.trailing, -K9QuietButtonStyle.inset)
         }
     }
 
@@ -283,15 +275,7 @@ struct ProjectSettingsView: View {
             title: String(localized: "The local clone still points to \(update.origin)"),
             message: String(localized: "K9 now uses \(update.repo). GitHub redirects the old name, so the clone keeps working. To update its origin, run this in Terminal."),
             content: {
-                HStack(alignment: .center, spacing: 6) {
-                    SettingsSheetStaticValue(text: update.command)
-                    K9MessageCopyButton(
-                        text: update.command,
-                        compact: true,
-                        helpText: String(localized: "Copy Command"),
-                        isCopied: $copiedOriginCommand
-                    )
-                }
+                SettingsCommandLine(command: update.command)
             },
             actions: {
                 K9IconButton(symbolName: "xmark", label: String(localized: "Close"), size: .compact) {
@@ -303,8 +287,7 @@ struct ProjectSettingsView: View {
 
     private func projectCard(_ project: ProjectSummary, originUpdate: OriginUpdate?) -> some View {
         let rowID = modalState.projectRowID(project.id)
-        return K9SectionCard(title: project.name, symbolName: "square.stack.3d.up") {
-            K9MetaTag(text: project.id, monospaced: true)
+        return K9Section(title: project.name) {
             SettingsActionButton(
                 title: String(localized: "Add Repository…"),
                 symbolName: "plus",
@@ -319,6 +302,7 @@ struct ProjectSettingsView: View {
             actionsMenu(project)
         } content: {
             VStack(alignment: .leading, spacing: 0) {
+                descriptionRow(project)
                 if let error = modalState.rowErrors[rowID] {
                     K9InlineError(message: error)
                         .padding(.horizontal, K9Layout.cardInset)
@@ -331,9 +315,9 @@ struct ProjectSettingsView: View {
                 }
                 if project.paused {
                     SettingsRow(
-                        title: String(localized: "Status"),
-                        detail: pausedDetail(project),
-                        chips: [SettingsChip(text: String(localized: "Paused"), style: .badge)]
+                        title: String(localized: "Paused"),
+                        tone: .gray,
+                        detail: pausedDetail(project)
                     ) {
                         SettingsActionButton(
                             title: String(localized: "Resume…"),
@@ -348,15 +332,13 @@ struct ProjectSettingsView: View {
                     }
                     K9RowDivider()
                 }
-                descriptionRow(project)
                 let policy = policyChips(project)
                 if !policy.isEmpty {
-                    K9RowDivider()
                     SettingsRow(title: String(localized: "Project Policy"), chips: policy) {
                         EmptyView()
                     }
+                    K9RowDivider()
                 }
-                K9RowDivider()
                 ProjectDocumentRow(store: store, project: project, canWrite: canWrite)
                 ForEach(project.repos) { repo in
                     K9RowDivider()
@@ -400,17 +382,16 @@ struct ProjectSettingsView: View {
     }
 
     private func descriptionRow(_ project: ProjectSummary) -> some View {
-        Text(
-            project.description.isEmpty
-                ? String(localized: "No description yet. Agents and triage read this line.")
-                : project.description
-        )
-        .font(.k9(.caption))
-        .foregroundStyle(project.description.isEmpty ? K9TextColor.tertiary : K9TextColor.primary)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, K9Layout.cardInset)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        let description = project.description.isEmpty
+            ? String(localized: "No description yet. Agents and triage read this line.")
+            : project.description
+        return Text(verbatim: "\(project.id) · \(description)")
+            .font(.k9(.caption))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, K9Layout.cardInset)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func policyChips(_ project: ProjectSummary) -> [SettingsChip] {
@@ -458,10 +439,12 @@ struct ProjectSettingsView: View {
             title: modalState.displayName(repo),
             detail: detail,
             chips: chips,
-            error: modalState.rowErrors[rowID] ?? missingClone
+            error: modalState.rowErrors[rowID] ?? missingClone,
+            hasQuietControls: true
         ) {
             SettingsActionButton(
                 title: String(localized: "Edit…"),
+                isQuiet: true,
                 isEnabled: canWrite,
                 disabledReason: store.offlineReason
             ) {
@@ -469,6 +452,7 @@ struct ProjectSettingsView: View {
             }
             SettingsActionButton(
                 title: String(localized: "Remove…"),
+                isQuiet: true,
                 isEnabled: canWrite,
                 isLoading: modalState.busyRowID == rowID,
                 disabledReason: store.offlineReason
@@ -476,6 +460,7 @@ struct ProjectSettingsView: View {
                 modalState.repoRemoval = repo
                 modalState.showsRepoRemoval = true
             }
+            .padding(.trailing, -K9QuietButtonStyle.inset)
         }
     }
 }
@@ -492,12 +477,14 @@ private struct ProjectDocumentRow: View {
             title: String(localized: "Shared Document"),
             detail: hasError ? nil : documentDetail,
             chips: documentChips(draft),
-            error: project.instructionsError
+            error: project.instructionsError,
+            hasQuietControls: true
         ) {
             if draft == nil, (project.instructionsChars ?? 0) == 0 {
                 SettingsActionButton(
                     title: String(localized: "Draft with Agent…"),
                     symbolName: "sparkles",
+                    isQuiet: true,
                     isEnabled: canWrite,
                     disabledReason: store.offlineReason
                 ) {
@@ -507,6 +494,7 @@ private struct ProjectDocumentRow: View {
             }
             SettingsActionButton(
                 title: String(localized: "Edit Document…"),
+                isQuiet: true,
                 isEnabled: canWrite,
                 disabledReason: store.offlineReason
             ) {
@@ -515,6 +503,7 @@ private struct ProjectDocumentRow: View {
             SettingsActionButton(
                 title: String(localized: "Open in Editor"),
                 symbolName: "arrow.up.forward.app",
+                isQuiet: true,
                 isEnabled: store.offlineReason == nil
             ) {
                 showDocument(reveal: false)
@@ -523,11 +512,13 @@ private struct ProjectDocumentRow: View {
             SettingsActionButton(
                 title: String(localized: "Reveal in Finder"),
                 symbolName: "folder",
+                isQuiet: true,
                 isEnabled: store.offlineReason == nil
             ) {
                 showDocument(reveal: true)
             }
             .help(store.offlineReason ?? project.instructionsPath)
+            .padding(.trailing, -K9QuietButtonStyle.inset)
         }
     }
 
@@ -556,6 +547,22 @@ private struct ProjectDocumentRow: View {
         Task {
             guard let document = await store.loadProjectDocument(projectId: project.id) else { return }
             ProjectDocumentFile.show(document, in: store, reveal: reveal)
+        }
+    }
+}
+
+struct AddProjectButton: View {
+    let store: K9Store
+    let modalState: ProjectSettingsModalState
+
+    var body: some View {
+        SettingsActionButton(
+            title: String(localized: "Add Project…"),
+            symbolName: "plus",
+            isEnabled: store.offlineReason == nil && !modalState.isBusy,
+            disabledReason: store.offlineReason
+        ) {
+            modalState.projectEditor = ProjectEditorContext(project: nil)
         }
     }
 }

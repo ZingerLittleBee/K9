@@ -360,6 +360,10 @@ public final class K9Store {
             UserDefaults.standard.set(sideChatDockVerticalOffset, forKey: Self.sideChatDockVerticalOffsetDefaultsKey)
         }
     }
+    public var sideChatPillWidth: Double = 0
+    public var isSideChatPillInActionBar: Bool {
+        !isSideChatSuppressed && sideChatDockSide == .right && sideChatDockVerticalOffset < 1
+    }
     public var sideChatFloatingWidth: Double = 380 {
         didSet {
             guard oldValue != sideChatFloatingWidth, !K9DemoMode.isEnabled else { return }

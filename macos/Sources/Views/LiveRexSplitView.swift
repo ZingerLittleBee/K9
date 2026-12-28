@@ -8,6 +8,7 @@ struct LiveRexSplitView: View {
     let tabId: String
     let descriptor: K9TerminalDescriptor?
     let isActiveTab: Bool
+    let bottomInset: CGFloat
     let onToggleTerminalList: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -45,6 +46,7 @@ struct LiveRexSplitView: View {
                         isZoomed: zoomedPaneId == paneId,
                         paneCount: layout.paneCount,
                         width: targetRect.width,
+                        bottomInset: targetRect.maxY >= geometry.size.height - 1 ? bottomInset : 0,
                         showsSplitChrome: showsSplitChrome,
                         onToggleTerminalList: paneId == topLeadingPaneId ? onToggleTerminalList : nil
                     )
@@ -59,7 +61,7 @@ struct LiveRexSplitView: View {
                     ForEach(computed.dividers) { divider in
                         LiveRexSplitDivider(
                             divider: divider,
-                            seamColor: K9Surface.columnSeam(colorScheme),
+                            seamColor: K9Surface.hairlineBorder(colorScheme),
                             onResize: { ratio, commit in
                                 manager.resizeSplit(
                                     tabId: tabId,
@@ -168,6 +170,7 @@ private struct LiveRexSplitLeafView: View {
     let isZoomed: Bool
     let paneCount: Int
     let width: CGFloat
+    let bottomInset: CGFloat
     let showsSplitChrome: Bool
     let onToggleTerminalList: (() -> Void)?
 
@@ -187,6 +190,7 @@ private struct LiveRexSplitLeafView: View {
                 isZoomed: isZoomed,
                 paneCount: paneCount,
                 width: width,
+                bottomInset: bottomInset,
                 showsSplitChrome: showsSplitChrome,
                 onToggleTerminalList: onToggleTerminalList
             )
@@ -210,6 +214,7 @@ private struct LiveRexSplitSessionPane: View {
     let isZoomed: Bool
     let paneCount: Int
     let width: CGFloat
+    let bottomInset: CGFloat
     let showsSplitChrome: Bool
     let onToggleTerminalList: (() -> Void)?
 
@@ -250,6 +255,7 @@ private struct LiveRexSplitSessionPane: View {
                 }
                 .frame(height: LiveRexPaneHeader.scaledHeight)
                 LiveRexSurfaceContainer(session: session, isActive: isActiveTab)
+                    .padding(.bottom, bottomInset)
             }
 
             Color(viewState.backgroundColor)

@@ -558,7 +558,6 @@ public struct K9RichChatComposer: View {
     public var onPasteImages: (([K9ChatImagePreparer.ImageInput]) -> Void)?
     public var onPreviewAttachment: ((K9ComposerAttachment) -> Void)?
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editorHeight: CGFloat = K9ComposerTextEditor.minHeight
     @State private var isDropTargeted: Bool = false
@@ -639,17 +638,6 @@ public struct K9RichChatComposer: View {
             && (!trimmedText.isEmpty || hasReadyAttachments)
     }
 
-    private var cardBorderColor: Color {
-        if isDropTargeted {
-            return Color.accentColor
-        }
-        return K9Surface.hairlineBorder(colorScheme)
-    }
-
-    private var cardBorderWidth: CGFloat {
-        isDropTargeted ? 2 : 0.5
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !attachments.isEmpty {
@@ -664,7 +652,7 @@ public struct K9RichChatComposer: View {
             }
 
             editorSection
-                .padding(.horizontal, 12)
+                .padding(.horizontal, K9Layout.raisedInset)
                 .padding(.top, attachments.isEmpty ? 8 : 6)
                 .padding(.bottom, 6)
 
@@ -672,14 +660,8 @@ public struct K9RichChatComposer: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
         }
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .fill(K9Surface.inputFill(colorScheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .strokeBorder(cardBorderColor, lineWidth: cardBorderWidth)
-        )
+        .k9ComposerSurface(isDropTargeted: isDropTargeted)
+        .padding(.horizontal, -K9Layout.raisedInset)
         .dropDestination(for: K9ComposerDropTransfer.self) { items, _ in
             guard !isDisabled else { return false }
             var inputs: [K9ChatImagePreparer.ImageInput] = []
@@ -762,6 +744,7 @@ public struct K9RichChatComposer: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let openInRex {
                     openInRexToggle(binding: openInRex)
+                        .padding(.leading, K9Layout.raisedInset - 8)
                 }
                 toolbarRow(includesRexToggle: false)
             }
@@ -820,25 +803,41 @@ public struct K9RichChatComposer: View {
             engine.isEmpty ? nil : String(localized: "Default (\(K9HarnessMark.displayTitle(for: engine)))")
         } ?? String(localized: "Default")
 
-        return Picker(
-            String(localized: "Engine"),
-            selection: Binding<String?>(
-                get: { current },
-                set: { selection.wrappedValue = $0 }
-            )
-        ) {
-            engineLabel(defaultTitle, engine: defaultEngine)
-                .tag(String?.none)
-            Divider()
-            ForEach(engines, id: \.self) { engine in
-                engineLabel(K9HarnessMark.displayTitle(for: engine), engine: engine)
-                    .tag(String?.some(engine))
+        return Menu {
+            Picker(
+                String(localized: "Engine"),
+                selection: Binding<String?>(
+                    get: { current },
+                    set: { selection.wrappedValue = $0 }
+                )
+            ) {
+                engineLabel(defaultTitle, engine: defaultEngine)
+                    .tag(String?.none)
+                Divider()
+                ForEach(engines, id: \.self) { engine in
+                    engineLabel(K9HarnessMark.displayTitle(for: engine), engine: engine)
+                        .tag(String?.some(engine))
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                Text(current.map { K9HarnessMark.displayTitle(for: $0) } ?? defaultTitle)
+                    .font(.k9(.caption))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.k9Icon(K9IconSize.mini, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
             }
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .controlSize(.small)
+        .menuStyle(.button)
+        .buttonStyle(K9QuietButtonStyle())
+        .menuIndicator(.hidden)
         .fixedSize()
+        .accessibilityLabel(String(localized: "Engine"))
+        .accessibilityValue(current.map { K9HarnessMark.displayTitle(for: $0) } ?? defaultTitle)
         .k9Disabled(disabledReason, when: isDisabled, help: String(localized: "Choose the engine for this follow-up."))
     }
 

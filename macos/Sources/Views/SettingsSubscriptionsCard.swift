@@ -16,7 +16,7 @@ struct SettingsSubscriptionsCard: View {
 
     var body: some View {
         let visible = settings.subscriptions.filter { filter.row(Self.rowID($0.id)) }
-        SettingsCard(kind: .subscriptions) {
+        SettingsGroup(kind: .subscriptions) {
             ForEach(Array(visible.enumerated()), id: \.element.id) { index, subscription in
                 if index > 0 {
                     K9RowDivider()
@@ -49,7 +49,8 @@ struct SettingsSubscriptionsCard: View {
             )
             VStack(alignment: .leading, spacing: 2) {
                 SettingsHighlightedText(text: subscription.localizedLabel)
-                    .font(.k9(.body, weight: .medium))
+                    .font(.k9(.body))
+                    .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                 if !detailText.isEmpty {
                     Text(verbatim: detailText)
@@ -112,8 +113,8 @@ struct SettingsSubscriptionsCard: View {
             }
         }
         .padding(.horizontal, K9Layout.cardInset)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
     }
 
     private func use(_ subscription: SettingsSubscription) {

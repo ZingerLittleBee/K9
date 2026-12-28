@@ -418,10 +418,6 @@ struct K9LiveSimulatorPanel: View {
         VStack(spacing: 0) {
             panelHeader
 
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
-
             GeometryReader { proxy in
                 let metrics = K9DeviceFrameMetrics.compute(
                     availableSize: CGSize(
@@ -432,20 +428,16 @@ struct K9LiveSimulatorPanel: View {
                     deviceName: rawDeviceName
                 )
                 ZStack {
-                    K9Surface.sidebarBackground(colorScheme)
+                    K9Surface.panelBackground(colorScheme)
                     deviceBezel(metrics: metrics)
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
-
             controlFooter
         }
-        .background(K9Surface.sidebarBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .onAppear {
             connect(udid: udid)
         }
@@ -499,7 +491,6 @@ struct K9LiveSimulatorPanel: View {
                         K9PopoverMenuRow(
                             title: simulator.name,
                             subtitle: pickerSubtitle(for: simulator),
-                            symbolName: K9ScreenshotFrame.symbolName(forSimulatorName: simulator.name),
                             isSelected: simulator.udid.caseInsensitiveCompare(udid) == .orderedSame
                         ) {
                             dismiss()
@@ -519,12 +510,12 @@ struct K9LiveSimulatorPanel: View {
                         store.jumpToTaskDetail(task)
                     }
                 } label: {
-                    K9MetaTag(text: task.displayNumber, symbolName: "arrow.right.circle")
+                    K9LinkTag(text: task.displayTagWithoutRepo)
                 }
                 .buttonStyle(K9TagButtonStyle())
                 .help(String(localized: "Open Task"))
                 .accessibilityLabel(
-                    Text(verbatim: [String(localized: "Open Task"), task.displayNumber].joined(separator: ", "))
+                    Text(verbatim: [String(localized: "Open Task"), task.displayTagWithoutRepo].joined(separator: ", "))
                 )
             }
 
@@ -534,24 +525,23 @@ struct K9LiveSimulatorPanel: View {
                 }
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, K9Layout.raisedInset)
         .padding(.trailing, 8)
         .frame(height: K9Surface.topChromeHeight)
         .background(K9WindowDragArea())
     }
 
     private var simulatorTitle: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             ZStack {
                 if isConnecting {
                     K9Spinner()
                 } else {
                     Circle()
                         .fill(statusTone.symbolColor)
-                        .frame(width: 7, height: 7)
+                        .k9IconSlot(7, height: 7)
                 }
             }
-            .k9IconSlot(12)
             .help(statusLabel)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(statusLabel)
@@ -679,7 +669,7 @@ struct K9LiveSimulatorPanel: View {
 
     private var overlayStateView: some View {
         ZStack {
-            K9Surface.canvasBackground(.dark)
+            K9Surface.panelBackground(.dark)
 
             switch streamState {
             case .connecting, .idle:
@@ -704,10 +694,11 @@ struct K9LiveSimulatorPanel: View {
             case .unavailable(let reason):
                 K9EmptyState(
                     symbolName: "exclamationmark.triangle.fill",
+                    hue: .red,
                     title: String(localized: "Couldn't show the simulator"),
                     message: reason
                 ) {
-                    K9FlowLayout(spacing: 8, lineSpacing: 8, centersLines: true) {
+                    K9FlowLayout(spacing: 8, lineSpacing: 8, lineAlignment: .center) {
                         Button(action: reconnect) {
                             K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                         }
@@ -736,7 +727,7 @@ struct K9LiveSimulatorPanel: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                 Text(verbatim: String(udid.prefix(8)))
-                    .font(.k9(.micro, design: .monospaced))
+                    .font(.k9(.meta, design: .monospaced))
                     .foregroundStyle(K9TextColor.tertiary)
                     .lineLimit(1)
             }

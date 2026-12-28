@@ -35,23 +35,25 @@ struct WorkbenchQuestionCard: View {
     }
 
     private var card: some View {
-        K9Card(padding: compact ? 12 : K9Layout.cardInset) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        K9Card(padding: K9Layout.raisedInset) {
+            HStack(alignment: .center, spacing: 8) {
                 K9StatusBadge(
                     text: question.isOpen ? String(localized: "Waiting for You") : String(localized: "Changing Your Answer"),
                     tone: question.isOpen ? .amber : .gray,
-                    symbolName: question.isOpen ? TaskStatus.awaitingInput.symbolName : "pencil"
+                    symbolName: question.isOpen ? nil : "pencil",
+                    tintsText: question.isOpen
                 )
                 .fixedSize()
-                Text(question.title)
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 dismissButton
             }
+            Text(question.title)
+                .font(.k9(.body, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 6)
             if let note = question.note {
                 Text(note)
                     .font(.k9(.caption))
@@ -59,7 +61,7 @@ struct WorkbenchQuestionCard: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
+                    .padding(.top, 4)
             }
             if !question.items.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -76,22 +78,10 @@ struct WorkbenchQuestionCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 14)
             }
-            K9FlowLayout(spacing: 8, lineSpacing: 8) {
-                if let onWriteOwn {
-                    K9TextButton(
-                        title: String(localized: "Write My Own"),
-                        disabledReason: disabledReason,
-                        action: onWriteOwn
-                    )
-                    .disabled(!canAnswer)
-                    .padding(.trailing, 4)
-                }
-                ForEach(orderedOptions, id: \.offset) { index, option in
-                    optionButton(option, index: index)
-                }
-            }
-            .padding(.top, 14)
+            answerRow
+                .padding(.top, 14)
         }
+        .padding(.horizontal, -K9Layout.raisedInset)
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == Self.viewLinkScheme,
                   let view = WorkbenchTaskView(rawValue: String(url.absoluteString.dropFirst(Self.viewLinkScheme.count + 1))),
@@ -103,6 +93,40 @@ struct WorkbenchQuestionCard: View {
             onOpenView?(taskId, view)
             return .handled
         })
+    }
+
+    private var answerRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) {
+                writeOwnButton
+                Spacer(minLength: 16)
+                optionButtons
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                K9FlowLayout(spacing: 8, lineSpacing: 8, lineAlignment: .trailing) {
+                    optionButtons
+                }
+                writeOwnButton
+            }
+        }
+    }
+
+    private var optionButtons: some View {
+        ForEach(orderedOptions, id: \.offset) { index, option in
+            optionButton(option, index: index)
+        }
+    }
+
+    @ViewBuilder
+    private var writeOwnButton: some View {
+        if let onWriteOwn {
+            K9TextButton(
+                title: String(localized: "Write My Own"),
+                disabledReason: disabledReason,
+                action: onWriteOwn
+            )
+            .disabled(!canAnswer)
+        }
     }
 
     private var recommendedOption: Int? {
@@ -147,10 +171,10 @@ struct WorkbenchQuestionCard: View {
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
                     .frame(minWidth: 12, alignment: .trailing)
-                Text(itemText(item))
+                itemText(item)
                     .font(.k9(compact ? .caption : .body))
                     .foregroundStyle(K9TextColor.primary)
-                    .tint(K9Hue.blue.textColor)
+                    .tint(K9TextColor.secondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +182,7 @@ struct WorkbenchQuestionCard: View {
                     Text(String(localized: "workbench.question.change", defaultValue: "Change"))
                         .font(.k9(.caption, weight: .medium))
                 }
-                .toggleStyle(.button)
+                .toggleStyle(WorkbenchChangeToggleStyle())
                 .controlSize(.small)
                 .k9Disabled(disabledReason, when: isSending)
                 .fixedSize()
@@ -176,23 +200,24 @@ struct WorkbenchQuestionCard: View {
                     .lineLimit(1...4)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .k9InputSurface(isEditor: true)
+                    .k9InputSurface(radius: K9Radius.block)
                     .padding(.leading, 22)
                     .transition(.opacity)
             }
         }
     }
 
-    private func itemText(_ item: WorkbenchQuestionItem) -> AttributedString {
-        var text = WorkbenchReportText.inline(item.text)
+    private func itemText(_ item: WorkbenchQuestionItem) -> Text {
+        let text = Text(WorkbenchReportText.inline(item.text))
         guard let view = item.view, question.taskId != nil, onOpenView != nil,
               let url = URL(string: "\(Self.viewLinkScheme):\(view.rawValue)")
         else { return text }
-        var link = AttributedString(Self.unbroken(Self.linkTitle(for: view)))
+        var link = AttributedString(Self.unbroken(Self.linkTitle(for: view) + " "))
         link.link = url
-        text.append(AttributedString(" "))
-        text.append(link)
-        return text
+        let chevron = Text(Image(systemName: "chevron.right"))
+            .font(.k9Icon(K9IconSize.link, weight: .semibold))
+            .foregroundStyle(K9TextColor.tertiary)
+        return text + Text(verbatim: "  ") + Text(link).fontWeight(.medium) + chevron
     }
 
     private static func unbroken(_ text: String) -> String {
@@ -223,9 +248,9 @@ struct WorkbenchQuestionCard: View {
         .controlSize(.small)
         .k9Disabled(disabledReason, when: isSending)
         if isFilled {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.k9Primary)
         } else {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(.k9Filled)
         }
     }
 
@@ -320,5 +345,22 @@ struct WorkbenchQuestionCard: View {
             }
             submittingOption = nil
         }
+    }
+}
+
+private struct WorkbenchChangeToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .center, spacing: 5) {
+                if configuration.isOn {
+                    Image(systemName: "checkmark")
+                        .font(.k9Icon(K9IconSize.mini, weight: .bold))
+                }
+                configuration.label
+            }
+        }
+        .buttonStyle(.k9Filled)
     }
 }

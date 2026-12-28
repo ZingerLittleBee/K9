@@ -53,10 +53,9 @@ struct WorkbenchTaskScreenshotsView: View {
                 caption(slides, index: index)
                 stage(slides, index: index)
                     .padding(.vertical, 12)
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
-                filmstrip(slides, index: index)
+                if slides.count > 1 {
+                    filmstrip(slides, index: index)
+                }
             }
             .focusable()
             .focusEffectDisabled()
@@ -97,31 +96,37 @@ struct WorkbenchTaskScreenshotsView: View {
                 .lineLimit(1)
                 .fixedSize()
             Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                K9IconButton(
-                    symbolName: "chevron.left",
-                    label: String(localized: "Previous Screenshot"),
-                    shortcut: "←",
-                    size: .compact,
-                    disabledReason: String(localized: "This is the first screenshot.")
-                ) {
-                    _ = step(-1, in: slides, from: index)
-                }
-                .disabled(index <= 0)
-                K9IconButton(
-                    symbolName: "chevron.right",
-                    label: String(localized: "Next Screenshot"),
-                    shortcut: "→",
-                    size: .compact,
-                    disabledReason: String(localized: "This is the last screenshot.")
-                ) {
-                    _ = step(1, in: slides, from: index)
-                }
-                .disabled(index >= slides.count - 1)
+            if slides.count > 1 {
+                stepButtons(slides, index: index)
             }
         }
         .padding(.horizontal, gutter)
-        .frame(minHeight: K9TextScale.shared.scaled(30))
+        .padding(.top, 12)
+    }
+
+    private func stepButtons(_ slides: [WorkbenchScreenshotSlide], index: Int) -> some View {
+        HStack(spacing: 2) {
+            K9IconButton(
+                symbolName: "chevron.left",
+                label: String(localized: "Previous Screenshot"),
+                shortcut: "←",
+                size: .compact,
+                disabledReason: String(localized: "This is the first screenshot.")
+            ) {
+                _ = step(-1, in: slides, from: index)
+            }
+            .disabled(index <= 0)
+            K9IconButton(
+                symbolName: "chevron.right",
+                label: String(localized: "Next Screenshot"),
+                shortcut: "→",
+                size: .compact,
+                disabledReason: String(localized: "This is the last screenshot.")
+            ) {
+                _ = step(1, in: slides, from: index)
+            }
+            .disabled(index >= slides.count - 1)
+        }
     }
 
     private func groupTitle(isPair: Bool, hasPairs: Bool) -> String {
@@ -286,7 +291,7 @@ private struct WorkbenchFilmFrame: View {
             }
             .padding(4)
             .background(shape.fill(isHovered && !isSelected ? K9Surface.hoverFill(colorScheme) : Color.clear))
-            .overlay(shape.strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1))
+            .overlay(shape.strokeBorder(isSelected ? K9TextColor.primary : Color.clear, lineWidth: 1.5))
             .contentShape(shape)
         }
         .buttonStyle(.plain)

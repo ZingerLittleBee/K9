@@ -78,7 +78,7 @@ private struct WorkbenchImageTile: View {
                         Image(systemName: "photo")
                             .font(.k9Icon(K9IconSize.standard, weight: .medium))
                         Text(String(localized: "Couldn't load the image."))
-                            .font(.k9(.micro))
+                            .font(.k9(.meta))
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                     }

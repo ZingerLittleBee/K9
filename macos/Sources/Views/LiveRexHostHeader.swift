@@ -1,10 +1,9 @@
 import SwiftUI
 
 private enum LiveRexHostMetrics {
-    static let horizontalPadding: CGFloat = 8
-    static let iconSlot: CGFloat = 22
+    static let horizontalPadding = K9Layout.listGutter - K9Layout.listInset
+    static let iconSlot: CGFloat = 16
     static let spacing: CGFloat = 8
-    static let chevronSlot: CGFloat = 12
     static let buttonSide: CGFloat = 22
 }
 
@@ -37,19 +36,16 @@ struct LiveRexHostHeader: View {
                     .truncationMode(.tail)
                     .help(title)
 
-                Spacer(minLength: 0)
-
-                Color.clear
-                    .frame(width: LiveRexHostMetrics.buttonSide, height: 1)
-
                 K9DisclosureChevron(isExpanded: !isCollapsed, isHighlighted: isHovered)
                     .help(isCollapsed ? String(localized: "Expand") : String(localized: "Collapse"))
+
+                Spacer(minLength: LiveRexHostMetrics.buttonSide)
             }
             .padding(.horizontal, LiveRexHostMetrics.horizontalPadding)
             .frame(height: K9TextScale.shared.scaled(28))
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
         }
@@ -67,12 +63,7 @@ struct LiveRexHostHeader: View {
                 action: onNewSession
             )
             .disabled(disabledReason != nil)
-            .padding(
-                .trailing,
-                LiveRexHostMetrics.horizontalPadding
-                    + K9TextScale.shared.scaled(LiveRexHostMetrics.chevronSlot)
-                    + LiveRexHostMetrics.spacing
-            )
+            .padding(.trailing, LiveRexHostMetrics.horizontalPadding - 4)
         }
         .animation(K9Motion.hoverEase, value: isHovered)
         .onHover { isHovered = $0 }
@@ -92,6 +83,7 @@ struct LiveRexHostStatusRow: View {
     var body: some View {
         content
             .padding(.horizontal, LiveRexHostMetrics.horizontalPadding)
+            .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -111,17 +103,13 @@ struct LiveRexHostStatusRow: View {
             Text(text)
                 .font(.k9(.meta))
                 .foregroundStyle(K9TextColor.tertiary)
-                .padding(
-                    .leading,
-                    K9TextScale.shared.scaled(LiveRexHostMetrics.iconSlot) + LiveRexHostMetrics.spacing
-                )
         case .problem(let message):
             K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: message) {
                 if let onRetry {
                     Button(action: onRetry) {
                         K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.k9Filled)
                     .controlSize(.small)
                 }
             }

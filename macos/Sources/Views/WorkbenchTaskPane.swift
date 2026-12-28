@@ -14,7 +14,7 @@ struct WorkbenchTaskPane: View {
     }
 
     private var gutter: CGFloat {
-        K9Layout.pageGutter(for: paneWidth)
+        K9Layout.pageColumnInset(for: paneWidth)
     }
 
     private var availableViews: [WorkbenchTaskView] {
@@ -26,14 +26,12 @@ struct WorkbenchTaskPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             tabs
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .k9ScrollEdgeFade(K9Surface.panelBackground(colorScheme), bottom: 0)
         }
-        .background(K9Surface.listBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width.rounded()
         } action: { width in
@@ -70,7 +68,8 @@ struct WorkbenchTaskPane: View {
             }
             WorkbenchPanelToggle(store: store, isPanelVisible: true)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, gutter - K9SegmentedControl.inset)
+        .padding(.trailing, 12)
         .frame(height: WorkbenchPanelToggle.headerHeight)
     }
 
@@ -128,8 +127,7 @@ struct WorkbenchTaskPane: View {
                     symbolName: isLive ? "terminal" : "arrow.up.forward.app"
                 )
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(K9QuietButtonStyle())
             .fixedSize()
             .k9Disabled(isLive ? nil : store.offlineReason)
         } else if let url = task.workbenchGitHubURL {
@@ -138,8 +136,7 @@ struct WorkbenchTaskPane: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Open on GitHub"), symbolName: "arrow.up.right.square")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(K9QuietButtonStyle())
             .fixedSize()
         }
     }
@@ -147,6 +144,7 @@ struct WorkbenchTaskPane: View {
     private var tabs: some View {
         ViewThatFits(in: .horizontal) {
             K9SegmentedControl(
+                label: String(localized: "Task View"),
                 options: availableViews.map(segment),
                 selection: store.workbenchTaskView.rawValue
             ) { id in
@@ -154,17 +152,19 @@ struct WorkbenchTaskPane: View {
                     store.workbenchTaskView = view
                 }
             }
-            Picker(String(localized: "Task View"), selection: $store.workbenchTaskView) {
+            K9MenuPicker(
+                String(localized: "Task View"),
+                value: title(of: store.workbenchTaskView),
+                selection: $store.workbenchTaskView
+            ) {
                 ForEach(availableViews, id: \.self) { view in
                     Text(title(of: view)).tag(view)
                 }
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .fixedSize()
+            .padding(.leading, K9SegmentedControl.inset)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, gutter)
+        .padding(.horizontal, gutter - K9SegmentedControl.inset)
         .padding(.top, 12)
         .padding(.bottom, 4)
     }
@@ -331,18 +331,18 @@ private struct WorkbenchTaskResultView: View {
             emptyState
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     if !summary.isEmpty {
                         K9MarkdownBody(markdown: summary)
                             .textSelection(.enabled)
                     }
                     if let card = artifacts.decisionCard {
                         riskLine(card)
-                        points(String(localized: "Blind Spots"), symbolName: "eye.slash", card.unverifiedGaps)
-                        points(String(localized: "Review Caveats"), symbolName: "info.circle", card.reviewCaveats)
+                        points(String(localized: "Blind Spots"), card.unverifiedGaps)
+                        points(String(localized: "Review Caveats"), card.reviewCaveats)
                     }
                     if !details.isEmpty, details != summary {
-                        K9SectionCard(title: String(localized: "Full Report"), symbolName: "doc.text.magnifyingglass") {
+                        K9Section(title: String(localized: "Full Report")) {
                             EmptyView()
                         } content: {
                             K9MarkdownBody(markdown: details)
@@ -392,10 +392,10 @@ private struct WorkbenchTaskResultView: View {
     }
 
     @ViewBuilder
-    private func points(_ title: String, symbolName: String, _ lines: [String]) -> some View {
+    private func points(_ title: String, _ lines: [String]) -> some View {
         if !lines.isEmpty {
-            K9SectionCard(title: title, symbolName: symbolName) {
-                K9CountBadge(count: lines.count)
+            K9Section(title: title, count: lines.count) {
+                EmptyView()
             } content: {
                 K9MarkdownBody(markdown: lines.map { "- \($0)" }.joined(separator: "\n"))
                     .textSelection(.enabled)
@@ -407,14 +407,13 @@ private struct WorkbenchTaskResultView: View {
     private func checksSection(_ checks: [RunCheckItem]) -> some View {
         let failed = checks.filter { !$0.passed }
         let isExpanded = checksExpansion ?? !failed.isEmpty
-        return K9CollapsibleSectionCard(
+        return K9CollapsibleSection(
             title: String(localized: "Verification Checks"),
-            symbolName: "checkmark.seal",
+            count: checks.count,
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: { checksExpansion = !isExpanded }
         ) {
-            K9CountBadge(count: checks.count)
             K9StatusBadge(
                 text: failed.isEmpty ? String(localized: "All Passed") : String(localized: "\(failed.count) failed"),
                 tone: failed.isEmpty ? .green : .red,
@@ -482,7 +481,7 @@ private struct WorkbenchTaskChangesView: View {
             }
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     K9AdaptiveRow(horizontalSpacing: 10, verticalSpacing: 8) {
                         Text(String(localized: "\(diff?.fileCount ?? files.count) files"))
                             .font(.k9(.body, weight: .semibold))
@@ -495,7 +494,7 @@ private struct WorkbenchTaskChangesView: View {
                         }
                     } trailing: {
                         diffButton
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.k9Filled)
                             .controlSize(.small)
                     }
                     if !scope.isEmpty, scope != diff?.statLabel {
@@ -507,8 +506,8 @@ private struct WorkbenchTaskChangesView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let commits = diff?.aheadCommits, !commits.isEmpty {
-                        K9SectionCard(title: String(localized: "Commits"), symbolName: "arrow.triangle.branch") {
-                            K9CountBadge(count: commits.count)
+                        K9Section(title: String(localized: "Commits"), count: commits.count) {
+                            EmptyView()
                         } content: {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(commits.enumerated()), id: \.offset) { _, commit in
@@ -519,8 +518,8 @@ private struct WorkbenchTaskChangesView: View {
                         }
                     }
                     if !files.isEmpty {
-                        K9SectionCard(title: String(localized: "Files"), symbolName: "doc.text") {
-                            K9CountBadge(count: files.count)
+                        K9Section(title: String(localized: "Files"), count: files.count) {
+                            EmptyView()
                         } content: {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(files, id: \.self) { file in

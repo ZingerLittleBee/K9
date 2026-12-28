@@ -2327,6 +2327,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return (isPR ? "PR #\(String(number))" : "Issue #\(String(number))") + repoLabelSuffix
     }
 
+    public var displayTagWithoutRepo: String {
+        displayTag.hasSuffix(repoLabelSuffix) ? String(displayTag.dropLast(repoLabelSuffix.count)) : displayTag
+    }
+
     public var displayTag: String {
         if isLocal {
             if let branch = branchName, !branch.isEmpty {
@@ -3583,12 +3587,12 @@ public enum WorkbenchEventCode: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var symbolName: String {
+    public var symbolName: String? {
         switch self {
         case .finished, .actionDone: return "checkmark.circle.fill"
         case .failed, .actionFailed: return "xmark.circle.fill"
         case .stalled: return TaskStatus.stalled.symbolName
-        case .needsInput: return TaskStatus.awaitingInput.symbolName
+        case .needsInput: return nil
         case .closed: return "minus.circle"
         }
     }
@@ -3836,9 +3840,9 @@ public enum WorkbenchActionState: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var symbolName: String {
+    public var symbolName: String? {
         switch self {
-        case .pending: return "hand.raised.fill"
+        case .pending: return nil
         case .running: return "play.fill"
         case .confirmed: return "checkmark.circle.fill"
         case .cancelled: return "xmark.circle"
@@ -6509,17 +6513,6 @@ public enum K9TurnSection: Int, CaseIterable, Hashable, Sendable {
         case .results: return String(localized: "Check the Results")
         case .proposals: return String(localized: "Decide Whether to Start")
         case .k9, .others: return owner.title
-        }
-    }
-
-    public var octiconName: String {
-        switch self {
-        case .stuck: return "Octicon/alert"
-        case .ready: return "Octicon/git-merge"
-        case .results: return "Octicon/checklist"
-        case .proposals: return "Octicon/milestone"
-        case .k9: return "Octicon/play"
-        case .others: return "Octicon/clock"
         }
     }
 }

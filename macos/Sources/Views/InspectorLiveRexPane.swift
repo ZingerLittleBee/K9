@@ -79,7 +79,7 @@ struct InspectorLiveRexPane: View {
         VStack(spacing: 0) {
             headerBar
             Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
+                .fill(K9Surface.hairlineBorder(colorScheme))
                 .frame(height: 0.5)
             terminalBody
         }
@@ -170,9 +170,10 @@ struct InspectorLiveRexPane: View {
 
             headerControls(compact: isCompactHeader)
         }
-        .padding(.horizontal, K9Layout.pageGutter(for: headerWidth))
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .frame(height: K9TextScale.shared.scaled(36))
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -248,15 +249,12 @@ struct InspectorLiveRexPane: View {
         } else if let single = conversations.first {
             HStack(alignment: .center, spacing: 6) {
                 conversationTitle(single)
-                if !single.engine.isEmpty {
-                    K9HarnessMetaTag(name: single.engine)
-                }
-                if single.isActive {
-                    K9StatusBadge(
-                        text: activeStatus.displayLabel,
-                        tone: activeStatus.tone,
-                        symbolName: activeStatus.symbolName
-                    )
+                let facts = [
+                    single.engine.isEmpty ? nil : K9HarnessMark.displayTitle(for: single.engine),
+                    single.isActive ? activeStatus.displayLabel : nil
+                ].compactMap { $0 }
+                if !facts.isEmpty {
+                    K9MetaTag(text: facts.joined(separator: " · "))
                 }
             }
         } else {
@@ -274,10 +272,6 @@ struct InspectorLiveRexPane: View {
     @ViewBuilder
     private func conversationTitle(_ conversation: TaskRexConversation) -> some View {
         let kind = RunKind(conversation.primaryRunKind)
-        Image(systemName: kind.symbolName)
-            .font(.k9Icon(K9IconSize.compact, weight: .medium))
-            .foregroundStyle(K9TextColor.secondary)
-            .accessibilityHidden(true)
         Text(kind.displayLabel)
             .font(.k9(.caption, weight: .semibold))
             .foregroundStyle(K9TextColor.primary)
@@ -311,7 +305,6 @@ struct InspectorLiveRexPane: View {
         return K9PopoverMenuRow(
             title: kind.displayLabel,
             subtitle: conversationSubtitle(conversation),
-            symbolName: kind.symbolName,
             isSelected: isSelected
         ) {
             dismiss()
@@ -389,11 +382,10 @@ struct InspectorLiveRexPane: View {
                         symbolName: "arrow.up.forward.app"
                     )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(K9QuietButtonStyle())
                 .fixedSize(horizontal: true, vertical: false)
                 .k9Disabled(rexAppReason)
-                .padding(.leading, 4)
+                .padding(.trailing, -K9QuietButtonStyle.inset)
             }
         }
     }
@@ -442,7 +434,7 @@ struct InspectorLiveRexPane: View {
                     }
                 }
             } else {
-                K9Surface.canvasBackground(colorScheme)
+                K9Surface.panelBackground(colorScheme)
                 emptyOrLoadingState
             }
         }
@@ -467,6 +459,7 @@ struct InspectorLiveRexPane: View {
         } else if let attachError {
             K9EmptyState(
                 symbolName: "exclamationmark.triangle.fill",
+                hue: .red,
                 title: String(localized: "Couldn't open Live Rex"),
                 message: attachError
             ) {
@@ -647,7 +640,7 @@ private struct InspectorLiveRexStatusDot: View {
     var body: some View {
         Circle()
             .fill(tone.symbolColor)
-            .frame(width: 7, height: 7)
+            .k9IconSlot(7, height: 7)
             .help(label)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)

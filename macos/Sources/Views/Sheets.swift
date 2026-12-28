@@ -163,28 +163,28 @@ struct EnqueueTaskSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "plus",
                 title: targetKind.sheetTitle,
                 onClose: { dismiss() }
             ) {
-                Text(subtitle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: K9TextScale.shared.scaled(32), alignment: .topLeading)
+                EmptyView()
             }
 
-            K9FullWidthSegmentedControl(
-                options: availableKinds,
-                title: \.title,
-                selection: $targetKind
-            )
+            VStack(alignment: .leading, spacing: 10) {
+                kindPicker
+                SettingsSheetNote(text: subtitle)
+            }
             .onChange(of: targetKind) { clearErrors() }
 
-            VStack(alignment: .leading, spacing: 14) {
+            SettingsSheetForm {
                 if showsRepoPicker {
                     SettingsSheetField(title: String(localized: "Repository"), error: error(for: .repository)) {
-                        Picker("", selection: $repoKey) {
+                        K9MenuPicker(
+                            String(localized: "Repository"),
+                            value: selectedRepo.map(repoPickerTitle) ?? String(localized: "Choose a Repository"),
+                            selection: $repoKey
+                        ) {
                             if !isRepoKeyValid {
                                 Text("Choose a Repository")
                                     .tag(repoKey)
@@ -200,8 +200,6 @@ struct EnqueueTaskSheet: View {
                                 }
                             }
                         }
-                        .labelsHidden()
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .onChange(of: repoKey) {
                             clearErrors()
                             if !availableKinds.contains(targetKind) {
@@ -231,16 +229,19 @@ struct EnqueueTaskSheet: View {
                 }
 
                 SettingsSheetField(title: String(localized: "Engine")) {
-                    Picker("", selection: $selectedEngine) {
-                        Text(String(localized: "Default (\(K9HarnessMark.displayTitle(for: selectedRepo?.effectiveEngine ?? store.activeEngine)))")).tag("")
+                    let defaultTitle = String(localized: "Default (\(K9HarnessMark.displayTitle(for: selectedRepo?.effectiveEngine ?? store.activeEngine)))")
+                    K9MenuPicker(
+                        String(localized: "Engine"),
+                        value: selectedEngine.isEmpty ? defaultTitle : K9HarnessMark.displayTitle(for: selectedEngine),
+                        selection: $selectedEngine
+                    ) {
+                        Text(defaultTitle).tag("")
                         ForEach(store.availableEngines, id: \.self) { engine in
                             Text(K9HarnessMark.displayTitle(for: engine)).tag(engine)
                         }
                     }
-                    .labelsHidden()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
 
             Spacer(minLength: 0)
 
@@ -248,11 +249,8 @@ struct EnqueueTaskSheet: View {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: targetKind.submitTitle,
-                primarySymbol: targetKind == .task ? "play.fill" : "plus",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: store.offlineReason == nil,
                 primaryHelp: store.offlineReason,
@@ -260,16 +258,25 @@ struct EnqueueTaskSheet: View {
                 onPrimary: submit
             )
         }
-        .frame(minHeight: 580, alignment: .topLeading)
+        .frame(minHeight: min(K9TextScale.shared.scaled(474), 600), alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
         .k9SheetFrame(.standard)
         .onDisappear { isClosed = true }
+    }
+
+    private var kindPicker: some View {
+        SheetSegmentedPicker(title: targetKind.sheetTitle, value: targetKind.title, selection: $targetKind) {
+            ForEach(availableKinds) { kind in
+                Text(kind.title).tag(kind)
+            }
+        }
     }
 
     @ViewBuilder
     private var taskFields: some View {
         SettingsSheetField(title: String(localized: "Task Title"), error: error(for: .taskTitle)) {
-            TextField("e.g. Fix login validation edge cases", text: $taskTitleText)
-                .textFieldStyle(.roundedBorder)
+            TextField("e.g. Fix login validation edge cases", text: $taskTitleText, prompt: Text("e.g. Fix login validation edge cases").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body))
                 .onChange(of: taskTitleText) { clearErrors() }
                 .onSubmit { submit() }
@@ -280,34 +287,36 @@ struct EnqueueTaskSheet: View {
         }
 
         SettingsSheetField(title: String(localized: "Base Branch (Optional)")) {
-            TextField(selectedRepo?.baseBranch ?? "main", text: $taskBaseBranchText)
-                .textFieldStyle(.roundedBorder)
+            TextField("", text: $taskBaseBranchText, prompt: Text(verbatim: selectedRepo?.baseBranch ?? "main").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body, design: .monospaced))
                 .onSubmit { submit() }
         }
 
         if selectedRepo?.isIOS == true {
-            K9CheckboxRow(
-                title: String(localized: "Use an iOS Simulator for this task"),
-                isOn: $taskNeedsSimulator,
-                isDisabled: isSubmitting
-            )
+            SettingsSheetField(title: nil) {
+                K9CheckboxRow(
+                    title: String(localized: "Use an iOS Simulator for this task"),
+                    isOn: $taskNeedsSimulator,
+                    isDisabled: isSubmitting
+                )
+            }
         }
     }
 
     @ViewBuilder
     private var localBranchFields: some View {
         SettingsSheetField(title: String(localized: "Local Git Branch"), error: error(for: .branch)) {
-            TextField("e.g. feat/stacked-pr-qa", text: $branchText)
-                .textFieldStyle(.roundedBorder)
+            TextField("e.g. feat/stacked-pr-qa", text: $branchText, prompt: Text("e.g. feat/stacked-pr-qa").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body, design: .monospaced))
                 .onChange(of: branchText) { clearErrors() }
                 .onSubmit { submit() }
         }
 
         SettingsSheetField(title: String(localized: "QA Focus / Guidance (Optional)")) {
-            TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText)
-                .textFieldStyle(.roundedBorder)
+            TextField("e.g. Verify onboarding and dark mode layout", text: $guidanceText, prompt: Text("e.g. Verify onboarding and dark mode layout").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body))
                 .onSubmit { submit() }
         }
@@ -316,8 +325,8 @@ struct EnqueueTaskSheet: View {
     @ViewBuilder
     private var evaluationFields: some View {
         SettingsSheetField(title: String(localized: "Feature Title"), error: error(for: .evaluationTitle)) {
-            TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText)
-                .textFieldStyle(.roundedBorder)
+            TextField("e.g. Support keyboard shortcut for quick filter", text: $evalTitleText, prompt: Text("e.g. Support keyboard shortcut for quick filter").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body))
                 .onChange(of: evalTitleText) { clearErrors() }
                 .onSubmit { submit() }
@@ -337,8 +346,8 @@ struct EnqueueTaskSheet: View {
 
     private func numberField(title: String, prompt: String) -> some View {
         SettingsSheetField(title: title, error: error(for: .number)) {
-            TextField("", text: $numberText, prompt: Text(prompt))
-                .textFieldStyle(.roundedBorder)
+            TextField("", text: $numberText, prompt: Text(prompt).foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body))
                 .monospacedDigit()
                 .onChange(of: numberText) { clearErrors() }
@@ -347,12 +356,7 @@ struct EnqueueTaskSheet: View {
     }
 
     private func editor(_ text: Binding<String>) -> some View {
-        TextEditor(text: text)
-            .font(.k9(.body))
-            .frame(minHeight: 86, maxHeight: 160)
-            .padding(6)
-            .scrollContentBackground(.hidden)
-            .k9InputSurface(isEditor: true)
+        SettingsSheetEditor(text: text, minHeight: 86, maxHeight: 160)
     }
 
     private var parsedNumber: Int? {
@@ -495,73 +499,6 @@ struct EnqueueTaskSheet: View {
     }
 }
 
-private struct K9FullWidthSegmentedControl<Option: Hashable>: NSViewRepresentable {
-    let options: [Option]
-    let title: (Option) -> String
-    @Binding var selection: Option
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl()
-        control.segmentStyle = .automatic
-        control.segmentDistribution = .fillEqually
-        control.trackingMode = .selectOne
-        control.target = context.coordinator
-        control.action = #selector(Coordinator.selectionChanged(_:))
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        sync(control)
-        return control
-    }
-
-    func updateNSView(_ nsView: NSSegmentedControl, context: Context) {
-        context.coordinator.parent = self
-        sync(nsView)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
-        let intrinsic = nsView.fittingSize
-        let width = proposal.width.map { max($0, intrinsic.width) } ?? intrinsic.width
-        return CGSize(width: width, height: intrinsic.height)
-    }
-
-    private func sync(_ control: NSSegmentedControl) {
-        let labels = options.map(title)
-        if control.segmentCount != labels.count {
-            control.segmentCount = labels.count
-        }
-        for (index, label) in labels.enumerated() {
-            if control.label(forSegment: index) != label {
-                control.setLabel(label, forSegment: index)
-            }
-        }
-        let targetIndex = options.firstIndex(of: selection) ?? -1
-        if control.selectedSegment != targetIndex {
-            control.selectedSegment = targetIndex
-        }
-    }
-
-    final class Coordinator: NSObject {
-        var parent: K9FullWidthSegmentedControl
-
-        init(parent: K9FullWidthSegmentedControl) {
-            self.parent = parent
-        }
-
-        @objc func selectionChanged(_ sender: NSSegmentedControl) {
-            let index = sender.selectedSegment
-            guard parent.options.indices.contains(index) else { return }
-            let chosen = parent.options[index]
-            if parent.selection != chosen {
-                parent.selection = chosen
-            }
-        }
-    }
-}
-
 @MainActor
 private func sheetSubmitError(_ store: K9Store, isClosed: Bool, fallback: String) -> String? {
     isClosed ? nil : settingsConsumeError(store, fallback: fallback)
@@ -572,9 +509,42 @@ private struct K9SheetRepositoryLine: View {
 
     var body: some View {
         if let slug {
-            Text(String(localized: "Repository: \(slug)"))
-                .font(.k9(.meta, weight: .medium, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
+            Text(verbatim: slug)
+                .accessibilityLabel(String(localized: "Repository: \(slug)"))
+        }
+    }
+}
+
+private struct SheetFactLine: View {
+    let card: DecisionCard?
+    var concern: QualityGateConcern? = nil
+    let diff: WorktreeDiffSummary?
+    var commitCount: Int = 0
+
+    var body: some View {
+        if card != nil || diff != nil || commitCount > 0 {
+            K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
+                if let card {
+                    K9StatusBadge(
+                        text: concern?.verdictLabel ?? card.verdict.displayLabel,
+                        tone: concern?.tone ?? card.verdict.tone,
+                        symbolName: concern?.symbolName ?? card.verdict.symbolName
+                    )
+                    K9StatusBadge(
+                        text: card.riskLevel.displayLabel,
+                        tone: card.riskLevel.tone,
+                        style: .subtleDot
+                    )
+                    .help(card.riskReason)
+                }
+                if let diff {
+                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
+                }
+                if commitCount > 0 {
+                    K9MetaTag(text: String(localized: "\(commitCount) commits"))
+                }
+            }
+            .padding(.top, 4)
         }
     }
 }
@@ -611,48 +581,32 @@ struct DraftPublishConfirmationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "paperplane.fill",
                 title: String(localized: "Publish Draft #\(String(draft.id)) to GitHub?"),
                 onClose: { dismiss() }
             ) {
+                if let relatedTask {
+                    Text(relatedTask.title)
+                        .lineLimit(2)
+                }
                 Text(verbatim: "\(draft.targetLabel + (relatedTask?.repoLabelSuffix ?? "")) · \(draft.kind.displayLabel)")
                 K9SheetRepositoryLine(slug: repoSlug)
             }
 
-            if let relatedTask {
-                Text(relatedTask.title)
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .lineLimit(2)
-            }
-
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: String(localized: "This action posts publicly to GitHub and cannot be undone from K9.")
-            )
-
-            SettingsSheetField(title: String(localized: "Comment Text (Editable)")) {
-                TextEditor(text: $editedBody)
-                    .font(.k9(.body))
-                    .frame(minHeight: 130, maxHeight: 240)
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .k9InputSurface(isEditor: true)
+            SettingsSheetField(title: String(localized: "Comment Text (Editable)"), arrangement: .block) {
+                SettingsSheetEditor(text: $editedBody, minHeight: 130, maxHeight: 240)
                     .disabled(isSubmitting)
             }
+
+            SettingsSheetNote(text: String(localized: "This action posts publicly to GitHub and cannot be undone from K9."))
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Publish to GitHub"),
-                primarySymbol: "paperplane.fill",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: !trimmedBody.isEmpty && store.offlineReason == nil,
                 primaryHelp: store.offlineReason
@@ -750,10 +704,6 @@ struct MergePRSheet: View {
             : String(localized: "Turn On Auto-Merge")
     }
 
-    private var primaryButtonSymbol: String {
-        mergesAtOnce ? "arrow.triangle.merge" : "clock.badge.checkmark"
-    }
-
     private var commitsToShow: [String] {
         if let commits = context.diffSummary?.aheadCommits, !commits.isEmpty {
             return commits
@@ -763,6 +713,18 @@ struct MergePRSheet: View {
 
     private var conflictState: MergeConflictState {
         context.task.mergeConflictState(diffSummary: context.diffSummary)
+    }
+
+    private var hasConflictNews: Bool {
+        conflictState == .conflicting || conflictState == .resolvedLocally
+    }
+
+    private var needsDevice: Bool {
+        context.task.status == .needsDevice || context.task.needsDevice
+    }
+
+    private var showsStateCallouts: Bool {
+        hasConflictNews || needsDevice || (context.task.ciStatus ?? .none) != .none
     }
 
     private var losesLocalCommits: Bool {
@@ -778,9 +740,8 @@ struct MergePRSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "arrow.triangle.merge",
                 title: context.pushFixes
                     ? String(localized: "Push Fixes & Merge PR #\(String(context.task.number))")
                     : String(localized: "Merge PR #\(String(context.task.number))"),
@@ -789,122 +750,108 @@ struct MergePRSheet: View {
                 Text(context.task.title)
                     .lineLimit(2)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
-            }
-
-            HStack(alignment: .center, spacing: 6) {
-                if let card = context.decisionCard {
-                    let concern = card.verdict.recommendsMerge ? context.task.qualityGateConcern : nil
-                    K9StatusBadge(
-                        text: concern?.verdictLabel ?? card.verdict.displayLabel,
-                        tone: concern?.tone ?? card.verdict.tone,
-                        symbolName: concern?.symbolName ?? card.verdict.symbolName
-                    )
-                    K9StatusBadge(
-                        text: card.riskLevel.displayLabel,
-                        tone: card.riskLevel.tone,
-                        style: .subtleDot
-                    )
-                    .help(card.riskReason)
-                }
-                if let diff = context.diffSummary {
-                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
-                }
-                Spacer()
-            }
-
-            if conflictState == .conflicting || conflictState == .resolvedLocally {
-                mergeConflictSheetBanner(state: conflictState)
-            }
-
-            if let ciStatus = context.task.ciStatus, ciStatus != .none {
-                mergeCIBanner(status: ciStatus, isConflicting: conflictState == .conflicting)
-            }
-
-            if context.task.status == .needsDevice || context.task.needsDevice {
-                K9Callout(
-                    hue: .amber,
-                    symbolName: TaskStatus.needsDevice.symbolName,
-                    message: String(localized: "This PR recommends physical iPhone verification. Confirm device behavior before merging.")
+                SheetFactLine(
+                    card: context.decisionCard,
+                    concern: context.decisionCard?.verdict.recommendsMerge == true ? context.task.qualityGateConcern : nil,
+                    diff: context.diffSummary
                 )
             }
 
-            SettingsSheetField(title: String(localized: "Merge Method")) {
-                Picker("", selection: $method) {
-                    ForEach(PRMergeMethod.allCases) { option in
-                        Text(option.title).tag(option)
+            if showsStateCallouts {
+                VStack(alignment: .leading, spacing: 10) {
+                    if hasConflictNews {
+                        mergeConflictSheetBanner(state: conflictState)
                     }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(isSubmitting)
-            }
 
-            if context.pushFixes {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .center, spacing: 8) {
-                        K9CheckboxRow(
-                            title: String(localized: "Push the agent's local fixes to the PR branch first"),
-                            isOn: $pushFixes,
-                            isDisabled: isSubmitting
+                    if let ciStatus = context.task.ciStatus, ciStatus != .none {
+                        mergeCIBanner(status: ciStatus, isConflicting: conflictState == .conflicting)
+                    }
+
+                    if needsDevice {
+                        K9Callout(
+                            hue: .amber,
+                            symbolName: TaskStatus.needsDevice.symbolName,
+                            message: String(localized: "This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                         )
-                        Spacer(minLength: 8)
-                        K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
-                            .fixedSize()
-                    }
-
-                    if !commitsToShow.isEmpty {
-                        SheetCommitList(commits: commitsToShow, maxHeight: 130)
-                            .opacity(pushFixes ? 1 : K9Layout.disabledOpacity)
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsSheetField(title: String(localized: "When to Merge")) {
-                    Picker("", selection: $ciWait) {
-                        ForEach(MergeCIWait.allCases) { option in
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Merge Method")) {
+                    K9SegmentedPicker("", selection: $method) {
+                        ForEach(PRMergeMethod.allCases) { option in
                             Text(option.title).tag(option)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                     .disabled(isSubmitting)
                 }
 
-                ZStack(alignment: .topLeading) {
-                    ForEach(MergeCIWait.allCases) { option in
-                        ciWaitDetail(option)
-                            .opacity(option == ciWait ? 1 : 0)
-                            .accessibilityHidden(option != ciWait)
+                if context.pushFixes {
+                    SettingsSheetField(title: nil) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            K9CheckboxRow(
+                                title: String(localized: "Push the agent's local fixes to the PR branch first"),
+                                isOn: $pushFixes,
+                                isDisabled: isSubmitting
+                            ) {
+                                Text(String(localized: "\(commitsToShow.count) commits"))
+                                    .font(.k9(.caption))
+                                    .monospacedDigit()
+                                    .foregroundStyle(K9TextColor.secondary)
+                            }
+
+                            if !commitsToShow.isEmpty {
+                                SheetCommitList(commits: commitsToShow, maxHeight: 130)
+                                    .opacity(pushFixes ? 1 : K9Layout.disabledOpacity)
+                            }
+                        }
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(K9Layout.wellInset)
-                .k9WellSurface()
+
+                if !pendingReplies.isEmpty {
+                    SettingsSheetField(title: nil) {
+                        K9CheckboxRow(
+                            title: String(localized: "Publish \(pendingReplies.count) pending replies on GitHub first"),
+                            isOn: $publishesReplies,
+                            isDisabled: isSubmitting
+                        )
+                    }
+                }
+
+                SettingsSheetField(title: String(localized: "When to Merge"), labelsContent: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SheetSegmentedPicker(
+                            title: String(localized: "When to Merge"),
+                            value: ciWait.title,
+                            selection: $ciWait
+                        ) {
+                            ForEach(MergeCIWait.allCases) { option in
+                                Text(option.title).tag(option)
+                            }
+                        }
+                        .disabled(isSubmitting)
+
+                        ZStack(alignment: .topLeading) {
+                            ForEach(MergeCIWait.allCases) { option in
+                                ciWaitDetail(option)
+                                    .opacity(option == ciWait ? 1 : 0)
+                                    .accessibilityHidden(option != ciWait)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
 
-            K9Callout(hue: nil, symbolName: "info.circle", message: cleanupMessage)
-
-            if !pendingReplies.isEmpty {
-                K9CheckboxRow(
-                    title: String(localized: "Publish \(pendingReplies.count) pending replies on GitHub first"),
-                    isOn: $publishesReplies,
-                    isDisabled: isSubmitting
-                )
-            }
+            SettingsSheetNote(text: cleanupMessage)
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: primaryButtonTitle,
-                primarySymbol: primaryButtonSymbol,
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: conflictState != .conflicting && store.offlineReason == nil,
                 primaryHelp: store.offlineReason
@@ -1073,9 +1020,8 @@ struct MergeStackSheet: View {
 
     var body: some View {
         let tasks = submittedTasks ?? stackTasks
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "arrow.triangle.merge",
                 title: String(localized: "Merge Stack"),
                 onClose: { dismiss() }
             ) {
@@ -1087,37 +1033,31 @@ struct MergeStackSheet: View {
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
-            SettingsSheetField(title: String(localized: "Merge Order"), labelsContent: false) {
-                taskList(tasks)
-            }
-
-            SettingsSheetField(title: String(localized: "Merge Method")) {
-                Picker("", selection: $method) {
-                    ForEach(PRMergeMethod.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Merge Order"), labelsContent: false) {
+                    taskList(tasks)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(isSubmitting)
+
+                SettingsSheetField(title: String(localized: "Merge Method")) {
+                    K9SegmentedPicker("", selection: $method) {
+                        ForEach(PRMergeMethod.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .disabled(isSubmitting)
+                }
             }
 
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: String(localized: "K9 merges these PRs on GitHub from top to bottom and rebases the next one after each merge. It stops at the first PR that isn't ready, fails to merge, or needs new checks after the rebase. PRs merged before that stay merged, and K9 archives their tasks and removes their worktrees.")
+            SettingsSheetNote(
+                text: String(localized: "K9 merges these PRs on GitHub from top to bottom and rebases the next one after each merge. It stops at the first PR that isn't ready, fails to merge, or needs new checks after the rebase. PRs merged before that stay merged, and K9 archives their tasks and removes their worktrees.")
             )
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Merge Stack"),
-                primarySymbol: "arrow.triangle.merge",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: !tasks.isEmpty && store.offlineReason == nil && !store.isPerformingAction,
                 primaryHelp: store.offlineReason,
@@ -1137,10 +1077,11 @@ struct MergeStackSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(K9Layout.wellInset)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(maxHeight: 240)
-        .k9WellSurface()
+        .fixedSize(horizontal: false, vertical: true)
+        .alignmentGuide(.firstTextBaseline) { _ in K9TextScale.shared.scaled(12.5) }
     }
 
     private func taskRow(_ task: TaskRecord, position: Int) -> some View {
@@ -1150,7 +1091,7 @@ struct MergeStackSheet: View {
                     .font(.k9(.meta, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(K9TextColor.tertiary)
-                    .frame(minWidth: 16, alignment: .trailing)
+                    .frame(minWidth: 16, alignment: .leading)
                 Text(verbatim: "\(task.displayNumber) \(task.title)")
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.primary)
@@ -1220,86 +1161,56 @@ struct CreatePRSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "arrow.up.doc.fill",
                 title: context.task.hasGitHubItem
                     ? String(localized: "Create Pull Request · Issue #\(String(context.task.number))")
                     : String(localized: "Create Pull Request"),
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.meta, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+                SheetFactLine(card: context.decisionCard, diff: context.diffSummary, commitCount: commitsToShow.count)
             }
 
-            HStack(alignment: .center, spacing: 6) {
-                if let card = context.decisionCard {
-                    K9StatusBadge(
-                        text: card.verdict.displayLabel,
-                        tone: card.verdict.tone,
-                        symbolName: card.verdict.symbolName
-                    )
-                    K9StatusBadge(
-                        text: card.riskLevel.displayLabel,
-                        tone: card.riskLevel.tone,
-                        style: .subtleDot
-                    )
-                    .help(card.riskReason)
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "PR Title")) {
+                    TextField("Pull request title", text: $titleText, prompt: Text("Pull request title").foregroundStyle(K9TextColor.tertiary))
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
+                        .disabled(isSubmitting)
                 }
-                if let diff = context.diffSummary {
-                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
+
+                SettingsSheetField(title: String(localized: "PR Description")) {
+                    SettingsSheetEditor(text: $bodyText, minHeight: 130, maxHeight: 200)
+                        .disabled(isSubmitting)
                 }
+
                 if !commitsToShow.isEmpty {
-                    K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
+                    SettingsSheetField(title: String(localized: "Local Commits to Push"), labelsContent: false) {
+                        SheetCommitList(commits: commitsToShow, maxHeight: 110)
+                    }
                 }
-                Spacer()
-            }
 
-            SettingsSheetField(title: String(localized: "PR Title")) {
-                TextField("Pull request title", text: $titleText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body))
-                    .disabled(isSubmitting)
-            }
-
-            SettingsSheetField(title: String(localized: "PR Description")) {
-                TextEditor(text: $bodyText)
-                    .font(.k9(.body))
-                    .frame(minHeight: 110, maxHeight: 160)
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .k9InputSurface(isEditor: true)
-                    .disabled(isSubmitting)
-            }
-
-            if !commitsToShow.isEmpty {
-                SettingsSheetField(title: String(localized: "Local Commits to Push"), labelsContent: false) {
-                    SheetCommitList(commits: commitsToShow, maxHeight: 110)
+                SettingsSheetField(title: nil) {
+                    K9CheckboxRow(
+                        title: String(localized: "Create as Draft PR"),
+                        isOn: $isDraft,
+                        isDisabled: isSubmitting
+                    ) {
+                        Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
+                            .font(.k9(.caption))
+                            .foregroundStyle(K9TextColor.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
-            K9CheckboxRow(
-                title: String(localized: "Create as Draft PR"),
-                isOn: $isDraft,
-                isDisabled: isSubmitting
-            ) {
-                Text("Open as a GitHub Draft PR if you want extra review before marking it ready for merge.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(K9Layout.wellInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .k9WellSurface()
-
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: context.task.isIOSRepo
+            SettingsSheetNote(
+                text: context.task.isIOSRepo
                     ? String(localized: "K9 pushes this branch, opens the PR on GitHub, and hands the verified worktree and Simulator screenshots to the Pull Requests page without running the Simulator again.")
                     : String(localized: "K9 pushes this branch, opens the PR on GitHub, and hands the verified worktree to the Pull Requests page without verifying again.")
             )
@@ -1308,11 +1219,8 @@ struct CreatePRSheet: View {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Push & Create PR"),
-                primarySymbol: "arrow.up.doc.fill",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: !trimmedTitle.isEmpty && store.offlineReason == nil,
                 primaryHelp: store.offlineReason
@@ -1350,6 +1258,20 @@ struct CreatePRSheet: View {
     }
 }
 
+private struct SheetSegmentedPicker<Value: Hashable, Options: View>: View {
+    let title: String
+    let value: String
+    @Binding var selection: Value
+    @ViewBuilder let options: () -> Options
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            K9SegmentedPicker(title, selection: $selection, options: options)
+            K9MenuPicker(title, value: value, selection: $selection, options: options)
+        }
+    }
+}
+
 struct MergeLocalTaskSheet: View {
     @Bindable var store: K9Store
     let context: MergeLocalContext
@@ -1381,83 +1303,58 @@ struct MergeLocalTaskSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "arrow.triangle.merge",
                 title: String(localized: "Merge into \(context.task.effectiveBaseBranch)"),
                 onClose: { dismiss() }
             ) {
                 Text(verbatim: "\(context.branchName) → \(context.task.effectiveBaseBranch)")
-                    .font(.k9(.meta, weight: .medium, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.meta, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
+                SheetFactLine(card: context.decisionCard, diff: context.diffSummary, commitCount: commitsToShow.count)
             }
 
-            HStack(alignment: .center, spacing: 6) {
-                if let card = context.decisionCard {
-                    K9StatusBadge(
-                        text: card.verdict.displayLabel,
-                        tone: card.verdict.tone,
-                        symbolName: card.verdict.symbolName
-                    )
-                    K9StatusBadge(
-                        text: card.riskLevel.displayLabel,
-                        tone: card.riskLevel.tone,
-                        style: .subtleDot
-                    )
-                    .help(card.riskReason)
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Merge Method")) {
+                    SheetSegmentedPicker(
+                        title: String(localized: "Merge Method"),
+                        value: method.title,
+                        selection: $method
+                    ) {
+                        ForEach(LocalMergeMethod.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .disabled(isSubmitting)
                 }
-                if let diff = context.diffSummary {
-                    K9DiffStat(additions: diff.insertions, deletions: diff.deletions, changedFiles: diff.fileCount)
-                }
-                if !commitsToShow.isEmpty {
-                    K9MetaTag(text: String(localized: "\(commitsToShow.count) commits"), symbolName: "arrow.up")
-                }
-                Spacer()
-            }
 
-            SettingsSheetField(title: String(localized: "Merge Method")) {
-                Picker("", selection: $method) {
-                    ForEach(LocalMergeMethod.allCases) { option in
-                        Text(option.title).tag(option)
+                if method != .rebase {
+                    SettingsSheetField(title: String(localized: "Commit Message")) {
+                        TextField("Commit message", text: $commitMessage, prompt: Text("Commit message").foregroundStyle(K9TextColor.tertiary))
+                            .textFieldStyle(K9FieldStyle())
+                            .font(.k9(.body))
+                            .disabled(isSubmitting)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(isSubmitting)
-            }
 
-            if method != .rebase {
-                SettingsSheetField(title: String(localized: "Commit Message")) {
-                    TextField("Commit message", text: $commitMessage)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.k9(.body))
-                        .disabled(isSubmitting)
+                if !commitsToShow.isEmpty {
+                    SettingsSheetField(title: String(localized: "Local Commits to Merge"), labelsContent: false) {
+                        SheetCommitList(commits: commitsToShow, maxHeight: 110)
+                    }
+                }
+
+                SettingsSheetField(title: nil) {
+                    K9CheckboxRow(
+                        title: String(localized: "Delete branch after merge"),
+                        isOn: $deleteBranch,
+                        isDisabled: isSubmitting
+                    )
                 }
             }
 
-            if !commitsToShow.isEmpty {
-                SettingsSheetField(title: String(localized: "Local Commits to Merge"), labelsContent: false) {
-                    SheetCommitList(commits: commitsToShow, maxHeight: 110)
-                }
-            }
-
-            K9CheckboxRow(
-                title: String(localized: "Delete branch after merge"),
-                isOn: $deleteBranch,
-                isDisabled: isSubmitting
-            ) {
-                Text("K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task.")
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(K9Layout.wellInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .k9WellSurface()
+            SettingsSheetNote(text: String(localized: "K9 merges into \(context.task.effectiveBaseBranch) locally, cleans up the worktree and Rex tab, and archives this task."))
 
             if let submitError {
                 K9InlineError(message: submitError)
@@ -1471,16 +1368,13 @@ struct MergeLocalTaskSheet: View {
                             symbolName: "arrow.up.forward.app"
                         )
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.k9Filled)
                     .controlSize(.small)
                 }
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Merge Locally"),
-                primarySymbol: "arrow.triangle.merge",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: store.offlineReason == nil,
                 primaryHelp: store.offlineReason,
@@ -1542,10 +1436,9 @@ struct CloseTaskSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "xmark.octagon",
-                isDestructive: true,
+                destructiveSymbolName: "xmark.octagon",
                 title: context.task.isPR
                     ? String(localized: "Close PR #\(String(context.task.number)) on GitHub?")
                     : String(localized: "Close Issue #\(String(context.task.number)) on GitHub?"),
@@ -1556,31 +1449,19 @@ struct CloseTaskSheet: View {
                 K9SheetRepositoryLine(slug: store.repoSlug(for: context.task))
             }
 
-            SettingsSheetField(title: String(localized: "Closing Comment (Optional)")) {
-                TextEditor(text: $commentText)
-                    .font(.k9(.body))
-                    .frame(minHeight: 110, maxHeight: 190)
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .k9InputSurface(isEditor: true)
+            SettingsSheetField(title: String(localized: "Closing Comment (Optional)"), arrangement: .block) {
+                SettingsSheetEditor(text: $commentText, minHeight: 110, maxHeight: 190)
                     .disabled(isSubmitting)
             }
 
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: lossMessage
-            )
+            SettingsSheetNote(text: lossMessage)
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Close on GitHub"),
-                primarySymbol: "xmark.octagon",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: store.offlineReason == nil,
                 primaryHelp: store.offlineReason,
@@ -1640,10 +1521,9 @@ struct RejectEvaluationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "xmark.circle",
-                isDestructive: true,
+                destructiveSymbolName: "xmark.circle",
                 title: String(localized: "Reject & Archive This Evaluation?"),
                 onClose: { dismiss() }
             ) {
@@ -1654,32 +1534,21 @@ struct RejectEvaluationSheet: View {
 
             SettingsSheetField(
                 title: String(localized: "Rejection Reason (Required)"),
-                hint: String(localized: "This reason will be saved and displayed on the archived evaluation.")
+                hint: String(localized: "This reason will be saved and displayed on the archived evaluation."),
+                arrangement: .block
             ) {
-                TextEditor(text: $reasonText)
-                    .font(.k9(.body))
-                    .frame(minHeight: 110, maxHeight: 190)
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .k9InputSurface(isEditor: true)
+                SettingsSheetEditor(text: $reasonText, minHeight: 110, maxHeight: 190)
                     .disabled(isSubmitting)
             }
 
-            K9Callout(
-                hue: nil,
-                symbolName: "info.circle",
-                message: lossMessage
-            )
+            SettingsSheetNote(text: lossMessage)
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Reject & Archive"),
-                primarySymbol: "xmark.circle",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: !trimmedReason.isEmpty && store.offlineReason == nil,
                 primaryHelp: store.offlineReason
@@ -1745,13 +1614,10 @@ private struct ExistingPRRow: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, K9Layout.cardInset)
+            .padding(.horizontal, K9Layout.listInset)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
-                    .padding(4)
-            )
+            .background(K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1774,9 +1640,8 @@ struct ForceApproveEvaluationSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "checkmark.circle.fill",
                 title: String(localized: "Implement Anyway?"),
                 onClose: { dismiss() }
             ) {
@@ -1793,16 +1658,13 @@ struct ForceApproveEvaluationSheet: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Existing Pull Requests")
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.headline, weight: .semibold))
+                    .foregroundStyle(K9TextColor.primary)
                     .accessibilityAddTraits(.isHeader)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(blockingPRs.enumerated()), id: \.element.id) { index, pr in
-                            if index > 0 {
-                                K9RowDivider()
-                            }
+                        ForEach(blockingPRs) { pr in
                             ExistingPRRow(
                                 pr: pr,
                                 title: pr.title.isEmpty
@@ -1827,19 +1689,18 @@ struct ForceApproveEvaluationSheet: View {
                         }
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 160)
-                .k9WellSurface()
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, -K9Layout.listInset)
             }
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Implement Anyway"),
-                primarySymbol: "checkmark.circle.fill",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: store.offlineReason == nil,
                 primaryHelp: store.offlineReason,

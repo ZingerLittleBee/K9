@@ -128,7 +128,7 @@ struct SubscriptionLoginPanel: View {
             K9HarnessBadge(name: SubscriptionLoginCopy.markName(for: subscriptionId, providerType: subscription?.providerType), size: 30, fallbackSymbol: "cpu")
             VStack(alignment: .leading, spacing: 2) {
                 Text("Use Your ChatGPT Plan")
-                    .font(.k9(.body, weight: .semibold))
+                    .font(.k9(.body))
                     .foregroundStyle(K9TextColor.primary)
                     .accessibilityAddTraits(.isHeader)
                 Text("Uses your ChatGPT Plus or Pro plan. No API key and no per-call charges.")
@@ -146,7 +146,6 @@ struct SubscriptionLoginPanel: View {
     private var startButton: some View {
         panelButton(
             title: String(localized: "Sign In with ChatGPT"),
-            symbolName: "person.crop.circle",
             isLoading: isStarting,
             action: start
         )
@@ -156,21 +155,20 @@ struct SubscriptionLoginPanel: View {
     @ViewBuilder
     private func panelButton(
         title: String,
-        symbolName: String,
         isLoading: Bool,
         action: @escaping () -> Void
     ) -> some View {
         if isPrimarySurface {
             Button(action: action) {
-                K9ActionButtonLabel(title: title, symbolName: symbolName, weight: .semibold, isLoading: isLoading)
+                K9ActionButtonLabel(title: title, weight: .semibold, isLoading: isLoading)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.k9Primary)
             .fixedSize()
         } else {
             Button(action: action) {
-                K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
+                K9ActionButtonLabel(title: title, isLoading: isLoading)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
             .fixedSize()
         }
@@ -217,7 +215,6 @@ struct SubscriptionLoginPanel: View {
                 if canSwitch {
                     panelButton(
                         title: String(localized: "Use ChatGPT"),
-                        symbolName: "checkmark.circle",
                         isLoading: isSwitching,
                         action: useSubscription
                     )
@@ -244,13 +241,15 @@ struct SubscriptionLoginPanel: View {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                SettingsActionButton(
-                    title: String(localized: "Cancel"),
-                    isEnabled: store.offlineReason == nil && !isCancelling,
-                    isLoading: isCancelling,
-                    disabledReason: store.offlineReason
-                ) {
-                    cancel(flow)
+                if !isPrimarySurface {
+                    SettingsActionButton(
+                        title: String(localized: "Cancel"),
+                        isEnabled: store.offlineReason == nil && !isCancelling,
+                        isLoading: isCancelling,
+                        disabledReason: store.offlineReason
+                    ) {
+                        cancel(flow)
+                    }
                 }
             }
             if let progress = flow.progress, !progress.isEmpty {
@@ -266,8 +265,6 @@ struct SubscriptionLoginPanel: View {
                 promptView(prompt, flow: flow)
             }
         }
-        .padding(K9Layout.wellInset)
-        .k9WellSurface()
     }
 
     private func deviceCodeRow(_ device: SubscriptionLoginDeviceCode) -> some View {
@@ -355,7 +352,7 @@ struct SubscriptionLoginPanel: View {
                 }
             }
         } else {
-            SettingsSheetField(title: title, hint: hint, error: promptError, labelsContent: false) {
+            SettingsSheetField(title: title, hint: hint, error: promptError, arrangement: .block, labelsContent: false) {
                 answerRow(title: title, placeholder: placeholder, isSecret: isSecret, prompt: prompt, flow: flow)
             }
         }
@@ -372,12 +369,12 @@ struct SubscriptionLoginPanel: View {
         return HStack(alignment: .center, spacing: 8) {
             Group {
                 if isSecret {
-                    SecureField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
+                    SecureField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0).foregroundStyle(K9TextColor.tertiary) })
                 } else {
-                    TextField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0) })
+                    TextField("", text: $answer, prompt: placeholder.map { Text(verbatim: $0).foregroundStyle(K9TextColor.tertiary) })
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(K9FieldStyle())
             .font(.k9(.caption, design: .monospaced))
             .accessibilityLabel(Text(verbatim: title))
             .onSubmit {
@@ -472,9 +469,8 @@ struct SubscriptionLoginSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "person.crop.circle.badge.checkmark",
                 title: String(localized: "Sign In with ChatGPT"),
                 onClose: { dismiss() }
             ) {
@@ -492,8 +488,6 @@ struct SubscriptionLoginSheet: View {
                 showsIntro: false
             )
 
-            Divider()
-
             footer
         }
         .k9SheetFrame(.compact)
@@ -505,7 +499,6 @@ struct SubscriptionLoginSheet: View {
         if let flow, flow.isSucceeded {
             K9SheetFooter(
                 primaryTitle: String(localized: "Done"),
-                primarySymbol: "checkmark",
                 cancelTitle: nil,
                 onPrimary: { dismiss() }
             )

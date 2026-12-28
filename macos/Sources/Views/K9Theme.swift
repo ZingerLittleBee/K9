@@ -3,7 +3,6 @@ import ImageIO
 import SwiftUI
 
 enum K9TextStyle: CaseIterable {
-    case micro
     case meta
     case caption
     case body
@@ -14,14 +13,13 @@ enum K9TextStyle: CaseIterable {
 
     var baseSize: CGFloat {
         switch self {
-        case .micro: return 11
         case .meta: return 12
         case .caption: return 13
         case .body: return 14
-        case .headline: return 15
-        case .title: return 17
-        case .largeTitle: return 20
-        case .display: return 24
+        case .headline: return 16
+        case .title: return 18
+        case .largeTitle: return 26
+        case .display: return 30
         }
     }
 
@@ -95,12 +93,13 @@ enum K9Radius {
     static let mark: CGFloat = 4
     static let control: CGFloat = 6
     static let block: CGFloat = 8
-    static let card: CGFloat = 10
-    static let panel: CGFloat = 12
+    static let card: CGFloat = 12
+    static let panel: CGFloat = 14
     static let bubble: CGFloat = 16
 }
 
 enum K9IconSize {
+    static let link: CGFloat = 8
     static let mini: CGFloat = 9.5
     static let compact: CGFloat = 11
     static let standard: CGFloat = 13
@@ -108,54 +107,58 @@ enum K9IconSize {
 }
 
 enum K9Surface {
-    static let topChromeHeight: CGFloat = 36
+    static let topChromeHeight: CGFloat = 44
 
-    static func sidebarBackground(_ scheme: ColorScheme) -> Color {
+    static func baseNSColor(_ scheme: ColorScheme) -> NSColor {
         scheme == .dark
-            ? Color(red: 27 / 255, green: 28 / 255, blue: 29 / 255)
-            : Color(red: 244 / 255, green: 244 / 255, blue: 246 / 255)
+            ? NSColor(srgbRed: 16 / 255, green: 16 / 255, blue: 17 / 255, alpha: 1)
+            : NSColor(srgbRed: 232 / 255, green: 232 / 255, blue: 234 / 255, alpha: 1)
     }
 
-    static func listBackground(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 24 / 255, green: 25 / 255, blue: 26 / 255)
-            : Color(red: 250 / 255, green: 250 / 255, blue: 251 / 255)
+    static func baseBackground(_ scheme: ColorScheme) -> Color {
+        Color(nsColor: baseNSColor(scheme))
     }
 
-    static func canvasBackground(_ scheme: ColorScheme) -> Color {
+    static func panelBackground(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 23 / 255, green: 23 / 255, blue: 24 / 255)
-            : Color.white
+            ? Color(red: 27 / 255, green: 27 / 255, blue: 29 / 255)
+            : Color(red: 248 / 255, green: 248 / 255, blue: 249 / 255)
     }
 
-    static func columnSeam(_ scheme: ColorScheme) -> Color {
+    static func raisedFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 42 / 255, green: 42 / 255, blue: 43 / 255)
-            : Color.black.opacity(0.08)
+            ? Color(red: 39 / 255, green: 39 / 255, blue: 41 / 255)
+            : .white
     }
 
-    static func sidebarSelectedFill(_ scheme: ColorScheme) -> Color {
+    static func raisedEdge(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.09)
-            : Color.black.opacity(0.07)
+            ? Color.white.opacity(0.10)
+            : Color.black.opacity(0.10)
     }
 
-    static func sidebarHoverFill(_ scheme: ColorScheme) -> Color {
+    static func rowHoverFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color.white.opacity(0.05)
             : Color.black.opacity(0.04)
     }
 
-    static func cardFill(_ scheme: ColorScheme) -> Color {
+    static func controlFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.038)
-            : Color(red: 248 / 255, green: 248 / 255, blue: 250 / 255)
+            ? Color.white.opacity(0.10)
+            : Color.black.opacity(0.07)
     }
 
-    static func cardHeaderFill(_ scheme: ColorScheme) -> Color {
+    static func controlHoverFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.028)
-            : Color.black.opacity(0.022)
+            ? Color.white.opacity(0.15)
+            : Color.black.opacity(0.11)
+    }
+
+    static func controlPressedFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.20)
+            : Color.black.opacity(0.16)
     }
 
     static func subtleFill(_ scheme: ColorScheme) -> Color {
@@ -166,18 +169,17 @@ enum K9Surface {
 
     static func hoverFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.08)
-            : Color.black.opacity(0.055)
+            ? Color.white.opacity(0.075)
+            : Color.black.opacity(0.05)
     }
 
     static func activeFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.black.opacity(0.10)
+            ? Color.white.opacity(0.11)
+            : Color.black.opacity(0.075)
     }
 
-    static let selectedContentFill = Color(nsColor: .selectedContentBackgroundColor)
-    static let toggledFill = Color.accentColor.opacity(0.14)
+    static let dropTargetFill = Color.accentColor.opacity(0.14)
 
     static func scrim(_ scheme: ColorScheme) -> Color {
         Color.black.opacity(scheme == .dark ? 0.42 : 0.20)
@@ -185,7 +187,7 @@ enum K9Surface {
 
     static func hairlineBorder(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.075)
+            ? Color.white.opacity(0.08)
             : Color.black.opacity(0.08)
     }
 
@@ -199,13 +201,19 @@ enum K9Surface {
 
     static func inputFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.045)
+            ? Color.black.opacity(0.20)
             : Color.black.opacity(0.035)
+    }
+
+    static func wellBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 22 / 255, green: 22 / 255, blue: 23 / 255)
+            : Color(red: 239 / 255, green: 239 / 255, blue: 240 / 255)
     }
 
     static func userMessageBubbleFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.065)
+            ? Color.white.opacity(0.075)
             : Color.black.opacity(0.05)
     }
 }
@@ -347,9 +355,7 @@ struct K9FramelessWindowConfigurator: NSViewRepresentable {
             window.titlebarSeparatorStyle = .none
             window.toolbar = nil
             window.isMovableByWindowBackground = false
-            window.backgroundColor = colorScheme == .dark
-                ? NSColor(srgbRed: 23 / 255, green: 23 / 255, blue: 24 / 255, alpha: 1)
-                : NSColor.white
+            window.backgroundColor = K9Surface.baseNSColor(colorScheme)
             alignTrafficLights()
         }
 
@@ -634,7 +640,6 @@ struct K9RowHoverButton: View {
     let symbolName: String
     let help: String
     var iconSize: CGFloat = K9IconSize.mini
-    var isOnAccent: Bool = false
     var isOnImage: Bool = false
     let action: () -> Void
 
@@ -651,9 +656,8 @@ struct K9RowHoverButton: View {
                 .background(Circle().fill(fillColor))
                 .overlay(Circle().strokeBorder(isOnImage ? Color.white.opacity(0.28) : Color.clear, lineWidth: 0.5))
                 .contentShape(Circle())
-                .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(K9BareButtonStyle())
         .onHover { hovering in
             withAnimation(K9Motion.hoverEase) {
                 isHovered = hovering
@@ -668,9 +672,10 @@ struct K9RowHoverButton: View {
     }
 
     private var iconColor: Color {
-        if isOnAccent || isOnImage {
-            return .white
+        if isOnImage {
+            return .white.opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
         }
+        guard isEnabled else { return K9TextColor.disabled }
         return isHighlighted ? K9TextColor.primary : K9TextColor.secondary
     }
 
@@ -678,10 +683,7 @@ struct K9RowHoverButton: View {
         if isOnImage {
             return Color(white: isHighlighted ? 0.34 : 0.16)
         }
-        if isOnAccent {
-            return Color.white.opacity(isHighlighted ? 0.3 : 0.18)
-        }
-        return isHighlighted ? K9Surface.activeFill(colorScheme) : K9Surface.subtleFill(colorScheme)
+        return isHighlighted ? K9Surface.activeFill(colorScheme) : .clear
     }
 }
 
@@ -790,27 +792,30 @@ extension VerticalAlignment {
 }
 
 struct K9SheetHeader<Subtitle: View>: View {
-    let symbolName: String
-    var isDestructive: Bool = false
+    var destructiveSymbolName: String? = nil
     let title: String
     let onClose: () -> Void
     @ViewBuilder let subtitle: () -> Subtitle
 
     var body: some View {
         HStack(alignment: .k9SheetTitleCenter, spacing: 12) {
-            K9SheetHeaderIcon(
-                symbolName: symbolName,
-                color: isDestructive ? K9Hue.red.symbolColor : K9TextColor.secondary
-            )
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.k9(.title, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .alignmentGuide(.k9SheetTitleCenter) { dimensions in
-                        dimensions[VerticalAlignment.center]
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let destructiveSymbolName {
+                        Image(systemName: destructiveSymbolName)
+                            .font(.k9Icon(K9TextStyle.headline.baseSize, weight: .semibold))
+                            .foregroundStyle(K9Hue.red.symbolColor)
+                            .accessibilityHidden(true)
                     }
+                    Text(title)
+                        .font(.k9(.title, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .alignmentGuide(.k9SheetTitleCenter) { dimensions in
+                    dimensions[VerticalAlignment.center]
+                }
                 subtitle()
                     .font(.k9(.caption))
                     .foregroundStyle(K9TextColor.secondary)
@@ -837,24 +842,6 @@ struct K9StoredExpansion: DynamicProperty {
             value = newValue
             UserDefaults.standard.set(newValue, forKey: key)
         }
-    }
-}
-
-struct K9SheetHeaderIcon: View {
-    let symbolName: String
-    let color: Color
-    var size: CGFloat = 28
-
-    var body: some View {
-        let side = K9TextScale.shared.scaled(size)
-        ZStack {
-            RoundedRectangle(cornerRadius: (side * 0.28).rounded(), style: .continuous)
-                .fill(color.opacity(0.14))
-            Image(systemName: symbolName)
-                .font(.k9Icon(size * 0.48, weight: .semibold))
-                .foregroundStyle(color)
-        }
-        .frame(width: side, height: side)
     }
 }
 
@@ -910,12 +897,12 @@ extension NSColor {
 }
 
 enum K9TextColor {
-    static let primaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.94), light: .k9Ink(0, alpha: 0.92))
+    static let primaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.96), light: .k9Ink(0, alpha: 0.92))
     static let primary = Color(nsColor: primaryNSColor)
     static let secondaryNSColor: NSColor = .k9Dynamic(dark: .k9Ink(1, alpha: 0.76), light: .k9Ink(0, alpha: 0.72))
     static let secondary = Color(nsColor: secondaryNSColor)
-    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.66), light: .k9Ink(0, alpha: 0.64)))
-    static let onSelection = Color.white.opacity(0.9)
+    static let tertiary = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.62), light: .k9Ink(0, alpha: 0.64)))
+    static let disabled = Color(nsColor: .k9Dynamic(dark: .k9Ink(1, alpha: 0.49), light: .k9Ink(0, alpha: 0.54)))
 }
 
 enum K9Hue {
@@ -934,7 +921,6 @@ enum K9Hue {
     var textNSColor: NSColor { roles.textNSColor }
     var solidFillColor: Color { roles.solidFill }
     var softFillColor: Color { roles.base.opacity(0.14) }
-    var calloutFillColor: Color { roles.base.opacity(0.11) }
     var borderColor: Color { roles.base.opacity(0.32) }
 
     private var roles: K9HueRoles {
@@ -989,24 +975,12 @@ extension K9StatusTone {
         }
     }
 
-    var baseColor: Color {
-        hue?.baseColor ?? Color(nsColor: .secondaryLabelColor)
-    }
-
     var symbolColor: Color {
         hue?.symbolColor ?? K9TextColor.secondary
     }
 
     var textColor: Color {
         hue?.textColor ?? K9TextColor.secondary
-    }
-
-    var softBackgroundColor: Color {
-        baseColor.opacity(0.14)
-    }
-
-    var borderColor: Color {
-        baseColor.opacity(0.32)
     }
 }
 
@@ -1019,51 +993,37 @@ struct K9StatusBadge: View {
     let text: String
     let tone: K9StatusTone
     var symbolName: String? = nil
-    var inverted: Bool = false
     var style: VisualStyle = .pill
-    @Environment(\.colorScheme) private var colorScheme
+    var textStyle: K9TextStyle = .meta
+    var tintsText: Bool = false
+    var isLeading: Bool = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 4.5) {
-            if style == .subtleDot {
-                Circle()
-                    .fill(inverted ? Color.white : tone.symbolColor)
-                    .frame(width: 6, height: 6)
-                    .frame(width: 6, height: 14, alignment: .center)
-            } else if let symbolName {
+        HStack(alignment: .center, spacing: 5) {
+            if style == .pill, let symbolName {
                 Image(systemName: symbolName)
                     .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                    .k9IconSlot(12, height: 14)
+                    .foregroundStyle(tone.symbolColor)
+                    .k9IconSlot(13, height: 14)
             } else {
                 Circle()
-                    .fill(inverted ? Color.white : tone.symbolColor)
-                    .frame(width: 6, height: 6)
-                    .frame(width: 6, height: 14, alignment: .center)
+                    .fill(tone.symbolColor)
+                    .k9IconSlot(6, height: 6)
             }
             Text(text)
-                .font(.k9(.meta, weight: style == .subtleDot ? .medium : .semibold))
+                .font(.k9(textStyle, weight: isLeading ? .medium : .regular))
                 .monospacedDigit()
+                .foregroundStyle(textColor)
                 .lineLimit(1)
         }
-        .frame(minHeight: 14)
-        .foregroundStyle(
-            inverted
-                ? Color.white
-                : (style == .subtleDot ? K9TextColor.secondary : tone.textColor)
-        )
-        .padding(.horizontal, style == .subtleDot ? 7.5 : 8)
-        .padding(.vertical, 3)
-        .background(
-            Group {
-                if style == .subtleDot {
-                    RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                        .fill(inverted ? Color.black.opacity(0.22) : K9Surface.subtleFill(colorScheme))
-                } else {
-                    Capsule()
-                        .fill(inverted ? Color.black.opacity(0.22) : tone.softBackgroundColor)
-                }
-            }
-        )
+        .frame(minHeight: 16)
+    }
+
+    private var textColor: Color {
+        guard style == .pill, tintsText || tone == .red else {
+            return isLeading ? K9TextColor.primary : K9TextColor.secondary
+        }
+        return tone.textColor
     }
 }
 
@@ -1073,29 +1033,24 @@ struct K9MetaTag: View {
     var monospaced: Bool = false
     var hue: K9Hue? = nil
     var avatarLogin: String? = nil
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .center, spacing: 4.5) {
+        HStack(alignment: .center, spacing: 5) {
             if let avatarLogin {
-                K9AvatarView(login: avatarLogin, size: 15)
+                K9AvatarView(login: avatarLogin, size: 16)
             } else if let symbolName {
                 Image(systemName: symbolName)
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                    .font(.k9Icon(K9IconSize.compact, weight: .regular))
+                    .foregroundStyle(hue?.symbolColor ?? K9TextColor.tertiary)
                     .frame(height: K9TextScale.shared.scaled(14), alignment: .center)
             }
             Text(text)
-                .font(.k9(.meta, weight: .medium, design: monospaced ? .monospaced : .default))
+                .font(.k9(.meta, design: monospaced ? .monospaced : .default))
+                .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(hue?.textColor ?? K9TextColor.secondary)
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(hue?.softFillColor ?? K9Surface.subtleFill(colorScheme))
-        )
+        .frame(minHeight: 16)
     }
 }
 
@@ -1103,41 +1058,22 @@ struct K9DiffStat: View {
     let additions: Int
     let deletions: Int
     var changedFiles: Int? = nil
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 5) {
             Text(verbatim: "+" + additions.formatted())
                 .foregroundStyle(K9Hue.green.textColor)
             Text(verbatim: "\u{2212}" + deletions.formatted())
                 .foregroundStyle(K9Hue.red.textColor)
-            HStack(spacing: 2) {
-                ForEach(Array(blockColors.enumerated()), id: \.offset) { _, color in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(color)
-                        .frame(width: 8, height: 8)
-                }
-            }
         }
-        .font(.k9(.meta, weight: .semibold))
+        .font(.k9(.meta, weight: .medium))
         .monospacedDigit()
         .lineLimit(1)
-        .frame(minHeight: 14)
-        .padding(.horizontal, 2)
-        .padding(.vertical, 3)
+        .frame(minHeight: 16)
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(summary)
         .help(summary)
-    }
-
-    private var blockColors: [Color] {
-        let total = additions + deletions
-        let added = total < 5 ? additions : additions * 5 / total
-        let removed = total < 5 ? deletions : deletions * 5 / total
-        return Array(repeating: K9Hue.green.symbolColor, count: added)
-            + Array(repeating: K9Hue.red.symbolColor, count: removed)
-            + Array(repeating: K9Surface.strongBorder(colorScheme), count: 5 - added - removed)
     }
 
     private var summary: String {
@@ -1191,8 +1127,6 @@ private struct K9AdaptiveTwoColumnLayout: Layout {
     var verticalSpacing: CGFloat
     var prefersUnwrappedLeading: Bool
     var stackedTrailingLeadingInset: CGFloat = 0
-    var trailingTrailingInset: CGFloat = 0
-    var stackedTrailingBottomInset: CGFloat = 0
 
     struct Cache {
         var trailingIdeal: CGSize = .zero
@@ -1227,7 +1161,7 @@ private struct K9AdaptiveTwoColumnLayout: Layout {
             return (true, cache.leadingIdeal)
         }
         let trailingWidth = cache.trailingIdeal.width
-        let remaining = availableWidth - trailingWidth - trailingTrailingInset - horizontalSpacing
+        let remaining = availableWidth - trailingWidth - horizontalSpacing
         guard remaining > 0 else {
             return (false, .zero)
         }
@@ -1263,15 +1197,15 @@ private struct K9AdaptiveTwoColumnLayout: Layout {
             cache: cache
         )
         if decision.fits {
-            let width = proposal.width ?? (decision.leadingSize.width + horizontalSpacing + cache.trailingIdeal.width + trailingTrailingInset)
+            let width = proposal.width ?? (decision.leadingSize.width + horizontalSpacing + cache.trailingIdeal.width)
             let height = max(decision.leadingSize.height, cache.trailingIdeal.height)
             return CGSize(width: width, height: height)
         }
         let stackedLeading = first.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        let stackedTrailingWidth = proposal.width.map { max(0, $0 - stackedTrailingLeadingInset - trailingTrailingInset) }
+        let stackedTrailingWidth = proposal.width.map { max(0, $0 - stackedTrailingLeadingInset) }
         let stackedTrailing = trailing.sizeThatFits(ProposedViewSize(width: stackedTrailingWidth, height: nil))
-        let width = proposal.width ?? max(stackedLeading.width, stackedTrailing.width + stackedTrailingLeadingInset + trailingTrailingInset)
-        let height = stackedLeading.height + verticalSpacing + stackedTrailing.height + stackedTrailingBottomInset
+        let width = proposal.width ?? max(stackedLeading.width, stackedTrailing.width + stackedTrailingLeadingInset)
+        let height = stackedLeading.height + verticalSpacing + stackedTrailing.height
         return CGSize(width: width, height: height)
     }
 
@@ -1295,25 +1229,25 @@ private struct K9AdaptiveTwoColumnLayout: Layout {
         )
         if decision.fits {
             let trailingSize = cache.trailingIdeal
-            let leadingMaxWidth = max(0, bounds.width - trailingSize.width - trailingTrailingInset - horizontalSpacing)
+            let leadingMaxWidth = max(0, bounds.width - trailingSize.width - horizontalSpacing)
             let leadingSize = decision.leadingSize
             let rowHeight = max(leadingSize.height, trailingSize.height)
-            let leadingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: leadingSize.height)
-            let trailingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: trailingSize.height)
+            let leadingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: leadingSize.height, isLeading: true)
+            let trailingY = alignedY(containerY: bounds.minY, containerHeight: rowHeight, itemHeight: trailingSize.height, isLeading: false)
             first.place(
                 at: CGPoint(x: bounds.minX, y: leadingY),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: leadingMaxWidth, height: leadingSize.height)
             )
             trailing.place(
-                at: CGPoint(x: bounds.maxX - trailingTrailingInset, y: trailingY),
+                at: CGPoint(x: bounds.maxX, y: trailingY),
                 anchor: .topTrailing,
                 proposal: ProposedViewSize(width: trailingSize.width, height: trailingSize.height)
             )
             return
         }
         let stackedLeading = first.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-        let stackedTrailingWidth = max(0, bounds.width - stackedTrailingLeadingInset - trailingTrailingInset)
+        let stackedTrailingWidth = max(0, bounds.width - stackedTrailingLeadingInset)
         let stackedTrailing = trailing.sizeThatFits(ProposedViewSize(width: stackedTrailingWidth, height: nil))
         first.place(
             at: CGPoint(x: bounds.minX, y: bounds.minY),
@@ -1327,11 +1261,16 @@ private struct K9AdaptiveTwoColumnLayout: Layout {
         )
     }
 
-    private func alignedY(containerY: CGFloat, containerHeight: CGFloat, itemHeight: CGFloat) -> CGFloat {
+    private func alignedY(
+        containerY: CGFloat,
+        containerHeight: CGFloat,
+        itemHeight: CGFloat,
+        isLeading: Bool
+    ) -> CGFloat {
         switch alignment {
         case .top:
             return containerY
-        case .bottom:
+        case .bottom where !isLeading:
             return containerY + max(0, containerHeight - itemHeight)
         default:
             return containerY + max(0, (containerHeight - itemHeight) / 2)
@@ -1343,6 +1282,7 @@ struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
     var alignment: VerticalAlignment = .center
     var horizontalSpacing: CGFloat = 10
     var verticalSpacing: CGFloat = 8
+    var stackedTrailingInset: CGFloat = 0
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
@@ -1351,7 +1291,8 @@ struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
             alignment: alignment,
             horizontalSpacing: horizontalSpacing,
             verticalSpacing: verticalSpacing,
-            prefersUnwrappedLeading: false
+            prefersUnwrappedLeading: false,
+            stackedTrailingLeadingInset: stackedTrailingInset
         ) {
             HStack(alignment: alignment, spacing: horizontalSpacing) {
                 leading()
@@ -1365,6 +1306,7 @@ struct K9AdaptiveRow<Leading: View, Trailing: View>: View {
 
 struct K9CompactBackButton: View {
     let title: String
+    var showsTitle: Bool = true
     let action: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -1375,20 +1317,18 @@ struct K9CompactBackButton: View {
             HStack(alignment: .center, spacing: 4) {
                 Image(systemName: "chevron.left")
                     .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                Text(title)
-                    .font(.k9(.caption, weight: .medium))
-                    .lineLimit(1)
+                if showsTitle {
+                    Text(title)
+                        .font(.k9(.caption, weight: .medium))
+                        .lineLimit(1)
+                }
             }
             .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)
             .padding(.horizontal, 8)
             .frame(minHeight: 26)
             .background(
                 RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                    .fill(isHovered ? K9Surface.hoverFill(colorScheme) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
         }
@@ -1399,169 +1339,127 @@ struct K9CompactBackButton: View {
                 isHovered = hovering
             }
         }
+        .k9Help(showsTitle ? nil : title)
         .accessibilityLabel(title)
     }
 }
 
-struct K9SectionCard<HeaderTrailing: View, Content: View>: View {
+struct K9SectionHeader<Title: View, Trailing: View>: View {
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        if Trailing.self == EmptyView.self {
+            title()
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+        } else {
+            K9AdaptiveTwoColumnLayout(
+                alignment: .center,
+                horizontalSpacing: 16,
+                verticalSpacing: 4,
+                prefersUnwrappedLeading: true
+            ) {
+                title()
+                HStack(alignment: .center, spacing: K9Layout.factGap) {
+                    trailing()
+                }
+            }
+            .frame(minHeight: 24)
+        }
+    }
+}
+
+struct K9Section<HeaderTrailing: View, Content: View>: View {
     let title: String
-    let symbolName: String
+    var count: Int? = nil
     var expandVertically: Bool = false
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var hasTrailing: Bool {
-        HeaderTrailing.self != EmptyView.self
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if hasTrailing {
-                    K9AdaptiveTwoColumnLayout(
-                        alignment: .center,
-                        horizontalSpacing: 8,
-                        verticalSpacing: 8,
-                        prefersUnwrappedLeading: true
-                    ) {
-                        titleGroup(fixed: false)
-                        HStack(alignment: .center, spacing: 6) {
-                            headerTrailing()
-                        }
-                    }
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        titleGroup(fixed: false)
-                        Spacer(minLength: 0)
+            K9SectionHeader {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title)
+                        .font(.k9(.headline, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let count {
+                        K9CountBadge(count: count)
                     }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            } trailing: {
+                headerTrailing()
             }
-            .padding(.horizontal, K9Layout.cardInset)
-            .padding(.vertical, 10)
-            .background(
-                UnevenRoundedRectangle(
-                    topLeadingRadius: K9Radius.card,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 0,
-                    topTrailingRadius: K9Radius.card,
-                    style: .continuous
-                )
-                .fill(K9Surface.cardHeaderFill(colorScheme))
-            )
-
-            Divider()
-                .opacity(colorScheme == .dark ? 0.55 : 0.75)
 
             content()
+                .padding(.horizontal, -K9Layout.cardInset)
 
             if expandVertically {
                 Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: expandVertically ? .infinity : nil, alignment: .topLeading)
-        .k9CardSurface()
-    }
-
-    private func titleGroup(fixed: Bool) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                .foregroundStyle(K9TextColor.secondary)
-                .k9IconSlot(18, height: 15)
-            Text(title)
-                .font(.k9(.body, weight: .semibold))
-                .foregroundStyle(K9TextColor.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .fixedSize(horizontal: fixed, vertical: false)
-                .accessibilityAddTraits(.isHeader)
-        }
     }
 }
 
-struct K9CollapsibleSectionCard<HeaderTrailing: View, Content: View>: View {
+struct K9CollapsibleSection<HeaderTrailing: View, Content: View>: View {
     let title: String
-    let symbolName: String
+    var count: Int? = nil
     let isExpanded: Bool
     var reduceMotion: Bool = false
     let onToggle: () -> Void
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHeaderHovered: Bool = false
-
-    private var hasTrailing: Bool {
-        HeaderTrailing.self != EmptyView.self
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if hasTrailing {
-                    K9AdaptiveTwoColumnLayout(
-                        alignment: .center,
-                        horizontalSpacing: 8,
-                        verticalSpacing: 2,
-                        prefersUnwrappedLeading: true,
-                        stackedTrailingLeadingInset: K9Layout.cardInset + K9TextScale.shared.scaled(12) + 6,
-                        trailingTrailingInset: K9Layout.cardInset,
-                        stackedTrailingBottomInset: 10
-                    ) {
-                        headerToggleButton(fixedTitle: false)
-                        HStack(alignment: .center, spacing: 6) {
-                            headerTrailing()
-                        }
-                    }
-                } else {
-                    headerToggleButton(fixedTitle: false)
-                }
-            }
-            .background(isHeaderHovered ? K9Surface.hoverFill(colorScheme) : K9Surface.cardHeaderFill(colorScheme))
-            .onHover { hovering in
-                withAnimation(K9Motion.hoverEase) {
-                    isHeaderHovered = hovering
-                }
+            K9SectionHeader {
+                headerToggleButton
+            } trailing: {
+                headerTrailing()
             }
 
             if isExpanded {
-                Divider()
-                    .opacity(colorScheme == .dark ? 0.55 : 0.75)
                 content()
+                    .padding(.horizontal, -K9Layout.cardInset)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .clipShape(RoundedRectangle(cornerRadius: K9Radius.card, style: .continuous))
-        .k9CardSurface()
     }
 
-    private func headerToggleButton(fixedTitle: Bool, verticalPadding: CGFloat = 10) -> some View {
+    private var headerToggleButton: some View {
         Button {
             withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                 onToggle()
             }
         } label: {
             HStack(alignment: .center, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title)
+                        .font(.k9(.headline, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if let count {
+                        K9CountBadge(count: count)
+                    }
+                }
                 K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHeaderHovered)
-                Image(systemName: symbolName)
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .k9IconSlot(18, height: 15)
-                Text(title)
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: fixedTitle, vertical: false)
-                Spacer(minLength: 8)
             }
-            .padding(.leading, K9Layout.cardInset)
-            .padding(.trailing, hasTrailing ? 0 : K9Layout.cardInset)
-            .padding(.vertical, verticalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(K9Motion.hoverEase) {
+                isHeaderHovered = hovering
+            }
+        }
         .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .accessibilityAddTraits(.isHeader)
     }
@@ -1794,12 +1692,13 @@ struct K9AsyncThumbnailImage: View {
 
 struct K9ColumnResizeDivider: View {
     var axis: Axis = .horizontal
-    let seamColor: Color
+    var seamColor: Color = .clear
     let onDragBegan: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: () -> Void
     let onReset: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     @State private var isDragging = false
     @State private var cursorPushed = false
@@ -1817,11 +1716,16 @@ struct K9ColumnResizeDivider: View {
 
     var body: some View {
         let isHorizontal = axis == .horizontal
-        let thickness: CGFloat = isDragging || isHovered ? 1.5 : 0.5
+        let isActive = isDragging || isHovered
+        let thickness: CGFloat = isActive ? 3 : 0.5
         ZStack {
             Rectangle()
-                .fill(isDragging ? Color.accentColor.opacity(0.75) : (isHovered ? Color.primary.opacity(0.24) : seamColor))
+                .fill(seamColor)
+                .frame(width: isHorizontal ? 0.5 : nil, height: isHorizontal ? nil : 0.5)
+            Capsule()
+                .fill(isDragging ? Color.accentColor : (isHovered ? K9Surface.strongBorder(colorScheme) : .clear))
                 .frame(width: isHorizontal ? thickness : nil, height: isHorizontal ? nil : thickness)
+                .padding(isHorizontal ? .vertical : .horizontal, K9Radius.card)
         }
         .frame(width: isHorizontal ? 7 : nil, height: isHorizontal ? nil : 7)
         .frame(maxWidth: isHorizontal ? nil : .infinity, maxHeight: isHorizontal ? .infinity : nil)
@@ -1970,6 +1874,7 @@ struct K9CheckboxMark: View {
     var isDisabled: Bool = false
     var isHighlighted: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
@@ -1993,7 +1898,7 @@ struct K9CheckboxMark: View {
         if isOn {
             return Color.white.opacity(0.18)
         }
-        return isHighlighted ? K9TextColor.secondary : K9Surface.strongBorder(colorScheme)
+        return isHighlighted || contrast == .increased ? K9TextColor.secondary : K9Surface.strongBorder(colorScheme)
     }
 }
 
@@ -2078,27 +1983,6 @@ struct K9ScreenshotLayout: Hashable {
 
     var isLandscape: Bool {
         aspectRatio > 1.02
-    }
-
-    static func collectionSymbolName(
-        task: TaskRecord,
-        simulatorName: String?,
-        layouts: [K9ScreenshotLayout]
-    ) -> String {
-        if task.isWebRepo {
-            return "globe"
-        }
-        let frames = Set(layouts.map(\.frame))
-        if frames.contains(.tablet) && frames.contains(.phone) {
-            return "ipad.and.iphone"
-        }
-        if frames.contains(.tablet) {
-            return !layouts.isEmpty && layouts.allSatisfy(\.isLandscape) ? "ipad.landscape" : "ipad"
-        }
-        if frames.contains(.phone) {
-            return !layouts.isEmpty && layouts.allSatisfy(\.isLandscape) ? "iphone.landscape" : "iphone"
-        }
-        return K9ScreenshotFrame.symbolName(forSimulatorName: simulatorName)
     }
 }
 
@@ -2233,7 +2117,7 @@ struct MergeLocalContext: Identifiable, Equatable {
 struct K9FlowLayout: Layout {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6
-    var centersLines = false
+    var lineAlignment: HorizontalAlignment = .leading
 
     struct Cache {
         var sizes: [CGSize] = []
@@ -2298,7 +2182,12 @@ struct K9FlowLayout: Layout {
         for line in lines {
             let lineHeight = line.map { sizes[$0].height }.max() ?? 0
             let lineWidth = line.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, line.count - 1))
-            x = centersLines ? bounds.minX + max(0, (bounds.width - lineWidth) / 2) : bounds.minX
+            let slack = max(0, bounds.width - lineWidth)
+            switch lineAlignment {
+            case .trailing: x = bounds.minX + slack
+            case .center: x = bounds.minX + slack / 2
+            default: x = bounds.minX
+            }
             for index in line {
                 let size = sizes[index]
                 subviews[index].place(

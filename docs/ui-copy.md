@@ -17,7 +17,7 @@ The words in K9.app, the web board and the terminal board. How things look is in
 - **Ellipsis** is `…`, one character. It ends a status line in progress ("Translating…") and a button that always opens a sheet or dialog before it acts ("Reject…", "Merge PR…"); the button in that sheet has none. Placeholders have none.
 - **Errors** say "Couldn't <verb> <object>." (无法…), then why if K9 knows, then what to do. The key ends with a period; `K9Toast` drops the last one. The button is Retry (重试).
 - **Confirmations** ask a question that names the object ("Remove Heeler?"), then say what is lost and what stays.
-- **Empty states** have a short phrase as title ("No Open Terminals", "Select a Comment") and one sentence on what will show up there. In a card that sentence stands alone.
+- **Empty states** have a short phrase as title ("No Open Terminals", "Select a Comment") and one sentence on what will show up there. In a section that sentence stands alone.
 - **Numbers.** Ages, stamps, sizes and money go through `K9Formatter`. Plurals are separate catalog variations.
 - **Punctuation.** " · " joins facts, " › " joins a settings path, shortcuts are written ⌃⌥⇧⌘ then the key, with Return as ⏎. Use commas or periods in place of em dashes. Chinese uses full-width punctuation and “”; a shortcut in a tooltip stays in half-width brackets.
 - Speak to the person as "you" and call the app K9. Name what they see: "the server", never IPC, snapshot, daemon or a function name.
@@ -59,6 +59,7 @@ One idea has one name in each language.
 | Monitor, Watch | 监视 | K9 keeps an eye on a repository or a task |
 | Open Task | 打开任务 | The way from anywhere to the page of a task |
 | Live Rex | 实时 Rex | Terminals inside K9: Open in Live Rex. The other app: Open in Rex.app |
+| Terminals | 终端 | The title of the list of tabs in Live Rex |
 | Hold, Resume | 搁置、恢复 | Put one task aside, take it up again |
 | Pause, Resume | 暂停、恢复 | Stop polling or a whole project for a while |
 | Rerun | 重跑 | Start a finished or failed run again |

@@ -19,7 +19,6 @@ struct WorkbenchContextPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            seam
             Group {
                 if let session {
                     conversationContent(session)
@@ -29,17 +28,10 @@ struct WorkbenchContextPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let session {
-                seam
                 footer(session)
             }
         }
-        .background(K9Surface.listBackground(colorScheme))
-    }
-
-    private var seam: some View {
-        Rectangle()
-            .fill(K9Surface.columnSeam(colorScheme))
-            .frame(height: 0.5)
+        .background(K9Surface.baseBackground(colorScheme))
     }
 
     private var header: some View {
@@ -52,7 +44,8 @@ struct WorkbenchContextPanel: View {
             Spacer(minLength: 4)
             WorkbenchPanelToggle(store: store, isPanelVisible: true)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, K9Layout.listGutter)
+        .padding(.trailing, 12)
         .frame(height: WorkbenchPanelToggle.headerHeight)
     }
 
@@ -124,9 +117,6 @@ struct WorkbenchContextPanel: View {
             }
         }
         if !overview.outputs.isEmpty {
-            if !overview.steps.isEmpty {
-                divider
-            }
             collapsibleSection(String(localized: "Outputs"), isExpanded: showsOutputs) {
                 showsOutputs.toggle()
             } content: {
@@ -134,9 +124,6 @@ struct WorkbenchContextPanel: View {
             }
         }
         if !overview.mentioned.isEmpty {
-            if !overview.steps.isEmpty || !overview.outputs.isEmpty {
-                divider
-            }
             collapsibleSection(String(localized: "Mentioned Tasks"), isExpanded: showsMentioned) {
                 showsMentioned.toggle()
             } content: {
@@ -180,9 +167,10 @@ struct WorkbenchContextPanel: View {
             }
         }
         .font(.k9(.meta))
-        .foregroundStyle(K9TextColor.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .foregroundStyle(K9TextColor.tertiary)
+        .padding(.horizontal, K9Layout.listGutter)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
         .help(footerHelp(session))
     }
 
@@ -211,7 +199,7 @@ struct WorkbenchContextPanel: View {
                     showsAllMentioned.toggle()
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.top, 6)
         }
     }
@@ -234,7 +222,6 @@ struct WorkbenchContextPanel: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     waitingSection
-                    divider
                     runningSection
                 }
                 .padding(.bottom, 20)
@@ -254,25 +241,24 @@ struct WorkbenchContextPanel: View {
         let waiting = store.waitingOnYouCount
         return section(String(localized: "Your Turn")) {
             if waiting > 0 {
-                VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(String(localized: "\(waiting) tasks need you"))
-                        .font(.k9(.body, weight: .semibold))
+                        .font(.k9(.caption))
                         .monospacedDigit()
-                        .foregroundStyle(K9Hue.amber.textColor)
+                        .foregroundStyle(K9TextColor.primary)
+                    Spacer(minLength: 0)
                     Button {
                         store.selectTab(.overview)
                     } label: {
-                        K9ActionButtonLabel(title: String(localized: "Open Overview"), symbolName: "arrow.right.circle")
+                        K9LinkTag(text: String(localized: "Open Overview"))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(K9TagButtonStyle())
+                    .fixedSize()
                 }
-                .padding(.horizontal, 12)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
+                .padding(.horizontal, K9Layout.listGutter)
             } else {
                 K9EmptyRow(String(localized: "Nothing needs you right now."))
-                    .padding(.horizontal, 12 - K9Layout.cardInset)
+                    .padding(.horizontal, K9Layout.listGutter - K9Layout.cardInset)
             }
         }
     }
@@ -284,14 +270,14 @@ struct WorkbenchContextPanel: View {
         return section(String(localized: "Running"), count: running.count) {
             if running.isEmpty {
                 K9EmptyRow(String(localized: "Nothing is running."))
-                    .padding(.horizontal, 12 - K9Layout.cardInset)
+                    .padding(.horizontal, K9Layout.listGutter - K9Layout.cardInset)
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(running.prefix(8)) { task in
                         involvedTaskRow(WorkbenchInvolvedTask(task: task, pendingAction: nil, isWatched: false))
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, K9Layout.listInset)
             }
             K9FlowLayout(spacing: 14, lineSpacing: 4) {
                 countLabel(String(localized: "Queued"), value: String(queued))
@@ -303,19 +289,18 @@ struct WorkbenchContextPanel: View {
                     )
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 4)
+            .padding(.horizontal, K9Layout.listGutter)
+            .padding(.top, 8)
         }
     }
 
     private func countLabel(_ title: String, value: String) -> some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 5) {
             Text(title)
-                .foregroundStyle(K9TextColor.secondary)
+                .foregroundStyle(K9TextColor.tertiary)
             Text(value)
-                .fontWeight(.semibold)
                 .monospacedDigit()
-                .foregroundStyle(K9TextColor.primary)
+                .foregroundStyle(K9TextColor.secondary)
         }
         .font(.k9(.meta))
         .fixedSize()
@@ -327,22 +312,22 @@ struct WorkbenchContextPanel: View {
         count: Int = 0,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title)
-                    .font(.k9(.meta, weight: .semibold))
-                    .foregroundStyle(K9TextColor.secondary)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(K9TextColor.tertiary)
                 if count > 0 {
                     K9CountBadge(count: count)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, K9Layout.listGutter)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             content()
         }
-        .padding(.top, 14)
-        .padding(.bottom, 4)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -364,16 +349,10 @@ struct WorkbenchContextPanel: View {
                 }
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 12)
+        .padding(.horizontal, K9Layout.listInset)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(K9Surface.hairlineBorder(colorScheme))
-            .frame(height: 0.5)
-            .padding(.top, 10)
     }
 
     private func projectName(_ id: String?) -> String? {
@@ -390,16 +369,16 @@ private struct WorkbenchPanelSectionHeader: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 6) {
-                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
+            HStack(alignment: .center, spacing: 5) {
                 Text(title)
-                    .font(.k9(.body, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
+                    .font(.k9(.meta, weight: .medium))
+                    .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.tertiary)
                     .lineLimit(1)
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: K9TextScale.shared.scaled(26))
+            .padding(.horizontal, 10)
+            .frame(minHeight: K9TextScale.shared.scaled(24))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -427,7 +406,7 @@ private struct WorkbenchPanelRow<Content: View>: View {
             Button(action: action) {
                 row
                     .background(
-                        K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                        K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
                     )
                     .contentShape(Rectangle())
             }
@@ -444,7 +423,7 @@ private struct WorkbenchPanelRow<Content: View>: View {
 
     private var row: some View {
         content
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -467,32 +446,28 @@ private struct WorkbenchProgressStepRow: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(step.title)
-                        .font(.k9(.caption, weight: .medium))
+                        .font(.k9(.caption))
                         .foregroundStyle(step.state == .next ? K9TextColor.secondary : K9TextColor.primary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = step.detail {
-                        Text(detail)
+                    if !facts.isEmpty {
+                        Text(facts.joined(separator: " · "))
                             .font(.k9(.meta))
-                            .foregroundStyle(K9TextColor.secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(step.state == .waiting ? K9Hue.amber.textColor : K9TextColor.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                     }
-                }
-                Spacer(minLength: 6)
-                if let trailing = step.trailing {
-                    Text(trailing)
-                        .font(.k9(.meta, weight: step.state == .waiting ? .semibold : .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(step.state == .waiting ? K9Hue.amber.textColor : K9TextColor.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
                 }
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(stateText)
+    }
+
+    private var facts: [String] {
+        [step.trailing, step.detail].compactMap { $0 }
     }
 
     private var stateText: String {
@@ -521,7 +496,7 @@ private struct WorkbenchProgressStepRow: View {
         case .next:
             Circle()
                 .strokeBorder(K9TextColor.secondary, lineWidth: 1)
-                .frame(width: 7, height: 7)
+                .k9IconSlot(7, height: 7)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
         }
     }
@@ -529,7 +504,7 @@ private struct WorkbenchProgressStepRow: View {
     private func dot(_ color: Color) -> some View {
         Circle()
             .fill(color)
-            .frame(width: 7, height: 7)
+            .k9IconSlot(7, height: 7)
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
     }
 }
@@ -554,7 +529,7 @@ private struct WorkbenchOutputRow: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(localized: "Screenshots of \(task.workbenchReferenceLabel)"))
-                            .font(.k9(.caption, weight: .medium))
+                            .font(.k9(.caption))
                         if pairs > 0 {
                             Text(String(localized: "\(pairs) before and after"))
                                 .font(.k9(.meta))
@@ -569,38 +544,27 @@ private struct WorkbenchOutputRow: View {
                 }
             case .screenshots(_, let shots, _):
                 row(title: String(localized: "Screenshots of \(task.workbenchReferenceLabel)")) {
-                    Image(systemName: "photo")
-                        .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                } trailing: {
                     K9CountBadge(count: shots.count)
                 }
             case .pullRequest(let task):
                 row(title: task.workbenchReferenceLabel) {
-                    K9Octicon(name: task.kind.octiconName, size: 13)
-                } trailing: {
                     K9MiniTag(
                         text: task.workbenchStatusText,
                         symbolName: task.workbenchStatusSymbolName,
-                        hue: task.workbenchStatusTone.hue,
-                        inverted: false,
-                        colorScheme: colorScheme
+                        hue: task.workbenchStatusTone.hue
                     )
                 }
             }
         }
     }
 
-    private func row<Icon: View, Trailing: View>(
+    private func row<Trailing: View>(
         title: String,
-        @ViewBuilder icon: () -> Icon,
         @ViewBuilder trailing: () -> Trailing
     ) -> some View {
         HStack(alignment: .center, spacing: 8) {
-            icon()
-                .foregroundStyle(K9TextColor.secondary)
-                .k9IconSlot(14)
             Text(title)
-                .font(.k9(.caption, weight: .medium))
+                .font(.k9(.caption))
                 .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -622,7 +586,7 @@ private struct WorkbenchOutputRow: View {
         return K9AsyncThumbnailImage(url: shot.url, contentMode: .fill, maxPixelSize: 160, cacheVersion: output.task.updatedAt)
             .frame(width: 34, height: 48)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(K9Surface.strongBorder(colorScheme), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5))
             .accessibilityHidden(true)
     }
 }
@@ -639,41 +603,24 @@ private struct WorkbenchInvolvedTaskRowView: View {
         let isRunning = task.status == .running
 
         Button(action: onSelect) {
-            HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .top, spacing: 10) {
-                    WorkbenchTaskKindTile(kind: task.kind)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .center, spacing: 6) {
-                            Text(task.workbenchReferenceLabel)
-                                .font(.k9(.meta, weight: .semibold))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .lineLimit(1)
-                            if let engine = task.engine, isRunning {
-                                K9HarnessMetaTag(name: engine)
-                            }
-                        }
-                        Text(task.title)
-                            .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle(K9TextColor.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        statusLine
-                        if isRunning, task.clampedProgress > 0 {
-                            K9ProgressBar(percent: task.clampedProgress)
-                                .padding(.top, 4)
-                        }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.title)
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                statusLine
+                if isRunning, task.clampedProgress > 0 {
+                    K9ProgressBar(percent: task.clampedProgress, height: 2)
+                        .padding(.top, 5)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-                    .foregroundStyle(K9TextColor.tertiary)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(Rectangle())
         }
@@ -688,13 +635,17 @@ private struct WorkbenchInvolvedTaskRowView: View {
     private var statusLine: some View {
         let task = item.task
         if let action = item.pendingAction {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Circle()
                     .fill(K9Hue.amber.symbolColor)
-                    .frame(width: 6, height: 6)
-                Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(K9Formatter.formatStamp(action.expiresAt))"))
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(K9Hue.amber.textColor)
+                    .k9IconSlot(6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                (Text(verbatim: "\(task.workbenchReferenceLabel) · ")
+                    .foregroundStyle(K9TextColor.secondary)
+                    + Text(String(localized: "Confirm \(WorkbenchFormat.toolTitle(action.tool)) · expires \(K9Formatter.formatStamp(action.expiresAt))"))
+                    .foregroundStyle(K9Hue.amber.textColor))
+                    .font(.k9(.meta))
+                    .monospacedDigit()
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -706,38 +657,28 @@ private struct WorkbenchInvolvedTaskRowView: View {
                     .foregroundStyle(task.workbenchStatusTone.symbolColor)
                 Text(
                     [
+                        task.workbenchReferenceLabel,
                         task.workbenchStatusText,
-                        item.isWatched ? String(localized: "Monitoring") : nil,
-                        step.flatMap { $0.isEmpty ? nil : $0 }
+                        task.status == .running ? task.engine.map { K9HarnessMark.displayTitle(for: $0) } : nil,
+                        item.isWatched ? String(localized: "Monitoring") : nil
                     ]
                     .compactMap { $0 }
                     .joined(separator: " · ")
                 )
                 .font(.k9(.meta))
+                .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             }
+            if let step, !step.isEmpty {
+                Text(step)
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
         }
-    }
-}
-
-struct WorkbenchTaskKindTile: View {
-    let kind: TaskKind
-    var size: CGFloat = 26
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let side = K9TextScale.shared.scaled(size)
-        K9Octicon(name: kind.octiconName, size: size * 0.56)
-            .foregroundStyle(K9TextColor.secondary)
-            .frame(width: side, height: side)
-            .background(
-                RoundedRectangle(cornerRadius: (side * 0.28).rounded(), style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
-            .accessibilityHidden(true)
     }
 }
 
@@ -746,7 +687,7 @@ struct WorkbenchPanelToggle: View {
     let isPanelVisible: Bool
 
     static var headerHeight: CGFloat {
-        K9TextScale.shared.scaled(54)
+        K9TextScale.shared.scaled(48)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

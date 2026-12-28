@@ -57,18 +57,56 @@ private func settingsFormHelp(_ store: K9Store, canSubmit: Bool) -> String? {
 }
 
 struct SettingsSheetField<Content: View>: View {
-    let title: String
+    enum Arrangement {
+        case row
+        case block
+    }
+
+    let title: String?
     var hint: String? = nil
     var error: String? = nil
+    var arrangement: Arrangement = .row
     var labelsContent = true
     @ViewBuilder let content: () -> Content
 
+    private static var labelWidth: CGFloat {
+        K9TextScale.shared.scaled(120)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        switch arrangement {
+        case .row:
+            K9LabeledRowLayout(labelWidth: Self.labelWidth, gap: K9Layout.labelGap, stackingRatio: 3) {
+                label
+                value
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case .block:
+            VStack(alignment: .leading, spacing: 6) {
+                label
+                value
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if let title {
             Text(title)
-                .font(.k9(.caption, weight: .medium))
-                .foregroundStyle(K9TextColor.primary)
-            if labelsContent {
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Color.clear
+                .frame(height: 0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var value: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if labelsContent, let title {
                 content()
                     .accessibilityLabel(Text(title))
             } else {
@@ -86,12 +124,63 @@ struct SettingsSheetField<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+struct SettingsSheetForm<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            content()
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsSheetNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.k9(.caption))
+            .lineSpacing(2)
+            .foregroundStyle(K9TextColor.secondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsSheetEditor: View {
+    @Binding var text: String
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    var isMonospaced = false
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    private static let topInset: CGFloat = 6
+    private static let sideInset: CGFloat = 3
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(isMonospaced ? .k9(.caption, design: .monospaced) : .k9(.body))
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: K9TextScale.shared.scaled(minHeight), maxHeight: K9TextScale.shared.scaled(maxHeight))
+            .padding(.vertical, Self.topInset)
+            .padding(.horizontal, Self.sideInset)
+            .k9InputSurface()
+            .opacity(isEnabled ? 1 : K9Layout.disabledOpacity)
+            .alignmentGuide(.firstTextBaseline) { _ in
+                Self.topInset + (isMonospaced ? K9TextStyle.caption : .body).pointSize
+            }
     }
 }
 
 struct SettingsSheetFields<Content: View>: View {
     @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var colorScheme
 
     private var maxHeight: CGFloat {
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
@@ -100,13 +189,11 @@ struct SettingsSheetFields<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                content()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(4)
+            SettingsSheetForm(content: content)
+                .padding(4)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .k9ScrollEdgeFade(K9Surface.panelBackground(colorScheme), top: 20, bottom: 28)
         .frame(maxHeight: maxHeight)
         .fixedSize(horizontal: false, vertical: true)
         .padding(-4)
@@ -115,23 +202,67 @@ struct SettingsSheetFields<Content: View>: View {
 
 struct SettingsSheetStaticValue: View {
     let text: String
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(verbatim: text)
             .font(.k9(.caption, design: .monospaced))
-            .foregroundStyle(K9TextColor.secondary)
+            .foregroundStyle(K9TextColor.primary)
             .lineLimit(1)
             .truncationMode(.middle)
             .textSelection(.enabled)
-            .frame(maxWidth: .infinity, minHeight: 16, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                    .fill(K9Surface.subtleFill(colorScheme))
-            )
+            .frame(minHeight: K9TextScale.shared.scaled(26))
             .help(text)
+    }
+}
+
+struct SettingsSheetCloneField: View {
+    let path: String
+    let isChooseDisabled: Bool
+    let onChoose: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if !path.isEmpty {
+                SettingsSheetStaticValue(text: path)
+            }
+            Button(action: onChoose) {
+                Text("Choose…")
+                    .font(.k9(.caption, weight: .medium))
+            }
+            .buttonStyle(.k9Filled)
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(isChooseDisabled)
+        }
+    }
+}
+
+struct SettingsCommandLine: View {
+    let command: String
+
+    @State private var isCopied = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Text(verbatim: command)
+                .font(.k9(.caption, design: .monospaced))
+                .foregroundStyle(K9TextColor.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(command)
+            K9MessageCopyButton(
+                text: command,
+                compact: true,
+                helpText: String(localized: "Copy Command"),
+                isCopied: $isCopied
+            )
+        }
+        .padding(.leading, K9Layout.wellInset)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .k9WellSurface()
     }
 }
 
@@ -382,9 +513,8 @@ struct ProviderEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "cpu",
                 title: provider.map { String(localized: "Edit \(K9HarnessMark.displayTitle(for: $0.name))") }
                     ?? String(localized: "Add API Provider"),
                 onClose: { dismiss() }
@@ -395,58 +525,49 @@ struct ProviderEditorSheet: View {
 
             SettingsSheetFields {
                 SettingsSheetField(title: String(localized: "Name"), hint: nameHint, error: nameError) {
-                    TextField("", text: $name, prompt: Text(verbatim: "claude"))
-                        .textFieldStyle(.roundedBorder)
+                    TextField("", text: $name, prompt: Text(verbatim: "claude").foregroundStyle(K9TextColor.tertiary))
+                        .textFieldStyle(K9FieldStyle())
                         .font(.k9(.body, design: .monospaced))
                 }
 
                 SettingsSheetField(title: String(localized: "Type")) {
-                    Picker("", selection: $type) {
+                    K9SegmentedPicker("", selection: $type) {
                         ForEach(Self.providerTypes, id: \.self) { option in
                             Text(verbatim: SettingsProvider.typeLabel(option))
                                 .tag(option)
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                 }
 
                 if type == Self.subscriptionType {
                     SettingsSheetField(title: String(localized: "Authentication")) {
-                        Picker("", selection: $auth) {
+                        K9SegmentedPicker("", selection: $auth) {
                             Text("API Key")
                                 .tag(ProviderAuth.apiKey)
                             Text("ChatGPT Sign-In")
                                 .tag(ProviderAuth.subscription)
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
                     }
                 }
 
                 SettingsSheetField(title: String(localized: "Model")) {
-                    TextField("", text: $model, prompt: Text(verbatim: modelPlaceholder))
-                        .textFieldStyle(.roundedBorder)
+                    TextField("", text: $model, prompt: Text(verbatim: modelPlaceholder).foregroundStyle(K9TextColor.tertiary))
+                        .textFieldStyle(K9FieldStyle())
                         .font(.k9(.body, design: .monospaced))
                 }
 
                 if isSubscription {
-                    Text("Uses your ChatGPT sign-in. Calls draw on your ChatGPT plan and are not billed per token.")
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SettingsSheetNote(text: String(localized: "Uses your ChatGPT sign-in. Calls draw on your ChatGPT plan and are not billed per token."))
                 } else {
                     SettingsSheetField(title: String(localized: "API Key Environment Variable"), hint: keyEnvHint, error: keyEnvError) {
-                        TextField("", text: $apiKeyEnv, prompt: Text(verbatim: ProviderEditorSheet.defaultKeyEnv(for: type)))
-                            .textFieldStyle(.roundedBorder)
+                        TextField("", text: $apiKeyEnv, prompt: Text(verbatim: ProviderEditorSheet.defaultKeyEnv(for: type)).foregroundStyle(K9TextColor.tertiary))
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
                     }
 
                     SettingsSheetField(title: String(localized: "API Key"), hint: apiKeyValueHint) {
                         SecureField("", text: $apiKeyValue)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
                     }
 
@@ -455,12 +576,10 @@ struct ProviderEditorSheet: View {
                         hint: String(localized: "Leave empty to use the provider's default endpoint."),
                         error: baseURLError
                     ) {
-                        TextField("", text: $baseURL, prompt: Text(verbatim: "https://"))
-                            .textFieldStyle(.roundedBorder)
+                        TextField("", text: $baseURL, prompt: Text(verbatim: "https://").foregroundStyle(K9TextColor.tertiary))
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
                     }
-
-                    Divider()
 
                     billingSection
                 }
@@ -470,11 +589,8 @@ struct ProviderEditorSheet: View {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: provider == nil ? String(localized: "Add Provider") : String(localized: "Save"),
-                primarySymbol: provider == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canSave,
                 primaryHelp: settingsFormHelp(store, canSubmit: canSave),
@@ -511,19 +627,20 @@ struct ProviderEditorSheet: View {
     }
 
     private var billingSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Billing")
-                .font(.k9(.body, weight: .semibold))
+                .font(.k9(.headline, weight: .semibold))
                 .foregroundStyle(K9TextColor.primary)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.top, 12)
 
             SettingsSheetField(
                 title: String(localized: "Monthly Budget (USD)"),
                 hint: String(localized: "Optional. Once this month's spend reaches the budget, K9 skips this provider until next month."),
                 error: budgetError
             ) {
-                TextField("", text: $budget, prompt: Text("No limit"))
-                    .textFieldStyle(.roundedBorder)
+                TextField("", text: $budget, prompt: Text("No limit").foregroundStyle(K9TextColor.tertiary))
+                    .textFieldStyle(K9FieldStyle())
                     .font(.k9(.body, design: .monospaced))
             }
 
@@ -547,9 +664,9 @@ struct ProviderEditorSheet: View {
     }
 
     private func priceField(_ title: String, text: Binding<String>, catalog: Double?) -> some View {
-        SettingsSheetField(title: title, error: priceError(text.wrappedValue)) {
-            TextField("", text: text, prompt: Text(verbatim: catalog.map { Self.editableAmount($0) } ?? "—"))
-                .textFieldStyle(.roundedBorder)
+        SettingsSheetField(title: title, error: priceError(text.wrappedValue), arrangement: .block) {
+            TextField("", text: text, prompt: Text(verbatim: catalog.map { Self.editableAmount($0) } ?? "—").foregroundStyle(K9TextColor.tertiary))
+                .textFieldStyle(K9FieldStyle())
                 .font(.k9(.body, design: .monospaced))
         }
     }
@@ -702,9 +819,8 @@ struct EngineEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "engine.combustion",
                 title: engine.map { String(localized: "Edit \(K9HarnessMark.displayTitle(for: $0.name))") }
                     ?? String(localized: "Add Engine"),
                 onClose: { dismiss() }
@@ -713,62 +829,53 @@ struct EngineEditorSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            SettingsSheetField(title: String(localized: "Name"), hint: nameHint, error: nameError) {
-                TextField("", text: $name, prompt: Text(verbatim: "claude"))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body, design: .monospaced))
-            }
-
-            SettingsSheetField(title: String(localized: "Command"), hint: commandHint) {
-                TextField("", text: $command, prompt: Text(verbatim: "claude"))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body, design: .monospaced))
-            }
-
-            SettingsSheetField(
-                title: String(localized: "Arguments"),
-                hint: String(localized: "One per line, or separated by spaces.")
-            ) {
-                TextEditor(text: $argsText)
-                    .font(.k9(.caption, design: .monospaced))
-                    .frame(minHeight: 56, maxHeight: 110)
-                    .padding(6)
-                    .scrollContentBackground(.hidden)
-                    .k9InputSurface(isEditor: true)
-            }
-
-            SettingsSheetField(title: String(localized: "Prompt Mode"), hint: promptModeHint) {
-                Picker("", selection: $promptMode) {
-                    Text("Flag (-i)")
-                        .tag("flag_i")
-                    Text("Positional")
-                        .tag("positional")
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Name"), hint: nameHint, error: nameError) {
+                    TextField("", text: $name, prompt: Text(verbatim: "claude").foregroundStyle(K9TextColor.tertiary))
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body, design: .monospaced))
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-            }
 
-            SettingsSheetField(title: String(localized: "Preview"), labelsContent: false) {
-                Text(preview)
-                    .font(.k9(.caption, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(K9Layout.wellInset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .k9WellSurface()
+                SettingsSheetField(title: String(localized: "Command"), hint: commandHint) {
+                    TextField("", text: $command, prompt: Text(verbatim: "claude").foregroundStyle(K9TextColor.tertiary))
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body, design: .monospaced))
+                }
+
+                SettingsSheetField(
+                    title: String(localized: "Arguments"),
+                    hint: String(localized: "One per line, or separated by spaces.")
+                ) {
+                    SettingsSheetEditor(text: $argsText, minHeight: 56, maxHeight: 110, isMonospaced: true)
+                }
+
+                SettingsSheetField(title: String(localized: "Prompt Mode"), hint: promptModeHint) {
+                    K9SegmentedPicker("", selection: $promptMode) {
+                        Text("Flag (-i)")
+                            .tag("flag_i")
+                        Text("Positional")
+                            .tag("positional")
+                    }
+                }
+
+                SettingsSheetField(title: String(localized: "Preview"), labelsContent: false) {
+                    Text(preview)
+                        .font(.k9(.caption, design: .monospaced))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(K9Layout.wellInset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .k9WellSurface()
+                }
             }
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: engine == nil ? String(localized: "Add Engine") : String(localized: "Save"),
-                primarySymbol: engine == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canSave,
                 primaryHelp: settingsFormHelp(store, canSubmit: canSave),
@@ -913,9 +1020,8 @@ struct NewSimulatorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "iphone",
                 title: String(localized: "Create Simulator"),
                 onClose: { dismiss() }
             ) {
@@ -927,45 +1033,50 @@ struct NewSimulatorSheet: View {
                 K9Callout(hue: .amber, symbolName: "exclamationmark.triangle.fill", message: unavailableMessage)
             }
 
-            SettingsSheetField(title: String(localized: "Name"), hint: nameHint) {
-                TextField("", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body))
-            }
-
-            SettingsSheetField(title: String(localized: "Device Type")) {
-                Picker("", selection: $deviceType) {
-                    deviceSection(family: "iphone", title: "iPhone")
-                    deviceSection(family: "ipad", title: "iPad")
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Name"), hint: nameHint) {
+                    TextField("", text: $name)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
                 }
-                .labelsHidden()
-                .frame(maxWidth: 280, alignment: .leading)
-                .disabled(deviceTypes.isEmpty)
-            }
 
-            SettingsSheetField(title: String(localized: "iOS Runtime")) {
-                Picker("", selection: $runtime) {
-                    ForEach(compatibleRuntimes) { item in
-                        Text(item.name)
-                            .tag(item.identifier)
+                SettingsSheetField(title: String(localized: "Device Type")) {
+                    K9MenuPicker(
+                        String(localized: "Device Type"),
+                        value: deviceTypes.first { $0.identifier == deviceType }?.name ?? "",
+                        selection: $deviceType
+                    ) {
+                        deviceSection(family: "iphone", title: "iPhone")
+                        deviceSection(family: "ipad", title: "iPad")
                     }
+                    .disabled(deviceTypes.isEmpty)
                 }
-                .labelsHidden()
-                .frame(maxWidth: 280, alignment: .leading)
-                .disabled(compatibleRuntimes.isEmpty)
-            }
 
-            K9CheckboxRow(title: String(localized: "Add to the simulator pool"), isOn: $addToPool, isDisabled: isSubmitting)
+                SettingsSheetField(title: String(localized: "iOS Runtime")) {
+                    K9MenuPicker(
+                        String(localized: "iOS Runtime"),
+                        value: compatibleRuntimes.first { $0.identifier == runtime }?.name ?? "",
+                        selection: $runtime
+                    ) {
+                        ForEach(compatibleRuntimes) { item in
+                            Text(item.name)
+                                .tag(item.identifier)
+                        }
+                    }
+                    .disabled(compatibleRuntimes.isEmpty)
+                }
+
+                SettingsSheetField(title: nil) {
+                    K9CheckboxRow(title: String(localized: "Add to the simulator pool"), isOn: $addToPool, isDisabled: isSubmitting)
+                }
+            }
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: String(localized: "Create Simulator"),
-                primarySymbol: "plus",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canCreate,
                 primaryHelp: store.offlineReason ?? unavailableMessage ?? settingsFormHelp(store, canSubmit: canCreate),
@@ -1041,15 +1152,17 @@ struct SettingsPolicyPicker: View {
 
     var body: some View {
         SettingsSheetField(title: title, hint: hint) {
-            Picker("", selection: $selection) {
+            K9MenuPicker(
+                title,
+                value: options.first { $0.value == selection }?.title ?? inheritTitle,
+                selection: $selection
+            ) {
                 Text(inheritTitle).tag("")
                 ForEach(options) { option in
                     Text(option.title).tag(option.value)
                 }
             }
-            .labelsHidden()
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1127,9 +1240,8 @@ struct ProjectEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "square.stack.3d.up",
                 title: project.map { String(localized: "Edit \($0.name)") } ?? String(localized: "Add Project"),
                 onClose: { dismiss() }
             ) {
@@ -1137,34 +1249,34 @@ struct ProjectEditorSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            SettingsSheetField(title: String(localized: "Name")) {
-                TextField("", text: $name)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body))
-            }
-
-            if let project {
-                SettingsSheetField(title: String(localized: "Project ID"), labelsContent: false) {
-                    SettingsSheetStaticValue(text: project.id)
+            SettingsSheetForm {
+                SettingsSheetField(title: String(localized: "Name")) {
+                    TextField("", text: $name)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
                 }
-            } else {
-                SettingsSheetField(title: String(localized: "Project ID"), error: idError) {
-                    TextField("", text: $projectId)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.k9(.body, design: .monospaced))
+
+                if let project {
+                    SettingsSheetField(title: String(localized: "Project ID"), labelsContent: false) {
+                        SettingsSheetStaticValue(text: project.id)
+                    }
+                } else {
+                    SettingsSheetField(title: String(localized: "Project ID"), error: idError) {
+                        TextField("", text: $projectId)
+                            .textFieldStyle(K9FieldStyle())
+                            .font(.k9(.body, design: .monospaced))
+                    }
                 }
-            }
 
-            SettingsSheetField(
-                title: String(localized: "Description"),
-                hint: String(localized: "Agents and triage read this line.")
-            ) {
-                TextField("", text: $summary)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.k9(.body))
-            }
+                SettingsSheetField(
+                    title: String(localized: "Description"),
+                    hint: String(localized: "Agents and triage read this line.")
+                ) {
+                    TextField("", text: $summary)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
+                }
 
-            HStack(alignment: .top, spacing: 12) {
                 SettingsPolicyPicker(
                     title: String(localized: "Autonomy Level"),
                     inheritTitle: PolicySource.global.label(store.autonomyConfig.defaultLevel.displayLabel),
@@ -1177,25 +1289,22 @@ struct ProjectEditorSheet: View {
                     options: SettingsPolicyPicker.engineOptions(store.availableEngines),
                     selection: $engine
                 )
-            }
 
-            SettingsPolicyPicker(
-                title: String(localized: "Auto-Ship After Gates"),
-                hint: String(localized: "Applies to every repository of this project instead of the K9-wide settings."),
-                inheritTitle: PolicySource.global.label(switchLabel(store.autonomyConfig.autoShipAfterGates)),
-                options: [true, false].map { SettingsOption(value: String($0), title: switchLabel($0)) },
-                selection: $autoShip
-            )
+                SettingsPolicyPicker(
+                    title: String(localized: "Auto-Ship After Gates"),
+                    hint: String(localized: "Applies to every repository of this project instead of the K9-wide settings."),
+                    inheritTitle: PolicySource.global.label(switchLabel(store.autonomyConfig.autoShipAfterGates)),
+                    options: [true, false].map { SettingsOption(value: String($0), title: switchLabel($0)) },
+                    selection: $autoShip
+                )
+            }
 
             if let submitError {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: project == nil ? String(localized: "Add Project") : String(localized: "Save"),
-                primarySymbol: project == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canSave,
                 primaryHelp: settingsFormHelp(store, canSubmit: canSave),
@@ -1493,9 +1602,8 @@ struct RepoEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
             K9SheetHeader(
-                symbolName: "shippingbox",
                 title: repo.map { String(localized: "Edit \($0.repo.isEmpty ? $0.key : $0.shortName)") } ?? String(localized: "Add Repository"),
                 onClose: { dismiss() }
             ) {
@@ -1505,60 +1613,46 @@ struct RepoEditorSheet: View {
 
             SettingsSheetFields {
                 SettingsSheetField(title: String(localized: "Local Clone"), error: pathError, labelsContent: false) {
-                    HStack(alignment: .center, spacing: 8) {
-                        SettingsSheetStaticValue(text: repoPath)
-                        Button(action: chooseClone) {
-                            Text("Choose…")
-                                .font(.k9(.caption, weight: .medium))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(isSubmitting)
-                    }
+                    SettingsSheetCloneField(path: repoPath, isChooseDisabled: isSubmitting, onChoose: chooseClone)
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    if let repo {
-                        SettingsSheetField(title: String(localized: "Repository Key"), labelsContent: false) {
-                            SettingsSheetStaticValue(text: repo.key)
-                        }
-                    } else {
-                        SettingsSheetField(title: String(localized: "Repository Key"), error: keyError) {
-                            TextField("", text: $key)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.k9(.body, design: .monospaced))
-                        }
+                if let repo {
+                    SettingsSheetField(title: String(localized: "Repository Key"), labelsContent: false) {
+                        SettingsSheetStaticValue(text: repo.key)
                     }
-                    SettingsSheetField(
-                        title: githubSync ? String(localized: "GitHub Repository") : String(localized: "Remote Repository"),
-                        hint: repo == nil ? String(localized: "Leave empty to use the clone's origin remote.") : nil
-                    ) {
-                        TextField("", text: $slug)
-                            .textFieldStyle(.roundedBorder)
+                } else {
+                    SettingsSheetField(title: String(localized: "Repository Key"), error: keyError) {
+                        TextField("", text: $key)
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
-                            .onChange(of: slug) { _, newValue in
-                                guard repo == nil, !didUserEditWorkflow,
-                                      let inferred = SettingsGitOriginHelper.inferGitHubSync(slug: newValue) else { return }
-                                githubSync = inferred
-                            }
                     }
+                }
+                SettingsSheetField(
+                    title: githubSync ? String(localized: "GitHub Repository") : String(localized: "Remote Repository"),
+                    hint: repo == nil ? String(localized: "Leave empty to use the clone's origin remote.") : nil
+                ) {
+                    TextField("", text: $slug)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body, design: .monospaced))
+                        .onChange(of: slug) { _, newValue in
+                            guard repo == nil, !didUserEditWorkflow,
+                                  let inferred = SettingsGitOriginHelper.inferGitHubSync(slug: newValue) else { return }
+                            githubSync = inferred
+                        }
                 }
 
                 SettingsSheetField(title: String(localized: "Workflow"), hint: workflowHint) {
-                    Picker("", selection: workflowBinding) {
+                    K9SegmentedPicker("", selection: workflowBinding) {
                         Text("GitHub Sync")
                             .tag(true)
                         Text("Local Workflow")
                             .tag(false)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                     .disabled(isSubmitting)
                 }
 
                 SettingsSheetField(title: String(localized: "Platform"), hint: platformHint) {
-                    Picker("", selection: $platform) {
+                    K9SegmentedPicker("", selection: $platform) {
                         Text("Generic")
                             .tag("generic")
                         Text("Web")
@@ -1566,9 +1660,6 @@ struct RepoEditorSheet: View {
                         Text(verbatim: "iOS")
                             .tag("ios")
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
                 }
 
                 if platform == "ios" {
@@ -1577,7 +1668,7 @@ struct RepoEditorSheet: View {
                         hint: String(localized: "Runs in the task's worktree when you choose Install on iPhone. \(Self.deviceDerivedPathToken) is replaced with the device build directory. Leave empty to turn Install on iPhone off.")
                     ) {
                         TextField("", text: $deviceInstallCommand)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
                     }
                 }
@@ -1587,59 +1678,53 @@ struct RepoEditorSheet: View {
                         title: String(localized: "Preview Command"),
                         hint: String(localized: "Starts the dev server in the task's worktree for the live preview. \(Self.previewPortToken) is replaced with the task's port, which is also set as PORT. Leave empty to let agents start the server themselves.")
                     ) {
-                        TextField("", text: $previewCommand, prompt: Text(verbatim: "npm run dev -- --port {{PORT}}"))
-                            .textFieldStyle(.roundedBorder)
+                        TextField("", text: $previewCommand, prompt: Text(verbatim: "npm run dev -- --port {{PORT}}").foregroundStyle(K9TextColor.tertiary))
+                            .textFieldStyle(K9FieldStyle())
                             .font(.k9(.body, design: .monospaced))
                     }
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    SettingsSheetField(title: String(localized: "Role")) {
-                        TextField("", text: $role)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body))
-                    }
-                    SettingsSheetField(
-                        title: String(localized: "Description"),
-                        hint: String(localized: "Agents see this in the project's repository table.")
-                    ) {
-                        TextField("", text: $summary)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body))
-                    }
+                SettingsSheetField(title: String(localized: "Role")) {
+                    TextField("", text: $role)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
+                }
+                SettingsSheetField(
+                    title: String(localized: "Description"),
+                    hint: String(localized: "Agents see this in the project's repository table.")
+                ) {
+                    TextField("", text: $summary)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body))
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    SettingsSheetField(
-                        title: String(localized: "Base Branch"),
-                        hint: repo == nil ? String(localized: "Leave empty to detect the default branch from origin.") : nil
-                    ) {
-                        TextField("", text: $baseBranch)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body, design: .monospaced))
-                    }
-                    SettingsSheetField(title: String(localized: "Worktree Directory"), hint: worktreeHint) {
-                        TextField("", text: $worktreeRoot)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.body, design: .monospaced))
-                    }
+                SettingsSheetField(
+                    title: String(localized: "Base Branch"),
+                    hint: repo == nil ? String(localized: "Leave empty to detect the default branch from origin.") : nil
+                ) {
+                    TextField("", text: $baseBranch)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body, design: .monospaced))
+                }
+                SettingsSheetField(title: String(localized: "Worktree Directory"), hint: worktreeHint) {
+                    TextField("", text: $worktreeRoot)
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.body, design: .monospaced))
                 }
 
-                HStack(alignment: .top, spacing: 12) {
-                    SettingsPolicyPicker(
-                        title: String(localized: "Autonomy Level"),
-                        hint: String(localized: "Applies to this repository instead of the project's or the K9-wide setting."),
-                        inheritTitle: inheritedAutonomyTitle,
-                        options: SettingsPolicyPicker.autonomyOptions,
-                        selection: $autonomyLevel
-                    )
-                    SettingsPolicyPicker(
-                        title: String(localized: "Engine"),
-                        inheritTitle: inheritedEngineTitle,
-                        options: SettingsPolicyPicker.engineOptions(store.availableEngines),
-                        selection: $engine
-                    )
-                }
+                SettingsPolicyPicker(
+                    title: String(localized: "Autonomy Level"),
+                    hint: String(localized: "Applies to this repository instead of the project's or the K9-wide setting."),
+                    inheritTitle: inheritedAutonomyTitle,
+                    options: SettingsPolicyPicker.autonomyOptions,
+                    selection: $autonomyLevel
+                )
+                SettingsPolicyPicker(
+                    title: String(localized: "Engine"),
+                    inheritTitle: inheritedEngineTitle,
+                    options: SettingsPolicyPicker.engineOptions(store.availableEngines),
+                    selection: $engine
+                )
 
                 Text(
                     repo == nil
@@ -1657,11 +1742,8 @@ struct RepoEditorSheet: View {
                 K9InlineError(message: submitError)
             }
 
-            Divider()
-
             K9SheetFooter(
                 primaryTitle: repo == nil ? String(localized: "Add Repository") : String(localized: "Save"),
-                primarySymbol: repo == nil ? "plus" : "checkmark",
                 isSubmitting: isSubmitting,
                 isPrimaryEnabled: canSave,
                 primaryHelp: settingsFormHelp(store, canSubmit: canSave),

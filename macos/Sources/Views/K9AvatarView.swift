@@ -4,7 +4,6 @@ import SwiftUI
 struct K9AvatarView: View {
     let login: String
     let size: CGFloat
-    var inverted: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var loadedImage: NSImage?
@@ -13,7 +12,7 @@ struct K9AvatarView: View {
         let side = K9TextScale.shared.scaled(size)
         ZStack {
             Circle()
-                .fill(inverted ? Color.white.opacity(0.22) : K9Surface.subtleFill(colorScheme))
+                .fill(K9Surface.subtleFill(colorScheme))
             if let image = loadedImage ?? K9AvatarCache.shared.cachedImage(for: login) {
                 Image(nsImage: image)
                     .resizable()
@@ -22,14 +21,14 @@ struct K9AvatarView: View {
             } else {
                 Text(initial)
                     .font(.system(size: side * 0.42, weight: .semibold))
-                    .foregroundStyle(inverted ? Color.white : K9TextColor.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
             }
         }
         .frame(width: side, height: side)
         .clipShape(Circle())
         .overlay(
             Circle()
-                .strokeBorder(inverted ? Color.white.opacity(0.25) : K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+                .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
         .task(id: login) {
             loadedImage = await K9AvatarCache.shared.image(for: login)

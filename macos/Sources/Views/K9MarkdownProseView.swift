@@ -606,7 +606,7 @@ private enum K9MarkdownProseBuilder {
         let isCode = intent.contains(.code)
         let weight: NSFont.Weight = isBold ? .semibold : baseWeight
         var font: NSFont = isCode
-            ? NSFont.monospacedSystemFont(ofSize: baseSize, weight: weight)
+            ? NSFont.monospacedSystemFont(ofSize: max(K9TextStyle.meta.pointSize, baseSize * 0.93), weight: weight)
             : NSFont.systemFont(ofSize: baseSize, weight: weight)
         if isItalic {
             let traits = font.fontDescriptor.symbolicTraits.union(.italic)

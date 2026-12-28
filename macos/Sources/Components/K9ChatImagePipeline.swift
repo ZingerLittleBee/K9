@@ -705,10 +705,14 @@ public struct K9ComposerImageStrip: View {
     public var onRemove: (UUID) -> Void
     public var onPreview: ((K9ComposerAttachment) -> Void)?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var internalLightboxItem: K9ImageLightboxItem?
 
-    private static let trailingAnchorId = "k9.composer.image-strip.trailing"
+    private static let spacing: CGFloat = 8
+
+    private var maxHeight: CGFloat {
+        K9ComposerImagePill.height * 3.6 + Self.spacing * 3
+    }
 
     public init(
         attachments: [K9ComposerAttachment],
@@ -721,46 +725,45 @@ public struct K9ComposerImageStrip: View {
     }
 
     public var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(attachments) { attachment in
-                        K9ComposerImagePill(
-                            attachment: attachment,
-                            onPreview: {
-                                guard attachment.isReady else { return }
-                                if let onPreview {
-                                    onPreview(attachment)
-                                } else {
-                                    internalLightboxItem = K9ImageLightboxItem(
-                                        url: attachment.url,
-                                        title: attachment.filename
-                                    )
-                                }
-                            },
-                            onRemove: {
-                                onRemove(attachment.id)
-                            }
-                        )
-                        .id(attachment.id)
-                    }
-                    Color.clear
-                        .frame(width: 1, height: 1)
-                        .id(Self.trailingAnchorId)
-                }
+        ViewThatFits(in: .vertical) {
+            tiles
+            ScrollView {
+                tiles
             }
-            .onChange(of: attachments.count) { oldCount, newCount in
-                if newCount > oldCount {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        proxy.scrollTo(Self.trailingAnchorId, anchor: .trailing)
-                    }
-                }
-            }
+            .defaultScrollAnchor(.bottom)
+            .k9ScrollEdgeFade(K9Surface.raisedFill(colorScheme), top: 16, bottom: 16)
         }
+        .frame(maxHeight: maxHeight, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
         .sheet(item: $internalLightboxItem) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title)
                 .focusEffectDisabled()
         }
+    }
+
+    private var tiles: some View {
+        K9FlowLayout(spacing: Self.spacing, lineSpacing: Self.spacing) {
+            ForEach(attachments) { attachment in
+                K9ComposerImagePill(
+                    attachment: attachment,
+                    onPreview: {
+                        guard attachment.isReady else { return }
+                        if let onPreview {
+                            onPreview(attachment)
+                        } else {
+                            internalLightboxItem = K9ImageLightboxItem(
+                                url: attachment.url,
+                                title: attachment.filename
+                            )
+                        }
+                    },
+                    onRemove: {
+                        onRemove(attachment.id)
+                    }
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -772,13 +775,20 @@ private struct K9ComposerImagePill: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered: Bool = false
 
-    private static let pillHeight: CGFloat = 42
-    private static let pillWidth: CGFloat = 196
+    private static let pillWidth: CGFloat = 212
     private static let failedPillWidth: CGFloat = 280
     private static let thumbnailSize: CGFloat = 34
 
+    static var height: CGFloat {
+        max(42, K9TextScale.shared.scaled(36))
+    }
+
     private var isFailed: Bool {
         attachment.failureMessage != nil
+    }
+
+    private var width: CGFloat {
+        K9TextScale.shared.scaled(isFailed ? Self.failedPillWidth : Self.pillWidth)
     }
 
     private var subtitle: String {
@@ -786,13 +796,6 @@ private struct K9ComposerImagePill: View {
             return attachment.filename
         }
         return attachment.formattedMetadata
-    }
-
-    private var fill: Color {
-        if isFailed {
-            return K9Hue.red.softFillColor
-        }
-        return isHovered && attachment.isReady ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme)
     }
 
     var body: some View {
@@ -808,7 +811,7 @@ private struct K9ComposerImagePill: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(subtitle)
-                            .font(.k9(.micro))
+                            .font(.k9(.meta))
                             .monospacedDigit()
                             .foregroundStyle(isFailed ? K9Hue.red.textColor : K9TextColor.tertiary)
                             .lineLimit(isFailed ? 3 : 1)
@@ -818,7 +821,7 @@ private struct K9ComposerImagePill: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(K9BareButtonStyle())
             .disabled(!attachment.isReady)
             .onHover { hovering in
                 withAnimation(K9Motion.hoverEase) {
@@ -832,25 +835,24 @@ private struct K9ComposerImagePill: View {
         .padding(.leading, 4)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        .frame(width: K9TextScale.shared.scaled(isFailed ? Self.failedPillWidth : Self.pillWidth))
-        .frame(minHeight: Self.pillHeight)
-        .background(shape.fill(fill))
-        .overlay(
-            shape.strokeBorder(isFailed ? K9Hue.red.borderColor : K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
+        .frame(minWidth: 0, idealWidth: width, maxWidth: width)
+        .frame(minHeight: Self.height)
+        .background(
+            shape.fill(isHovered && attachment.isReady ? K9Surface.hoverFill(colorScheme) : K9Surface.subtleFill(colorScheme))
         )
     }
 
     private var thumbnailView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
-                .fill(K9Surface.cardFill(colorScheme))
+            RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
+                .fill(K9Surface.raisedFill(colorScheme))
             if let thumbnail = attachment.thumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
-                    .clipShape(RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous))
             } else if attachment.isPreparing {
                 K9Spinner()
             } else if isFailed {
@@ -865,7 +867,7 @@ private struct K9ComposerImagePill: View {
         }
         .frame(width: Self.thumbnailSize, height: Self.thumbnailSize)
         .overlay(
-            RoundedRectangle(cornerRadius: K9Radius.control, style: .continuous)
+            RoundedRectangle(cornerRadius: K9Radius.mark, style: .continuous)
                 .strokeBorder(K9Surface.hairlineBorder(colorScheme), lineWidth: 0.5)
         )
     }
@@ -1036,7 +1038,7 @@ public struct K9LocalImageThumbnail: View {
             } label: {
                 K9ActionButtonLabel(title: String(localized: "Retry"), symbolName: "arrow.clockwise")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
         }
     }
@@ -1152,17 +1154,11 @@ public struct K9ImageLightboxSheet: View {
     public var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             viewport
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             footerBar
         }
         .frame(minWidth: 720, idealWidth: 940, minHeight: 540, idealHeight: 680)
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .task(id: currentURL) {
             await loadCurrentImage()
         }
@@ -1170,7 +1166,6 @@ public struct K9ImageLightboxSheet: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            K9SheetHeaderIcon(symbolName: "photo", color: K9TextColor.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(headerTitle)
                     .font(.k9(.title, weight: .semibold))
@@ -1271,6 +1266,7 @@ public struct K9ImageLightboxSheet: View {
                 } else if loadFailed {
                     K9EmptyState(
                         symbolName: "photo.badge.exclamationmark",
+                        hue: .red,
                         title: String(localized: "Couldn't load the image"),
                         message: currentURL?.path ?? ""
                     ) {
@@ -1315,7 +1311,7 @@ public struct K9ImageLightboxSheet: View {
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Reset Zoom"))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .disabled(effectiveZoom <= Self.minZoom + 0.01 && offset == .zero)
                 .keyboardShortcut("0", modifiers: .command)
                 .help(String(localized: "Reset Zoom (⌘0)"))
@@ -1332,7 +1328,7 @@ public struct K9ImageLightboxSheet: View {
                         symbolName: "folder"
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
 
                 Button {
                     openInPreview(currentURL)
@@ -1342,7 +1338,7 @@ public struct K9ImageLightboxSheet: View {
                         symbolName: "arrow.up.forward.app"
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
             }
         }
         .padding(.horizontal, K9Layout.sheetPadding)

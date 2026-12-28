@@ -26,7 +26,7 @@ struct ProjectDocumentDraftPanel: View {
     }
 
     private var providerTarget: String {
-        provider ?? String(localized: "the configured model provider")
+        provider.map(K9HarnessMark.modelTitle(for:)) ?? String(localized: "the configured model provider")
     }
 
     var body: some View {
@@ -46,20 +46,19 @@ struct ProjectDocumentDraftPanel: View {
                     inputContent
                 }
             }
-            .padding(K9Layout.wellInset)
+            .padding(K9Layout.raisedInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .k9WellSurface()
+            .k9CardSurface()
         }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 6) {
-            WorkbenchAgentGlyph(size: 14, isActive: isDrafting)
             Text(String(localized: "K9 Agent"))
                 .font(.k9(.caption, weight: .semibold))
                 .foregroundStyle(K9TextColor.primary)
             if let label = isDrafting ? (runningDraft?.provider ?? provider) : provider {
-                K9MetaTag(text: label, symbolName: "cpu")
+                K9MetaTag(text: K9HarnessMark.modelTitle(for: label))
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
             } else {
                 K9StatusBadge(
@@ -78,6 +77,7 @@ struct ProjectDocumentDraftPanel: View {
             SettingsSheetField(
                 title: String(localized: "Notes for the Agent (Optional)"),
                 error: notesTooLong ? String(localized: "Notes can be at most 8,000 characters.") : nil,
+                arrangement: .block,
                 labelsContent: false
             ) {
                 notesEditor
@@ -134,17 +134,15 @@ struct ProjectDocumentDraftPanel: View {
     private func repoRow(title: String, repos: [RepoSummary], isMissing: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(title)
-                .font(.k9(.meta, weight: isMissing ? .regular : .semibold))
+                .font(.k9(.meta))
                 .foregroundStyle(isMissing ? K9Hue.amber.textColor : K9TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 3)
                 .layoutPriority(1)
-            K9FlowLayout(spacing: 6, lineSpacing: 6) {
+            K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 6) {
                 ForEach(repos) { repo in
                     K9MetaTag(
                         text: repo.repo.isEmpty ? repo.key : repo.shortName,
-                        symbolName: isMissing ? "exclamationmark.triangle.fill" : "shippingbox",
-                        monospaced: true,
+                        symbolName: isMissing ? "exclamationmark.triangle.fill" : nil,
                         hue: isMissing ? .amber : nil
                     )
                     .help(isMissing ? String(localized: "Couldn't find the local clone.") : repo.repo)
@@ -171,7 +169,7 @@ struct ProjectDocumentDraftPanel: View {
                     isLoading: isStarting
                 )
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
             .fixedSize()
             .keyboardShortcut(.return, modifiers: .command)
@@ -186,7 +184,7 @@ struct ProjectDocumentDraftPanel: View {
                 Button(action: onStop) {
                     K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .fixedSize()
                 .keyboardShortcut(".", modifiers: [.command])
@@ -263,7 +261,6 @@ struct ProjectDocumentDraftBanner: View {
     private var draftWell: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
-                WorkbenchAgentGlyph(size: 14)
                 Text(isSaved ? String(localized: "Draft from K9 Agent. Saved.") : String(localized: "Draft from K9 Agent. Review it, then save."))
                     .font(.k9(.caption, weight: .medium))
                     .foregroundStyle(K9TextColor.primary)
@@ -275,7 +272,7 @@ struct ProjectDocumentDraftBanner: View {
                         symbolName: showingOriginal ? "sparkles" : "doc.plaintext"
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .fixedSize()
                 Button(role: isSaved ? nil : .destructive) {
@@ -292,7 +289,7 @@ struct ProjectDocumentDraftBanner: View {
                         symbolName: "trash"
                     )
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .fixedSize()
             }
@@ -320,9 +317,9 @@ struct ProjectDocumentDraftBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(K9Layout.wellInset)
+        .padding(K9Layout.raisedInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .k9WellSurface()
+        .k9CardSurface()
     }
 
     private static func inlineMarkdown(_ note: String) -> AttributedString {

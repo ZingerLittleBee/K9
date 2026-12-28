@@ -1,41 +1,6 @@
 import AppKit
 import SwiftUI
 
-struct WorkbenchAgentGlyph: View {
-    let size: CGFloat
-    var isActive: Bool = false
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if isActive && !reduceMotion {
-            mark
-                .phaseAnimator([false, true]) { content, dimmed in
-                    content.opacity(dimmed ? 0.45 : 1)
-                } animation: { _ in
-                    .easeInOut(duration: 0.9)
-                }
-        } else {
-            mark
-        }
-    }
-
-    private var mark: some View {
-        let side = K9TextScale.shared.scaled(size)
-        return Text(verbatim: "K9")
-            .font(.system(size: side * 0.46, weight: .heavy))
-            .tracking(-0.3)
-            .foregroundStyle(colorScheme == .dark ? Color.black.opacity(0.88) : Color.white)
-            .frame(width: side, height: side)
-            .background(
-                RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
-                    .fill(colorScheme == .dark ? Color(white: 0.9) : Color(white: 0.12))
-            )
-            .accessibilityHidden(true)
-    }
-}
-
 struct WorkbenchSuggestion: Identifiable {
     let id: String
     let title: String
@@ -56,7 +21,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "stuck",
                 title: String(localized: "Which tasks are stuck or failed, and why?"),
                 subtitle: String(localized: "Reads task details and logs to find the cause"),
-                symbolName: "exclamationmark.triangle.fill",
+                symbolName: "exclamationmark.triangle",
                 sendsImmediately: true
             ),
             WorkbenchSuggestion(
@@ -82,7 +47,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "implement",
                 title: String(localized: "Implement Issue #"),
                 subtitle: String(localized: "Start an implementation run for an issue"),
-                symbolName: "hammer.fill",
+                symbolName: "hammer",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
@@ -96,7 +61,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "pause",
                 title: String(localized: "Pause GitHub polling"),
                 subtitle: String(localized: "Stop picking up new PRs and issues"),
-                symbolName: "pause.fill",
+                symbolName: "pause",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
@@ -115,7 +80,7 @@ struct WorkbenchSuggestion: Identifiable {
                 id: "task",
                 title: String(localized: "Start a new task: "),
                 subtitle: String(localized: "Start an ad-hoc implementation run on a fresh branch"),
-                symbolName: "play.fill",
+                symbolName: "play",
                 sendsImmediately: false
             ),
             WorkbenchSuggestion(
@@ -845,7 +810,7 @@ private struct WorkbenchNewConversationCaption: View {
 
     var body: some View {
         Text(caption)
-            .font(.k9(.meta, weight: .medium))
+            .font(.k9(.meta))
             .foregroundStyle(K9TextColor.secondary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -958,9 +923,6 @@ struct WorkbenchAgentView: View {
     private var conversationPage: some View {
         VStack(spacing: 0) {
             header
-            Rectangle()
-                .fill(K9Surface.columnSeam(colorScheme))
-                .frame(height: 0.5)
             if awaitsSession {
                 awaitedSession
             } else if showsIntro {
@@ -987,14 +949,14 @@ struct WorkbenchAgentView: View {
                     composer
                         .frame(maxWidth: Self.columnWidth)
                         .padding(.horizontal, contentHorizontalPadding)
-                        .padding(.bottom, isCompactWidth ? 12 : 20)
+                        .padding(.bottom, 20)
                         .padding(.top, 8)
                         .frame(maxWidth: .infinity)
                 }
             }
         }
         .coordinateSpace(.named(WorkbenchComposer.popupSpace))
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .overlay {
             if isCanvasDropTargeted {
                 dropOverlay
@@ -1058,7 +1020,7 @@ struct WorkbenchAgentView: View {
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Connect Model…"))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
             }
         }
@@ -1080,7 +1042,7 @@ struct WorkbenchAgentView: View {
     private var dropOverlay: some View {
         ZStack(alignment: .bottom) {
             RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
-                .fill(K9Surface.toggledFill)
+                .fill(K9Surface.dropTargetFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous)
                         .strokeBorder(Color.accentColor, lineWidth: 2)
@@ -1095,7 +1057,7 @@ struct WorkbenchAgentView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .k9FloatingSurface(Capsule())
+            .k9FloatingSurface(Capsule(style: .circular))
             .padding(.bottom, 24)
         }
         .allowsHitTesting(false)
@@ -1134,7 +1096,7 @@ struct WorkbenchAgentView: View {
                 WorkbenchPanelToggle(store: store, isPanelVisible: false)
             }
         }
-        .padding(.leading, contentHorizontalPadding)
+        .padding(.leading, K9Layout.pageColumnInset(for: viewWidth))
         .padding(.trailing, 12)
         .frame(height: WorkbenchPanelToggle.headerHeight)
     }
@@ -1155,7 +1117,7 @@ struct WorkbenchAgentView: View {
             Button(action: stopAgent) {
                 K9ActionButtonLabel(title: String(localized: "Stop"), symbolName: "stop.fill")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.k9Filled)
             .controlSize(.small)
             .k9Disabled(store.offlineReason, help: "\(label) (⌘.)")
         }
@@ -1208,7 +1170,7 @@ struct WorkbenchAgentView: View {
     private var headerMeta: some View {
         let showsDetails = !isSidePaneVisible
         return ViewThatFits(in: .horizontal) {
-            headerMetaLine(showsDetails: showsDetails, showsProvider: showsDetails || session == nil)
+            headerMetaLine(showsDetails: showsDetails, showsProvider: showsDetails && session != nil)
             headerMetaLine(showsDetails: showsDetails, showsProvider: false)
             headerMetaLine(showsDetails: false, showsProvider: false)
         }
@@ -1218,8 +1180,7 @@ struct WorkbenchAgentView: View {
     }
 
     private func headerMetaLine(showsDetails: Bool, showsProvider: Bool) -> some View {
-        let showsCaption = showsIntro && store.showsProjectSwitcher
-        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             if let session {
                 if isBusy {
                     K9StatusBadge(text: String(localized: "Working"), tone: .blue, style: .subtleDot)
@@ -1235,13 +1196,11 @@ struct WorkbenchAgentView: View {
                             .help(usage.breakdownText)
                     }
                 }
-            } else if showsCaption {
+            } else if showsIntro && store.showsProjectSwitcher {
                 WorkbenchNewConversationCaption(store: store)
             }
             if let provider = store.workbench.provider, showsProvider {
-                if session != nil || showsCaption {
-                    metaSeparator
-                }
+                metaSeparator
                 Text(K9HarnessMark.modelTitle(for: provider))
                     .truncationMode(.middle)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
@@ -1262,7 +1221,6 @@ struct WorkbenchAgentView: View {
             columnWidth: Self.columnWidth,
             horizontalPadding: contentHorizontalPadding,
             topPadding: 12,
-            showsTopFade: true,
             onOpenTask: { task in
                 store.openWorkbenchTask(task.id)
             },
@@ -1283,19 +1241,17 @@ struct WorkbenchAgentView: View {
             + Array((store.scopeHasGitHubRepo ? WorkbenchSuggestion.dispatch : WorkbenchSuggestion.localDispatch).prefix(2))
         return GeometryReader { geo in
             ScrollView(.vertical) {
-                VStack(alignment: .center, spacing: 0) {
-                    VStack(spacing: 10) {
-                        WorkbenchAgentGlyph(size: 40)
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(String(localized: "workbench.intro.title", defaultValue: "Ask K9 Agent"))
                             .font(.k9(.title, weight: .semibold))
                             .foregroundStyle(K9TextColor.primary)
-                            .padding(.top, 6)
                         Text(String(localized: "Ask about any task, run or log, or tell it what to start. Before it merges, closes, publishes or removes anything, it asks you to confirm."))
-                            .font(.k9(.caption))
+                            .font(.k9(.body))
                             .foregroundStyle(K9TextColor.secondary)
-                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: 440)
+                            .frame(maxWidth: 560, alignment: .leading)
                     }
                     if lacksModel {
                         missingModelCallout
@@ -1303,13 +1259,16 @@ struct WorkbenchAgentView: View {
                     }
                     composer
                         .padding(.top, lacksModel ? 8 : 20)
-                    K9FlowLayout(spacing: 8, lineSpacing: 8, centersLines: true) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(suggestions) { item in
-                            suggestionChip(item)
+                            WorkbenchSuggestionRow(title: suggestionTitle(item), symbolName: item.symbolName) {
+                                useSuggestion(item)
+                            }
+                            .k9Disabled(store.offlineReason, when: store.isSendingWorkbenchMessage, help: item.subtitle)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
+                    .padding(.horizontal, -WorkbenchSuggestionRow.inset)
+                    .padding(.top, 16)
                 }
                 .frame(maxWidth: Self.columnWidth)
                 .padding(.horizontal, contentHorizontalPadding)
@@ -1320,19 +1279,7 @@ struct WorkbenchAgentView: View {
         }
     }
 
-    private func suggestionChip(_ item: WorkbenchSuggestion) -> some View {
-        Button {
-            useSuggestion(item)
-        } label: {
-            K9ActionButtonLabel(title: chipTitle(item), symbolName: item.symbolName)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .k9Disabled(store.offlineReason, when: store.isSendingWorkbenchMessage, help: item.subtitle)
-    }
-
-    private func chipTitle(_ item: WorkbenchSuggestion) -> String {
+    private func suggestionTitle(_ item: WorkbenchSuggestion) -> String {
         let title = item.title.trimmingCharacters(in: .whitespaces)
         guard !item.sendsImmediately else { return title }
         let stem = title.hasSuffix(":") || title.hasSuffix("：") ? String(title.dropLast()) : title
@@ -1340,13 +1287,10 @@ struct WorkbenchAgentView: View {
     }
 
     private func monitorStrip(_ tasks: [TaskRecord]) -> some View {
-        K9Card(padding: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "eye")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
                 Text(String(localized: "Monitoring"))
-                    .font(.k9(.meta, weight: .semibold))
+                    .font(.k9(.meta, weight: .medium))
                     .foregroundStyle(K9TextColor.secondary)
                 Text(String(localized: "K9 Agent reports back when these finish."))
                     .font(.k9(.meta))
@@ -1354,9 +1298,7 @@ struct WorkbenchAgentView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, K9Layout.cardInset)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            .padding(.bottom, 2)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(tasks.prefix(4)) { task in
                     WorkbenchMonitorRowView(task: task, colorScheme: colorScheme) {
@@ -1367,8 +1309,7 @@ struct WorkbenchAgentView: View {
                     }
                 }
             }
-            .padding(.horizontal, 4)
-            .padding(.bottom, 4)
+            .padding(.horizontal, -10)
         }
     }
 
@@ -1384,7 +1325,7 @@ struct WorkbenchAgentView: View {
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Restore"), symbolName: "arrow.uturn.backward.circle")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .k9Disabled(store.offlineReason)
             }
@@ -1392,7 +1333,7 @@ struct WorkbenchAgentView: View {
         .frame(maxWidth: Self.columnWidth)
         .padding(.horizontal, contentHorizontalPadding)
         .padding(.top, 8)
-        .padding(.bottom, isCompactWidth ? 12 : 20)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity)
     }
 
@@ -1456,7 +1397,6 @@ struct WorkbenchTranscriptView: View {
     var columnWidth: CGFloat = K9Layout.readingWidth
     var horizontalPadding: CGFloat = 20
     var topPadding: CGFloat = 12
-    var showsTopFade: Bool = true
     var onOpenTask: (TaskRecord) -> Void
     var onOpenTaskView: ((String, WorkbenchTaskView) -> Void)? = nil
     var onWriteOwn: (() -> Void)? = nil
@@ -1600,12 +1540,10 @@ struct WorkbenchTranscriptView: View {
                     if let pendingMessage {
                         VStack(alignment: .leading, spacing: 10) {
                             userBubble(text: pendingMessage, createdAt: nil, id: "pending", images: store.pendingWorkbenchImages)
-                            agentShell(isLive: true) {
-                                liveActivityRow(nil)
-                            }
+                            liveActivityRow(nil)
                         }
                     } else if (isBusy || liveStream != nil) && allTurns.isEmpty {
-                        agentShell(isLive: isBusy) {
+                        VStack(alignment: .leading, spacing: 10) {
                             if let stream = liveStream, !stream.text.isEmpty {
                                 K9MarkdownBody(markdown: linkingTaskIds(stream.text))
                                     .textSelection(.enabled)
@@ -1652,20 +1590,7 @@ struct WorkbenchTranscriptView: View {
                     }
                 }
             }
-            .overlay(alignment: .top) {
-                if showsTopFade {
-                    LinearGradient(
-                        colors: [
-                            K9Surface.canvasBackground(colorScheme),
-                            K9Surface.canvasBackground(colorScheme).opacity(0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 14)
-                    .allowsHitTesting(false)
-                }
-            }
+            .k9ScrollEdgeFade(K9Surface.panelBackground(colorScheme), bottom: 40)
             .overlay {
                 if let missingContent {
                     placeholder(for: missingContent)
@@ -1759,6 +1684,7 @@ struct WorkbenchTranscriptView: View {
         case .failed(let reason):
             K9EmptyState(
                 symbolName: "exclamationmark.triangle.fill",
+                hue: .red,
                 title: String(localized: "Couldn't load this conversation"),
                 message: reason
             ) {
@@ -1983,7 +1909,7 @@ struct WorkbenchTranscriptView: View {
                     showsLine: true
                 )
                 .padding(.vertical, 4)
-            } else if !compact, let day = WorkbenchFormat.dayLabel(turn.startedAt, after: previous?.startedAt) {
+            } else if let day = WorkbenchFormat.dayLabel(turn.startedAt, after: previous?.startedAt) {
                 WorkbenchTranscriptDivider(text: day)
             }
             if let user = turn.user {
@@ -2030,7 +1956,7 @@ struct WorkbenchTranscriptView: View {
         let report = WorkbenchDerivedCache.shared.reportText(for: turn.finalReply?.text ?? "")
         let isFolded = isSuperseded && !openedReports.contains(turn.id)
         return VStack(alignment: .leading, spacing: 8) {
-            reportMeta(event)
+            reportMeta(event, showsLiveStatus: !isFolded && !isSuperseded)
             if isSuperseded {
                 WorkbenchFoldedReport(
                     title: WorkbenchReportText.inline(linkingTaskIds(report.summary)),
@@ -2043,7 +1969,10 @@ struct WorkbenchTranscriptView: View {
                     }
                 }
             } else if let headline = report.headline {
-                Text(WorkbenchReportText.inline(linkingTaskIds(headline)))
+                Text(WorkbenchReportText.inline(
+                    linkingTaskIds(headline),
+                    codeFont: .k9(compact ? .caption : .headline, weight: .semibold, design: .monospaced)
+                ))
                     .font(.k9(compact ? .body : .title, weight: .semibold))
                     .foregroundStyle(K9TextColor.primary)
                     .tint(K9Hue.blue.textColor)
@@ -2053,9 +1982,6 @@ struct WorkbenchTranscriptView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if !isFolded {
-                if !isSuperseded {
-                    liveStatusLine(event)
-                }
                 agentBlock(
                     turn,
                     isLast: isLast,
@@ -2074,14 +2000,14 @@ struct WorkbenchTranscriptView: View {
         }
     }
 
-    private func reportMeta(_ event: WorkbenchMessage) -> some View {
+    private func reportMeta(_ event: WorkbenchMessage, showsLiveStatus: Bool) -> some View {
         let engines = (event.engines ?? []).map { K9HarnessMark.displayTitle(for: $0) }
         let facts = [
             engines.isEmpty ? nil : ListFormatter.localizedString(byJoining: engines),
             event.durationMs.map { K9Formatter.formatDuration(milliseconds: $0) },
             K9Formatter.formatTime(event.createdAt)
         ].compactMap { $0 }.filter { !$0.isEmpty }
-        return K9FlowLayout(spacing: 8, lineSpacing: 4) {
+        return K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
             taskReference(event)
             if event.eventCode.tone != .green {
                 eventBadge(event)
@@ -2095,17 +2021,22 @@ struct WorkbenchTranscriptView: View {
                 .font(.k9(.caption))
                 .monospacedDigit()
                 .foregroundStyle(K9TextColor.secondary)
+            if showsLiveStatus {
+                liveStatus(event)
+            }
         }
     }
 
     private func eventBadge(_ event: WorkbenchMessage) -> some View {
         let code = event.eventCode
         let task = event.taskId.flatMap { store.task(for: $0) }
-        let isAnswered = code == .needsInput && task?.status != .awaitingInput
+        let needsInput = code == .needsInput
+        let isWaiting = needsInput && task?.status == .awaitingInput
         return K9StatusBadge(
             text: code.displayLabel,
-            tone: isAnswered ? .gray : code.tone,
-            symbolName: code.symbolName
+            tone: needsInput && !isWaiting ? .gray : code.tone,
+            symbolName: code.symbolName,
+            tintsText: isWaiting
         )
         .fixedSize()
     }
@@ -2124,15 +2055,17 @@ struct WorkbenchTranscriptView: View {
     }
 
     @ViewBuilder
-    private func liveStatusLine(_ event: WorkbenchMessage) -> some View {
+    private func liveStatus(_ event: WorkbenchMessage) -> some View {
         if let task = event.taskId.flatMap({ store.task(for: $0) }),
            let reported = event.taskStatus,
            task.status.rawValue != reported {
             K9StatusBadge(
                 text: String(localized: "Now: \(task.workbenchStatusText)"),
                 tone: task.workbenchStatusTone,
-                style: .subtleDot
+                style: .subtleDot,
+                textStyle: .caption
             )
+            .fixedSize()
         }
     }
 
@@ -2233,7 +2166,7 @@ struct WorkbenchTranscriptView: View {
 
                     if !tasks.isEmpty {
                         ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .center, spacing: 6) {
+                            HStack(alignment: .center, spacing: 20) {
                                 attachedTasks(tasks)
                             }
                             VStack(alignment: .trailing, spacing: 6) {
@@ -2285,7 +2218,7 @@ struct WorkbenchTranscriptView: View {
         let title = [isTrouble ? nil : event.eventCode.displayLabel, event.toolName.map(WorkbenchFormat.toolTitle)]
             .compactMap { $0 }
             .joined(separator: " · ")
-        return HStack(alignment: .center, spacing: 8) {
+        return HStack(alignment: .center, spacing: K9Layout.factGap) {
             taskReference(event)
             if isTrouble {
                 eventBadge(event)
@@ -2304,7 +2237,7 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func dispatchRow(_ message: WorkbenchMessage) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: K9Layout.factGap) {
             taskReference(message)
             Text(WorkbenchFormat.dispatchTitle(message))
                 .font(.k9(.caption))
@@ -2325,41 +2258,6 @@ struct WorkbenchTranscriptView: View {
                 onOpenTask(task)
             }
         }
-    }
-
-    private func agentWho(time: String?, duration: Int?, isLive: Bool) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            WorkbenchAgentGlyph(size: compact ? 16 : 18, isActive: isLive)
-            Text(String(localized: "K9 Agent"))
-                .font(.k9(.caption, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
-            if let time, !time.isEmpty {
-                Text(time)
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-            if let duration {
-                Text(verbatim: "·")
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
-                Text(String(localized: "Took \(K9Formatter.formatDuration(milliseconds: duration))"))
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-            }
-            Spacer(minLength: 4)
-        }
-    }
-
-    private func agentShell<Content: View>(isLive: Bool, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if compact {
-                agentWho(time: nil, duration: nil, isLive: isLive)
-            }
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func agentBlock(
@@ -2388,13 +2286,6 @@ struct WorkbenchTranscriptView: View {
                 forceShowFooter: copiedItemId == replyId,
                 reduceMotion: reduceMotion
             ) {
-                if compact, report == nil {
-                    agentWho(
-                        time: turn.replies.first.map { K9Formatter.formatStamp($0.createdAt) },
-                        duration: duration,
-                        isLive: isLive
-                    )
-                }
                 ForEach(segments) { segment in
                     segmentView(segment, turn: turn, isLast: isLast, primaryAskId: primaryAskId, report: report)
                 }
@@ -2420,10 +2311,10 @@ struct WorkbenchTranscriptView: View {
                             isCopied: copiedBinding(replyId),
                             onCopy: { copy(replyText, id: replyId) }
                         )
-                        if !compact, report == nil {
+                        if report == nil {
                             Text(
                                 [
-                                    K9Formatter.formatTime(turn.replies.last?.createdAt),
+                                    turn.replies.last.map { K9Formatter.formatStamp($0.createdAt) },
                                     duration.map { String(localized: "Took \(K9Formatter.formatDuration(milliseconds: $0))") }
                                 ]
                                 .compactMap { $0 }
@@ -2719,21 +2610,24 @@ struct WorkbenchTranscriptView: View {
 
     private func settledActionRow(_ action: WorkbenchAction, state: WorkbenchActionState, messageId: String) -> some View {
         let showsDetail = expandedDetails.contains(messageId)
+        let task = action.taskId.flatMap { store.task(for: $0) }
         let summary = readableSummary(action)
         let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                if let task = action.taskId.flatMap({ store.task(for: $0) }) {
+            HStack(alignment: .center, spacing: K9Layout.factGap) {
+                if let task {
                     WorkbenchTaskPill(task: task, isOpen: !compact && store.selectedWorkbenchTaskId == task.id) {
                         onOpenTask(task)
                     }
                 }
                 K9DisclosureButton(
                     title: "\(WorkbenchFormat.toolTitle(action.tool)) · \(state.displayLabel)",
-                    isExpanded: showsDetail
+                    isExpanded: showsDetail,
+                    hidesChevronAtRest: task != nil
                 ) {
                     toggleDetails(messageId)
                 }
+                .help(showsDetail ? String(localized: "Hide Result") : String(localized: "Show Result"))
             }
             if showsDetail {
                 VStack(alignment: .leading, spacing: 6) {
@@ -2760,37 +2654,30 @@ struct WorkbenchTranscriptView: View {
         }
     }
 
-    @ViewBuilder
     private func sideChatActionRow(_ action: WorkbenchAction, state: WorkbenchActionState) -> some View {
-        if state == .pending {
-            K9Callout(
-                hue: .amber,
-                symbolName: "exclamationmark.triangle.fill",
-                message: String(localized: "An action waits for your confirmation in the Workbench.")
-            ) {
+        K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
+            Text(WorkbenchFormat.toolTitle(action.tool))
+                .font(.k9(.caption, weight: .medium))
+                .foregroundStyle(state == .pending ? K9TextColor.primary : K9TextColor.secondary)
+                .lineLimit(1)
+                .fixedSize()
+            K9StatusBadge(
+                text: state.displayLabel,
+                tone: state.tone,
+                symbolName: state.symbolName,
+                tintsText: state == .pending
+            )
+            .fixedSize()
+        } trailing: {
+            if state == .pending {
                 Button {
                     onOpenInWorkbench?()
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Open in Workbench"), symbolName: "arrow.right.circle")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
             }
-        } else {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                Text(WorkbenchFormat.toolTitle(action.tool))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                K9StatusBadge(text: state.displayLabel, tone: state.tone, symbolName: state.symbolName)
-                    .fixedSize()
-            }
-            .padding(K9Layout.wellInset)
-            .k9WellSurface()
         }
     }
 
@@ -2804,50 +2691,39 @@ struct WorkbenchTranscriptView: View {
         let result = action.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let subtitle = task?.title ?? action.label
 
-        return K9Card {
-            if state == .failed, !result.isEmpty {
-                K9Callout(hue: .red, symbolName: "exclamationmark.triangle.fill", message: result) {
-                    copyErrorButton(result, id: "error-\(messageId)")
-                }
-                .lineLimit(4)
-                .padding(.bottom, 10)
-            }
+        return K9Card(padding: K9Layout.raisedInset) {
             HStack(alignment: .center, spacing: 8) {
-                K9StatusBadge(text: state.displayLabel, tone: state.tone, symbolName: state.symbolName)
-                    .fixedSize()
+                K9StatusBadge(
+                    text: state.displayLabel,
+                    tone: state.tone,
+                    symbolName: state.symbolName,
+                    tintsText: state == .pending
+                )
+                .fixedSize()
                 Spacer(minLength: 6)
                 if state == .running {
                     K9Spinner()
                 }
                 if state == .pending {
-                    HStack(alignment: .center, spacing: 4) {
-                        Image(systemName: "clock")
-                            .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                        Text(String(localized: "Expires \(K9Formatter.formatStamp(action.expiresAt))"))
-                            .monospacedDigit()
-                    }
-                    .font(.k9(.meta))
-                    .foregroundStyle(K9TextColor.tertiary)
+                    Text(String(localized: "Expires \(K9Formatter.formatStamp(action.expiresAt))"))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
                 }
             }
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: WorkbenchFormat.toolSymbol(action.tool))
-                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .accessibilityHidden(true)
+            HStack(alignment: .center, spacing: K9Layout.factGap) {
                 Text(WorkbenchFormat.toolTitle(action.tool))
                     .font(.k9(.body, weight: .semibold))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 if let task {
-                    K9TextButton(title: task.workbenchReferenceLabel) {
+                    WorkbenchTaskPill(task: task, isOpen: !compact && store.selectedWorkbenchTaskId == task.id) {
                         onOpenTask(task)
                     }
-                    .help(String(localized: "Show \(task.workbenchReferenceLabel)"))
                 }
             }
-            .padding(.top, 10)
+            .padding(.top, 6)
             if let subtitle, !subtitle.isEmpty {
                 Text(subtitle)
                     .font(.k9(.caption))
@@ -2862,6 +2738,7 @@ struct WorkbenchTranscriptView: View {
             actionCardButtons(action, state: state, messageId: messageId, isPrimaryAsk: isPrimaryAsk)
                 .padding(.top, 14)
         }
+        .padding(.horizontal, -K9Layout.raisedInset)
     }
 
     private func actionCardText(
@@ -2872,7 +2749,19 @@ struct WorkbenchTranscriptView: View {
     ) -> some View {
         let preview = action.preview ?? ""
         let summary = preview.isEmpty ? readableSummary(action) : ""
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 10) {
+            if !result.isEmpty, state == .failed {
+                K9AdaptiveRow(alignment: .center, horizontalSpacing: 16, verticalSpacing: 8) {
+                    Text(result)
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.primary)
+                        .textSelection(.enabled)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                } trailing: {
+                    copyErrorButton(result, id: "error-\(messageId)")
+                }
+            }
             if !summary.isEmpty {
                 Text(summary)
                     .font(.k9(.meta, design: .monospaced))
@@ -2940,7 +2829,7 @@ struct WorkbenchTranscriptView: View {
                 } label: {
                     K9ActionButtonLabel(title: String(localized: "Cancel"))
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.k9Filled)
                 .controlSize(.small)
                 .k9Disabled(reason, when: isResolving, help: String(localized: "Don't run this action."))
                 confirmButton(
@@ -2967,9 +2856,9 @@ struct WorkbenchTranscriptView: View {
             )
         }
         if isFilled {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.k9Primary)
         } else {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(.k9Filled)
         }
     }
 
@@ -3028,7 +2917,7 @@ struct WorkbenchTranscriptView: View {
         Button(action: action) {
             K9ActionButtonLabel(title: title, symbolName: symbolName)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.k9Filled)
         .controlSize(.small)
     }
 
@@ -3251,6 +3140,7 @@ private struct WorkbenchHoverTrackingView: NSViewRepresentable {
 
     final class TrackingView: NSView {
         var onHoverChange: ((Bool) -> Void)?
+        private static weak var hovered: TrackingView?
         private var trackingArea: NSTrackingArea?
         private var isHovering = false
 
@@ -3291,20 +3181,30 @@ private struct WorkbenchHoverTrackingView: NSViewRepresentable {
         }
 
         private func syncCurrentHover() {
-            guard let window, window.isKeyWindow else {
-                setHovering(false, async: true)
-                return
-            }
-            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            setHovering(visibleRect.contains(point), async: true)
+            setHovering(isUnderPointer, async: true)
+        }
+
+        private var isUnderPointer: Bool {
+            guard let window, window.isKeyWindow else { return false }
+            return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
         }
 
         private func setHovering(_ next: Bool, async: Bool) {
             guard isHovering != next else { return }
             isHovering = next
+            if next {
+                Self.hovered?.setHovering(false, async: async)
+                Self.hovered = self
+            } else if Self.hovered === self {
+                Self.hovered = nil
+            }
             if async {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.isHovering == next else { return }
+                    guard !next || self.isUnderPointer else {
+                        self.isHovering = false
+                        return
+                    }
                     self.onHoverChange?(next)
                 }
             } else {
@@ -3359,9 +3259,9 @@ private struct WorkbenchMonitorRowView: View {
                         .help(step)
                 }
                 Text(task.workbenchStatusText)
-                    .font(.k9(.meta, weight: .semibold))
+                    .font(.k9(.meta))
                     .monospacedDigit()
-                    .foregroundStyle(task.workbenchStatusTone.textColor)
+                    .foregroundStyle(task.workbenchStatusTone == .red ? K9Hue.red.textColor : K9TextColor.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 Image(systemName: "chevron.right")
@@ -3371,7 +3271,7 @@ private struct WorkbenchMonitorRowView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
             )
             .contentShape(Rectangle())
         }
@@ -3380,6 +3280,50 @@ private struct WorkbenchMonitorRowView: View {
             isHovered = hovering
         }
         .help(String(localized: "Show \(task.workbenchReferenceLabel)"))
+    }
+}
+
+struct WorkbenchSuggestionRow: View {
+    let title: String
+    let symbolName: String
+    let action: () -> Void
+
+    static let inset: CGFloat = 12
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    var body: some View {
+        let isHighlighted = isHovered && isEnabled
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbolName)
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
+                    .foregroundStyle(tone(isHighlighted ? K9TextColor.secondary : K9TextColor.tertiary))
+                    .k9IconSlot(18)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.k9(.body))
+                    .foregroundStyle(tone(isHighlighted ? K9TextColor.primary : K9TextColor.secondary))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, 7)
+            .background(
+                K9RowBackground(isSelected: false, isHovered: isHighlighted, colorScheme: colorScheme)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(K9BareButtonStyle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    private func tone(_ color: Color) -> Color {
+        isEnabled ? color : K9TextColor.disabled
     }
 }
 
@@ -3395,7 +3339,6 @@ private struct WorkbenchStepsHeaderButton: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 6) {
-                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
                 Text(String(localized: "\(stepCount) steps"))
                     .fixedSize()
                 if failures > 0 {
@@ -3407,8 +3350,10 @@ private struct WorkbenchStepsHeaderButton: View {
                 if totalMs >= 100 {
                     Text(K9Formatter.formatDuration(milliseconds: totalMs))
                         .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
                         .fixedSize()
                 }
+                K9DisclosureChevron(isExpanded: isExpanded, isHighlighted: isHovered)
             }
             .font(.k9(.meta))
             .foregroundStyle(isHovered ? K9TextColor.primary : K9TextColor.secondary)

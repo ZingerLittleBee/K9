@@ -29,13 +29,16 @@ struct InspectorView: View {
     @State private var foldedCardKeys: Set<String> = []
     @State private var draftToDismiss: DraftRecord?
     @State private var staleDecisionCardExpandedByTaskId: [String: Bool] = [:]
+    @K9StoredExpansion("k9.inspector.decisionBriefingExpanded") private var isDecisionBriefingExpanded = true
     @K9StoredExpansion("k9.inspector.decisionCardExpanded") private var isDecisionCardExpanded = true
     @State private var issueGuidanceByTaskId: [String: String] = [:]
     @State private var fsFlagsByTaskId: [String: TaskFSFlags] = [:]
     @State private var overviewPageIdentity = OverviewPageIdentity()
+    @State private var overviewScroll = OverviewScrollState()
 
     private static let overviewTopAnchorId = "k9-inspector-overview-top"
     private static let commentsAnchorId = "k9-inspector-comments"
+    private static let calloutBottomInset: CGFloat = 12
 
     private struct TaskFSFlags: Equatable {
         let worktreePath: String?
@@ -54,7 +57,7 @@ struct InspectorView: View {
                 emptyInspector
             }
         }
-        .background(K9Surface.canvasBackground(colorScheme))
+        .background(K9Surface.panelBackground(colorScheme))
         .confirmationDialog(
             String(localized: "Dismiss this draft?"),
             isPresented: Binding(
@@ -96,10 +99,6 @@ struct InspectorView: View {
         }
     }
 
-    private var horizontalContentPadding: CGFloat {
-        K9Layout.pageGutter(for: inspectorWidth)
-    }
-
     private func taskInspector(task: TaskRecord) -> some View {
         let artifacts = store.artifacts(for: task.id)
         let hasWorktree = worktreeExists(for: task)
@@ -127,9 +126,6 @@ struct InspectorView: View {
                     showsAgentTab: showsAgentTab,
                     showsLiveRexTab: showsLiveRexTab
                 )
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
             }
             switch tab {
             case .overview:
@@ -140,6 +136,9 @@ struct InspectorView: View {
                     conflictState: conflictState,
                     hasWorktree: hasWorktree
                 )
+                .overlay(alignment: .top) {
+                    InspectorTopFade(scroll: overviewScroll)
+                }
             case .agent:
                 FollowupConversationPane(
                     store: store,
@@ -156,17 +155,22 @@ struct InspectorView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                Rectangle()
-                    .fill(K9Surface.columnSeam(colorScheme))
-                    .frame(height: 0.5)
-                bottomActionBar(
-                    task: task,
-                    artifacts: artifacts,
-                    hasWorktree: hasWorktree,
-                    conflictState: conflictState,
-                    includesPrimary: !(tab == .overview && turn != nil)
-                )
+            bottomActionBar(
+                task: task,
+                artifacts: artifacts,
+                hasWorktree: hasWorktree,
+                conflictState: conflictState,
+                includesPrimary: !(tab == .overview && turn != nil)
+            )
+            .overlay(alignment: .top) {
+                if tab == .overview {
+                    K9EdgeFade(
+                        color: K9Surface.panelBackground(colorScheme),
+                        side: .bottom,
+                        height: K9Layout.actionBarFadeHeight
+                    )
+                    .offset(y: -K9Layout.actionBarFadeHeight)
+                }
             }
         }
         .task(id: "\(task.id)|\(task.worktreePath ?? "")|\(task.reportPath ?? "")") {
@@ -222,7 +226,12 @@ struct InspectorView: View {
         }
         return HStack(spacing: 8) {
             if let onBackToList {
-                K9CompactBackButton(title: backLabel ?? String(localized: "Back"), action: onBackToList)
+                K9CompactBackButton(
+                    title: backLabel.map { String(localized: "Back to \($0)") } ?? String(localized: "Back"),
+                    showsTitle: false,
+                    action: onBackToList
+                )
+                .padding(.leading, -K9QuietButtonStyle.inset)
             }
             ViewThatFits(in: .horizontal) {
                 ForEach([true, false], id: \.self) { showsTitles in
@@ -237,6 +246,7 @@ struct InspectorView: View {
                     }
                 }
             }
+            .padding(.leading, onBackToList == nil ? -K9SegmentedControl.inset : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             if onBackToList == nil {
                 K9FocusExpandButton(
@@ -248,10 +258,12 @@ struct InspectorView: View {
                 ) {
                     store.toggleSecondarySidebar()
                 }
+                .padding(.trailing, -6)
             }
         }
-        .padding(.horizontal, horizontalContentPadding)
-        .frame(height: K9TextScale.shared.scaled(42))
+        .k9PageColumn(width: inspectorWidth)
+        .padding(.top, 6)
+        .frame(height: K9TextScale.shared.scaled(44))
         .animation(nil, value: isReplying)
         .animation(nil, value: followupCount)
         .animation(nil, value: task.status)
@@ -320,24 +332,57 @@ struct InspectorView: View {
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
         let cardCoversDecision = task.status == .needsDecision
             && turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
+        let nextStepDetail = turn.flatMap {
+            nextStepDetail(
+                task: task,
+                group: $0,
+                artifacts: artifacts,
+                conflictState: conflictState,
+                summary: effectiveSummary
+            )
+        }
+        let heroSummary: String? = {
+            let isSaidBelow = showDecisionCard
+                || task.isRunningInRex
+                || [.tracking, .archived].contains(task.status)
+                || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
+                || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun)
+                || (isUnprocessed && issueBrief != nil)
+            return isSaidBelow ? nil : effectiveSummary
+        }()
+        let saidAbove = DecisionSaidTexts([
+            heroSummary,
+            nextStepDetail,
+            task.status == .onHold ? task.holdReason : nil,
+            [.failed, .stalled].contains(task.status) ? interruptionReason(task) : nil
+        ])
+        let briefing = task.decisionBriefing.flatMap { briefing in
+            isUnprocessed && briefing.attention.isEmpty && !briefing.hasAnalysis ? nil : briefing
+        }
+        let decisionCard = showDecisionCard ? artifacts.decisionCard : nil
+        let decisionCardContent = decisionCard.map { card in
+            DecisionCardContent(
+                task: task,
+                card: card,
+                diffSummary: artifacts.diffSummary,
+                briefing: isDecisionBriefingExpanded ? briefing : nil,
+                saidAbove: saidAbove
+            )
+        }
+        let briefingHoldsDecision = briefing != nil && decisionCardContent?.isEmpty == true
 
         return ScrollViewReader { scrollProxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: K9Layout.cardGap) {
+                LazyVStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     heroSection(
                         task: task,
                         simulator: simulator,
                         conflictState: conflictState,
                         hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
                         headline: nonEmpty(issueBrief?.headline),
-                        summary: (showDecisionCard || task.status == .tracking || task.status == .archived
-                            || (task.isFeatureEval && (issueBrief != nil || task.decisionBriefing != nil))
-                            || (task.status == .needsDecision && !task.isParkedForDecisionAfterRun)
-                            || (isUnprocessed && issueBrief != nil))
-                            ? nil
-                            : effectiveSummary
+                        summary: heroSummary
                     )
-                    .padding(.top, 12)
+                    .padding(.top, 20)
                     .id(Self.overviewTopAnchorId)
 
                     if let turn {
@@ -346,67 +391,68 @@ struct InspectorView: View {
                             group: turn,
                             artifacts: artifacts,
                             conflictState: conflictState,
+                            detail: nextStepDetail,
                             replies: store.drafts(for: task.id),
                             openQuestions: cardCoversDecision ? issueBrief?.openQuestions ?? [] : nil
                         )
                     }
 
-                    if !task.repoConfigured {
-                        inertRepoBanner(task: task)
-                    }
+                    Group {
+                        if !task.repoConfigured {
+                            inertRepoBanner(task: task)
+                        }
 
-                    if task.status == .archived && !task.isHandedToPR {
-                        archivedBanner(task: task)
-                    }
+                        if task.status == .archived && !task.isHandedToPR {
+                            archivedBanner(task: task)
+                        }
 
-                    if task.status == .onHold {
-                        onHoldBanner(task: task)
-                    }
+                        if task.status == .onHold {
+                            onHoldBanner(task: task)
+                        }
 
-                    if (task.isIssue || task.isFeatureEval), let fixRef = nonEmpty(task.existingFixRef) {
-                        ExistingFixBannerView(fixRef: fixRef, baseBranch: task.effectiveBaseBranch)
-                    }
+                        if (task.isIssue || task.isFeatureEval), let fixRef = nonEmpty(task.existingFixRef) {
+                            ExistingFixBannerView(fixRef: fixRef, baseBranch: task.effectiveBaseBranch)
+                        }
 
-                    if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
-                        mergeConflictBanner(task: task)
-                    }
+                        if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
+                            mergeConflictBanner(task: task, group: turn)
+                        }
 
-                    if task.isPR && task.isAutoMergeArmed {
-                        autoMergeArmedBanner(task: task, artifacts: artifacts, conflictState: conflictState)
-                    }
+                        if task.isPR && task.isAutoMergeArmed {
+                            autoMergeArmedBanner(task: task, artifacts: artifacts, conflictState: conflictState)
+                        }
 
-                    if task.isPR && task.isCIFixLoopActive {
-                        ciFixLoopBanner(task: task, conflictState: conflictState)
-                    }
+                        if task.isPR && task.isCIFixLoopActive {
+                            ciFixLoopBanner(task: task, conflictState: conflictState)
+                        }
 
-                    if task.status == .awaitingInput {
-                        awaitingInputCallout(task: task)
-                    }
+                        if task.status == .failed || task.status == .stalled {
+                            interruptionErrorBanner(task: task, conflictState: conflictState)
+                        }
 
-                    if task.status == .failed || task.status == .stalled {
-                        interruptionErrorBanner(task: task, conflictState: conflictState)
-                    }
+                        if let pendingDecision = task.pendingDecisionAfterRun,
+                           !task.isParkedForDecisionAfterRun,
+                           [.queued, .triaging, .running, .awaitingInput, .needsDecision, .failed, .stalled].contains(task.status) {
+                            decisionAfterRunNote(task: task, reason: pendingDecision)
+                        }
 
-                    if let pendingDecision = task.pendingDecisionAfterRun,
-                       !task.isParkedForDecisionAfterRun,
-                       [.queued, .triaging, .running, .awaitingInput, .needsDecision, .failed, .stalled].contains(task.status) {
-                        decisionAfterRunNote(task: task, reason: pendingDecision)
-                    }
+                        if task.isPR, task.status == .tracking,
+                           turn != .tracking || nextStepOmitsRun(task, conflictState: conflictState) {
+                            trackingPRCallout(task: task, conflictState: conflictState)
+                        }
 
-                    if task.isPR && task.status == .tracking {
-                        trackingPRCallout(task: task, conflictState: conflictState)
-                    }
+                        if needsDevice && task.isIOSRepo && turn != .device {
+                            physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
+                        }
 
-                    if needsDevice && task.isIOSRepo {
-                        physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
+                        if isReadyForPR(task: task, artifacts: artifacts)
+                            || (!task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts))
+                            || (task.isLocal && canMergeLocally(task: task, artifacts: artifacts))
+                        {
+                            readyForPRBanner(task: task, group: turn, artifacts: artifacts)
+                        }
                     }
-
-                    if isReadyForPR(task: task, artifacts: artifacts)
-                        || (!task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts))
-                        || (task.isLocal && canMergeLocally(task: task, artifacts: artifacts))
-                    {
-                        readyForPRBanner(task: task, artifacts: artifacts)
-                    }
+                    .padding(.bottom, Self.calloutBottomInset)
 
                     if IssueOverviewCardView.hasContent(for: task) {
                         IssueOverviewCardView(
@@ -422,12 +468,14 @@ struct InspectorView: View {
 
                     if let prNumber = task.linkedPrNumber, task.isHandedToPR || task.hasCompetingPR {
                         linkedPRBanner(task: task, prNumber: prNumber)
+                            .padding(.bottom, Self.calloutBottomInset)
                     }
 
                     if task.isPR {
                         ForEach(store.linkedIssues(for: task)) { issue in
                             linkedIssueBanner(issue: issue)
                         }
+                        .padding(.bottom, Self.calloutBottomInset)
                     }
 
                     if task.isPR && task.isStacked && task.status != .archived {
@@ -447,18 +495,31 @@ struct InspectorView: View {
                         featureEvaluationCard(task: task)
                     }
 
-                    if let briefing = task.decisionBriefing,
-                       !(isUnprocessed && briefing.attention.isEmpty && !briefing.hasAnalysis) {
+                    if let briefing {
                         DecisionBriefingCardView(
                             briefing: briefing,
-                            reduceMotion: reduceMotion
-                        )
+                            saidAbove: saidAbove,
+                            showsAction: !briefingHoldsDecision,
+                            isExpanded: isDecisionBriefingExpanded,
+                            reduceMotion: reduceMotion,
+                            onToggle: { isDecisionBriefingExpanded.toggle() }
+                        ) {
+                            if let decisionCard, briefingHoldsDecision {
+                                decisionCardFacts(
+                                    task: task,
+                                    card: decisionCard,
+                                    diffSummary: artifacts.diffSummary,
+                                    conflictState: conflictState
+                                )
+                            }
+                        }
                     }
 
-                    if let card = artifacts.decisionCard, showDecisionCard {
+                    if let decisionCard, let decisionCardContent, !briefingHoldsDecision {
                         decisionCardView(
                             task: task,
-                            card: card,
+                            card: decisionCard,
+                            content: decisionCardContent,
                             diffSummary: artifacts.diffSummary,
                             conflictState: conflictState
                         )
@@ -480,6 +541,7 @@ struct InspectorView: View {
 
                     if task.capturesScreenshots && artifacts.noVisualChange {
                         NonVisualVerificationCardView(reason: artifacts.visualSkipReason)
+                            .padding(.bottom, Self.calloutBottomInset)
                     }
 
                     if task.capturesScreenshots && !artifacts.screenshots.isEmpty {
@@ -519,7 +581,7 @@ struct InspectorView: View {
 
                     DecisionTrailCardView(store: store, taskId: task.id, reduceMotion: reduceMotion)
                 }
-                .padding(.horizontal, horizontalContentPadding)
+                .k9PageColumn(width: inspectorWidth)
                 .padding(.bottom, K9Layout.pageBottomInset)
                 .id(overviewPageIdentity.value(for: task.id))
                 .task(id: "\(task.id)|\(task.updatedAt)|\(task.issueBriefJson ?? "")") {
@@ -530,6 +592,7 @@ struct InspectorView: View {
                 geometry.contentOffset.y > 1
             } action: { _, isScrolled in
                 overviewPageIdentity.isScrolled = isScrolled
+                overviewScroll.isScrolled = isScrolled
             }
             .onChange(of: task.id) { _, _ in
                 scrollProxy.scrollTo(Self.overviewTopAnchorId, anchor: .top)
@@ -563,8 +626,8 @@ struct InspectorView: View {
                 HStack(alignment: .center, spacing: 4) {
                     K9Spinner()
                     Text(String(localized: "Refreshing from GitHub…"))
-                        .font(.k9(.meta, weight: .medium))
-                        .foregroundStyle(K9TextColor.secondary)
+                        .font(.k9(.meta))
+                        .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                 }
                 .frame(minHeight: 20)
@@ -575,7 +638,6 @@ struct InspectorView: View {
                     } ?? String(localized: "Not synced with GitHub yet"),
                     symbolName: "arrow.clockwise",
                     style: .meta,
-                    isQuiet: true,
                     disabledReason: offlineReason
                 ) {
                     Task { await store.refreshTaskFromGitHub(task.id, force: true) }
@@ -599,81 +661,20 @@ struct InspectorView: View {
         headline: String?,
         summary: String?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
-                K9FlowLayout(spacing: 6, lineSpacing: 6) {
-                    HStack(alignment: .center, spacing: 6) {
-                        K9Octicon(name: task.kind.octiconName, size: 16)
-                            .foregroundStyle(K9TextColor.secondary)
-                        Text(verbatim: identityText(for: task))
-                            .font(.k9(.caption, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    if let repo = store.repoTag(for: task) {
-                        K9MetaTag(text: repo, symbolName: "shippingbox")
-                            .k9Help(nonEmpty(task.repoSlug))
-                    }
-                    if !task.isLocal, let branch = nonEmpty(task.branchName) {
-                        K9MetaTag(text: branch, symbolName: "arrow.triangle.branch", monospaced: true)
-                    }
-                    if let engine = nonEmpty(task.engine) {
-                        K9HarnessMetaTag(name: engine)
-                    }
-                    if task.isIOSRepo, let sim = simulator {
-                        Button {
-                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                store.toggleSimulator(sim.udid)
-                            }
-                        } label: {
-                            K9MetaTag(
-                                text: sim.name,
-                                symbolName: K9ScreenshotFrame.symbolName(forSimulatorName: sim.name)
-                            )
-                        }
-                        .buttonStyle(K9TagButtonStyle())
-                        .help(String(localized: "Open \(sim.name) live inside K9"))
-                    } else if task.isIOSRepo, let udid = nonEmpty(task.simulatorUdid) {
-                        Button {
-                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                store.toggleSimulator(udid)
-                            }
-                        } label: {
-                            K9MetaTag(text: String(localized: "Simulator"), symbolName: "iphone")
-                        }
-                        .buttonStyle(K9TagButtonStyle())
-                        .help(String(localized: "Open live simulator inside K9"))
-                    }
-                    if task.isWebRepo {
-                        let preview = store.preview(forTaskId: task.id)
-                        Button {
-                            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                                if store.activePreviewTaskId == task.id {
-                                    store.closePreview()
-                                } else {
-                                    store.openPreview(taskId: task.id)
-                                }
-                            }
-                        } label: {
-                            if let preview {
-                                K9StatusBadge(
-                                    text: "\(String(localized: "Preview")) :\(String(preview.port)) · \(preview.displayLabel)",
-                                    tone: preview.tone,
-                                    style: .subtleDot
-                                )
-                            } else {
-                                K9MetaTag(text: String(localized: "Preview"), symbolName: "globe")
-                            }
-                        }
-                        .buttonStyle(K9TagButtonStyle())
-                        .help(String(localized: "Open this task's live preview inside K9"))
-                    }
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            K9SectionHeader {
+                Text(verbatim: identityLine(for: task))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .k9Help(nonEmpty(task.repoSlug))
             } trailing: {
-                VStack(alignment: .trailing, spacing: 2) {
+                HStack(alignment: .center, spacing: 10) {
                     Text(String(localized: "Updated \(task.relativeUpdatedAge) ago"))
                         .font(.k9(.meta))
+                        .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
                     if task.hasGitHubItem && task.status != .archived {
@@ -686,120 +687,223 @@ struct InspectorView: View {
                 .id(task.id)
                 .font(.k9(inspectorWidth < 520 ? .title : .largeTitle, weight: .semibold))
                 .foregroundStyle(K9TextColor.primary)
-                .tracking(-0.3)
+                .tracking(-0.4)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.top, 4)
 
             if let headline {
                 Text(K9MarkdownBlock.inline(headline))
                     .id(task.id)
                     .font(.k9(.body))
-                    .lineSpacing(3)
+                    .lineSpacing(5)
                     .foregroundStyle(K9TextColor.primary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
+                    .padding(.top, 8)
             }
 
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 6) {
-                K9FlowLayout(spacing: 6, lineSpacing: 6) {
-                    K9StatusBadge(
-                        text: task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
-                        tone: task.effectiveStatusTone(hasAheadCommits: hasAheadCommits),
-                        symbolName: task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits)
-                    )
-                    if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
-                        K9StatusBadge(
-                            text: String(localized: "Auto-Merge"),
-                            tone: .blue,
-                            symbolName: "clock.badge.checkmark"
-                        )
-                    }
-                    if task.isFeatureEval, task.status != .archived, let rec = task.evalRecommendationEnum {
-                        K9StatusBadge(
-                            text: rec.displayLabel,
-                            tone: rec.tone,
-                            symbolName: rec.symbolName
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if task.isFeatureEval && task.evalAutoPr && task.status != .archived {
-                        K9MetaTag(text: String(localized: "Auto-PR"), symbolName: "arrow.up.doc.fill")
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
-                        K9StatusBadge(
-                            text: conflictState.displayLabel,
-                            tone: conflictState.tone,
-                            symbolName: conflictState.symbolName
-                        )
-                    }
-                    if let tier = task.blockerTierEnum, tier.isBlocked {
-                        let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
-                        let redundantMergeGate = tier == .mergeGate
-                            && task.isPR
-                            && (task.isWaitingOnCIFixLoopChecks || task.isWaitingForAutoMerge)
-                            && task.reviewDecision?.uppercased() != "CHANGES_REQUESTED"
-                            && task.mergeStateStatus?.uppercased() != "DRAFT"
-                        if !redundantConflict && !redundantMergeGate {
-                            K9StatusBadge(
-                                text: tier.displayLabel,
-                                tone: tier.tone,
-                                symbolName: tier.symbolName
-                            )
-                        }
-                    }
-                    if let verdict = task.verifierVerdictEnum {
-                        K9StatusBadge(
-                            text: verdict.displayLabel,
-                            tone: verdict.tone,
-                            symbolName: verdict.symbolName
-                        )
-                    }
-                    if !task.author.isEmpty {
-                        K9MetaTag(text: "@\(task.author)", avatarLogin: task.author)
-                    }
-                    if let sha = task.shortSha {
-                        K9MetaTag(text: sha, symbolName: "number", monospaced: true)
-                    }
-                    if task.isPR, let additions = task.additions, let deletions = task.deletions {
-                        K9DiffStat(additions: additions, deletions: deletions, changedFiles: task.changedFiles)
-                    }
-                    if task.isPR && task.rebaseAttempts > 0 {
-                        K9MetaTag(text: String(localized: "Rebases: \(String(task.rebaseAttempts))"))
-                    }
-                    if task.rexSessionId != nil {
-                        K9MetaTag(text: task.rexDisplayTabLabel, symbolName: "terminal")
-                    }
-                    if let worktree = nonEmpty(task.worktreePath) {
-                        Button {
-                            store.revealWorktreeInFinder(for: task)
-                        } label: {
-                            K9MetaTag(
-                                text: URL(fileURLWithPath: worktree).lastPathComponent,
-                                symbolName: "folder",
-                                monospaced: true
-                            )
-                        }
-                        .buttonStyle(K9TagButtonStyle())
-                        .help(String(localized: "Reveal worktree in Finder: \(worktree)"))
-                    }
-                }
+            K9AdaptiveRow(
+                alignment: .center,
+                horizontalSpacing: 16,
+                verticalSpacing: 4,
+                stackedTrailingInset: -K9QuietButtonStyle.inset
+            ) {
+                heroState(task: task, conflictState: conflictState, hasAheadCommits: hasAheadCommits)
             } trailing: {
                 if task.status != .archived {
                     InspectorAutonomyMenu(store: store, task: task)
                 }
             }
-            .frame(minHeight: 24)
-            .animation(nil, value: task.status)
-            .animation(nil, value: task.evalStage)
+            .frame(minHeight: 26)
+            .padding(.top, 10)
+
+            heroFacts(task: task, simulator: simulator)
+                .padding(.top, 4)
 
             if let summary {
-                K9Card {
-                    K9MarkdownBody(markdown: summary)
-                        .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
+                K9MarkdownBody(markdown: summary)
+                    .padding(.top, 20)
+            }
+        }
+        .animation(nil, value: task.status)
+        .animation(nil, value: task.evalStage)
+    }
+
+    private func identityLine(for task: TaskRecord) -> String {
+        var parts = [identityText(for: task)]
+        if let repo = store.repoTag(for: task) {
+            parts.append(repo)
+        }
+        if !task.author.isEmpty {
+            parts.append("@\(task.author)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func heroState(
+        task: TaskRecord,
+        conflictState: MergeConflictState,
+        hasAheadCommits: Bool
+    ) -> some View {
+        K9FlowLayout(spacing: 16, lineSpacing: 6) {
+            K9StatusBadge(
+                text: task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
+                tone: task.effectiveStatusTone(hasAheadCommits: hasAheadCommits),
+                symbolName: task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits),
+                textStyle: .caption,
+                isLeading: true
+            )
+            if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
+                K9StatusBadge(
+                    text: String(localized: "Auto-Merge"),
+                    tone: .blue,
+                    symbolName: "clock.badge.checkmark",
+                    textStyle: .caption
+                )
+            }
+            if task.isFeatureEval, task.status != .archived, let rec = task.evalRecommendationEnum {
+                K9StatusBadge(
+                    text: rec.displayLabel,
+                    tone: rec.tone,
+                    symbolName: rec.symbolName,
+                    textStyle: .caption
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            if task.isFeatureEval && task.evalAutoPr && task.status != .archived {
+                K9StatusBadge(
+                    text: String(localized: "Auto-PR"),
+                    tone: .gray,
+                    symbolName: "arrow.up.doc.fill",
+                    textStyle: .caption
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
+                K9StatusBadge(
+                    text: conflictState.displayLabel,
+                    tone: conflictState.tone,
+                    symbolName: conflictState.symbolName,
+                    textStyle: .caption
+                )
+            }
+            if let tier = task.blockerTierEnum, tier.isBlocked {
+                let redundantConflict = tier == .mergeConflicts && (conflictState == .conflicting || conflictState == .resolvedLocally)
+                let redundantMergeGate = tier == .mergeGate
+                    && task.isPR
+                    && (task.isWaitingOnCIFixLoopChecks || task.isWaitingForAutoMerge)
+                    && task.reviewDecision?.uppercased() != "CHANGES_REQUESTED"
+                    && task.mergeStateStatus?.uppercased() != "DRAFT"
+                if !redundantConflict && !redundantMergeGate {
+                    K9StatusBadge(
+                        text: tier.displayLabel,
+                        tone: tier.tone,
+                        symbolName: tier.symbolName,
+                        textStyle: .caption
+                    )
                 }
+            }
+            if let verdict = task.verifierVerdictEnum {
+                K9StatusBadge(
+                    text: verdict.displayLabel,
+                    tone: verdict.tone,
+                    symbolName: verdict.symbolName,
+                    textStyle: .caption
+                )
+            }
+        }
+    }
+
+    private func heroFacts(task: TaskRecord, simulator: SimulatorLease?) -> some View {
+        K9FlowLayout(spacing: 16, lineSpacing: 4) {
+            if !task.isLocal, let branch = nonEmpty(task.branchName) {
+                K9MetaTag(text: branch, symbolName: "arrow.triangle.branch", monospaced: true)
+            }
+            if let sha = nonEmpty(task.headSha) {
+                InspectorShaTag(sha: sha)
+            }
+            if task.rexSessionId != nil {
+                Button {
+                    withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
+                        store.inspectorTab = .liveRex
+                    }
+                } label: {
+                    K9MetaTag(text: "Rex", symbolName: "terminal")
+                }
+                .buttonStyle(K9TagButtonStyle())
+                .help("\(String(localized: "Open in Live Rex"))\n\(task.rexDisplayTabLabel)")
+            }
+            if let worktree = nonEmpty(task.worktreePath) {
+                Button {
+                    store.revealWorktreeInFinder(for: task)
+                } label: {
+                    K9MetaTag(
+                        text: URL(fileURLWithPath: worktree).lastPathComponent,
+                        symbolName: "folder",
+                        monospaced: true
+                    )
+                }
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Reveal worktree in Finder: \(worktree)"))
+            }
+            if let engine = nonEmpty(task.engine) {
+                K9HarnessMetaTag(name: engine)
+            }
+            if task.isIOSRepo, let sim = simulator {
+                Button {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        store.toggleSimulator(sim.udid)
+                    }
+                } label: {
+                    K9MetaTag(
+                        text: sim.name,
+                        symbolName: K9ScreenshotFrame.symbolName(forSimulatorName: sim.name)
+                    )
+                }
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Open \(sim.name) live inside K9"))
+            } else if task.isIOSRepo, let udid = nonEmpty(task.simulatorUdid) {
+                Button {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        store.toggleSimulator(udid)
+                    }
+                } label: {
+                    K9MetaTag(text: String(localized: "Simulator"), symbolName: "iphone")
+                }
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Open live simulator inside K9"))
+            }
+            if task.isWebRepo {
+                let preview = store.preview(forTaskId: task.id)
+                Button {
+                    withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                        if store.activePreviewTaskId == task.id {
+                            store.closePreview()
+                        } else {
+                            store.openPreview(taskId: task.id)
+                        }
+                    }
+                } label: {
+                    if let preview {
+                        K9StatusBadge(
+                            text: "\(String(localized: "Preview")) :\(String(preview.port)) · \(preview.displayLabel)",
+                            tone: preview.tone,
+                            style: .subtleDot
+                        )
+                    } else {
+                        K9MetaTag(text: String(localized: "Preview"), symbolName: "globe")
+                    }
+                }
+                .buttonStyle(K9TagButtonStyle())
+                .help(String(localized: "Open this task's live preview inside K9"))
+            }
+            if task.isPR, let additions = task.additions, let deletions = task.deletions {
+                K9DiffStat(additions: additions, deletions: deletions, changedFiles: task.changedFiles)
+            }
+            if task.isPR && task.rebaseAttempts > 0 {
+                K9MetaTag(text: String(localized: "Rebases: \(String(task.rebaseAttempts))"))
             }
         }
     }
@@ -814,7 +918,7 @@ struct InspectorView: View {
         Button(action: action) {
             K9ActionButtonLabel(title: title, symbolName: symbolName, isLoading: isLoading)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.k9Filled)
         .fixedSize(horizontal: true, vertical: false)
         .k9Disabled(store.offlineReason, when: isBusy || store.isPerformingAction)
     }
@@ -836,9 +940,9 @@ struct InspectorView: View {
         }()
 
         return K9Callout(
-            hue: task.effectiveStatusTone.hue,
-            symbolName: task.effectiveStatusSymbolName,
-            title: task.isRejected ? String(localized: "Rejected & Archived") : task.effectiveStatusDisplayLabel,
+            hue: nil,
+            symbolName: "info.circle",
+            title: task.isRejected ? String(localized: "Rejected & Archived") : nil,
             message: message,
             isAgentText: note == nil
         )
@@ -1010,7 +1114,7 @@ struct InspectorView: View {
         )
     }
 
-    private func mergeConflictBanner(task: TaskRecord) -> some View {
+    private func mergeConflictBanner(task: TaskRecord, group: K9TurnGroup?) -> some View {
         let files = task.conflictFiles
         let state = MergeConflictState.conflicting
         let hasActiveCI = task.ciStatus == .pending || task.ciStatus == .failing || task.ciStatus == .actionRequired
@@ -1018,11 +1122,16 @@ struct InspectorView: View {
             && !task.awaitsHeadApproval
             && [.onHold, .needsDecision, .archived].contains(task.status)
 
+        let title = String(localized: "Merge Conflict with \(task.baseRef)")
+        let isSaidByNextStep = group == .resolveConflicts && !task.awaitsHeadApproval && !hasActiveCI
+
         return K9Callout(
             hue: state.tone.hue,
             symbolName: state.symbolName,
-            title: String(localized: "Merge Conflict with \(task.baseRef)"),
-            message: task.awaitsHeadApproval
+            title: isSaidByNextStep ? nil : title,
+            message: isSaidByNextStep
+                ? title
+                : task.awaitsHeadApproval
                 ? String(localized: "Once you approve this commit, K9 can resolve the conflicts with \(task.baseRef) in Rex.")
                 : hasActiveCI
                 ? String(localized: "Resolve the conflicts with \(task.baseRef) in Rex first. K9 then pushes the clean merge and reruns GitHub CI.")
@@ -1034,11 +1143,10 @@ struct InspectorView: View {
                             .font(.k9(.meta, weight: .semibold))
                             .foregroundStyle(K9TextColor.secondary)
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .center, spacing: 6) {
+                            HStack(alignment: .center, spacing: K9Layout.factGap) {
                                 ForEach(files, id: \.self) { filePath in
                                     K9MetaTag(
                                         text: URL(fileURLWithPath: filePath).lastPathComponent,
-                                        symbolName: "doc.text",
                                         monospaced: true
                                     )
                                     .help(filePath)
@@ -1066,6 +1174,7 @@ struct InspectorView: View {
     private func decisionCardView(
         task: TaskRecord,
         card: DecisionCard,
+        content: DecisionCardContent,
         diffSummary: WorktreeDiffSummary?,
         conflictState: MergeConflictState
     ) -> some View {
@@ -1073,55 +1182,69 @@ struct InspectorView: View {
         let isExpanded = staleHead == nil
             ? isDecisionCardExpanded
             : (staleDecisionCardExpandedByTaskId[task.id] ?? false)
+        let facts = decisionCardFacts(
+            task: task,
+            card: card,
+            diffSummary: diffSummary,
+            conflictState: conflictState
+        )
 
-        return K9CollapsibleSectionCard(
-            title: String(localized: "Decision Summary"),
-            symbolName: "text.badge.checkmark",
-            isExpanded: isExpanded,
-            reduceMotion: reduceMotion,
-            onToggle: {
-                if staleHead == nil {
-                    isDecisionCardExpanded.toggle()
-                } else {
-                    staleDecisionCardExpandedByTaskId[task.id] = !isExpanded
+        return Group {
+            if content.isEmpty {
+                K9Section(title: String(localized: "Decision Summary")) {
+                    EmptyView()
+                } content: {
+                    facts
+                        .padding(K9Layout.cardInset)
+                }
+            } else {
+                K9CollapsibleSection(
+                    title: String(localized: "Decision Summary"),
+                    isExpanded: isExpanded,
+                    reduceMotion: reduceMotion,
+                    onToggle: {
+                        if staleHead == nil {
+                            isDecisionCardExpanded.toggle()
+                        } else {
+                            staleDecisionCardExpandedByTaskId[task.id] = !isExpanded
+                        }
+                    }
+                ) {
+                    facts
+                } content: {
+                    decisionCardContent(task: task, content: content)
+                        .padding(K9Layout.cardInset)
                 }
             }
-        ) {
-            decisionCardFacts(
-                task: task,
-                card: card,
-                verdict: task.effectiveVerdict(for: card, conflictState: conflictState),
-                diffSummary: diffSummary,
-                staleHead: staleHead
-            )
-        } content: {
-            decisionCardContent(task: task, card: card, diffSummary: diffSummary)
-                .padding(K9Layout.cardInset)
         }
     }
 
     private func decisionCardFacts(
         task: TaskRecord,
         card: DecisionCard,
-        verdict: EffectiveVerdict,
         diffSummary: WorktreeDiffSummary?,
-        staleHead: String?
+        conflictState: MergeConflictState
     ) -> some View {
-        K9FlowLayout(spacing: 6, lineSpacing: 4) {
+        let staleHead = task.decisionBriefing?.staleHead
+        let verdict = task.effectiveVerdict(for: card, conflictState: conflictState)
+        return K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
             if let staleHead {
                 staleCommitBadge(staleHead)
+            }
+            if task.decisionBriefing?.risk != card.riskLevel {
+                K9StatusBadge(
+                    text: card.riskLevel.displayLabel,
+                    tone: card.riskLevel.tone,
+                    style: .subtleDot
+                )
+                .k9Help(nonEmpty(card.riskReason))
             }
             K9StatusBadge(
                 text: verdict.displayLabel,
                 tone: staleHead == nil ? verdict.tone : .gray,
                 symbolName: verdict.symbolName
             )
-            K9StatusBadge(
-                text: card.riskLevel.displayLabel,
-                tone: card.riskLevel.tone,
-                style: .subtleDot
-            )
-            .k9Help(nonEmpty(card.riskReason))
+            .k9Help(nonEmpty(task.decisionBriefing?.recommendedAction))
             if let diffSummary {
                 K9DiffStat(
                     additions: diffSummary.insertions,
@@ -1129,200 +1252,121 @@ struct InspectorView: View {
                     changedFiles: diffSummary.fileCount
                 )
             }
-            Button {
+            K9IconButton(
+                symbolName: "arrow.clockwise",
+                label: String(localized: "Refresh Decision Summary"),
+                size: .compact,
+                isLoading: store.refreshingSummaryTaskId == task.id,
+                disabledReason: store.offlineReason
+            ) {
                 Task { await store.refreshDecisionSummary(for: task) }
-            } label: {
-                K9ActionButtonLabel(
-                    title: String(localized: "Refresh"),
-                    symbolName: "arrow.clockwise",
-                    isLoading: store.refreshingSummaryTaskId == task.id
+            }
+            .disabled(store.offlineReason != nil || store.refreshingSummaryTaskId != nil)
+            .padding(.trailing, -5)
+        }
+    }
+
+    private func decisionCardContent(task: TaskRecord, content: DecisionCardContent) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(content.texts, id: \.title) { text in
+                decisionTextBlock(
+                    title: text.title,
+                    markdown: text.markdown,
+                    footnote: text.title == content.texts.last?.title ? content.scope : nil
                 )
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .fixedSize(horizontal: true, vertical: false)
-            .k9Disabled(
-                store.offlineReason,
-                when: store.refreshingSummaryTaskId != nil,
-                help: String(localized: "Refresh Decision Summary")
-            )
-        }
-    }
 
-    private func decisionCardContent(
-        task: TaskRecord,
-        card: DecisionCard,
-        diffSummary: WorktreeDiffSummary?
-    ) -> some View {
-        let changedFiles = mergedChangedFiles(card: card, diffSummary: diffSummary)
-        let problemText = nonEmpty(card.problemSolved)
-        let solutionText = nonEmpty(card.solutionSummary)
-        let scopeText = card.scopeSummary == diffSummary?.statLabel ? nil : nonEmpty(card.scopeSummary)
-        let hasVerificationDetails = !card.verifiedHighlights.isEmpty
-            || !card.unverifiedGaps.isEmpty
-            || !card.reviewCaveats.isEmpty
-
-        return VStack(alignment: .leading, spacing: 14) {
-            if problemText != nil || solutionText != nil {
-                if let problemText {
-                    decisionTextBlock(
-                        title: task.isPR
-                            ? String(localized: "Problem Fixed")
-                            : (task.isFeatureEval ? String(localized: "Requirement") : String(localized: "Reported Problem")),
-                        symbolName: task.isPR ? "exclamationmark.bubble" : (task.isFeatureEval ? "lightbulb.max" : "ladybug"),
-                        markdown: problemText
-                    )
-                }
-
-                if problemText != nil && solutionText != nil {
-                    Divider()
-                }
-
-                if let solutionText {
-                    decisionTextBlock(
-                        title: task.isPR ? String(localized: "Solution & Effect") : String(localized: "Findings & Outcome"),
-                        symbolName: task.isPR ? "checkmark.circle" : "doc.text.magnifyingglass",
-                        markdown: solutionText
-                    )
-                }
-            } else if !card.problemAndImpact.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "What Changed & Impact"))
-                        .font(.k9(.meta, weight: .semibold))
-                        .foregroundStyle(K9TextColor.secondary)
-                    K9MarkdownBody(markdown: card.problemAndImpact)
-                        .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
-                }
+            if content.hasVerification {
+                decisionVerificationSection(task: task, content: content)
             }
 
-            if let scopeText {
-                Text(K9MarkdownBlock.inline(scopeText))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
-            }
-
-            if hasVerificationDetails || !changedFiles.isEmpty {
-                Divider()
-            }
-
-            if hasVerificationDetails {
-                decisionVerificationSection(task: task, card: card)
-            }
-
-            if !changedFiles.isEmpty {
-                decisionChangedFilesSection(task: task, changedFiles: changedFiles)
+            if !content.files.isEmpty {
+                decisionChangedFilesSection(task: task, changedFiles: content.files)
             }
         }
     }
 
-    private func decisionGroupLabel(
-        title: String,
-        symbolName: String,
-        symbolColor: Color = K9TextColor.secondary
-    ) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Image(systemName: symbolName)
-                .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                .foregroundStyle(symbolColor)
-                .k9IconSlot(14, height: 14)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(.k9(.meta, weight: .semibold))
-                .foregroundStyle(K9TextColor.secondary)
+    private func decisionGroupLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.k9(.caption))
+            .foregroundStyle(K9TextColor.secondary)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func decisionTextBlock(title: String, markdown: String, footnote: String?) -> some View {
+        K9LabeledRow(title: title) {
+            VStack(alignment: .leading, spacing: 6) {
+                K9MarkdownBody(markdown: markdown)
+                if let footnote {
+                    decisionFootnote(footnote)
+                }
+            }
         }
     }
 
-    private func decisionTextBlock(title: String, symbolName: String, markdown: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            decisionGroupLabel(title: title, symbolName: symbolName)
-            K9MarkdownBody(markdown: markdown)
-                .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
-        }
+    private func decisionFootnote(_ text: String) -> some View {
+        Text(K9MarkdownBlock.inline(text))
+            .font(.k9(.caption))
+            .foregroundStyle(K9TextColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func decisionVerificationSection(task: TaskRecord, card: DecisionCard) -> some View {
+    private func decisionVerificationSection(task: TaskRecord, content: DecisionCardContent) -> some View {
         let isExpanded = highlightsExpandedByTaskId[task.id] ?? false
-        let stacksWells = inspectorWidth < 560
-        let wellsLayout = stacksWells
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        let stacksPoints = inspectorWidth < 680
+        let points = [
+            content.verified.map { (String(localized: "Verified"), $0, String(localized: "No automated verification highlights recorded.")) },
+            content.gaps.map { (String(localized: "Blind Spots"), $0, String(localized: "No blind spots reported.")) }
+        ].compactMap { $0 }
+        let facts = [
+            content.verified.flatMap { $0.isEmpty ? nil : String(localized: "\($0.count) verified") },
+            content.gaps.flatMap { $0.isEmpty ? nil : String(localized: "\($0.count) blind spots") },
+            content.caveats.isEmpty ? nil : String(localized: "\(content.caveats.count) caveats")
+        ].compactMap { $0 }.joined(separator: " · ")
+        let pointsLayout = stacksPoints
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 32))
 
-        return VStack(alignment: .leading, spacing: 8) {
-            K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 4) {
-                K9DisclosureButton(title: String(localized: "Verification"), isExpanded: isExpanded) {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        highlightsExpandedByTaskId[task.id] = !isExpanded
+        return K9LabeledRow(title: String(localized: "Verification")) {
+            VStack(alignment: .leading, spacing: 8) {
+                if content.texts.isEmpty, let scope = content.scope {
+                    decisionFootnote(scope)
+                }
+
+                if !facts.isEmpty {
+                    K9DisclosureButton(title: facts, isExpanded: isExpanded) {
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            highlightsExpandedByTaskId[task.id] = !isExpanded
+                        }
                     }
                 }
-            } trailing: {
-                K9FlowLayout(spacing: 6, lineSpacing: 4) {
-                    if !card.verifiedHighlights.isEmpty {
-                        K9MetaTag(
-                            text: String(localized: "\(card.verifiedHighlights.count) verified"),
-                            symbolName: "checkmark.circle"
-                        )
-                    }
-                    if !card.unverifiedGaps.isEmpty {
-                        K9MetaTag(
-                            text: String(localized: "\(card.unverifiedGaps.count) blind spots"),
-                            symbolName: "eye.slash"
-                        )
-                    }
-                    if !card.reviewCaveats.isEmpty {
-                        K9MetaTag(
-                            text: String(localized: "\(card.reviewCaveats.count) caveats"),
-                            symbolName: "info.circle"
-                        )
-                    }
-                }
-            }
 
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    wellsLayout {
-                        decisionWell(
-                            title: String(localized: "Verified"),
-                            symbolName: "checkmark.circle.fill",
-                            symbolColor: K9Hue.green.symbolColor,
-                            items: card.verifiedHighlights,
-                            emptyText: String(localized: "No automated verification highlights recorded."),
-                            fillsHeight: !stacksWells
-                        )
-                        decisionWell(
-                            title: String(localized: "Blind Spots"),
-                            symbolName: "eye.slash",
-                            items: card.unverifiedGaps,
-                            emptyText: String(localized: "No blind spots reported."),
-                            fillsHeight: !stacksWells
-                        )
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
+                if isExpanded, !facts.isEmpty {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !points.isEmpty {
+                            pointsLayout {
+                                ForEach(points, id: \.0) { title, items, emptyText in
+                                    decisionPoints(title: title, items: items, emptyText: emptyText)
+                                }
+                            }
+                        }
 
-                    if !card.reviewCaveats.isEmpty {
-                        decisionWell(
-                            title: String(localized: "Review Caveats"),
-                            symbolName: "info.circle",
-                            items: card.reviewCaveats
-                        )
+                        if !content.caveats.isEmpty {
+                            decisionPoints(
+                                title: String(localized: "Review Caveats"),
+                                items: content.caveats
+                            )
+                        }
                     }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
         }
     }
 
-    private func decisionWell(
-        title: String,
-        symbolName: String,
-        symbolColor: Color = K9TextColor.secondary,
-        items: [String],
-        emptyText: String = "",
-        fillsHeight: Bool = false
-    ) -> some View {
+    private func decisionPoints(title: String, items: [String], emptyText: String = "") -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            decisionGroupLabel(title: title, symbolName: symbolName, symbolColor: symbolColor)
+            decisionGroupLabel(title)
             if items.isEmpty {
                 Text(emptyText)
                     .font(.k9(.caption))
@@ -1332,37 +1376,30 @@ struct InspectorView: View {
                 IssueBulletList(items: items)
             }
         }
-        .padding(K9Layout.wellInset)
-        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
-        .k9WellSurface()
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func decisionChangedFilesSection(task: TaskRecord, changedFiles: [String]) -> some View {
         let isExpanded = changedFilesExpandedByTaskId[task.id] ?? false
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                K9DisclosureButton(title: String(localized: "Changed Files"), isExpanded: isExpanded) {
+        return K9LabeledRow(title: String(localized: "Changed Files")) {
+            VStack(alignment: .leading, spacing: 8) {
+                K9DisclosureButton(
+                    title: String(localized: "\(changedFiles.count) files"),
+                    isExpanded: isExpanded
+                ) {
                     withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                         changedFilesExpandedByTaskId[task.id] = !isExpanded
                     }
                 }
-                K9CountBadge(count: changedFiles.count)
-            }
 
-            if isExpanded {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(changedFiles, id: \.self) { filePath in
-                            K9MetaTag(
-                                text: URL(fileURLWithPath: filePath).lastPathComponent,
-                                symbolName: "doc.text",
-                                monospaced: true
-                            )
-                            .help(filePath)
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(changedFiles, id: \.self) { path in
+                            K9FilePathRow(path: path)
                         }
                     }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
         }
     }
@@ -1400,9 +1437,8 @@ struct InspectorView: View {
             && !task.isCIFixLoopActive
             && [.onHold, .needsDecision].contains(task.status)
 
-        return K9CollapsibleSectionCard(
+        return K9CollapsibleSection(
             title: String(localized: "GitHub CI Checks"),
-            symbolName: "gearshape.2",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -1439,6 +1475,7 @@ struct InspectorView: View {
                     }
                 }
             }
+            .padding(.top, 6)
         }
     }
 
@@ -1489,6 +1526,10 @@ struct InspectorView: View {
         )
     }
 
+    private func interruptionReason(_ task: TaskRecord) -> String? {
+        nonEmpty(task.lastError) ?? nonEmpty(task.summary)
+    }
+
     private func interruptionErrorBanner(task: TaskRecord, conflictState: MergeConflictState) -> some View {
         let nextStepOmitsRerun = task.isPR
             && (conflictState == .conflicting || task.isAutoMergeArmed || task.isCIFixLoopActive)
@@ -1500,12 +1541,13 @@ struct InspectorView: View {
             hue: task.status.tone.hue,
             symbolName: task.status.symbolName,
             title: titleText,
-            message: nonEmpty(task.lastError) ?? nonEmpty(task.summary) ?? String(localized: "The agent stopped unexpectedly."),
+            message: interruptionReason(task) ?? String(localized: "The agent stopped unexpectedly."),
             actions: {
                 if nextStepOmitsRerun || task.rexSessionId != nil {
                     K9FlowLayout(spacing: 8, lineSpacing: 6) {
                         if task.rexSessionId != nil {
                             openLiveRexButton
+                                .padding(.trailing, nextStepOmitsRerun ? 0 : -K9QuietButtonStyle.inset)
                         }
                         if nextStepOmitsRerun {
                             calloutButton(
@@ -1530,28 +1572,8 @@ struct InspectorView: View {
         } label: {
             K9ActionButtonLabel(title: String(localized: "Open in Live Rex"), symbolName: "terminal")
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(K9QuietButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func awaitingInputCallout(task: TaskRecord) -> some View {
-        K9Callout(
-            hue: task.status.tone.hue,
-            symbolName: task.status.symbolName,
-            title: String(localized: "Action Needed in Rex"),
-            message: nonEmpty(task.liveActivity)
-                ?? String(localized: "The agent waits for you to confirm something or to trust its folder."),
-            actions: {
-                Button {
-                    store.openInRex(for: task)
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Open in Rex.app"), symbolName: "arrow.up.forward.app")
-                }
-                .buttonStyle(.bordered)
-                .fixedSize(horizontal: true, vertical: false)
-                .k9Disabled(store.offlineReason)
-            }
-        )
     }
 
     @ViewBuilder
@@ -1574,17 +1596,8 @@ struct InspectorView: View {
                 : String(localized: "Approve to create an isolated worktree and run \(engineLabel) in Rex, or put on hold until a new reply or update arrives.")
         }()
         if !openQuestions.isEmpty {
-            HStack(alignment: .center, spacing: 6) {
-                Image(systemName: "questionmark.circle")
-                    .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                    .k9IconSlot(14, height: 14)
-                    .accessibilityHidden(true)
-                Text(String(localized: "Open Questions"))
-                    .font(.k9(.meta, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .foregroundStyle(K9TextColor.secondary)
-            .padding(.top, 4)
+            decisionGroupLabel(String(localized: "Open Questions"))
+                .padding(.top, 4)
             IssueBulletList(items: openQuestions)
                 .padding(.bottom, 4)
         }
@@ -1594,55 +1607,136 @@ struct InspectorView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func nextStepDetail(
+        task: TaskRecord,
+        group: K9TurnGroup,
+        artifacts: TaskArtifacts,
+        conflictState: MergeConflictState,
+        summary: String?
+    ) -> String? {
+        if task.isRunningInRex {
+            guard task.status == .awaitingInput else { return summary }
+            let reason = nonEmpty(task.progressStep)
+            let question = nonEmpty(task.liveActivity)
+            let facts = [reason, question == reason ? nil : question].compactMap { $0 }
+            return facts.isEmpty
+                ? String(localized: "The agent waits for you to confirm something or to trust its folder.")
+                : facts.joined(separator: "\n")
+        }
+        switch group {
+        case .tracking where !nextStepOmitsRun(task, conflictState: conflictState):
+            return trackingExplanation
+        case .decideAfterRun, .approveRun, .issueDirection:
+            return nonEmpty(task.decisionReason)
+        case .queued where task.isFeatureEval && task.pausedProjectNotice == nil:
+            return nonEmpty(task.progressStep)
+        case .openPR:
+            return committedChangesText(task: task, artifacts: artifacts)
+        case .device where task.isIOSRepo:
+            return deviceTestAdvice(for: task)
+        default:
+            return nil
+        }
+    }
+
+    private var trackingExplanation: String {
+        String(localized: "You opened this PR, so K9 only follows its CI and merge conflicts. Run the task when you want K9 to check or fix it.")
+    }
+
+    private func nextStepOmitsRun(_ task: TaskRecord, conflictState: MergeConflictState) -> Bool {
+        conflictState == .conflicting || task.isAutoMergeArmed || task.isCIFixLoopActive
+    }
+
+    private func committedChangesText(task: TaskRecord, artifacts: TaskArtifacts) -> String {
+        let commitCount = artifacts.diffSummary?.aheadCommits.count ?? 0
+        let facts = [
+            commitCount > 0 ? String(localized: "\(commitCount) commits") : nil,
+            artifacts.diffSummary?.statLabel
+        ].compactMap { $0 }.joined(separator: " · ")
+        return facts.isEmpty
+            ? String(localized: "K9 committed the changes on \(worktreeBranchName(for: task)).")
+            : facts
+    }
+
+    private func deviceTestAdvice(for task: TaskRecord) -> String {
+        let advice = String(localized: "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone.")
+        guard task.repoDeviceInstallCommand.isEmpty else { return advice }
+        let setupHint = String(localized: "To install from K9, set a device install command for this repository in Settings › Projects.")
+        return "\(advice)\n\(setupHint)"
+    }
+
     private func nextStepCard(
         task: TaskRecord,
         group: K9TurnGroup,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
+        detail: String?,
         replies: [DraftRecord],
         openQuestions: [String]?
     ) -> some View {
         let isYours = group.owner == .you
-        let headline: String = {
-            switch group {
-            case .decideAfterRun, .approveRun, .issueDirection:
-                return nonEmpty(task.decisionReason) ?? group.headline
-            case .queued:
-                return task.pausedProjectNotice ?? group.headline
-            default:
-                return group.headline
-            }
-        }()
+        let pausedNotice = group == .queued ? task.pausedProjectNotice : nil
+        let headline = pausedNotice ?? group.headline
+        let detailColor = [.answer, .decideAfterRun, .approveRun, .issueDirection].contains(group)
+            ? K9TextColor.primary
+            : K9TextColor.secondary
         let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
         let handoff = isYours ? store.turnHandoff.flatMap { $0.nextItemId == task.id ? $0 : nil } : nil
-        return K9Card {
-            VStack(alignment: .leading, spacing: 8) {
+        let startsAgent = task.isIssue && [.reproduced, .needsReview].contains(task.status)
+        let takesGuidance = !startsAgent
+            && task.isFeatureEval
+            && !isReadyForPR(task: task, artifacts: artifacts)
+            && !isEvaluationRunPending(task)
+        let sendsReplies = group == .merge && !replies.isEmpty
+        let hasContent = openQuestions != nil || startsAgent || task.isFeatureEval || sendsReplies
+
+        return K9Card(padding: K9Layout.raisedInset) {
+            VStack(alignment: .leading, spacing: 16) {
                 if let handoff {
                     K9Callout(hue: .green, symbolName: "checkmark.circle.fill", message: handoff.message)
                 }
-                HStack(alignment: .center, spacing: 8) {
-                    K9StatusBadge(text: group.owner.title, tone: group.tone)
-                        .fixedSize()
-                    Text(group.title)
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        K9StatusBadge(text: group.owner.title, tone: group.tone, tintsText: isYours)
+                            .fixedSize()
+                        if pausedNotice != nil {
+                            Text(group.title)
+                                .font(.k9(.meta))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if let nextTask {
+                            Text(String(localized: "Then opens \(nextTask.displayNumber)"))
+                                .font(.k9(.meta))
+                                .monospacedDigit()
+                                .foregroundStyle(K9TextColor.tertiary)
+                                .lineLimit(1)
+                                .help(String(localized: "After you act on this task, K9 opens the next one waiting on you."))
+                        }
+                    }
+                    if hasContent {
+                        nextStepText(headline: headline, detail: detail, detailColor: detailColor)
+                    } else {
+                        K9AdaptiveRow(alignment: .bottom, horizontalSpacing: 20, verticalSpacing: 14) {
+                            nextStepText(headline: headline, detail: detail, detailColor: detailColor)
+                        } trailing: {
+                            nextStepActions(task: task, group: group, artifacts: artifacts, conflictState: conflictState)
+                        }
+                    }
                 }
-                Text(K9MarkdownBlock.inline(headline))
-                    .font(.k9(.title, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                if task.isRunningInRex, task.status != .awaitingInput {
+                    K9ProgressBar(percent: task.clampedProgress)
+                }
                 if let openQuestions {
                     VStack(alignment: .leading, spacing: 4) {
                         decisionGuidance(task: task, openQuestions: openQuestions)
                     }
                 }
-                if group == .merge, !replies.isEmpty {
+                if sendsReplies {
                     mergeCommentsBlock(replies)
                 }
-                if task.isIssue, [.reproduced, .needsReview].contains(task.status) {
+                if startsAgent {
                     Text(
                         task.isIOSRepo
                             ? String(localized: "K9 starts an agent on a new branch from \(task.baseRef). It makes the change, checks it in the Simulator, and commits locally. You confirm before K9 creates a PR.")
@@ -1654,41 +1748,64 @@ struct InspectorView: View {
                     agentGuidanceField(for: task, isBlocked: store.implementingTaskId != nil) {
                         triggerImplementIssue(task: task)
                     }
-                } else if task.isFeatureEval,
-                          !isReadyForPR(task: task, artifacts: artifacts),
-                          !isEvaluationRunPending(task) {
+                } else if takesGuidance {
                     agentGuidanceField(for: task, isBlocked: store.approvingEvaluationTaskId != nil) {
                         triggerApproveEvaluation(task: task)
                     }
                 }
-                Divider()
-                HStack(alignment: .center, spacing: 8) {
-                    K9FlowLayout(spacing: 8, lineSpacing: 6) {
-                        bottomPrimaryActions(
-                            task: task,
-                            artifacts: artifacts,
-                            conflictState: conflictState
-                        )
-                    }
-                    Spacer(minLength: 8)
-                    if let nextTask {
-                        HStack(alignment: .center, spacing: 4) {
-                            Text(String(localized: "Then opens \(nextTask.displayNumber)"))
-                            Image(systemName: "arrow.right.circle")
-                                .font(.k9Icon(K9IconSize.compact, weight: .medium))
-                                .accessibilityHidden(true)
-                        }
-                        .font(.k9(.meta))
-                        .foregroundStyle(K9TextColor.tertiary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .help(String(localized: "After you act on this task, K9 opens the next one waiting on you."))
-                    }
+                if hasContent {
+                    nextStepActions(
+                        task: task,
+                        group: group,
+                        artifacts: artifacts,
+                        conflictState: conflictState
+                    )
                 }
             }
         }
+        .padding(.horizontal, -K9Layout.raisedInset)
+        .padding(.bottom, 12)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Next step"))
+    }
+
+    private func nextStepText(headline: String, detail: String?, detailColor: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(K9MarkdownBlock.inline(headline))
+                .font(.k9(.title, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(K9MarkdownBlock.inline(detail))
+                    .font(.k9(.body))
+                    .lineSpacing(3)
+                    .monospacedDigit()
+                    .foregroundStyle(detailColor)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func nextStepActions(
+        task: TaskRecord,
+        group: K9TurnGroup,
+        artifacts: TaskArtifacts,
+        conflictState: MergeConflictState
+    ) -> some View {
+        K9FlowLayout(spacing: 8, lineSpacing: 8, lineAlignment: .trailing) {
+            if group == .device, task.isIOSRepo {
+                installOnDeviceButton(task, hasWorktree: worktreeExists(for: task))
+            }
+            bottomPrimaryActions(
+                task: task,
+                artifacts: artifacts,
+                conflictState: conflictState
+            )
+        }
+        .controlSize(.large)
     }
 
     private func agentGuidanceField(
@@ -1701,9 +1818,10 @@ struct InspectorView: View {
             text: Binding(
                 get: { issueGuidanceByTaskId[task.id] ?? "" },
                 set: { issueGuidanceByTaskId[task.id] = $0 }
-            )
+            ),
+            prompt: Text(String(localized: "Guidance for the agent (optional)")).foregroundStyle(K9TextColor.tertiary)
         )
-        .textFieldStyle(.roundedBorder)
+        .textFieldStyle(K9FieldStyle())
         .font(.k9(.caption))
         .frame(maxWidth: K9Layout.readingWidth)
         .k9Disabled(store.offlineReason, when: store.isPerformingAction || isBlocked)
@@ -1715,14 +1833,12 @@ struct InspectorView: View {
             ForEach(Array(replies.enumerated()), id: \.element.id) { index, draft in
                 if index > 0 {
                     Divider()
+                        .padding(.vertical, 12)
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
-                        Text(String(localized: "Comment Sent with the Merge"))
-                            .font(.k9(.meta, weight: .semibold))
-                            .foregroundStyle(K9TextColor.secondary)
+                        decisionGroupLabel(String(localized: "Comment Sent with the Merge"))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityAddTraits(.isHeader)
                         Button(role: .destructive) {
                             draftToDismiss = draft
                         } label: {
@@ -1732,7 +1848,7 @@ struct InspectorView: View {
                                 isLoading: store.isPerforming(.dismissDraft, on: draft.taskId)
                             )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.k9Filled)
                         .controlSize(.small)
                         .fixedSize()
                         .k9Disabled(store.offlineReason, when: store.isPerformingAction)
@@ -1740,14 +1856,13 @@ struct InspectorView: View {
                     Text(draft.body)
                         .font(.k9(.body))
                         .foregroundStyle(K9TextColor.primary)
+                        .lineSpacing(3)
                         .lineLimit(4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(K9Layout.wellInset)
             }
         }
-        .k9WellSurface()
     }
 
     private func decisionAfterRunNote(task: TaskRecord, reason: String) -> some View {
@@ -1780,16 +1895,15 @@ struct InspectorView: View {
             stored: Binding(get: { isRelatedPRsExpanded }, set: { isRelatedPRsExpanded = $0 })
         )
 
-        return K9CollapsibleSectionCard(
+        return K9CollapsibleSection(
             title: String(localized: "Related PRs"),
-            symbolName: "link",
+            count: relatedPRs.count,
             isExpanded: expansion.wrappedValue,
             reduceMotion: reduceMotion,
             onToggle: {
                 expansion.wrappedValue.toggle()
             }
         ) {
-            K9CountBadge(count: relatedPRs.count)
             if canArchiveAsDuplicate {
                 calloutButton(title: String(localized: "Archive as Duplicate…"), symbolName: "archivebox") {
                     onRequestRejectEvaluation(
@@ -1853,9 +1967,8 @@ struct InspectorView: View {
             stored: Binding(get: { isEvaluationExpanded }, set: { isEvaluationExpanded = $0 })
         )
 
-        return K9CollapsibleSectionCard(
+        return K9CollapsibleSection(
             title: String(localized: "Evaluation"),
-            symbolName: "lightbulb.max",
             isExpanded: expansion.wrappedValue,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -1885,10 +1998,8 @@ struct InspectorView: View {
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if isRunning || isImplementing {
-                    evaluationProgressBlock(task: task, isRunning: isRunning)
-                } else {
-                    handsOnTestCallout(task: task)
+                if !isRunning && !isImplementing {
+                    handsOnTestRow(task: task)
                 }
 
                 if task.status == .onHold {
@@ -1908,15 +2019,15 @@ struct InspectorView: View {
                     } label: {
                         K9ActionButtonLabel(title: String(localized: "Discuss with Agent"), symbolName: "ellipsis.bubble")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(K9QuietButtonStyle())
                     .fixedSize(horizontal: true, vertical: false)
+                    .padding(.leading, -K9QuietButtonStyle.inset)
 
                     if task.status == .onHold {
                         rejectEvaluationButton(task)
                         approveEvaluationButton(task, isFilled: false, isBlocked: isImplementing)
                     }
                 }
-                .controlSize(.small)
             }
             .padding(K9Layout.cardInset)
         }
@@ -1925,70 +2036,8 @@ struct InspectorView: View {
         .animation(nil, value: task.progressPercent)
     }
 
-    private func evaluationProgressBlock(task: TaskRecord, isRunning: Bool) -> some View {
-        let title: String = {
-            switch task.evalStageEnum {
-            case .implementing:
-                return task.repoGitHubSync
-                    ? String(localized: "Implementing, Then Creating a PR")
-                    : String(localized: "Implementing Locally")
-            case .testing:
-                return String(localized: "Hands-on Test in Progress")
-            default:
-                return String(localized: "Read-Only Evaluation in Progress")
-            }
-        }()
-        let step = task.pausedProjectNotice
-            ?? nonEmpty(task.progressStep)
-            ?? nonEmpty(task.liveActivity)
-            ?? (task.status == .queued
-                ? String(localized: "Queued. K9 starts it when a slot frees up.")
-                : String(localized: "Working…"))
-
-        return HStack(alignment: .top, spacing: K9Layout.rowIconGap) {
-            K9Spinner(size: .area)
-                .k9IconSlot(18, height: 16)
-
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(title)
-                            .font(.k9(.caption, weight: .medium))
-                            .foregroundStyle(K9TextColor.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        if task.clampedProgress > 0 {
-                            Text(verbatim: "\(task.clampedProgress)%")
-                                .font(.k9(.meta, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(K9TextColor.secondary)
-                        }
-                    }
-
-                    Text(step)
-                        .font(.k9(.caption))
-                        .foregroundStyle(K9TextColor.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(step)
-                }
-
-                K9ProgressBar(percent: task.clampedProgress)
-                    .opacity(isRunning ? 1 : K9Layout.disabledOpacity)
-            }
-        }
-        .padding(K9Layout.wellInset)
-        .frame(maxWidth: .infinity, minHeight: K9TextScale.shared.scaled(68), alignment: .leading)
-        .k9WellSurface()
-    }
-
     private func evaluationStageSubtitle(task: TaskRecord, isRunning: Bool) -> String {
         if task.evalStageEnum == .implementing {
-            if let step = nonEmpty(task.progressStep), isRunning {
-                return task.repoGitHubSync
-                    ? String(localized: "Approved. K9 implements it and then creates a PR. Now: \(step)")
-                    : String(localized: "Approved. K9 implements it locally. Now: \(step)")
-            }
             return task.repoGitHubSync
                 ? String(localized: "Approved. K9 implements it, commits locally, and creates a PR when it is done.")
                 : String(localized: "Approved. K9 implements it, verifies it, and commits locally, so you can review and merge.")
@@ -2004,10 +2053,9 @@ struct InspectorView: View {
             : String(localized: "Read the findings, or discuss the scope with the agent. If you approve, K9 implements it locally for you to merge. If you reject, K9 archives it with your reason.")
     }
 
-    private func handsOnTestCallout(task: TaskRecord) -> some View {
+    private func handsOnTestRow(task: TaskRecord) -> some View {
         let isRecommended = task.evalNeedsHandsOnTest && task.evalTestedAt == nil
         let testedAge = task.evalTestedAt.map { K9Formatter.formatAge($0) }
-        let plan = isRecommended ? nonEmpty(task.evalHandsOnTestPlan) : nil
         let title: String = {
             if isRecommended {
                 return String(localized: "Hands-on Test Recommended")
@@ -2017,7 +2065,7 @@ struct InspectorView: View {
                 : String(localized: "Read-Only Evaluation")
         }()
         let message: String = {
-            if let plan {
+            if isRecommended, let plan = nonEmpty(task.evalHandsOnTestPlan) {
                 return plan
             }
             if let testedAge {
@@ -2028,68 +2076,57 @@ struct InspectorView: View {
                 : String(localized: "K9 only read the code, without a build or tests. Run a hands-on test when you need more certainty.")
         }()
 
-        return K9Callout(
-            hue: isRecommended && K9TurnGroup.of(task)?.owner == .you ? .amber : nil,
-            symbolName: isRecommended
-                ? "exclamationmark.triangle.fill"
-                : (testedAge != nil ? "checkmark.circle.fill" : "info.circle"),
+        return K9LabeledRow(
             title: title,
-            message: message,
-            isAgentText: plan != nil,
-            actions: {
+            color: isRecommended && K9TurnGroup.of(task)?.owner == .you ? K9Hue.amber.textColor : K9TextColor.secondary
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                K9MarkdownBody(markdown: message)
+                    .equatable()
                 if task.status == .onHold {
                     handsOnTestButton(task)
                         .controlSize(.small)
                 }
             }
-        )
+        }
     }
 
     private func trackingPRCallout(task: TaskRecord, conflictState: MergeConflictState) -> some View {
-        let nextStepOmitsRun = conflictState == .conflicting || task.isAutoMergeArmed || task.isCIFixLoopActive
-        return K9Callout(
+        K9Callout(
             hue: nil,
-            symbolName: "eye",
-            title: String(localized: "Tracking Only"),
-            message: String(localized: "You opened this PR, so K9 only follows its CI and merge conflicts. Run the task when you want K9 to check or fix it."),
+            symbolName: "info.circle",
+            message: trackingExplanation,
             actions: {
-                if nextStepOmitsRun {
+                if nextStepOmitsRun(task, conflictState: conflictState) {
                     runButton(task, title: String(localized: "Run Task"))
                 }
             }
         )
     }
 
-    private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
+    @ViewBuilder
+    private func readyForPRBanner(task: TaskRecord, group: K9TurnGroup?, artifacts: TaskArtifacts) -> some View {
         let isReady = isReadyForPR(task: task, artifacts: artifacts)
-        let showsCreatePR = task.repoGitHubSync && isReady
-        let nextStepOmitsMerge = [.onHold, .needsDecision].contains(task.status) || (task.isFeatureEval && !isReady)
-        let createPRError = task.isFeatureEval && task.repoGitHubSync ? nonEmpty(task.lastError) : nil
-        let commitCount = artifacts.diffSummary?.aheadCommits.count ?? 0
-        let facts = [
-            commitCount > 0 ? String(localized: "\(commitCount) commits") : nil,
-            artifacts.diffSummary?.statLabel
-        ].compactMap { $0 }.joined(separator: " · ")
+        let offersMerge = ([.onHold, .needsDecision].contains(task.status) || (task.isFeatureEval && !isReady))
+            && canMergeLocally(task: task, artifacts: artifacts)
 
-        return VStack(alignment: .leading, spacing: K9Layout.cardGap) {
-            if let createPRError {
-                K9Callout(
-                    hue: .red,
-                    symbolName: "exclamationmark.triangle.fill",
-                    message: K9Failure.message(String(localized: "Couldn't create the PR."), reason: createPRError)
-                )
-            }
+        if task.isFeatureEval, task.repoGitHubSync, let createPRError = nonEmpty(task.lastError) {
+            K9Callout(
+                hue: .red,
+                symbolName: "exclamationmark.triangle.fill",
+                message: K9Failure.message(String(localized: "Couldn't create the PR."), reason: createPRError)
+            )
+        }
+        if group != .openPR || offersMerge {
             K9Callout(
                 hue: .green,
                 symbolName: "checkmark.circle.fill",
-                title: showsCreatePR
+                title: task.repoGitHubSync && isReady
                     ? String(localized: "Fix Verified, Ready for a PR")
                     : String(localized: "Changes Ready to Merge"),
-                message: facts.isEmpty
-                    ? String(localized: "K9 committed the changes on \(worktreeBranchName(for: task)).")
-                    : facts,
+                message: committedChangesText(task: task, artifacts: artifacts),
                 actions: {
-                    if nextStepOmitsMerge, canMergeLocally(task: task, artifacts: artifacts) {
+                    if offersMerge {
                         mergeIntoBaseButton(task, artifacts: artifacts)
                     }
                 }
@@ -2187,8 +2224,9 @@ struct InspectorView: View {
         Button(action: action) {
             K9ActionButtonLabel(title: title, symbolName: symbolName)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(K9QuietButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
+        .padding(.trailing, -K9QuietButtonStyle.inset)
     }
 
     private func inertRepoBanner(task: TaskRecord) -> some View {
@@ -2215,31 +2253,33 @@ struct InspectorView: View {
     }
 
     private func physicalDeviceBanner(task: TaskRecord, hasWorktree: Bool) -> some View {
-        let installCommand = task.repoDeviceInstallCommand
-        let advice = String(localized: "Simulator verification completed, but hardware-dependent behavior should be verified on a real iPhone.")
-        let setupHint = String(localized: "To install from K9, set a device install command for this repository in Settings › Projects.")
-
-        return K9Callout(
+        K9Callout(
             hue: K9TurnGroup.of(task)?.owner == .you ? .amber : nil,
             symbolName: "iphone",
             title: String(localized: "Physical Device Verification Recommended"),
-            message: installCommand.isEmpty ? "\(advice)\n\(setupHint)" : advice,
+            message: deviceTestAdvice(for: task),
             actions: {
-                if !installCommand.isEmpty {
-                    taskActionButton(
-                        String(localized: "Install on iPhone"),
-                        symbolName: "iphone.and.arrow.forward",
-                        isLoading: store.installingTaskId == task.id,
-                        isBlocked: !hasWorktree,
-                        help: hasWorktree
-                            ? String(localized: "Run \(installCommand) in this task's worktree to deploy to a connected iPhone")
-                            : String(localized: "This task's worktree isn't on this Mac.")
-                    ) {
-                        Task { await store.installOnDevice(task) }
-                    }
-                }
+                installOnDeviceButton(task, hasWorktree: hasWorktree)
             }
         )
+    }
+
+    @ViewBuilder
+    private func installOnDeviceButton(_ task: TaskRecord, hasWorktree: Bool) -> some View {
+        let installCommand = task.repoDeviceInstallCommand
+        if !installCommand.isEmpty {
+            taskActionButton(
+                String(localized: "Install on iPhone"),
+                symbolName: "iphone.and.arrow.forward",
+                isLoading: store.installingTaskId == task.id,
+                isBlocked: !hasWorktree,
+                help: hasWorktree
+                    ? String(localized: "Run \(installCommand) in this task's worktree to deploy to a connected iPhone")
+                    : String(localized: "This task's worktree isn't on this Mac.")
+            ) {
+                Task { await store.installOnDevice(task) }
+            }
+        }
     }
 
     private func draftCard(draft: DraftRecord) -> some View {
@@ -2253,16 +2293,16 @@ struct InspectorView: View {
     }
 
     private func fixesAppliedCard(_ fixes: [String]) -> some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "Agent Fixes Applied"),
-            symbolName: "wrench.and.screwdriver",
+            count: fixes.count,
             isExpanded: isFixesExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
                 isFixesExpanded.toggle()
             }
         ) {
-            K9CountBadge(count: fixes.count)
+            EmptyView()
         } content: {
             IssueBulletList(items: fixes)
                 .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
@@ -2301,9 +2341,8 @@ struct InspectorView: View {
             stored: Binding(get: { isChecksExpanded }, set: { isChecksExpanded = $0 })
         )
 
-        return K9CollapsibleSectionCard(
+        return K9CollapsibleSection(
             title: String(localized: "Verification Checks"),
-            symbolName: "checkmark.seal",
             isExpanded: expansion.wrappedValue,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -2368,11 +2407,12 @@ struct InspectorView: View {
                                     )
                                 )
                             } label: {
-                                K9ActionButtonLabel(title: String(localized: "Screenshot"), symbolName: "photo")
+                                K9ActionButtonLabel(title: String(localized: "Screenshot"), symbolName: "photo", weight: .regular)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(K9QuietButtonStyle())
                             .fixedSize()
+                            .padding(.vertical, -5)
+                            .padding(.trailing, -K9QuietButtonStyle.inset)
                         }
                     }
                     .padding(.horizontal, K9Layout.cardInset)
@@ -2383,6 +2423,7 @@ struct InspectorView: View {
                     }
                 }
             }
+            .padding(.top, 6)
         }
     }
 
@@ -2404,9 +2445,8 @@ struct InspectorView: View {
     }
 
     private func detailsMarkdownCard(_ markdown: String) -> some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "Detailed Verification Notes"),
-            symbolName: "doc.plaintext",
             isExpanded: isDetailsExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -2445,7 +2485,7 @@ struct InspectorView: View {
         let canOpenRex = task.canOpenInRex || hasWorktree
         let offersHold = ![.archived, .onHold, .needsDecision].contains(task.status)
             && (!task.isFeatureEval || isReadyForPR(task: task, artifacts: artifacts))
-        let showsFullUtilityBar = includesPrimary ? inspectorWidth >= 680 : inspectorWidth >= 460
+        let showsUtilityButtons = includesPrimary ? inspectorWidth >= 680 : inspectorWidth >= 460
         let stacksBottomBar = includesPrimary && inspectorWidth < 460
 
         let menuBar = HStack(alignment: .center, spacing: 8) {
@@ -2467,28 +2507,31 @@ struct InspectorView: View {
         }
 
         return Group {
-            if showsFullUtilityBar {
+            if showsUtilityButtons {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 0) {
-                        HStack(alignment: .center, spacing: 8) {
+                    ForEach([true, false], id: \.self) { showsUtilityTitles in
+                        HStack(alignment: .center, spacing: 4) {
                             bottomUtilityButtons(
                                 task: task,
                                 hasReport: hasReport,
                                 hasWorktree: hasWorktree,
                                 canOpenRex: canOpenRex,
-                                offersHold: offersHold
+                                showsTitles: showsUtilityTitles
                             )
-                        }
-                        Spacer(minLength: includesPrimary ? 8 : 0)
-                        if includesPrimary {
-                            HStack(alignment: .center, spacing: 8) {
-                                bottomPrimaryActions(
-                                    task: task,
-                                    artifacts: artifacts,
-                                    conflictState: conflictState
-                                )
+                            Spacer(minLength: 12)
+                            bottomTaskButtons(task: task, offersHold: offersHold)
+                                .padding(.trailing, includesPrimary ? 8 : 0)
+                            if includesPrimary {
+                                HStack(alignment: .center, spacing: 8) {
+                                    bottomPrimaryActions(
+                                        task: task,
+                                        artifacts: artifacts,
+                                        conflictState: conflictState
+                                    )
+                                }
                             }
                         }
+                        .padding(.leading, -K9QuietButtonStyle.inset)
                     }
                     menuBar
                 }
@@ -2514,10 +2557,14 @@ struct InspectorView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, horizontalContentPadding)
+        .modifier(SideChatPillClearance(
+            store: store,
+            trailingInset: showsUtilityButtons && !includesPrimary ? K9QuietButtonStyle.inset : 0
+        ))
+        .k9PageColumn(width: inspectorWidth)
         .padding(.vertical, 8)
-        .frame(minHeight: 50)
-        .background(K9Surface.canvasBackground(colorScheme))
+        .frame(minHeight: K9Layout.actionBarHeight)
+        .background(K9Surface.panelBackground(colorScheme))
         .animation(nil, value: task.status)
         .animation(nil, value: task.evalStage)
     }
@@ -2528,13 +2575,12 @@ struct InspectorView: View {
         hasReport: Bool,
         hasWorktree: Bool,
         canOpenRex: Bool,
-        offersHold: Bool
+        showsTitles: Bool
     ) -> some View {
-        let canArchive = task.status != .archived && !task.isFeatureEval
-
         utilityButton(
             String(localized: "Report"),
             symbolName: "doc.text.magnifyingglass",
+            showsTitle: showsTitles,
             label: String(localized: "Open HTML Report"),
             disabledReason: hasReport ? nil : String(localized: "This task has no report yet.")
         ) {
@@ -2545,6 +2591,7 @@ struct InspectorView: View {
             utilityButton(
                 String(localized: "GitHub"),
                 symbolName: "arrow.up.right.square",
+                showsTitle: showsTitles,
                 label: String(localized: "Open on GitHub")
             ) {
                 store.openGitHubURL(for: task)
@@ -2554,6 +2601,7 @@ struct InspectorView: View {
         utilityButton(
             String(localized: "Worktree"),
             symbolName: "folder",
+            showsTitle: showsTitles,
             label: String(localized: "Reveal Worktree in Finder"),
             disabledReason: hasWorktree ? nil : String(localized: "This task's worktree isn't on this Mac.")
         ) {
@@ -2562,7 +2610,8 @@ struct InspectorView: View {
 
         utilityButton(
             String(localized: "Rex.app"),
-            symbolName: "arrow.up.forward.app",
+            symbolName: showsTitles ? "arrow.up.forward.app" : "terminal",
+            showsTitle: showsTitles,
             label: String(localized: "Open in Rex.app"),
             disabledReason: canOpenRex
                 ? store.offlineReason
@@ -2575,29 +2624,30 @@ struct InspectorView: View {
             utilityButton(
                 String(localized: "K9 Agent"),
                 symbolName: "sparkles",
+                showsTitle: showsTitles,
                 label: String(localized: "Open a new K9 Agent conversation with this task attached")
             ) {
                 store.openInWorkbench(task)
             }
         }
+    }
 
-        if offersHold || canArchive {
-            Divider()
-                .frame(height: 16)
-        }
+    private func bottomTaskButtons(task: TaskRecord, offersHold: Bool) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            if offersHold {
+                holdButton(task, isQuiet: true)
+            }
 
-        if offersHold {
-            holdButton(task)
-        }
-
-        if canArchive {
-            taskActionButton(
-                String(localized: "Archive"),
-                symbolName: "archivebox",
-                isLoading: store.isPerforming(.archiveTask, on: task.id),
-                help: String(localized: "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)")
-            ) {
-                store.requestArchive(task)
+            if task.status != .archived && !task.isFeatureEval {
+                taskActionButton(
+                    String(localized: "Archive"),
+                    symbolName: "archivebox",
+                    isQuiet: true,
+                    isLoading: store.isPerforming(.archiveTask, on: task.id),
+                    help: String(localized: "Archive locally and clean up worktree & Rex tab (leaves GitHub item open)")
+                ) {
+                    store.requestArchive(task)
+                }
             }
         }
     }
@@ -2605,14 +2655,21 @@ struct InspectorView: View {
     private func utilityButton(
         _ title: String,
         symbolName: String,
+        showsTitle: Bool,
         label: String,
         disabledReason: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            K9ActionButtonLabel(title: title, symbolName: symbolName)
+            if showsTitle {
+                K9ActionButtonLabel(title: title, symbolName: symbolName, weight: .regular)
+            } else {
+                Image(systemName: symbolName)
+                    .font(.k9Icon(K9IconSize.standard, weight: .medium))
+                    .k9IconSlot(14, height: 14)
+            }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(K9QuietButtonStyle())
         .fixedSize(horizontal: true, vertical: false)
         .k9Disabled(disabledReason, help: label)
         .accessibilityLabel(label)
@@ -2690,10 +2747,13 @@ struct InspectorView: View {
                 .disabled(isBusy)
             }
         } label: {
-            K9ActionButtonLabel(title: String(localized: "Actions"), symbolName: "ellipsis")
+            K9ActionButtonLabel(title: String(localized: "Actions"), symbolName: "ellipsis", weight: .regular)
         }
-        .menuStyle(.borderedButton)
+        .menuStyle(.button)
+        .buttonStyle(K9QuietButtonStyle())
+        .menuIndicator(.hidden)
         .fixedSize(horizontal: true, vertical: false)
+        .padding(.leading, -K9QuietButtonStyle.inset)
     }
 
     @ViewBuilder
@@ -2903,12 +2963,14 @@ struct InspectorView: View {
         symbolName: String,
         role: ButtonRole? = nil,
         isFilled: Bool = false,
+        isQuiet: Bool = false,
         isLoading: Bool = false,
         isBlocked: Bool = false,
         help: String? = nil,
         reservesWidthOf alternative: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
+        let weight: Font.Weight = isFilled ? .semibold : (isQuiet ? .regular : .medium)
         let button = Button(role: role, action: action) {
             ZStack {
                 if let alternative {
@@ -2918,7 +2980,7 @@ struct InspectorView: View {
                 K9ActionButtonLabel(
                     title: title,
                     symbolName: symbolName,
-                    weight: isFilled ? .semibold : .medium,
+                    weight: weight,
                     isLoading: isLoading
                 )
             }
@@ -2927,9 +2989,11 @@ struct InspectorView: View {
         .k9Disabled(store.offlineReason, when: store.isPerformingAction || isBlocked, help: help)
 
         if isFilled {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.k9Primary)
+        } else if isQuiet {
+            button.buttonStyle(K9QuietButtonStyle())
         } else {
-            button.buttonStyle(.bordered)
+            button.buttonStyle(.k9Filled)
         }
     }
 
@@ -2987,15 +3051,21 @@ struct InspectorView: View {
                     weight: .semibold
                 )
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.k9Primary)
             .fixedSize(horizontal: true, vertical: false)
         }
     }
 
-    private func holdButton(_ task: TaskRecord, isBlocked: Bool = false, help: String? = nil) -> some View {
+    private func holdButton(
+        _ task: TaskRecord,
+        isQuiet: Bool = false,
+        isBlocked: Bool = false,
+        help: String? = nil
+    ) -> some View {
         taskActionButton(
             String(localized: "Hold"),
             symbolName: "pause.circle",
+            isQuiet: isQuiet,
             isLoading: store.isPerforming(.holdTask, on: task.id),
             isBlocked: isBlocked,
             help: help ?? (task.hasGitHubItem
@@ -3222,13 +3292,6 @@ struct InspectorView: View {
         return task.fixes
     }
 
-    private func mergedChangedFiles(card: DecisionCard, diffSummary: WorktreeDiffSummary?) -> [String] {
-        if let files = diffSummary?.files, !files.isEmpty {
-            return files
-        }
-        return card.filesChanged
-    }
-
     private func nonEmpty(_ value: String?) -> String? {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3338,6 +3401,83 @@ struct InspectorView: View {
     }
 }
 
+private struct DecisionCardContent {
+    struct TextRow {
+        let title: String
+        let markdown: String
+    }
+
+    let texts: [TextRow]
+    let scope: String?
+    let verified: [String]?
+    let gaps: [String]?
+    let caveats: [String]
+    let files: [String]
+
+    var hasVerification: Bool {
+        verified?.isEmpty == false
+            || gaps?.isEmpty == false
+            || !caveats.isEmpty
+            || (texts.isEmpty && scope != nil)
+    }
+
+    var isEmpty: Bool {
+        texts.isEmpty && !hasVerification && files.isEmpty
+    }
+
+    init(
+        task: TaskRecord,
+        card: DecisionCard,
+        diffSummary: WorktreeDiffSummary?,
+        briefing: DecisionBriefing?,
+        saidAbove: DecisionSaidTexts
+    ) {
+        let briefingTexts = DecisionSaidTexts([briefing?.why, briefing?.whatChanged])
+
+        func unsaid(_ title: String, _ text: String) -> TextRow? {
+            DecisionSaidTexts.normalized(text).isEmpty || briefingTexts.contains(text) || saidAbove.contains(text)
+                ? nil
+                : TextRow(title: title, markdown: text)
+        }
+
+        func unsaid(_ items: [String], in briefingItems: [String]?) -> [String]? {
+            guard !items.isEmpty else { return [] }
+            let said = DecisionSaidTexts(briefingItems ?? [])
+            return items.allSatisfy(said.contains) ? nil : items
+        }
+
+        let splitsProblem = [card.problemSolved, card.solutionSummary].contains { !DecisionSaidTexts.normalized($0).isEmpty }
+        texts = splitsProblem
+            ? [
+                unsaid(
+                    task.isPR
+                        ? String(localized: "Problem Fixed")
+                        : (task.isFeatureEval ? String(localized: "Requirement") : String(localized: "Reported Problem")),
+                    card.problemSolved
+                ),
+                unsaid(
+                    task.isPR ? String(localized: "Solution & Effect") : String(localized: "Findings & Outcome"),
+                    card.solutionSummary
+                )
+            ].compactMap { $0 }
+            : [unsaid(String(localized: "What Changed & Impact"), card.problemAndImpact)].compactMap { $0 }
+
+        let scopeText = DecisionSaidTexts.normalized(card.scopeSummary)
+        scope = scopeText.isEmpty
+            || card.scopeSummary == diffSummary?.statLabel
+            || scopeText == briefing.map { DecisionSaidTexts.normalized($0.scope) }
+            ? nil
+            : card.scopeSummary
+
+        verified = unsaid(card.verifiedHighlights, in: briefing?.verified)
+        gaps = unsaid(card.unverifiedGaps, in: briefing?.gaps)
+        caveats = unsaid(card.reviewCaveats, in: briefing?.tradeoffs) ?? []
+
+        let changedFiles = diffSummary.flatMap { $0.files.isEmpty ? nil : $0.files } ?? card.filesChanged
+        files = Set(changedFiles) == Set(briefing?.files ?? []) ? [] : changedFiles
+    }
+}
+
 private struct CICheckRowView: View {
     let check: CICheckItem
     let onOpen: (String) -> Void
@@ -3362,7 +3502,7 @@ private struct CICheckRowView: View {
             } label: {
                 row
                     .background(
-                        K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                        K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
                             .padding(4)
                     )
                     .contentShape(Rectangle())
@@ -3409,7 +3549,10 @@ private struct CICheckRowView: View {
 
             Spacer(minLength: 8)
 
-            K9StatusBadge(text: check.stateLabel, tone: check.tone)
+            Text(check.stateLabel)
+                .font(.k9(.meta))
+                .foregroundStyle(check.tone == .red ? K9Hue.red.textColor : K9TextColor.secondary)
+                .lineLimit(1)
 
             if url != nil {
                 Image(systemName: "arrow.up.right.square")
@@ -3481,7 +3624,7 @@ private struct RelatedPRRowView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                K9RowBackground(kind: .place, isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
                     .padding(4)
             )
             .contentShape(Rectangle())
@@ -3534,9 +3677,8 @@ private struct DraftReviewCard: View {
     }
 
     var body: some View {
-        K9CollapsibleSectionCard(
+        K9CollapsibleSection(
             title: String(localized: "GitHub Draft #\(String(draft.id)) · \(store.targetLabel(for: draft))"),
-            symbolName: "doc.text",
             isExpanded: isExpanded,
             reduceMotion: reduceMotion,
             onToggle: {
@@ -3557,20 +3699,22 @@ private struct DraftReviewCard: View {
                 K9MarkdownBody(markdown: draft.body)
                     .equatable()
                     .frame(maxWidth: K9Layout.readingWidth, alignment: .leading)
-                    .padding(K9Layout.wellInset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .k9WellSurface()
+                    .k9QuoteSurface()
 
                 if draft.status == .pending {
                     K9AdaptiveRow(alignment: .center, horizontalSpacing: 8, verticalSpacing: 8) {
-                        TextField(String(localized: "How to rewrite it (optional)"), text: $guidanceText)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.k9(.caption))
-                            .frame(minWidth: 160, maxWidth: .infinity)
-                            .k9Disabled(store.offlineReason, when: isRegenerating)
-                            .onSubmit {
-                                triggerRegenerate()
-                            }
+                        TextField(
+                            String(localized: "How to rewrite it (optional)"),
+                            text: $guidanceText,
+                            prompt: Text(String(localized: "How to rewrite it (optional)")).foregroundStyle(K9TextColor.tertiary)
+                        )
+                        .textFieldStyle(K9FieldStyle())
+                        .font(.k9(.caption))
+                        .frame(minWidth: 160, maxWidth: .infinity)
+                        .k9Disabled(store.offlineReason, when: isRegenerating)
+                        .onSubmit {
+                            triggerRegenerate()
+                        }
                     } trailing: {
                         Button {
                             triggerRegenerate()
@@ -3581,7 +3725,7 @@ private struct DraftReviewCard: View {
                                 isLoading: isRegenerating
                             )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.k9Filled)
                         .fixedSize(horizontal: true, vertical: false)
                         .k9Disabled(store.offlineReason, when: isRegenerating || store.isPerformingAction)
                     }
@@ -3601,7 +3745,7 @@ private struct DraftReviewCard: View {
                                     isLoading: store.isPerforming(.dismissDraft, on: draft.taskId)
                                 )
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.k9Filled)
                             .fixedSize()
                             .k9Disabled(store.offlineReason, when: store.isPerformingAction)
 
@@ -3610,15 +3754,15 @@ private struct DraftReviewCard: View {
                             } label: {
                                 K9ActionButtonLabel(title: String(localized: "Approve & Publish…"), symbolName: "paperplane.fill")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.k9Filled)
                             .fixedSize()
                             .k9Disabled(store.offlineReason, when: store.isPerformingAction)
                         }
                     }
                 }
             }
-            .controlSize(.small)
-            .padding(K9Layout.cardInset)
+            .padding(.horizontal, K9Layout.cardInset)
+            .padding(.top, 10)
         }
     }
 
@@ -3632,6 +3776,62 @@ private struct DraftReviewCard: View {
                 guidanceText = ""
             }
         }
+    }
+}
+
+private struct InspectorShaTag: View {
+    let sha: String
+
+    @State private var isCopied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(sha, forType: .string)
+            isCopied = true
+        } label: {
+            K9MetaTag(
+                text: String(sha.prefix(7)),
+                symbolName: isCopied ? "checkmark" : "number",
+                monospaced: true
+            )
+        }
+        .buttonStyle(K9TagButtonStyle())
+        .help("\(String(localized: "Copy")) \(sha)")
+        .task(id: isCopied) {
+            guard isCopied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            isCopied = false
+        }
+    }
+}
+
+private struct SideChatPillClearance: ViewModifier {
+    let store: K9Store
+    let trailingInset: CGFloat
+
+    func body(content: Content) -> some View {
+        content.padding(
+            .trailing,
+            store.isSideChatPillInActionBar ? store.sideChatPillWidth + 8 : -trailingInset
+        )
+    }
+}
+
+@Observable
+private final class OverviewScrollState {
+    var isScrolled = false
+}
+
+private struct InspectorTopFade: View {
+    let scroll: OverviewScrollState
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        K9EdgeFade(color: K9Surface.panelBackground(colorScheme))
+            .opacity(scroll.isScrolled ? 1 : 0)
+            .animation(K9Motion.hoverEase, value: scroll.isScrolled)
     }
 }
 
