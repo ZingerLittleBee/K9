@@ -508,6 +508,7 @@ public final class K9Store {
     public var settingsLoadError: String?
     var settingsScrollRequest: SettingsScrollTarget?
     public var editingDocumentProject: ProjectSummary?
+    var previewedFile: K9FilePreviewTarget?
     public var setupGuidePresented = false
     public var setupGuideStep: SetupGuideStep = .welcome
     public let projectDraftCenter = ProjectDraftCenter()
@@ -5495,6 +5496,140 @@ public final class K9Store {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    func candidateFileRoots(
+        taskId: String? = nil,
+        projectId: String? = nil,
+        workingDirectory: String? = nil
+    ) -> [URL] {
+        candidateFileRoots(
+            taskIds: taskId.map { [$0] } ?? [],
+            projectId: projectId,
+            workingDirectory: workingDirectory
+        )
+    }
+
+    func candidateFileRoots(
+        taskIds: [String],
+        projectId: String? = nil,
+        workingDirectory: String? = nil
+    ) -> [URL] {
+        var roots: [URL] = []
+        var seen: Set<String> = []
+        func appendPath(_ raw: String?) {
+            guard let raw else { return }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+            if seen.insert(url.path).inserted {
+                roots.append(url)
+            }
+        }
+
+        var taskProjectIds: [String] = []
+        for id in taskIds {
+            guard let task = task(for: id) else { continue }
+            appendPath(task.worktreePath)
+            appendPath(repo(for: task)?.repoPath)
+            if let pid = task.projectId {
+                taskProjectIds.append(pid)
+            }
+        }
+        appendPath(workingDirectory)
+        if let projectId, let project = projects.first(where: { $0.id == projectId }) {
+            for repo in project.repos {
+                appendPath(repo.repoPath)
+            }
+        }
+        for pid in taskProjectIds where pid != projectId {
+            if let project = projects.first(where: { $0.id == pid }) {
+                for repo in project.repos {
+                    appendPath(repo.repoPath)
+                }
+            }
+        }
+        for repo in scopeRepos {
+            appendPath(repo.repoPath)
+        }
+        for repo in allRepos {
+            appendPath(repo.repoPath)
+        }
+        return roots
+    }
+
+    func openFileInK9(_ target: K9FilePreviewTarget) {
+        guard FileManager.default.fileExists(atPath: target.url.path) else {
+            errorMessage = String(localized: "File not found.")
+            return
+        }
+        let mainWindow = NSApp.windows.first(where: { $0.isVisible && !$0.isSheet && $0.canBecomeMain })
+        if previewedFile == nil {
+            guard mainWindow?.attachedSheet == nil,
+                  editingDocumentProject == nil,
+                  !setupGuidePresented
+            else {
+                return
+            }
+        }
+        previewedFile = target
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func openPathInK9(_ rawPath: String, baseRoots: [URL], lineRange: K9FileLineRange? = nil) {
+        guard let resolved = K9AgentLinkResolver.resolvePathString(
+            rawPath,
+            baseRoots: baseRoots,
+            requireExisting: true
+        ) else {
+            errorMessage = String(localized: "File not found.")
+            return
+        }
+        let target: K9FilePreviewTarget
+        if let lineRange, resolved.lineRange == nil {
+            target = K9FilePreviewTarget(
+                url: resolved.url,
+                displayPath: resolved.displayPath,
+                lineRange: lineRange,
+                baseRoots: resolved.baseRoots
+            )
+        } else {
+            target = resolved
+        }
+        openFileInK9(target)
+    }
+
+    @discardableResult
+    func openAgentURL(
+        _ url: URL,
+        baseRoots: [URL],
+        onOpenTask: ((String) -> Void)? = nil,
+        onOpenView: ((String) -> Void)? = nil
+    ) -> Bool {
+        guard let resolved = K9AgentLinkResolver.resolveURL(url, baseRoots: baseRoots) else {
+            return true
+        }
+        switch resolved {
+        case .task(let taskId):
+            if let onOpenTask {
+                onOpenTask(taskId)
+            } else if let task = task(for: taskId) {
+                jumpToTaskDetail(task)
+            }
+            return true
+        case .view(let viewRaw):
+            onOpenView?(viewRaw)
+            return onOpenView != nil
+        case .file(let target):
+            openFileInK9(target)
+            return true
+        case .externalURL(let externalURL):
+            if !K9ExternalOpener.openExternalURL(externalURL) {
+                errorMessage = String(localized: "Couldn't open the link \(externalURL.absoluteString).")
+            }
+            return true
+        }
     }
 
     public func revealWorktreeInFinder(for task: TaskRecord) {

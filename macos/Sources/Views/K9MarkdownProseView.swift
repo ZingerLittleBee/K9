@@ -3,6 +3,7 @@ import SwiftUI
 
 private extension NSAttributedString.Key {
     static let k9QuoteBlockId = NSAttributedString.Key("K9MarkdownQuoteBlockId")
+    static let k9CodeLink = NSAttributedString.Key("K9MarkdownCodeLink")
 }
 
 struct K9MarkdownProseView: NSViewRepresentable {
@@ -10,6 +11,7 @@ struct K9MarkdownProseView: NSViewRepresentable {
     let textScalePercent: Int
     let colorScheme: ColorScheme
     let openURL: OpenURLAction
+    var linkContext: K9MarkdownLinkContext = K9MarkdownLinkContext()
 
     func makeCoordinator() -> Coordinator {
         Coordinator(openURL: openURL)
@@ -48,13 +50,24 @@ struct K9MarkdownProseView: NSViewRepresentable {
         textView.usesFindPanel = false
         textView.linkTextAttributes = Self.linkAttributes
         textView.unregisterDraggedTypes()
+        applyContext(to: textView)
         applyContent(to: textView, coordinator: context.coordinator)
         return textView
     }
 
     func updateNSView(_ nsView: K9MarkdownProseTextView, context: Context) {
         context.coordinator.openURL = openURL
+        applyContext(to: nsView)
         applyContent(to: nsView, coordinator: context.coordinator)
+    }
+
+    private func applyContext(to textView: K9MarkdownProseTextView) {
+        textView.baseRoots = linkContext.baseRoots
+        textView.onOpenURL = { url in
+            openURL(url)
+        }
+        textView.onOpenFileInK9 = linkContext.onOpenFileInK9
+        textView.onNotice = linkContext.onNotice
     }
 
     func sizeThatFits(
@@ -76,6 +89,7 @@ struct K9MarkdownProseView: NSViewRepresentable {
 
         textView.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         textView.quoteBarColor = K9Surface.strongBorderNSColor(colorScheme)
+        textView.codeLinkFillColor = K9Hue.blue.textNSColor.withAlphaComponent(colorScheme == .dark ? 0.14 : 0.10)
         textView.linkTextAttributes = Self.linkAttributes
 
         let attributed = K9MarkdownProseBuilder.build(
@@ -134,25 +148,41 @@ struct K9MarkdownProseView: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            let url: URL?
-            if let resolved = link as? URL {
-                url = resolved
-            } else if let raw = link as? String {
-                url = URL(string: raw)
-            } else {
-                url = nil
-            }
-            guard let url else { return false }
+            guard let url = K9MarkdownProseTextView.extractURL(from: link) else { return false }
             openURL(url)
             return true
         }
     }
 }
 
+private final class K9ProseMenuActionTarget: NSObject {
+    @objc func performAction(_ sender: NSMenuItem) {
+        guard let action = sender.representedObject as? () -> Void else { return }
+        action()
+    }
+}
+
 final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
     var quoteBarColor: NSColor = K9Surface.strongBorderNSColor(.dark)
+    var codeLinkFillColor: NSColor = K9Hue.blue.textNSColor.withAlphaComponent(0.12)
+    var baseRoots: [URL] = []
+    var onOpenURL: ((URL) -> Void)?
+    var onOpenFileInK9: ((K9FilePreviewTarget) -> Void)?
+    var onNotice: ((String) -> Void)?
+    private var menuActionTarget = K9ProseMenuActionTarget()
     private var outsideClickMonitor: Any?
     private var isMeasuring = false
+
+    static func extractURL(from link: Any) -> URL? {
+        if let resolved = link as? URL {
+            return resolved
+        }
+        if let raw = link as? String {
+            return URL(string: raw)
+                ?? raw.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:))
+        }
+        return nil
+    }
 
     deinit {
         removeOutsideClickMonitor()
@@ -249,11 +279,31 @@ final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let layoutManager, let textStorage, textStorage.length > 0 else {
+        guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else {
             return
         }
         let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
+        codeLinkFillColor.setFill()
+        textStorage.enumerateAttribute(.k9CodeLink, in: fullRange, options: []) { value, range, _ in
+            guard value != nil else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            layoutManager.enumerateEnclosingRects(
+                forGlyphRange: glyphRange,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: textContainer
+            ) { enclosingRect, _ in
+                let pillRect = NSRect(
+                    x: origin.x + enclosingRect.minX - 2,
+                    y: origin.y + enclosingRect.minY + 1,
+                    width: enclosingRect.width + 4,
+                    height: max(1, enclosingRect.height - 2)
+                )
+                guard pillRect.intersects(rect) else { return }
+                NSBezierPath(roundedRect: pillRect, xRadius: K9Radius.mark, yRadius: K9Radius.mark).fill()
+            }
+        }
         quoteBarColor.setFill()
         textStorage.enumerateAttribute(.k9QuoteBlockId, in: fullRange, options: []) { value, range, _ in
             guard value != nil else { return }
@@ -275,6 +325,181 @@ final class K9MarkdownProseTextView: NSTextView, NSLayoutManagerDelegate {
             guard barRect.intersects(rect) else { return }
             NSBezierPath(roundedRect: barRect, xRadius: 1, yRadius: 1).fill()
         }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let baseMenu = super.menu(for: event)
+        guard let url = linkURL(at: event),
+              let resolved = K9AgentLinkResolver.resolveURL(url, baseRoots: baseRoots)
+        else {
+            return baseMenu
+        }
+
+        let menu = baseMenu ?? NSMenu()
+        var prependItems: [NSMenuItem] = []
+
+        switch resolved {
+        case .file(let target):
+            prependItems.append(makeMenuItem(title: String(localized: "Open in K9")) { [weak self] in
+                if let onOpenFileInK9 = self?.onOpenFileInK9 {
+                    onOpenFileInK9(target)
+                } else {
+                    self?.onOpenURL?(url)
+                }
+            })
+            prependItems.append(makeMenuItem(title: String(localized: "Open Externally")) {
+                K9ExternalOpener.openExternally(target.url)
+            })
+            let apps = K9ExternalOpener.installedApps(for: target.url)
+            if !apps.isEmpty {
+                let openWithItem = NSMenuItem(title: String(localized: "Open With"), action: nil, keyEquivalent: "")
+                let submenu = NSMenu(title: String(localized: "Open With"))
+                for app in apps {
+                    let appItem = makeMenuItem(title: app.name) {
+                        K9ExternalOpener.open(target.url, withApplication: app.url)
+                    }
+                    let rawIcon = NSWorkspace.shared.icon(forFile: app.url.path)
+                    let icon = (rawIcon.copy() as? NSImage) ?? rawIcon
+                    icon.size = NSSize(width: 16, height: 16)
+                    appItem.image = icon
+                    submenu.addItem(appItem)
+                }
+                openWithItem.submenu = submenu
+                prependItems.append(openWithItem)
+            }
+            prependItems.append(makeMenuItem(title: String(localized: "Reveal in Finder")) {
+                K9ExternalOpener.revealInFinder(target.url)
+            })
+            prependItems.append(makeMenuItem(title: String(localized: "Copy Path")) { [weak self] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(target.url.path, forType: .string)
+                self?.onNotice?(String(localized: "Copied path"))
+            })
+        case .externalURL(let externalURL):
+            let scheme = externalURL.scheme?.lowercased() ?? ""
+            let isWeb = scheme == "http" || scheme == "https"
+            let openTitle = isWeb ? String(localized: "Open in Browser") : String(localized: "Open Link")
+            prependItems.append(makeMenuItem(title: openTitle) {
+                K9ExternalOpener.openExternalURL(externalURL)
+            })
+            prependItems.append(makeMenuItem(title: String(localized: "Copy Link")) { [weak self] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(externalURL.absoluteString, forType: .string)
+                self?.onNotice?(String(localized: "Copied link"))
+            })
+        case .task, .view:
+            return baseMenu
+        }
+
+        guard !prependItems.isEmpty else { return baseMenu }
+        Self.removeDefaultLinkItems(from: menu)
+        if !menu.items.isEmpty {
+            prependItems.append(.separator())
+        }
+        for (offset, item) in prependItems.enumerated() {
+            menu.insertItem(item, at: offset)
+        }
+        return menu
+    }
+
+    private static func removeDefaultLinkItems(from menu: NSMenu) {
+        for item in menu.items.reversed() where isDefaultLinkMenuItem(item) {
+            menu.removeItem(item)
+        }
+        while let first = menu.items.first, first.isSeparatorItem {
+            menu.removeItem(first)
+        }
+        while let last = menu.items.last, last.isSeparatorItem {
+            menu.removeItem(last)
+        }
+        var previousWasSeparator = false
+        for item in menu.items {
+            if item.isSeparatorItem {
+                if previousWasSeparator {
+                    menu.removeItem(item)
+                } else {
+                    previousWasSeparator = true
+                }
+            } else {
+                previousWasSeparator = false
+            }
+        }
+    }
+
+    private static func isDefaultLinkMenuItem(_ item: NSMenuItem) -> Bool {
+        if let action = item.action {
+            let selectorName = NSStringFromSelector(action).lowercased()
+            if selectorName.contains("link")
+                || selectorName.contains("openwith")
+                || selectorName.contains("openurl")
+                || selectorName.contains("readinglist")
+            {
+                return true
+            }
+        }
+        if let identifier = item.identifier?.rawValue.lowercased(),
+           identifier.contains("link")
+            || identifier.contains("openwith")
+            || identifier.contains("readinglist")
+        {
+            return true
+        }
+        if let submenu = item.submenu {
+            if let submenuId = submenu.identifier?.rawValue.lowercased(),
+               submenuId.contains("openwith") || submenuId.contains("link")
+            {
+                return true
+            }
+            if submenu.items.contains(where: isDefaultLinkMenuItem) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func makeMenuItem(title: String, action: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: title,
+            action: #selector(K9ProseMenuActionTarget.performAction(_:)),
+            keyEquivalent: ""
+        )
+        item.target = menuActionTarget
+        item.representedObject = action
+        return item
+    }
+
+    private func linkURL(at event: NSEvent) -> URL? {
+        guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else {
+            return nil
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let containerPoint = NSPoint(
+            x: point.x - textContainerOrigin.x,
+            y: point.y - textContainerOrigin.y
+        )
+        var fraction: CGFloat = 0
+        let glyphIndex = layoutManager.glyphIndex(
+            for: containerPoint,
+            in: textContainer,
+            fractionOfDistanceThroughGlyph: &fraction
+        )
+        guard glyphIndex < layoutManager.numberOfGlyphs else {
+            return nil
+        }
+        let glyphRect = layoutManager.boundingRect(
+            forGlyphRange: NSRange(location: glyphIndex, length: 1),
+            in: textContainer
+        )
+        guard glyphRect.insetBy(dx: -4, dy: -2).contains(containerPoint) else {
+            return nil
+        }
+        let charIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        guard charIndex < textStorage.length,
+              let rawLink = textStorage.attribute(.link, at: charIndex, effectiveRange: nil)
+        else {
+            return nil
+        }
+        return Self.extractURL(from: rawLink)
     }
 
     func layoutManager(
@@ -590,6 +815,9 @@ private enum K9MarkdownProseBuilder {
             }
             if let link = run.link {
                 attributes[.link] = link
+                if intent.contains(.code) {
+                    attributes[.k9CodeLink] = true
+                }
             }
             output.append(NSAttributedString(string: chunk, attributes: attributes))
         }

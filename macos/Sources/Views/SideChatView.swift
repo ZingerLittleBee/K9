@@ -1260,6 +1260,7 @@ private struct SideChatPanel: View {
                 sessionId: conversation.sessionId,
                 compact: true,
                 suppressInlineApprovals: true,
+                workingDirectory: store.terminalManager.activeSession?.viewState.workingDirectory,
                 columnWidth: width,
                 horizontalPadding: gutter,
                 topPadding: 12,

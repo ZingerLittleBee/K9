@@ -84,9 +84,10 @@ struct WorkbenchReportText: Hashable {
         }
     }
 
-    static func inline(_ markdown: String, codeFont: Font? = nil) -> AttributedString {
+    static func inline(_ markdown: String, codeFont: Font? = nil, baseRoots: [URL] = []) -> AttributedString {
+        let prepared = K9AgentLinkResolver.linkifyMarkdown(markdown, baseRoots: baseRoots) { _ in nil }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var text = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        var text = (try? AttributedString(markdown: prepared, options: options)) ?? AttributedString(prepared)
         guard let codeFont else { return text }
         let codeRanges = text.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
         for range in codeRanges {
