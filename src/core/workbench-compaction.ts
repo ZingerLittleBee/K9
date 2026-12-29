@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   getCurrentSystemMessage,
+  getCurrentTools,
   isContextOverflow,
   isRecoverableLength,
   type Api,
@@ -9,6 +10,7 @@ import {
   type Model,
   type SystemMessage,
   type ToolResultMessage,
+  type Usage,
   type UserMessage,
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
@@ -42,6 +44,14 @@ const STAGE1_RATIO = 0.85;
 const MIN_EMPIRICAL_CEILING = 16_000;
 const FALLBACK_SUMMARIZER_SYSTEM =
   "You summarize earlier turns of a K9 Workbench conversation into a concise, accurate handoff checkpoint. Never invent facts, IDs, file paths, or decisions.";
+const ZERO_USAGE: Usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
 
 const empiricalCeilings = new Map<string, number>();
 
@@ -244,12 +254,33 @@ function foldToolResult(message: ToolResultMessage, now: number): ToolResultMess
   };
 }
 
+function freshTimestampAfter(messages: AgentMessage[]): number {
+  let latest = 0;
+  for (const message of messages) {
+    if (typeof message.timestamp === "number" && message.timestamp > latest) {
+      latest = message.timestamp;
+    }
+  }
+  return Math.max(Date.now(), latest + 1);
+}
+
+function invalidatePrePruneUsage(messages: AgentMessage[]): AgentMessage[] {
+  if (messages.length === 0) {
+    return messages;
+  }
+  const fresh = freshTimestampAfter(messages);
+  if (messages[0].role !== "assistant") {
+    return [{ ...messages[0], timestamp: fresh }, ...messages.slice(1)];
+  }
+  return messages.map((message) => (message.role === "assistant" ? { ...message, usage: ZERO_USAGE } : message));
+}
+
 function foldOldToolResults(
   nonSystem: AgentMessage[],
   splitIndex: number
 ): { messages: AgentMessage[]; folded: boolean } {
   let folded = false;
-  const now = Date.now();
+  const now = freshTimestampAfter(nonSystem);
   const next = nonSystem.map((message, index) => {
     if (index >= splitIndex || message.role !== "toolResult") {
       return message;
@@ -447,6 +478,7 @@ async function callSummarizer(
     return { text: null, overflow: false, aborted: false };
   }
   const provider = { ...current, type: choice.provider.type, auth: choice.provider.auth, model: choice.provider.model };
+  const hasTools = getCurrentTools(messages).length > 0;
   try {
     const response = await models.completeSimple(
       choice.model,
@@ -454,9 +486,8 @@ async function callSummarizer(
       {
         apiKey: choice.apiKey,
         maxTokens: COMPACT_MAX_OUTPUT_TOKENS,
-        reasoning: "off",
         identity: { attribution: null },
-        toolChoice: "none" as const,
+        ...(hasTools ? { toolChoice: "none" as const } : {}),
         signal,
       }
     );
@@ -622,7 +653,7 @@ function buildCompactedResult(
     role: "k9_compaction",
     summary,
     compacted_count: compactedCount,
-    timestamp: Date.now(),
+    timestamp: freshTimestampAfter(keptTail),
   };
   const nonSystem: AgentMessage[] = [checkpoint, ...keptTail];
   return {
@@ -669,12 +700,11 @@ function pruneOldestTurns(
   const checkpoint = nonSystem[0]?.role === "k9_compaction" ? nonSystem[0] : null;
   let best: AgentMessage[] | null = null;
   for (const start of candidateStarts) {
-    const withCheckpoint =
-      checkpoint && start > 1
-        ? [{ ...checkpoint, timestamp: Date.now() }, ...nonSystem.slice(start)]
-        : nonSystem.slice(start);
-    const est = estimateTranscriptTokens(baselineSystem, withCheckpoint, convertToLlm);
-    best = withCheckpoint;
+    const candidate = invalidatePrePruneUsage(
+      checkpoint && start > 1 ? [checkpoint, ...nonSystem.slice(start)] : nonSystem.slice(start)
+    );
+    const est = estimateTranscriptTokens(baselineSystem, candidate, convertToLlm);
+    best = candidate;
     if (est <= targetTokens) {
       break;
     }
@@ -682,7 +712,7 @@ function pruneOldestTurns(
 
   if (best && checkpoint && estimateTranscriptTokens(baselineSystem, best, convertToLlm) > targetTokens) {
     const lastStart = candidateStarts[candidateStarts.length - 1];
-    const withoutCheckpoint = nonSystem.slice(lastStart);
+    const withoutCheckpoint = invalidatePrePruneUsage(nonSystem.slice(lastStart));
     if (withoutCheckpoint.length > 0) {
       best = withoutCheckpoint;
     }

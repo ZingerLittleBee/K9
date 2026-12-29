@@ -5731,7 +5731,10 @@ async function recoverFromOverflow(
     if (outcome.kind === "compacted" || outcome.kind === "pruned" || outcome.kind === "folded") {
       syncCompactedHistory(run, agent, outcome.messages, outcome.nonSystem);
       if (outcome.kind === "compacted" || outcome.kind === "pruned") {
+        run.proactiveCompactionsThisTurn += 1;
         emitCompactedNotice(run);
+      } else if (outcome.usedLlm) {
+        run.proactiveCompactionsThisTurn += 1;
       }
       setActivity(run, "thinking");
       return true;
