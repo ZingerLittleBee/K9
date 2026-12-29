@@ -44086,23 +44086,6 @@
         }
       }
     },
-    "Summarize earlier messages to keep the conversation focused": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Summarize earlier messages to keep the conversation focused"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "整理较早的消息，保持对话聚焦"
-          }
-        }
-      }
-    },
     "Nothing earlier to summarize yet.": {
       "extractionState": "manual",
       "localizations": {

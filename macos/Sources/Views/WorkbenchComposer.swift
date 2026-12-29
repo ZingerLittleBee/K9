@@ -957,8 +957,8 @@ struct WorkbenchComposer: View {
     }
 
     private var submitButton: some View {
-        let sendsNow = isBusy && queued != nil
-        let queues = isBusy && !sendsNow
+        let sendsNow = isBusy && !isCompacting && queued != nil
+        let queues = isBusy && !isCompacting && !sendsNow
         return K9ComposerActionButton(
             role: .submit,
             symbolName: queues ? "text.append" : "arrow.up",
@@ -966,7 +966,7 @@ struct WorkbenchComposer: View {
             shortcut: "⏎",
             help: submitHelp,
             isLoading: store.isSendingWorkbenchMessage,
-            disabledReason: store.offlineReason
+            disabledReason: store.offlineReason ?? (isCompacting ? String(localized: "Summarizing earlier messages…") : nil)
         ) {
             submit(now: sendsNow)
         }
@@ -974,7 +974,7 @@ struct WorkbenchComposer: View {
     }
 
     private var submitHelp: String? {
-        guard isBusy else { return nil }
+        guard isBusy && !isCompacting else { return nil }
         return queued == nil ? String(localized: "Queue this message (⏎), or send it now (⌘⏎).") : sendNowHelp
     }
 
@@ -1139,7 +1139,7 @@ struct WorkbenchComposer: View {
             if !isBusy {
                 list.append(WorkbenchCommand(
                     id: "compact",
-                    title: String(localized: "Summarize earlier messages to keep the conversation focused"),
+                    title: String(localized: "Summarize Earlier Messages"),
                     action: .compact(nil)
                 ))
                 list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), action: .archive))
