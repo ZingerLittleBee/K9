@@ -10,11 +10,13 @@ import {
 } from "@earendil-works/pi-agent-core";
 import {
   createInitialSystemMessage,
+  getCurrentSystemMessage,
   toToolDeclaration,
   type Api,
   type AssistantMessage,
   type Message,
   type Model,
+  type SystemMessage,
   type Tool,
   type ToolCall,
   type Usage,
@@ -165,6 +167,7 @@ import type {
   WorkbenchAction,
   WorkbenchActionState,
   WorkbenchActivity,
+  WorkbenchContextUsage,
   WorkbenchEventCode,
   WorkbenchMessage,
   WorkbenchNoticeCode,
@@ -212,6 +215,7 @@ import {
   compactProactively,
   compactReactively,
   isRetryableOverflowMessage,
+  measureWorkbenchContext,
   recordEmpiricalCeiling,
   trimHistoryBounded,
 } from "./workbench-compaction";
@@ -283,6 +287,7 @@ export interface WorkbenchSessionView {
   status: WorkbenchSessionRecord["status"];
   messages: WorkbenchMessage[];
   plan: WorkbenchPlanStep[];
+  context: WorkbenchContextUsage | null;
 }
 
 export interface WorkbenchCompactResult {
@@ -556,6 +561,7 @@ const EMPTY_USAGE: Usage = {
 
 let messageCounter = 0;
 const activities = new Map<string, WorkbenchActivity>();
+const sessionContexts = new Map<string, WorkbenchContextUsage | null>();
 const liveRuns = new Map<string, LiveRun>();
 const manualCompactions = new Map<string, AbortController>();
 const sendingSessions = new Map<string, WorkbenchEventMessage[]>();
@@ -788,6 +794,7 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
         pending_actions: pending.get(row.id) ?? 0,
         open_questions: questions ?? 0,
         usage: usage.get(row.id) ?? null,
+        context: sessionContexts.get(row.id) ?? null,
       };
     }),
   };
@@ -796,6 +803,8 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
 export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId: string): WorkbenchSessionView {
   const session = requireSession(db, sessionId);
   const project = session.project_id ? findProject(config, session.project_id) : null;
+  const history = restoreHistory(session.history_json);
+  const context = computeSessionContext(config, db, session.id, project ? project.id : null, history);
   return {
     id: session.id,
     project_id: project ? project.id : null,
@@ -803,6 +812,7 @@ export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId:
     status: session.status,
     messages: parseArray<WorkbenchMessage>(session.messages_json).map(viewMessage),
     plan: parseArray<WorkbenchPlanStep>(session.plan_json),
+    context,
   };
 }
 
@@ -814,6 +824,7 @@ export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, a
   db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
   if (archived) {
     clearEmpiricalCeiling(sessionId);
+    sessionContexts.delete(sessionId);
     saveWatches(db, loadWatches(db).filter((watch) => watch.session_id !== sessionId));
     closeActions(db, session, (action) => {
       if (action.state !== "pending") return null;
@@ -4997,7 +5008,7 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
 function buildBaselineSystemPrompt(
   config: K9Config,
   projectId: string | null,
-  host: WorkbenchHost
+  host: Pick<WorkbenchHost, "db" | "log" | "isPaused">
 ): { project: ProjectConfig | null; systemPrompt: string } {
   const project = projectId ? findProject(config, projectId) : null;
   const only = config.projects.length === 1 ? config.projects[0] : null;
@@ -5009,6 +5020,67 @@ function buildBaselineSystemPrompt(
     enabledSkills(config)
   );
   return { project, systemPrompt };
+}
+
+function buildBaselineSystemMessage(
+  config: K9Config,
+  db: K9Database,
+  projectId: string | null,
+  host?: Pick<WorkbenchHost, "db" | "log" | "isPaused">
+): SystemMessage | null {
+  const notesHost = host ?? { db, log: () => {}, isPaused: () => false };
+  const { systemPrompt } = buildBaselineSystemPrompt(config, projectId, notesHost);
+  return createInitialSystemMessage(systemPrompt, agentToolDeclarations(config, db)) ?? null;
+}
+
+function recordSessionContext(
+  sessionId: string,
+  history: AgentMessage[],
+  baselineSystem: SystemMessage | null,
+  model: Model<Api> | null
+): WorkbenchContextUsage | null {
+  const usage = model
+    ? measureWorkbenchContext(history, baselineSystem, model, sessionId, convertToLlm, MAX_OUTPUT_TOKENS)
+    : null;
+  sessionContexts.set(sessionId, usage);
+  return usage;
+}
+
+function updateRunContext(run: LiveRun, messages?: AgentMessage[]): void {
+  if (!run.model) {
+    return;
+  }
+  const source = messages ?? run.agent?.state.messages ?? run.conversation.history;
+  const baselineSystem = getCurrentSystemMessage(source) ?? null;
+  recordSessionContext(run.conversation.id, source, baselineSystem, run.model);
+}
+
+function computeSessionContext(
+  config: K9Config,
+  db: K9Database,
+  sessionId: string,
+  projectId: string | null,
+  history: AgentMessage[],
+  host?: Pick<WorkbenchHost, "db" | "log" | "isPaused">
+): WorkbenchContextUsage | null {
+  const run = liveRuns.get(sessionId);
+  if (run?.model && run.agent) {
+    const nonSystem = history.filter((message) => message.role !== "system");
+    const baselineSystem = nonSystem.length > 0 ? (getCurrentSystemMessage(run.agent.state.messages) ?? null) : null;
+    return recordSessionContext(sessionId, nonSystem, baselineSystem, run.model);
+  }
+  let liveConfig: K9Config;
+  let model: Model<Api>;
+  try {
+    liveConfig = currentConfig(config);
+    model = resolveAgentModel(liveConfig).model;
+  } catch {
+    sessionContexts.set(sessionId, null);
+    return null;
+  }
+  const nonSystem = history.filter((message) => message.role !== "system");
+  const baselineSystem = nonSystem.length > 0 ? buildBaselineSystemMessage(liveConfig, db, projectId, host) : null;
+  return recordSessionContext(sessionId, nonSystem, baselineSystem, model);
 }
 
 export function repoToolSpec(name: "list_repo_files" | "read_repo_file" | "search_repo" | "run_git_read"): {
@@ -5243,6 +5315,7 @@ function persist(run: LiveRun): void {
     run.conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
   saveConversation(run.host.db, run.conversation);
+  updateRunContext(run);
 }
 
 function announceEvent(run: LiveRun, event: WorkbenchEventMessage): void {
@@ -5295,6 +5368,7 @@ function syncCompactedHistory(
   run.conversation.history = nonSystem;
   run.inputIndex = resolveInputIndex(nonSystem, run);
   saveConversation(run.host.db, run.conversation);
+  updateRunContext(run, messages);
 }
 
 function emitCompactedNotice(run: LiveRun): void {
@@ -5547,6 +5621,8 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         persist(run);
         run.host.changed(false);
         clearStream(run, persistedId);
+      } else {
+        updateRunContext(run);
       }
       break;
     case "tool_execution_start": {
@@ -5656,6 +5732,7 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
         proactiveCompactionsThisTurn: run.proactiveCompactionsThisTurn,
       });
       if (outcome.kind === "none" || outcome.kind === "aborted") {
+        updateRunContext(run, context.messages);
         if (activities.get(run.conversation.id)?.phase === "compacting") {
           setActivity(run, "thinking");
         }
@@ -5821,6 +5898,7 @@ async function execute(run: LiveRun): Promise<void> {
   }
   const agent = createAgent(run, config, choice, systemPrompt);
   run.agent = agent;
+  updateRunContext(run);
   await agent.continue();
   while (!run.stopped) {
     if (run.retryableOverflow) {
@@ -5889,6 +5967,8 @@ function settle(run: LiveRun): void {
   const unanswered = leftovers.filter((message) => run.steered.has(message));
   const next = run.stopped ? undefined : unanswered.pop();
   conversation.history.push(...unanswered, ...run.notes);
+  const baselineSystem = run.agent ? (getCurrentSystemMessage(run.agent.state.messages) ?? null) : null;
+  const model = run.model;
   run.agent = null;
   run.model = null;
   run.compactionAbort = null;
@@ -5897,6 +5977,7 @@ function settle(run: LiveRun): void {
   liveRuns.delete(conversation.id);
   activities.delete(conversation.id);
   saveConversation(host.db, conversation);
+  recordSessionContext(conversation.id, conversation.history, baselineSystem, model);
   host.changed(false);
   if (next) {
     launch(host, conversation, next, run.steered.get(next) ?? null);
@@ -5958,6 +6039,14 @@ function launch(
     turn_started_at: run.turnStartedAt,
   });
   saveConversation(host.db, conversation);
+  computeSessionContext(
+    host.currentConfig(),
+    host.db,
+    conversation.id,
+    conversation.projectId,
+    conversation.history,
+    host
+  );
   run.inputIndex = resolveInputIndex(conversation.history, run);
   host.changed(false);
   void execute(run)
@@ -6065,6 +6154,7 @@ export async function compactWorkbenchSession(
     activities.delete(sessionId);
     activityShown = false;
     saveConversation(db, latest);
+    recordSessionContext(sessionId, latest.history, baselineSystem ?? null, choice.model);
     host.changed(false);
     host.stream?.({
       session_id: sessionId,
@@ -6320,6 +6410,14 @@ function addQuietNote(host: WorkbenchHost, sessionId: string, note: WorkbenchEve
   const conversation = loadConversation(session);
   conversation.history.push(note);
   saveConversation(host.db, conversation);
+  computeSessionContext(
+    host.currentConfig(),
+    host.db,
+    conversation.id,
+    conversation.projectId,
+    conversation.history,
+    host
+  );
 }
 
 function carriedTasks(messages: WorkbenchMessage[]): string[] {

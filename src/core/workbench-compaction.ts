@@ -18,7 +18,7 @@ import { currentConfig, type AgentModelChoice } from "./agent-model";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import { models } from "./pi-models";
 import { redactSecrets } from "./secret-guard";
-import type { K9Config, WorkbenchAction } from "./types";
+import type { K9Config, WorkbenchAction, WorkbenchContextUsage } from "./types";
 import { budgetBlockReason, recordApiUsage, tokenUsageFromPi, type UsageContext } from "./usage";
 
 export interface WorkbenchCompactionMessage {
@@ -41,6 +41,7 @@ export const OLD_TOOL_RESULT_MAX_CHARS = 2000;
 export const FALLBACK_HISTORY_LIMIT = 80;
 export const COMPACTED_NOTICE_TEXT = "Earlier messages were summarized to keep the conversation going.";
 
+const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
 const STAGE1_RATIO = 0.85;
 const MIN_EMPIRICAL_CEILING = 16_000;
 const MANUAL_FOCUS_MAX_CHARS = 1000;
@@ -165,6 +166,39 @@ export function compactionThresholds(contextWindow: number, maxOutputTokens: num
   const foldTokens = Math.floor(triggerTokens * STAGE1_RATIO);
   const keepRecentTokens = Math.min(24_000, Math.floor(Math.min(contextWindow, MAX_TRIGGER_TOKENS) * 0.25));
   return { contextWindow, reserveTokens, triggerTokens, foldTokens, keepRecentTokens };
+}
+
+export function measureWorkbenchContext(
+  history: AgentMessage[],
+  baselineSystem: SystemMessage | null,
+  model: Model<Api>,
+  sessionId: string,
+  convertToLlm: (messages: AgentMessage[]) => Message[],
+  maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
+): WorkbenchContextUsage | null {
+  const windowTokens = effectiveContextWindow(sessionId, model.contextWindow);
+  const thresholds = compactionThresholds(windowTokens, maxOutputTokens);
+  if (!thresholds || windowTokens <= 0 || thresholds.triggerTokens <= 0) {
+    return null;
+  }
+  const roundedWindow = Math.round(windowTokens);
+  const roundedTrigger = Math.round(thresholds.triggerTokens);
+  const nonSystem = history.filter((message) => message.role !== "system");
+  if (nonSystem.length === 0) {
+    return {
+      tokens: 0,
+      trigger_tokens: roundedTrigger,
+      window_tokens: roundedWindow,
+    };
+  }
+  const effectiveBaseline = baselineSystem ?? getCurrentSystemMessage(history);
+  const estimated = estimateTranscriptTokens(effectiveBaseline, nonSystem, convertToLlm);
+  const tokens = Number.isFinite(estimated) ? Math.max(0, Math.round(estimated)) : 0;
+  return {
+    tokens,
+    trigger_tokens: roundedTrigger,
+    window_tokens: roundedWindow,
+  };
 }
 
 export function isRetryableOverflowMessage(

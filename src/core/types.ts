@@ -1203,6 +1203,12 @@ export interface WorkbenchActivity {
   turn_started_at: string;
 }
 
+export interface WorkbenchContextUsage {
+  tokens: number;
+  trigger_tokens: number;
+  window_tokens: number;
+}
+
 export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   busy: boolean;
   activity: WorkbenchActivity | null;
@@ -1210,6 +1216,7 @@ export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   pending_actions: number;
   open_questions: number;
   usage: ApiUsageTotals | null;
+  context: WorkbenchContextUsage | null;
 }
 
 export interface WorkbenchState {
