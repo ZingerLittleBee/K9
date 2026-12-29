@@ -946,6 +946,10 @@ export async function compactReactively(params: ReactiveCompactionParams): Promi
   return { kind: "none", usedLlm, usedPrune };
 }
 
+function isCompletedAssistantMessage(message: AgentMessage): boolean {
+  return message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted";
+}
+
 export function canCompactManually(messages: AgentMessage[]): boolean {
   const nonSystem = messages.filter((message) => message.role !== "system");
   if (nonSystem.length === 0) {
@@ -953,9 +957,9 @@ export function canCompactManually(messages: AgentMessage[]): boolean {
   }
   if (nonSystem[0].role === "k9_compaction") {
     const after = nonSystem.slice(1);
-    return after.some((message) => message.role === "assistant");
+    return after.some(isCompletedAssistantMessage);
   }
-  return nonSystem.some((message) => message.role === "assistant");
+  return nonSystem.some(isCompletedAssistantMessage);
 }
 
 function estimateMessagesTokens(

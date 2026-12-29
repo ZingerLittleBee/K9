@@ -6035,7 +6035,7 @@ export async function compactWorkbenchSession(
         activityShown = true;
         activities.set(sessionId, {
           phase: "compacting",
-          step: 1,
+          step: 0,
           started_at: startedAt,
           turn_started_at: startedAt,
         });
@@ -6070,7 +6070,7 @@ export async function compactWorkbenchSession(
       session_id: sessionId,
       phase: "clear",
       text: "",
-      step: 1,
+      step: 0,
       persisted_message_id: entry.id,
     });
     return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: true };
@@ -6083,7 +6083,7 @@ export async function compactWorkbenchSession(
         session_id: sessionId,
         phase: "clear",
         text: "",
-        step: 1,
+        step: 0,
       });
     }
     const deferred = sendingSessions.get(sessionId) ?? [];
