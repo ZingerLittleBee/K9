@@ -1328,6 +1328,7 @@ export const IPC_ACTIONS = [
   "workbench_send",
   "workbench_get_session",
   "workbench_stop",
+  "workbench_compact",
   "workbench_archive",
   "workbench_unarchive",
   "workbench_rename",

@@ -153,6 +153,7 @@ import { K9_VERSION } from "./version";
 import {
   checkWorkbenchWatches,
   closeWorkbenchQuestion,
+  compactWorkbenchSession,
   expireWorkbenchActions,
   getWorkbenchSession,
   hasWorkbenchWatches,
@@ -2377,6 +2378,19 @@ export async function runServerDaemon(): Promise<void> {
             case "workbench_stop": {
               const sessionId = String(req.payload?.session_id || "");
               sendResp(true, { stopping: stopWorkbenchSession(sessionId) });
+              break;
+            }
+            case "workbench_compact": {
+              const sessionId = String(req.payload?.session_id || "");
+              const focus = typeof req.payload?.focus === "string" ? req.payload.focus : undefined;
+              const result = await compactWorkbenchSession(
+                db,
+                readConfig() ?? lastValidConfig,
+                workbenchHost,
+                sessionId,
+                focus
+              );
+              sendResp(true, result, undefined, buildSnapshot());
               break;
             }
             case "workbench_archive":

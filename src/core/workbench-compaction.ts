@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { currentConfig, type AgentModelChoice } from "./agent-model";
-import { DEMO_MODE } from "./demo";
+import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import { models } from "./pi-models";
 import { redactSecrets } from "./secret-guard";
 import type { K9Config, WorkbenchAction } from "./types";
@@ -36,12 +36,14 @@ declare module "@earendil-works/pi-agent-core" {
 
 export const MAX_TRIGGER_TOKENS = 400_000;
 export const COMPACT_MAX_OUTPUT_TOKENS = 3072;
+export const MANUAL_KEEP_RECENT_TOKENS = 8_000;
 export const OLD_TOOL_RESULT_MAX_CHARS = 2000;
 export const FALLBACK_HISTORY_LIMIT = 80;
 export const COMPACTED_NOTICE_TEXT = "Earlier messages were summarized to keep the conversation going.";
 
 const STAGE1_RATIO = 0.85;
 const MIN_EMPIRICAL_CEILING = 16_000;
+const MANUAL_FOCUS_MAX_CHARS = 1000;
 const FALLBACK_SUMMARIZER_SYSTEM =
   "You summarize earlier turns of a K9 Workbench conversation into a concise, accurate handoff checkpoint. Never invent facts, IDs, file paths, or decisions.";
 const ZERO_USAGE: Usage = {
@@ -63,21 +65,36 @@ export interface CompactionThresholds {
   keepRecentTokens: number;
 }
 
-export interface CompactionParams {
+interface SummaryParams {
   sessionId: string;
   projectId: string | null;
   config: K9Config;
   choice: AgentModelChoice;
-  maxOutputTokens: number;
-  contextMessages: AgentMessage[];
-  protectedStartIndex: number;
   threadState: string;
   pendingActions: WorkbenchAction[];
   convertToLlm: (messages: AgentMessage[]) => Message[];
   log: (message: string) => void;
-  onStartCompacting: () => void;
   signal?: AbortSignal;
+  focus?: string;
 }
+
+export interface CompactionParams extends SummaryParams {
+  maxOutputTokens: number;
+  contextMessages: AgentMessage[];
+  protectedStartIndex: number;
+  onStartCompacting: () => void;
+}
+
+export interface ManualCompactionParams extends SummaryParams {
+  contextMessages: AgentMessage[];
+  onStartCompacting: () => void;
+}
+
+export type ManualCompactionResult =
+  | { kind: "skipped" }
+  | { kind: "aborted" }
+  | { kind: "failed"; error: string }
+  | { kind: "compacted"; messages: AgentMessage[]; nonSystem: AgentMessage[]; compactedCount: number };
 
 export interface ProactiveCompactionParams extends CompactionParams {
   proactiveCompactionsThisTurn: number;
@@ -391,8 +408,28 @@ function formatPendingActions(actions: WorkbenchAction[]): string {
   )}`;
 }
 
-function buildSummaryInstruction(hasPriorSummary: boolean, threadState: string, pendingActions: WorkbenchAction[]): string {
+function normalizeFocus(focus?: string): string {
+  if (!focus) {
+    return "";
+  }
+  const trimmed = focus.trim();
+  if (!trimmed) {
+    return "";
+  }
+  return trimmed.length > MANUAL_FOCUS_MAX_CHARS ? trimmed.slice(0, MANUAL_FOCUS_MAX_CHARS).trim() : trimmed;
+}
+
+function buildSummaryInstruction(
+  hasPriorSummary: boolean,
+  threadState: string,
+  pendingActions: WorkbenchAction[],
+  focus?: string
+): string {
   const pendingBlock = formatPendingActions(pendingActions);
+  const normalizedFocus = normalizeFocus(focus);
+  const focusBlock = normalizedFocus
+    ? `Focus instructions from the maintainer (prioritize preserving these details): ${normalizedFocus}`
+    : "";
   return [
     hasPriorSummary
       ? "Update and merge the earlier [Conversation summary] with all subsequent messages above into one concise replacement summary so this conversation can continue cleanly without losing essential context. Drop details that were superseded."
@@ -403,6 +440,7 @@ function buildSummaryInstruction(hasPriorSummary: boolean, threadState: string, 
     "## Active Tasks / PRs / Files / IDs",
     "## Pending Actions & Open Questions",
     "Keep exact task IDs, PR/issue numbers, branch names, file paths, commit SHAs, pending confirmation action IDs/tool_call_ids, and open question IDs. Omit raw logs, long tool dumps, and resolved chatter.",
+    focusBlock,
     threadState,
     pendingBlock,
   ]
@@ -460,9 +498,9 @@ async function callSummarizer(
   messages: Message[],
   log: (message: string) => void,
   signal?: AbortSignal
-): Promise<{ text: string | null; overflow: boolean; aborted: boolean }> {
+): Promise<{ text: string | null; overflow: boolean; aborted: boolean; error?: string }> {
   if (DEMO_MODE) {
-    return { text: null, overflow: false, aborted: false };
+    return { text: null, overflow: false, aborted: false, error: demoUnavailableMessage("compaction") };
   }
   if (signal?.aborted) {
     return { text: null, overflow: false, aborted: true };
@@ -470,12 +508,12 @@ async function callSummarizer(
   const liveConfig = currentConfig(config);
   const current = liveConfig.dispatcher.providers[choice.name];
   if (!current) {
-    return { text: null, overflow: false, aborted: false };
+    return { text: null, overflow: false, aborted: false, error: `${choice.name} is no longer an API provider.` };
   }
   const blocked = budgetBlockReason(liveConfig, choice.name);
   if (blocked) {
     log(`Workbench compaction skipped (${choice.name}: ${blocked})`);
-    return { text: null, overflow: false, aborted: false };
+    return { text: null, overflow: false, aborted: false, error: `${choice.name}: ${blocked}` };
   }
   const provider = { ...current, type: choice.provider.type, auth: choice.provider.auth, model: choice.provider.model };
   const hasTools = getCurrentTools(messages).length > 0;
@@ -498,32 +536,34 @@ async function callSummarizer(
     }
     if (response.stopReason === "error") {
       const overflow = isContextOverflow(response, choice.model.contextWindow > 0 ? choice.model.contextWindow : undefined);
+      const error = response.errorMessage || "summarizer error";
       if (!overflow) {
-        log(`Workbench compaction failed: ${response.errorMessage || "summarizer error"}`);
+        log(`Workbench compaction failed: ${error}`);
       }
-      return { text: null, overflow, aborted: false };
+      return { text: null, overflow, aborted: false, error };
     }
     const text = extractText(response);
     if (!text) {
       log("Workbench compaction returned empty summary");
-      return { text: null, overflow: false, aborted: false };
+      return { text: null, overflow: false, aborted: false, error: "The model returned an empty summary." };
     }
     return { text: redactSecrets(text).text, overflow: false, aborted: false };
   } catch (err) {
     if (signal?.aborted) {
       return { text: null, overflow: false, aborted: true };
     }
-    log(`Workbench compaction failed: ${err instanceof Error ? err.message : String(err)}`);
-    return { text: null, overflow: false, aborted: false };
+    const error = err instanceof Error ? err.message : String(err);
+    log(`Workbench compaction failed: ${error}`);
+    return { text: null, overflow: false, aborted: false, error };
   }
 }
 
 async function summarizeChunked(
-  params: CompactionParams,
+  params: SummaryParams,
   toCompact: AgentMessage[],
   contextWindow: number,
   usageContext: UsageContext
-): Promise<{ summary: string | null; aborted: boolean }> {
+): Promise<{ summary: string | null; aborted: boolean; error?: string }> {
   const safeWindow = contextWindow > 0 ? contextWindow : 128_000;
   const chunkTokenBudget = Math.max(12_000, Math.floor((safeWindow - COMPACT_MAX_OUTPUT_TOKENS * 2) * 0.6));
   const chunkCharLimit = chunkTokenBudget * 3;
@@ -560,7 +600,8 @@ async function summarizeChunked(
     const instruction = buildSummaryInstruction(
       Boolean(runningSummary),
       params.threadState,
-      params.pendingActions
+      params.pendingActions,
+      params.focus
     );
     const promptText = [
       runningSummary ? `[Conversation summary]\n${runningSummary}` : "",
@@ -586,7 +627,7 @@ async function summarizeChunked(
       return { summary: null, aborted: true };
     }
     if (!outcome.text) {
-      return { summary: null, aborted: false };
+      return { summary: null, aborted: false, error: outcome.error };
     }
     runningSummary = outcome.text;
   }
@@ -594,11 +635,11 @@ async function summarizeChunked(
 }
 
 async function summarizePrefix(
-  params: CompactionParams,
+  params: SummaryParams,
   baselineSystem: SystemMessage | undefined,
   toCompact: AgentMessage[],
   contextWindow: number
-): Promise<{ summary: string | null; aborted: boolean }> {
+): Promise<{ summary: string | null; aborted: boolean; error?: string }> {
   const usageContext: UsageContext = {
     purpose: "k9_agent",
     projectId: params.projectId,
@@ -607,7 +648,7 @@ async function summarizePrefix(
   const hasPriorSummary = toCompact[0]?.role === "k9_compaction";
   const instruction: UserMessage = {
     role: "user",
-    content: buildSummaryInstruction(hasPriorSummary, params.threadState, params.pendingActions),
+    content: buildSummaryInstruction(hasPriorSummary, params.threadState, params.pendingActions, params.focus),
     timestamp: Date.now(),
   };
   const fastPrefix = params.convertToLlm(toCompact);
@@ -635,7 +676,7 @@ async function summarizePrefix(
       return { summary: fast.text, aborted: false };
     }
     if (!fast.overflow) {
-      return { summary: null, aborted: false };
+      return { summary: null, aborted: false, error: fast.error };
     }
   }
   return summarizeChunked(params, toCompact, contextWindow, usageContext);
@@ -653,7 +694,7 @@ function buildCompactedResult(
     role: "k9_compaction",
     summary,
     compacted_count: compactedCount,
-    timestamp: freshTimestampAfter(keptTail),
+    timestamp: freshTimestampAfter([...toCompact, ...keptTail]),
   };
   const nonSystem: AgentMessage[] = [checkpoint, ...keptTail];
   return {
@@ -903,4 +944,76 @@ export async function compactReactively(params: ReactiveCompactionParams): Promi
   }
 
   return { kind: "none", usedLlm, usedPrune };
+}
+
+export function canCompactManually(messages: AgentMessage[]): boolean {
+  const nonSystem = messages.filter((message) => message.role !== "system");
+  if (nonSystem.length === 0) {
+    return false;
+  }
+  if (nonSystem[0].role === "k9_compaction") {
+    const after = nonSystem.slice(1);
+    return after.some((message) => message.role === "assistant");
+  }
+  return nonSystem.some((message) => message.role === "assistant");
+}
+
+function estimateMessagesTokens(
+  messages: AgentMessage[],
+  convertToLlm: (messages: AgentMessage[]) => Message[]
+): number {
+  let total = 0;
+  for (const message of messages) {
+    total += estimateSingleMessageTokens(message, convertToLlm);
+  }
+  return total;
+}
+
+function findManualSplit(
+  nonSystem: AgentMessage[],
+  convertToLlm: (messages: AgentMessage[]) => Message[]
+): { toCompact: AgentMessage[]; keptTail: AgentMessage[] } {
+  const totalTokens = estimateMessagesTokens(nonSystem, convertToLlm);
+  if (totalTokens > MANUAL_KEEP_RECENT_TOKENS) {
+    const splitIndex = findSplitIndex(
+      nonSystem,
+      MANUAL_KEEP_RECENT_TOKENS,
+      nonSystem.length,
+      false,
+      convertToLlm
+    );
+    if (splitIndex !== null) {
+      return {
+        toCompact: nonSystem.slice(0, splitIndex),
+        keptTail: nonSystem.slice(splitIndex),
+      };
+    }
+  }
+  return { toCompact: nonSystem, keptTail: [] };
+}
+
+export async function compactManually(params: ManualCompactionParams): Promise<ManualCompactionResult> {
+  const baselineSystem = getCurrentSystemMessage(params.contextMessages);
+  const nonSystem = params.contextMessages.filter((message) => message.role !== "system");
+  if (!canCompactManually(nonSystem)) {
+    return { kind: "skipped" };
+  }
+  const { toCompact, keptTail } = findManualSplit(nonSystem, params.convertToLlm);
+  if (!hasCompactableContent(toCompact)) {
+    return { kind: "skipped" };
+  }
+  const contextWindow = effectiveContextWindow(params.sessionId, params.choice.model.contextWindow);
+  params.onStartCompacting();
+  const { summary, aborted, error } = await summarizePrefix(params, baselineSystem, toCompact, contextWindow);
+  if (aborted) {
+    return { kind: "aborted" };
+  }
+  if (!summary) {
+    return { kind: "failed", error: error || "Couldn't summarize earlier messages." };
+  }
+  const compacted = buildCompactedResult(baselineSystem, toCompact, keptTail, summary);
+  params.log(
+    `Workbench agent manually compacted ${compacted.compactedCount} message(s) in session ${params.sessionId}`
+  );
+  return { kind: "compacted", ...compacted };
 }

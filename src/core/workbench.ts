@@ -8,11 +8,22 @@ import {
   type AgentToolResult,
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
-import type { Api, AssistantMessage, Message, Model, ToolCall, Usage } from "@earendil-works/pi-ai";
+import {
+  createInitialSystemMessage,
+  toToolDeclaration,
+  type Api,
+  type AssistantMessage,
+  type Message,
+  type Model,
+  type Tool,
+  type ToolCall,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   agentBudgetBlocked,
   agentProviderLabel,
+  currentConfig,
   meteredAgentStream,
   resolveAgentModel,
   type AgentModelChoice,
@@ -195,7 +206,9 @@ import {
 } from "./workbench-thread";
 import {
   COMPACTED_NOTICE_TEXT,
+  canCompactManually,
   clearEmpiricalCeiling,
+  compactManually,
   compactProactively,
   compactReactively,
   isRetryableOverflowMessage,
@@ -270,6 +283,12 @@ export interface WorkbenchSessionView {
   status: WorkbenchSessionRecord["status"];
   messages: WorkbenchMessage[];
   plan: WorkbenchPlanStep[];
+}
+
+export interface WorkbenchCompactResult {
+  session: WorkbenchSessionView;
+  compacted: boolean;
+  stopped?: boolean;
 }
 
 export interface RepoToolContext {
@@ -538,6 +557,7 @@ const EMPTY_USAGE: Usage = {
 let messageCounter = 0;
 const activities = new Map<string, WorkbenchActivity>();
 const liveRuns = new Map<string, LiveRun>();
+const manualCompactions = new Map<string, AbortController>();
 const sendingSessions = new Map<string, WorkbenchEventMessage[]>();
 const proposedActions = new Map<string, WorkbenchAction>();
 const runningActions = new Map<string, WorkbenchAction>();
@@ -758,11 +778,12 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
         throw new Error("listWorkbenchSessions must select project_id");
       }
       const { pending_action_count: _, open_question_count: questions, ...sessionRow } = row;
+      const active = liveRuns.has(row.id) || manualCompactions.has(row.id);
       return {
         ...sessionRow,
         project_id: row.project_id && findProject(config, row.project_id) ? row.project_id : null,
-        busy: liveRuns.has(row.id) || demoActivity.has(row.id),
-        activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
+        busy: active || demoActivity.has(row.id),
+        activity: active ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
         watching: watching.get(row.id) ?? [],
         pending_actions: pending.get(row.id) ?? 0,
         open_questions: questions ?? 0,
@@ -787,7 +808,7 @@ export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId:
 
 export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, archived: boolean): void {
   const session = requireSession(db, sessionId);
-  if (archived && liveRuns.has(sessionId)) {
+  if (archived && (liveRuns.has(sessionId) || manualCompactions.has(sessionId))) {
     throw new Error("Stop the agent in this conversation before archiving it");
   }
   db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
@@ -4946,11 +4967,24 @@ function duplicateAction(sessionId: string, tool: string, input: Record<string, 
   );
 }
 
+function allowedTools(config: K9Config, db: K9Database): ToolHandler[] {
+  const hasPendingDrafts = db.listDrafts("pending").length > 0;
+  const hasSkills = enabledSkills(config).length > 0;
+  return TOOLS.filter((tool) => toolAllowed(tool, config, hasPendingDrafts, hasSkills));
+}
+
+function agentToolDeclarations(config: K9Config, db: K9Database): Tool[] {
+  return allowedTools(config, db).map((tool) =>
+    toToolDeclaration({
+      name: tool.name,
+      description: tool.confirm === true ? `${tool.description} ${CONFIRM_NOTE}` : tool.description,
+      parameters: tool.parameters as Tool["parameters"],
+    })
+  );
+}
+
 function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
-  const hasPendingDrafts = ctx.host.db.listDrafts("pending").length > 0;
-  const hasSkills = enabledSkills(ctx.config).length > 0;
-  const tools = TOOLS.filter((tool) => toolAllowed(tool, ctx.config, hasPendingDrafts, hasSkills));
-  return tools.map((tool) => ({
+  return allowedTools(ctx.config, ctx.host.db).map((tool) => ({
     name: tool.name,
     label: tool.name,
     description: tool.confirm === true ? `${tool.description} ${CONFIRM_NOTE}` : tool.description,
@@ -4958,6 +4992,23 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
     executionMode: tool.effect === "read" ? "parallel" : "sequential",
     execute: (toolCallId, params, signal) => executeTool(ctx, tool, isRecord(params) ? params : {}, toolCallId, signal),
   }));
+}
+
+function buildBaselineSystemPrompt(
+  config: K9Config,
+  projectId: string | null,
+  host: WorkbenchHost
+): { project: ProjectConfig | null; systemPrompt: string } {
+  const project = projectId ? findProject(config, projectId) : null;
+  const only = config.projects.length === 1 ? config.projects[0] : null;
+  const isRead = projectId ? project !== null : only !== null;
+  const systemPrompt = buildSystemPrompt(
+    config,
+    project,
+    maintainerNotes(config, project ?? only, isRead, host),
+    enabledSkills(config)
+  );
+  return { project, systemPrompt };
 }
 
 export function repoToolSpec(name: "list_repo_files" | "read_repo_file" | "search_repo" | "run_git_read"): {
@@ -5759,15 +5810,9 @@ async function execute(run: LiveRun): Promise<void> {
     config = run.host.currentConfig();
     choice = resolveAgentModel(config);
     run.model = choice.model;
-    run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
-    const only = config.projects.length === 1 ? config.projects[0] : null;
-    const isRead = run.conversation.projectId ? run.project !== null : only !== null;
-    systemPrompt = buildSystemPrompt(
-      config,
-      run.project,
-      maintainerNotes(config, run.project ?? only, isRead, run.host),
-      enabledSkills(config)
-    );
+    const baseline = buildBaselineSystemPrompt(config, run.conversation.projectId, run.host);
+    run.project = baseline.project;
+    systemPrompt = baseline.systemPrompt;
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));
@@ -5924,12 +5969,129 @@ function launch(
 }
 
 export function stopWorkbenchSession(sessionId: string): boolean {
+  const compaction = manualCompactions.get(sessionId);
+  if (compaction) {
+    compaction.abort();
+    return true;
+  }
   const run = liveRuns.get(sessionId);
   if (!run) return false;
   run.stopped = true;
   run.compactionAbort?.abort();
   run.agent?.abort();
   return true;
+}
+
+export async function compactWorkbenchSession(
+  db: K9Database,
+  config: K9Config,
+  host: WorkbenchHost,
+  sessionId: string,
+  focus?: string
+): Promise<WorkbenchCompactResult> {
+  const session = requireSession(db, sessionId);
+  if (session.status === "archived") {
+    throw new Error("This conversation is archived. Restore it before continuing");
+  }
+  if (liveRuns.has(sessionId) || sendingSessions.has(sessionId) || manualCompactions.has(sessionId)) {
+    throw new Error(STILL_WORKING);
+  }
+  const liveConfig = currentConfig(config);
+  const conversation = loadConversation(session);
+  if (!canCompactManually(conversation.history)) {
+    return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false };
+  }
+  const abortController = new AbortController();
+  sendingSessions.set(sessionId, []);
+  manualCompactions.set(sessionId, abortController);
+  const startedAt = new Date().toISOString();
+  let activityShown = false;
+  try {
+    const choice = resolveAgentModel(liveConfig);
+    const { systemPrompt } = buildBaselineSystemPrompt(liveConfig, conversation.projectId, host);
+    const baselineSystem = createInitialSystemMessage(systemPrompt, agentToolDeclarations(liveConfig, db));
+    const contextMessages: AgentMessage[] = baselineSystem
+      ? [baselineSystem, ...conversation.history]
+      : conversation.history.slice();
+    const knownEventIds = new Set(
+      conversation.history.flatMap((message) => (message.role === "k9_event" ? [message.event_id] : []))
+    );
+    const threadState = describeThread(
+      conversation.messages,
+      conversation.plan,
+      carriedTasks(conversation.messages)
+    );
+    const outcome = await compactManually({
+      sessionId,
+      projectId: conversation.projectId,
+      config: liveConfig,
+      choice,
+      contextMessages,
+      threadState,
+      pendingActions: pendingActionsOf(conversation.messages),
+      convertToLlm,
+      log: host.log,
+      onStartCompacting: () => {
+        activityShown = true;
+        activities.set(sessionId, {
+          phase: "compacting",
+          step: 1,
+          started_at: startedAt,
+          turn_started_at: startedAt,
+        });
+        host.changed(false);
+      },
+      signal: abortController.signal,
+      focus,
+    });
+    if (outcome.kind === "skipped") {
+      return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false };
+    }
+    if (outcome.kind === "aborted") {
+      return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false, stopped: true };
+    }
+    if (outcome.kind === "failed") {
+      throw new Error(outcome.error);
+    }
+    const latestRecord = db.getWorkbenchSession(sessionId);
+    const latest = latestRecord ? loadConversation(latestRecord) : conversation;
+    const appendedNotes = latest.history.filter(
+      (message) => message.role === "k9_event" && !knownEventIds.has(message.event_id)
+    );
+    latest.history = [...outcome.nonSystem, ...appendedNotes];
+    const entry = notice("compacted", COMPACTED_NOTICE_TEXT);
+    latest.messages.push(entry);
+    manualCompactions.delete(sessionId);
+    activities.delete(sessionId);
+    activityShown = false;
+    saveConversation(db, latest);
+    host.changed(false);
+    host.stream?.({
+      session_id: sessionId,
+      phase: "clear",
+      text: "",
+      step: 1,
+      persisted_message_id: entry.id,
+    });
+    return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: true };
+  } finally {
+    manualCompactions.delete(sessionId);
+    const hadActivity = activities.delete(sessionId);
+    if (hadActivity || activityShown) {
+      host.changed(false);
+      host.stream?.({
+        session_id: sessionId,
+        phase: "clear",
+        text: "",
+        step: 1,
+      });
+    }
+    const deferred = sendingSessions.get(sessionId) ?? [];
+    sendingSessions.delete(sessionId);
+    for (const event of deferred) {
+      deliverEvent(host, sessionId, event);
+    }
+  }
 }
 
 function assertNotArchived(host: WorkbenchHost, sessionId: string): WorkbenchSessionRecord {
