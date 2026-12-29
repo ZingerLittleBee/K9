@@ -148,6 +148,7 @@ struct ContentView: View {
                     if showsInlineSidebar {
                         SidebarView(store: store)
                             .frame(width: K9Layout.sidebarWidth)
+                            .frame(maxHeight: .infinity)
                             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     }
 
@@ -348,6 +349,34 @@ struct ContentView: View {
             ProjectDocumentEditor(store: store, project: project)
                 .focusEffectDisabled()
         }
+        .sheet(item: $store.previewedFile) { target in
+            K9FileViewerSheet(
+                initialTarget: target,
+                onDismiss: {
+                    store.previewedFile = nil
+                },
+                onOpenTask: { taskId in
+                    store.previewedFile = nil
+                    if store.selectedTab == .workbench {
+                        store.openWorkbenchTask(taskId)
+                    } else if let task = store.task(for: taskId) {
+                        store.jumpToTaskDetail(task)
+                    }
+                },
+                onOpenView: { viewRaw in
+                    store.previewedFile = nil
+                    if let view = WorkbenchTaskView(rawValue: viewRaw),
+                       let taskId = store.selectedWorkbenchTaskId
+                    {
+                        store.openWorkbenchTask(taskId, view: view)
+                    }
+                },
+                onNotice: { message in
+                    store.noticeMessage = message
+                }
+            )
+            .focusEffectDisabled()
+        }
         .sheet(isPresented: $store.setupGuidePresented) {
             SetupGuideView(store: store)
                 .focusEffectDisabled()
@@ -434,6 +463,7 @@ struct ContentView: View {
                     }
                 }
                 .frame(width: drawerWidth)
+                .frame(maxHeight: .infinity)
             }
             .background {
                 K9Surface.baseBackground(colorScheme)
@@ -885,6 +915,7 @@ struct ContentView: View {
         isEnqueueSheetPresented
             || store.setupGuidePresented
             || store.editingDocumentProject != nil
+            || store.previewedFile != nil
             || lightboxContext != nil
             || pendingPublishDraft != nil
             || mergePRContext != nil

@@ -326,6 +326,9 @@ enum WorkbenchFormat {
     }
 
     static func activityLabel(_ activity: WorkbenchActivity?) -> String {
+        if activity?.phase == "compacting" {
+            return String(localized: "Summarizing earlier messages…")
+        }
         guard let activity, activity.phase == "tool", let name = activity.toolName else {
             return String(localized: "Thinking…")
         }
@@ -390,40 +393,6 @@ enum WorkbenchFormat {
     }
 
     static let taskLinkScheme = "k9task"
-
-    static func taskId(fromLink url: URL) -> String? {
-        guard url.scheme == taskLinkScheme else { return nil }
-        let id = url.absoluteString.dropFirst(taskLinkScheme.count + 1)
-        return id.isEmpty ? nil : String(id)
-    }
-
-    static func linkingTaskIds(in markdown: String, resolve: (String) -> TaskRecord?) -> String {
-        guard markdown.contains("`"), let regex = backtickTokenRegex else {
-            return markdown
-        }
-        var isInFence = false
-        let lines = markdown.components(separatedBy: "\n").map { line -> String in
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                isInFence.toggle()
-                return line
-            }
-            guard !isInFence, line.contains("`") else { return line }
-            let range = NSRange(line.startIndex..<line.endIndex, in: line)
-            var result = ""
-            var cursor = line.startIndex
-            for match in regex.matches(in: line, range: range) {
-                guard let whole = Range(match.range, in: line),
-                      let inner = Range(match.range(at: 1), in: line),
-                      let task = resolve(String(line[inner])) else { continue }
-                result += line[cursor..<whole.lowerBound]
-                result += "[\(task.workbenchReferenceLabel)](\(taskLinkScheme):\(task.id))"
-                cursor = whole.upperBound
-            }
-            result += line[cursor...]
-            return result
-        }
-        return lines.joined(separator: "\n")
-    }
 
     static func linkedTaskIds(in markdown: String, resolve: (String) -> TaskRecord?) -> [String] {
         guard markdown.contains("`"), let regex = backtickTokenRegex else {
@@ -530,6 +499,7 @@ fileprivate final class WorkbenchDerivedCache {
 
     private struct LinkedMarkdownKey: Hashable {
         let structureFingerprint: Int
+        let baseRootPaths: [String]
         let markdown: String
     }
 
@@ -602,14 +572,21 @@ fileprivate final class WorkbenchDerivedCache {
         return report
     }
 
-    func linkedMarkdown(for markdown: String, tasks: [TaskRecord], version: Int) -> String {
-        guard markdown.contains("`") else { return markdown }
+    func linkedMarkdown(for markdown: String, tasks: [TaskRecord], version: Int, baseRoots: [URL] = []) -> String {
+        guard !markdown.isEmpty else { return markdown }
         let index = taskIndex(for: tasks, version: version)
-        let key = LinkedMarkdownKey(structureFingerprint: index.structureFingerprint, markdown: markdown)
+        let key = LinkedMarkdownKey(
+            structureFingerprint: index.structureFingerprint,
+            baseRootPaths: baseRoots.map(\.path),
+            markdown: markdown
+        )
         if let cached = linkedMarkdownCache[key] {
             return cached
         }
-        let linked = WorkbenchFormat.linkingTaskIds(in: markdown) { id in index.tasksById[id] }
+        let linked = K9AgentLinkResolver.linkifyMarkdown(markdown, baseRoots: baseRoots) { id in
+            guard let task = index.tasksById[id] else { return nil }
+            return "[\(task.workbenchReferenceLabel)](\(WorkbenchFormat.taskLinkScheme):\(task.id))"
+        }
         if linkedMarkdownCache.count >= 512 {
             linkedMarkdownCache.removeAll(keepingCapacity: true)
         }
@@ -857,8 +834,12 @@ struct WorkbenchAgentView: View {
         store.selectedWorkbenchMessages ?? []
     }
 
+    private var isCompacting: Bool {
+        session.map { store.compactingWorkbenchSessionIds.contains($0.id) } ?? false
+    }
+
     private var isBusy: Bool {
-        (session?.busy ?? false) && store.connectionState != .serverStopped
+        ((session?.busy ?? false) || isCompacting) && store.connectionState != .serverStopped
     }
 
     private var isArchived: Bool {
@@ -927,6 +908,17 @@ struct WorkbenchAgentView: View {
         store.snapshot != nil && store.workbench.provider == nil
     }
 
+    private var sessionBaseRoots: [URL] {
+        var extraTaskIds = session?.watchedTaskIds ?? []
+        if let selectedTaskId = store.selectedWorkbenchTaskId {
+            extraTaskIds.insert(selectedTaskId, at: 0)
+        }
+        return store.candidateFileRoots(
+            taskIds: extraTaskIds,
+            projectId: session?.projectId
+        )
+    }
+
     private var conversationPage: some View {
         VStack(spacing: 0) {
             header
@@ -978,10 +970,31 @@ struct WorkbenchAgentView: View {
         }
         .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isCanvasDropTargeted)
         .environment(\.openURL, OpenURLAction { url in
-            guard let taskId = WorkbenchFormat.taskId(fromLink: url) else { return .systemAction }
-            store.openWorkbenchTask(taskId)
-            return .handled
+            let handled = store.openAgentURL(
+                url,
+                baseRoots: sessionBaseRoots,
+                onOpenTask: { taskId in
+                    store.openWorkbenchTask(taskId)
+                },
+                onOpenView: { viewRaw in
+                    if let view = WorkbenchTaskView(rawValue: viewRaw),
+                       let taskId = store.selectedWorkbenchTaskId
+                    {
+                        store.openWorkbenchTask(taskId, view: view)
+                    }
+                }
+            )
+            return handled ? .handled : .systemAction
         })
+        .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+            baseRoots: sessionBaseRoots,
+            onOpenFileInK9: { target in
+                store.openFileInK9(target)
+            },
+            onNotice: { message in
+                store.noticeMessage = message
+            }
+        ))
         .onChange(of: store.selectedWorkbenchSessionId) {
             if store.renamingWorkbenchSessionId != store.selectedWorkbenchSessionId {
                 store.renamingWorkbenchSessionId = nil
@@ -1042,6 +1055,10 @@ struct WorkbenchAgentView: View {
             focusRequest: focusRequest,
             externalDrop: externalDrop,
             onConsumeExternalDrop: { externalDrop = nil },
+            onCompact: { focus in
+                guard let sessionId = session?.id else { return }
+                Task { await store.compactWorkbenchSession(sessionId: sessionId, focus: focus) }
+            },
             viewing: viewing
         )
     }
@@ -1092,6 +1109,10 @@ struct WorkbenchAgentView: View {
                         copyConversation(session)
                     }
                     .k9Disabled(messages.isEmpty ? String(localized: "This conversation has no messages to copy.") : nil)
+                    Button(String(localized: "Summarize Earlier Messages")) {
+                        Task { await store.compactWorkbenchSession(sessionId: session.id) }
+                    }
+                    .k9Disabled(compactDisabledReason(for: session))
                     Divider()
                     Button(session.isArchived ? String(localized: "Restore") : String(localized: "Archive")) {
                         Task { await store.setWorkbenchSessionArchived(session.id, archived: !session.isArchived) }
@@ -1133,6 +1154,22 @@ struct WorkbenchAgentView: View {
     private func stopAgent() {
         let target = session?.id
         Task { await store.stopWorkbench(sessionId: target) }
+    }
+
+    private func compactDisabledReason(for session: WorkbenchSessionSummary) -> String? {
+        if let offline = store.offlineReason {
+            return offline
+        }
+        if session.isArchived {
+            return String(localized: "This conversation is archived.")
+        }
+        if isBusy || store.isSendingWorkbenchMessage {
+            return String(localized: "K9 Agent is still working.")
+        }
+        if messages.isEmpty {
+            return String(localized: "This conversation has no messages to summarize.")
+        }
+        return nil
     }
 
     private var headerTitle: String {
@@ -1401,6 +1438,7 @@ struct WorkbenchTranscriptView: View, Equatable {
     let sessionId: String?
     var compact: Bool = false
     var suppressInlineApprovals: Bool = false
+    var workingDirectory: String? = nil
     var columnWidth: CGFloat = K9Layout.readingWidth
     var horizontalPadding: CGFloat = 20
     var topPadding: CGFloat = 12
@@ -1464,8 +1502,29 @@ struct WorkbenchTranscriptView: View, Equatable {
         return sessionId.flatMap { store.workbenchSessionLoadErrors[$0] }
     }
 
+    private var isCompacting: Bool {
+        sessionId.map { store.compactingWorkbenchSessionIds.contains($0) } ?? false
+    }
+
     private var isBusy: Bool {
-        (session?.busy ?? false) && store.connectionState != .serverStopped
+        ((session?.busy ?? false) || isCompacting) && store.connectionState != .serverStopped
+    }
+
+    private var effectiveActivity: WorkbenchActivity? {
+        if let activity = session?.activity {
+            return activity
+        }
+        if isCompacting {
+            return WorkbenchActivity(
+                phase: "compacting",
+                toolName: nil,
+                detail: nil,
+                step: 0,
+                startedAt: "",
+                turnStartedAt: ""
+            )
+        }
+        return nil
     }
 
     private var isArchived: Bool {
@@ -1527,9 +1586,41 @@ struct WorkbenchTranscriptView: View, Equatable {
             && lhs.sessionId == rhs.sessionId
             && lhs.compact == rhs.compact
             && lhs.suppressInlineApprovals == rhs.suppressInlineApprovals
+            && lhs.workingDirectory == rhs.workingDirectory
             && lhs.columnWidth == rhs.columnWidth
             && lhs.horizontalPadding == rhs.horizontalPadding
             && lhs.topPadding == rhs.topPadding
+    }
+
+    private var sessionBaseRoots: [URL] {
+        var taskIds: [String] = []
+        if compact, let contextTaskId = store.activeSideChatContext?.taskId {
+            taskIds.append(contextTaskId)
+        }
+        if let selectedTaskId = store.selectedWorkbenchTaskId {
+            taskIds.append(selectedTaskId)
+        }
+        if let watched = session?.watchedTaskIds {
+            taskIds.append(contentsOf: watched)
+        }
+        return store.candidateFileRoots(
+            taskIds: taskIds,
+            projectId: session?.projectId,
+            workingDirectory: workingDirectory
+        )
+    }
+
+    private func baseRoots(for taskId: String?) -> [URL] {
+        guard let taskId else { return sessionBaseRoots }
+        var taskIds = [taskId]
+        if let watched = session?.watchedTaskIds {
+            taskIds.append(contentsOf: watched)
+        }
+        return store.candidateFileRoots(
+            taskIds: taskIds,
+            projectId: session?.projectId,
+            workingDirectory: workingDirectory
+        )
     }
 
     var body: some View {
@@ -1583,7 +1674,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                             }
                             if isBusy {
                                 liveActivityRow(
-                                    session?.activity,
+                                    effectiveActivity,
                                     isStreamingResponse: liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
                                 )
                             }
@@ -1631,7 +1722,21 @@ struct WorkbenchTranscriptView: View, Equatable {
             .overlay(alignment: .bottom) {
                 floatingControls(allTurns, proxy: proxy)
             }
-            .environment(\.openURL, links.action(store: store, onOpenTask: onOpenTask))
+            .environment(\.openURL, links.action(
+                store: store,
+                baseRoots: sessionBaseRoots,
+                onOpenTask: onOpenTask,
+                onOpenTaskView: onOpenTaskView
+            ))
+            .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+                baseRoots: sessionBaseRoots,
+                onOpenFileInK9: { target in
+                    store.openFileInK9(target)
+                },
+                onNotice: { message in
+                    store.noticeMessage = message
+                }
+            ))
             .onAppear {
                 lastScrolledSessionId = sessionId
                 land(proxy)
@@ -1991,7 +2096,7 @@ struct WorkbenchTranscriptView: View, Equatable {
             reportMeta(event, showsLiveStatus: !isFolded && !isSuperseded)
             if isSuperseded {
                 WorkbenchFoldedReport(
-                    title: WorkbenchReportText.inline(linkingTaskIds(report.summary)),
+                    title: WorkbenchReportText.inline(linkingTaskIds(report.summary, taskId: event.taskId)),
                     isExpanded: !isFolded,
                     compact: compact,
                     gutter: horizontalPadding
@@ -2002,7 +2107,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                 }
             } else if let headline = report.headline {
                 Text(WorkbenchReportText.inline(
-                    linkingTaskIds(headline),
+                    linkingTaskIds(headline, taskId: event.taskId),
                     codeFont: .k9(compact ? .caption : .headline, weight: .semibold, design: .monospaced)
                 ))
                     .font(.k9(compact ? .body : .title, weight: .semibold))
@@ -2170,10 +2275,11 @@ struct WorkbenchTranscriptView: View, Equatable {
                     }
                     if !parts.text.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(parts.text)
+                            Text(WorkbenchReportText.inline(linkingTaskIds(parts.text, taskId: taskIds.first)))
                                 .font(.k9(compact ? .caption : .body))
                                 .lineSpacing(compact ? 2.5 : 3)
                                 .foregroundStyle(K9TextColor.primary)
+                                .tint(K9Hue.blue.textColor)
                                 .lineLimit(isLong && !isExpanded ? 12 : nil)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2327,7 +2433,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if isLive {
-                    liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
+                    liveActivityRow(effectiveActivity, isStreamingResponse: isStreamingResponse)
                 }
             } pinned: {
                 if !steps.isEmpty {
@@ -2368,8 +2474,13 @@ struct WorkbenchTranscriptView: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func linkingTaskIds(_ markdown: String) -> String {
-        WorkbenchDerivedCache.shared.linkedMarkdown(for: markdown, tasks: store.allTasks, version: store.tasksVersion)
+    private func linkingTaskIds(_ markdown: String, taskId: String? = nil) -> String {
+        WorkbenchDerivedCache.shared.linkedMarkdown(
+            for: markdown,
+            tasks: store.allTasks,
+            version: store.tasksVersion,
+            baseRoots: baseRoots(for: taskId)
+        )
     }
 
     private func segments(for turn: WorkbenchTurn, report: WorkbenchReportText?) -> [WorkbenchSegment] {
@@ -2380,7 +2491,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                 if isDispatch(message) {
                     result.append(.dispatch(message))
                 }
-            case "error":
+            case "error", "notice":
                 result.append(.notice(message))
             case "action":
                 result.append(.action(message))
@@ -2432,7 +2543,8 @@ struct WorkbenchTranscriptView: View, Equatable {
         case .text(let message):
             let text = report?.body ?? message.text
             if !text.isEmpty {
-                K9MarkdownBody(markdown: linkingTaskIds(text))
+                let messageTaskId = turn.event?.taskId ?? turn.user?.taskIds?.first
+                K9MarkdownBody(markdown: linkingTaskIds(text, taskId: messageTaskId))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -2442,7 +2554,15 @@ struct WorkbenchTranscriptView: View, Equatable {
                     .foregroundStyle(K9TextColor.tertiary)
             }
         case .notice(let message):
-            noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
+            if message.noticeCode == .compacted {
+                WorkbenchTranscriptDivider(
+                    text: WorkbenchNoticeCode.compacted.displayLabel,
+                    showsLine: true
+                )
+                .padding(.vertical, 4)
+            } else {
+                noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
+            }
         case .action(let message):
             if let action = message.action {
                 actionCard(action, messageId: message.id, isPrimaryAsk: action.id == primaryAskId)
@@ -2519,7 +2639,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                 }
             }
             if expandedDetails.contains(tool.id), let detail = tool.detail {
-                detailBox(detail, id: "detail-\(tool.id)")
+                detailBox(detail, id: "detail-\(tool.id)", roots: baseRoots(for: tool.taskId))
             }
         }
         .padding(.leading, 14)
@@ -2533,6 +2653,13 @@ struct WorkbenchTranscriptView: View, Equatable {
         let name = tool.toolName ?? ""
         let isAction = WorkbenchFormat.actionTools.contains(name)
         let textWidth = K9TextScale.shared.scaled(72)
+        let toolRoots = baseRoots(for: tool.taskId)
+        let directFile = showsText && !tool.text.isEmpty
+            ? K9AgentLinkResolver.resolvePathString(tool.text, baseRoots: toolRoots, requireExisting: true)
+            : nil
+        let extractedFiles = showsText && !tool.text.isEmpty && directFile == nil
+            ? K9AgentLinkResolver.extractFilePaths(in: tool.text, baseRoots: toolRoots)
+            : []
         Image(systemName: WorkbenchFormat.toolSymbol(name))
             .font(.k9Icon(K9IconSize.compact, weight: .medium))
             .foregroundStyle(ok ? (isAction ? K9TextColor.primary : K9TextColor.secondary) : K9Hue.red.symbolColor)
@@ -2544,14 +2671,49 @@ struct WorkbenchTranscriptView: View, Equatable {
             .k9Help(showsText || tool.text.isEmpty ? nil : tool.text)
             .layoutPriority(1)
         if showsText, !tool.text.isEmpty {
-            Text(tool.text)
-                .font(.k9(.meta, design: .monospaced))
-                .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .help(tool.text)
-                .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity, alignment: .leading)
+            if let directFile {
+                Button {
+                    store.openFileInK9(directFile)
+                } label: {
+                    Text(verbatim: tool.text)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(ok ? K9Hue.blue.textColor : K9Hue.red.textColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(K9BareButtonStyle())
+                .help(directFile.url.path)
+                .contextMenu {
+                    K9FileTargetMenuItems(target: directFile) {
+                        store.openFileInK9(directFile)
+                    }
+                }
+            } else if let primaryFile = extractedFiles.first {
+                Text(WorkbenchReportText.inline(linkingTaskIds(tool.text, taskId: tool.taskId)))
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
+                    .tint(K9Hue.blue.textColor)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(tool.text)
+                    .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        K9FileTargetMenuItems(target: primaryFile) {
+                            store.openFileInK9(primaryFile)
+                        }
+                    }
+            } else {
+                Text(tool.text)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(ok ? K9TextColor.tertiary : K9Hue.red.textColor)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(tool.text)
+                    .frame(minWidth: textWidth, idealWidth: textWidth, maxWidth: .infinity, alignment: .leading)
+            }
         } else {
             Spacer(minLength: 6)
         }
@@ -2595,21 +2757,34 @@ struct WorkbenchTranscriptView: View, Equatable {
         }
     }
 
-    private func detailBox(_ text: String, id: String, inset: CGFloat = 24) -> some View {
-        ZStack(alignment: .topTrailing) {
-            ScrollView {
-                Text(text)
-                    .font(.k9(.meta, design: .monospaced))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(K9Layout.wellInset)
+    private func detailBox(_ text: String, id: String, inset: CGFloat = 24, roots: [URL]? = nil) -> some View {
+        let resolvedRoots = roots ?? sessionBaseRoots
+        let extractedFiles = Array(K9AgentLinkResolver.extractFilePaths(in: text, baseRoots: resolvedRoots).prefix(8))
+        return VStack(alignment: .leading, spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                ScrollView {
+                    Text(text)
+                        .font(.k9(.meta, design: .monospaced))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(K9Layout.wellInset)
+                }
+                .frame(maxHeight: 220)
+                K9MessageCopyButton(text: text, compact: true, isCopied: copiedBinding(id), onCopy: { copy(text, id: id) })
+                    .padding(6)
             }
-            .frame(maxHeight: 220)
-            K9MessageCopyButton(text: text, compact: true, isCopied: copiedBinding(id), onCopy: { copy(text, id: id) })
-                .padding(6)
+            .k9WellSurface()
+            if !extractedFiles.isEmpty {
+                K9FlowLayout(spacing: 12, lineSpacing: 4) {
+                    ForEach(extractedFiles) { target in
+                        K9FileLinkButton(target: target) {
+                            store.openFileInK9(target)
+                        }
+                    }
+                }
+            }
         }
-        .k9WellSurface()
         .padding(.leading, inset)
         .transition(.opacity)
     }
@@ -2831,7 +3006,7 @@ struct WorkbenchTranscriptView: View, Equatable {
     @ViewBuilder
     private func previewText(_ preview: String, tool: String) -> some View {
         if Self.markdownPreviewTools.contains(tool) {
-            K9MarkdownBody(markdown: preview)
+            K9MarkdownBody(markdown: linkingTaskIds(preview))
         } else {
             Text(preview)
                 .font(.k9(.caption))
@@ -2910,7 +3085,7 @@ struct WorkbenchTranscriptView: View, Equatable {
         let label = notice?.displayLabel ?? message.text
         let isFailure = notice == .failed && !message.text.isEmpty
         let resumes = notice == .stepLimit
-        let next = canAct && notice != .truncated
+        let next = canAct && notice != .truncated && notice != .compacted
             ? outgoing(repeating: turn.user, text: resumes ? String(localized: "Continue") : nil)
             : nil
 
@@ -3014,21 +3189,42 @@ private struct WorkbenchScrollPosition: Equatable {
 
 @MainActor
 private final class WorkbenchTaskLinks {
+    private var baseRoots: [URL] = []
     private var onOpenTask: (TaskRecord) -> Void = { _ in }
+    private var onOpenTaskView: ((String, WorkbenchTaskView) -> Void)?
     private var cached: OpenURLAction?
 
-    func action(store: K9Store, onOpenTask: @escaping (TaskRecord) -> Void) -> OpenURLAction {
+    func action(
+        store: K9Store,
+        baseRoots: [URL],
+        onOpenTask: @escaping (TaskRecord) -> Void,
+        onOpenTaskView: ((String, WorkbenchTaskView) -> Void)?
+    ) -> OpenURLAction {
+        self.baseRoots = baseRoots
         self.onOpenTask = onOpenTask
+        self.onOpenTaskView = onOpenTaskView
         if let cached {
             return cached
         }
         let action = OpenURLAction { [weak self, weak store] url in
-            guard let self,
-                  let taskId = WorkbenchFormat.taskId(fromLink: url),
-                  let task = store?.task(for: taskId)
-            else { return .systemAction }
-            self.onOpenTask(task)
-            return .handled
+            guard let self, let store else { return .systemAction }
+            let handled = store.openAgentURL(
+                url,
+                baseRoots: self.baseRoots,
+                onOpenTask: { taskId in
+                    if let task = store.task(for: taskId) {
+                        self.onOpenTask(task)
+                    }
+                },
+                onOpenView: { viewRaw in
+                    if let view = WorkbenchTaskView(rawValue: viewRaw),
+                       let taskId = store.selectedWorkbenchTaskId
+                    {
+                        self.onOpenTaskView?(taskId, view)
+                    }
+                }
+            )
+            return handled ? .handled : .systemAction
         }
         cached = action
         return action

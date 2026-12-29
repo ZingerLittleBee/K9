@@ -681,6 +681,10 @@ struct QualityGatesCardView: View {
     @State private var isInterrogateExpanded = false
     @State private var requestedFix: Gate?
 
+    private var taskBaseRoots: [URL] {
+        store.candidateFileRoots(taskId: task.id, projectId: task.projectId)
+    }
+
     private var isCardOpen: Bool {
         task.qualityGateConcern == nil ? isExpanded : (concernExpansion ?? true)
     }
@@ -926,12 +930,26 @@ struct QualityGatesCardView: View {
                         )
                         K9MetaTag(text: item.ruleLabel)
                             .help(item.rule)
-                        Text(verbatim: "\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
-                            .font(.k9(.meta, design: .monospaced))
-                            .foregroundStyle(K9TextColor.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(item.file)
+                        if let fileTarget = K9AgentLinkResolver.resolvePathString(
+                            "\(item.file):\(item.line)",
+                            baseRoots: taskBaseRoots,
+                            requireExisting: true
+                        ) {
+                            K9FileLinkButton(
+                                target: fileTarget,
+                                label: "\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))",
+                                showsIcon: false
+                            ) {
+                                store.openFileInK9(fileTarget)
+                            }
+                        } else {
+                            Text(verbatim: "\(URL(fileURLWithPath: item.file).lastPathComponent):\(String(item.line))")
+                                .font(.k9(.meta, design: .monospaced))
+                                .foregroundStyle(K9TextColor.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(item.file)
+                        }
                     }
                     Text(item.snippet)
                         .font(.k9(.meta, design: .monospaced))
@@ -999,8 +1017,20 @@ struct QualityGatesCardView: View {
                 }
             }
         } details: {
-            K9MarkdownBody(markdown: summaryText)
+            let linkedSummary = K9AgentLinkResolver.linkifyMarkdown(
+                summaryText,
+                baseRoots: taskBaseRoots
+            ) { _ in nil }
+            K9MarkdownBody(markdown: linkedSummary)
                 .equatable()
+                .environment(\.openURL, OpenURLAction { url in
+                    store.openAgentURL(url, baseRoots: taskBaseRoots) ? .handled : .systemAction
+                })
+                .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+                    baseRoots: taskBaseRoots,
+                    onOpenFileInK9: { store.openFileInK9($0) },
+                    onNotice: { store.noticeMessage = $0 }
+                ))
         }
     }
 
@@ -1068,8 +1098,20 @@ struct QualityGatesCardView: View {
             }
         } details: {
             if !reportSummary.isEmpty {
-                K9MarkdownBody(markdown: reportSummary)
+                let linkedSummary = K9AgentLinkResolver.linkifyMarkdown(
+                    reportSummary,
+                    baseRoots: taskBaseRoots
+                ) { _ in nil }
+                K9MarkdownBody(markdown: linkedSummary)
                     .equatable()
+                    .environment(\.openURL, OpenURLAction { url in
+                        store.openAgentURL(url, baseRoots: taskBaseRoots) ? .handled : .systemAction
+                    })
+                    .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+                        baseRoots: taskBaseRoots,
+                        onOpenFileInK9: { store.openFileInK9($0) },
+                        onNotice: { store.noticeMessage = $0 }
+                    ))
             }
             ForEach(findings) { finding in
                 interrogateFindingRow(finding)
@@ -1090,11 +1132,27 @@ struct QualityGatesCardView: View {
             } trailing: {
                 if let file = finding.file, !file.isEmpty {
                     let name = URL(fileURLWithPath: file).lastPathComponent
-                    K9MetaTag(
-                        text: finding.line.map { "\(name):\(String($0))" } ?? name,
-                        monospaced: true
-                    )
-                    .help(file)
+                    let displayLabel = finding.line.map { "\(name):\(String($0))" } ?? name
+                    let rawTarget = finding.line.map { "\(file):\($0)" } ?? file
+                    if let fileTarget = K9AgentLinkResolver.resolvePathString(
+                        rawTarget,
+                        baseRoots: taskBaseRoots,
+                        requireExisting: true
+                    ) {
+                        K9FileLinkButton(
+                            target: fileTarget,
+                            label: displayLabel,
+                            showsIcon: false
+                        ) {
+                            store.openFileInK9(fileTarget)
+                        }
+                    } else {
+                        K9MetaTag(
+                            text: displayLabel,
+                            monospaced: true
+                        )
+                        .help(file)
+                    }
                 }
             }
             if !finding.command.isEmpty {
@@ -1706,10 +1764,16 @@ struct FollowupMessageBubbleView: View {
             || message.content.split(separator: "\n", omittingEmptySubsequences: false).count > Self.collapsedLineLimit
     }
 
+    private var taskBaseRoots: [URL] {
+        store.candidateFileRoots(taskId: taskId)
+    }
+
     private func userBodyText(lineLimit: Int?) -> some View {
-        Text(message.content)
+        let linked = K9AgentLinkResolver.linkifyMarkdown(message.content, baseRoots: taskBaseRoots) { _ in nil }
+        return Text(K9MarkdownBlock.inline(linked))
             .font(.k9(.body))
             .foregroundStyle(K9TextColor.primary)
+            .tint(K9Hue.blue.textColor)
             .lineSpacing(3)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
@@ -1955,7 +2019,11 @@ struct FollowupMessageBubbleView: View {
                     } else if isFailed {
                         K9InlineError(message: message.content)
                     } else {
-                        K9MarkdownBody(markdown: message.content)
+                        let linked = K9AgentLinkResolver.linkifyMarkdown(
+                            message.content,
+                            baseRoots: taskBaseRoots
+                        ) { _ in nil }
+                        K9MarkdownBody(markdown: linked)
                             .equatable()
                     }
                 }
@@ -2242,8 +2310,13 @@ struct FollowupConversationPane: View {
         ].joined(separator: "|")
     }
 
+    private var taskBaseRoots: [URL] {
+        store.candidateFileRoots(taskId: task.id, projectId: task.projectId)
+    }
+
     var body: some View {
         let messages = self.messages
+        let baseRoots = taskBaseRoots
         VStack(spacing: 0) {
             if !messages.isEmpty {
                 if let loadError = store.conversationLoadErrors[task.id] {
@@ -2293,6 +2366,14 @@ struct FollowupConversationPane: View {
         } action: { newGutter in
             gutter = newGutter
         }
+        .environment(\.openURL, OpenURLAction { url in
+            store.openAgentURL(url, baseRoots: baseRoots) ? .handled : .systemAction
+        })
+        .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+            baseRoots: baseRoots,
+            onOpenFileInK9: { store.openFileInK9($0) },
+            onNotice: { store.noticeMessage = $0 }
+        ))
         .task(id: refreshKey) {
             await store.fetchTaskConversation(for: task.id)
         }

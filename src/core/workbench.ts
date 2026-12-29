@@ -8,10 +8,24 @@ import {
   type AgentToolResult,
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
+import {
+  createInitialSystemMessage,
+  getCurrentSystemMessage,
+  toToolDeclaration,
+  type Api,
+  type AssistantMessage,
+  type Message,
+  type Model,
+  type SystemMessage,
+  type Tool,
+  type ToolCall,
+  type Usage,
+} from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   agentBudgetBlocked,
   agentProviderLabel,
+  currentConfig,
   meteredAgentStream,
   resolveAgentModel,
   type AgentModelChoice,
@@ -153,6 +167,7 @@ import type {
   WorkbenchAction,
   WorkbenchActionState,
   WorkbenchActivity,
+  WorkbenchContextUsage,
   WorkbenchEventCode,
   WorkbenchMessage,
   WorkbenchNoticeCode,
@@ -192,6 +207,18 @@ import {
   type WorkbenchAnswerInput,
   type WorkbenchViewing,
 } from "./workbench-thread";
+import {
+  COMPACTED_NOTICE_TEXT,
+  canCompactManually,
+  clearEmpiricalCeiling,
+  compactManually,
+  compactProactively,
+  compactReactively,
+  isRetryableOverflowMessage,
+  measureWorkbenchContext,
+  recordEmpiricalCeiling,
+  trimHistoryBounded,
+} from "./workbench-compaction";
 
 interface WorkbenchEventMessage {
   role: "k9_event";
@@ -260,6 +287,13 @@ export interface WorkbenchSessionView {
   status: WorkbenchSessionRecord["status"];
   messages: WorkbenchMessage[];
   plan: WorkbenchPlanStep[];
+  context: WorkbenchContextUsage | null;
+}
+
+export interface WorkbenchCompactResult {
+  session: WorkbenchSessionView;
+  compacted: boolean;
+  stopped?: boolean;
 }
 
 export interface RepoToolContext {
@@ -327,10 +361,17 @@ interface LiveRun {
   conversation: WorkbenchConversation;
   project: ProjectConfig | null;
   agent: Agent | null;
+  model: Model<Api> | null;
   toolContext: ToolContext | null;
   maintainerInput: boolean;
   askedUnderPause: number | null;
   inputIndex: number;
+  inputMessage: AgentMessage | null;
+  proactiveCompactionsThisTurn: number;
+  overflowLlmRetries: number;
+  overflowPruneRetries: number;
+  retryableOverflow: AssistantMessage | null;
+  compactionAbort: AbortController | null;
   steps: number;
   nudged: boolean;
   refused: boolean;
@@ -358,7 +399,7 @@ const TITLE_LIMIT = 60;
 const PREVIEW_LIMIT = 120;
 const CUT_REPLY_LIMIT = 1500;
 const STILL_WORKING = "The agent is still working on the previous message in this conversation";
-const HISTORY_LIMIT = 80;
+const HISTORY_LIMIT = 400;
 const MAX_STEPS = 20;
 const MAX_OUTPUT_TOKENS = 32000;
 export const TOOL_OUTPUT_LIMIT = 16000;
@@ -520,7 +561,9 @@ const EMPTY_USAGE: Usage = {
 
 let messageCounter = 0;
 const activities = new Map<string, WorkbenchActivity>();
+const sessionContexts = new Map<string, WorkbenchContextUsage | null>();
 const liveRuns = new Map<string, LiveRun>();
+const manualCompactions = new Map<string, AbortController>();
 const sendingSessions = new Map<string, WorkbenchEventMessage[]>();
 const proposedActions = new Map<string, WorkbenchAction>();
 const runningActions = new Map<string, WorkbenchAction>();
@@ -535,16 +578,7 @@ function parseArray<T>(raw: string | null | undefined): T[] {
 }
 
 function trimHistory(history: AgentMessage[]): AgentMessage[] {
-  if (history.length <= HISTORY_LIMIT) {
-    return history;
-  }
-  for (let start = history.length - HISTORY_LIMIT; start < history.length; start += 1) {
-    const role = history[start].role;
-    if (role === "user" || role === "k9_user" || role === "k9_event") {
-      return history.slice(start);
-    }
-  }
-  return history;
+  return trimHistoryBounded(history, HISTORY_LIMIT);
 }
 
 function legacyBlocks(content: unknown): Array<Record<string, unknown>> {
@@ -750,15 +784,17 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
         throw new Error("listWorkbenchSessions must select project_id");
       }
       const { pending_action_count: _, open_question_count: questions, ...sessionRow } = row;
+      const active = liveRuns.has(row.id) || manualCompactions.has(row.id);
       return {
         ...sessionRow,
         project_id: row.project_id && findProject(config, row.project_id) ? row.project_id : null,
-        busy: liveRuns.has(row.id) || demoActivity.has(row.id),
-        activity: liveRuns.has(row.id) ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
+        busy: active || demoActivity.has(row.id),
+        activity: active ? (activities.get(row.id) ?? null) : (demoActivity.get(row.id) ?? null),
         watching: watching.get(row.id) ?? [],
         pending_actions: pending.get(row.id) ?? 0,
         open_questions: questions ?? 0,
         usage: usage.get(row.id) ?? null,
+        context: sessionContexts.get(row.id) ?? null,
       };
     }),
   };
@@ -767,6 +803,8 @@ export function workbenchSnapshot(config: K9Config, db: K9Database): WorkbenchSt
 export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId: string): WorkbenchSessionView {
   const session = requireSession(db, sessionId);
   const project = session.project_id ? findProject(config, session.project_id) : null;
+  const history = restoreHistory(session.history_json);
+  const context = computeSessionContext(config, db, session.id, project ? project.id : null, history);
   return {
     id: session.id,
     project_id: project ? project.id : null,
@@ -774,16 +812,19 @@ export function getWorkbenchSession(config: K9Config, db: K9Database, sessionId:
     status: session.status,
     messages: parseArray<WorkbenchMessage>(session.messages_json).map(viewMessage),
     plan: parseArray<WorkbenchPlanStep>(session.plan_json),
+    context,
   };
 }
 
 export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, archived: boolean): void {
   const session = requireSession(db, sessionId);
-  if (archived && liveRuns.has(sessionId)) {
+  if (archived && (liveRuns.has(sessionId) || manualCompactions.has(sessionId))) {
     throw new Error("Stop the agent in this conversation before archiving it");
   }
   db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
   if (archived) {
+    clearEmpiricalCeiling(sessionId);
+    sessionContexts.delete(sessionId);
     saveWatches(db, loadWatches(db).filter((watch) => watch.session_id !== sessionId));
     closeActions(db, session, (action) => {
       if (action.state !== "pending") return null;
@@ -4937,11 +4978,24 @@ function duplicateAction(sessionId: string, tool: string, input: Record<string, 
   );
 }
 
+function allowedTools(config: K9Config, db: K9Database): ToolHandler[] {
+  const hasPendingDrafts = db.listDrafts("pending").length > 0;
+  const hasSkills = enabledSkills(config).length > 0;
+  return TOOLS.filter((tool) => toolAllowed(tool, config, hasPendingDrafts, hasSkills));
+}
+
+function agentToolDeclarations(config: K9Config, db: K9Database): Tool[] {
+  return allowedTools(config, db).map((tool) =>
+    toToolDeclaration({
+      name: tool.name,
+      description: tool.confirm === true ? `${tool.description} ${CONFIRM_NOTE}` : tool.description,
+      parameters: tool.parameters as Tool["parameters"],
+    })
+  );
+}
+
 function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
-  const hasPendingDrafts = ctx.host.db.listDrafts("pending").length > 0;
-  const hasSkills = enabledSkills(ctx.config).length > 0;
-  const tools = TOOLS.filter((tool) => toolAllowed(tool, ctx.config, hasPendingDrafts, hasSkills));
-  return tools.map((tool) => ({
+  return allowedTools(ctx.config, ctx.host.db).map((tool) => ({
     name: tool.name,
     label: tool.name,
     description: tool.confirm === true ? `${tool.description} ${CONFIRM_NOTE}` : tool.description,
@@ -4949,6 +5003,84 @@ function agentTools(ctx: ToolContext): AgentTool<any, ToolDetails>[] {
     executionMode: tool.effect === "read" ? "parallel" : "sequential",
     execute: (toolCallId, params, signal) => executeTool(ctx, tool, isRecord(params) ? params : {}, toolCallId, signal),
   }));
+}
+
+function buildBaselineSystemPrompt(
+  config: K9Config,
+  projectId: string | null,
+  host: Pick<WorkbenchHost, "db" | "log" | "isPaused">
+): { project: ProjectConfig | null; systemPrompt: string } {
+  const project = projectId ? findProject(config, projectId) : null;
+  const only = config.projects.length === 1 ? config.projects[0] : null;
+  const isRead = projectId ? project !== null : only !== null;
+  const systemPrompt = buildSystemPrompt(
+    config,
+    project,
+    maintainerNotes(config, project ?? only, isRead, host),
+    enabledSkills(config)
+  );
+  return { project, systemPrompt };
+}
+
+function buildBaselineSystemMessage(
+  config: K9Config,
+  db: K9Database,
+  projectId: string | null,
+  host?: Pick<WorkbenchHost, "db" | "log" | "isPaused">
+): SystemMessage | null {
+  const notesHost = host ?? { db, log: () => {}, isPaused: () => false };
+  const { systemPrompt } = buildBaselineSystemPrompt(config, projectId, notesHost);
+  return createInitialSystemMessage(systemPrompt, agentToolDeclarations(config, db)) ?? null;
+}
+
+function recordSessionContext(
+  sessionId: string,
+  history: AgentMessage[],
+  baselineSystem: SystemMessage | null,
+  model: Model<Api> | null
+): WorkbenchContextUsage | null {
+  const usage = model
+    ? measureWorkbenchContext(history, baselineSystem, model, sessionId, convertToLlm, MAX_OUTPUT_TOKENS)
+    : null;
+  sessionContexts.set(sessionId, usage);
+  return usage;
+}
+
+function updateRunContext(run: LiveRun, messages?: AgentMessage[]): void {
+  if (!run.model) {
+    return;
+  }
+  const source = messages ?? run.agent?.state.messages ?? run.conversation.history;
+  const baselineSystem = getCurrentSystemMessage(source) ?? null;
+  recordSessionContext(run.conversation.id, source, baselineSystem, run.model);
+}
+
+function computeSessionContext(
+  config: K9Config,
+  db: K9Database,
+  sessionId: string,
+  projectId: string | null,
+  history: AgentMessage[],
+  host?: Pick<WorkbenchHost, "db" | "log" | "isPaused">
+): WorkbenchContextUsage | null {
+  const run = liveRuns.get(sessionId);
+  if (run?.model && run.agent) {
+    const nonSystem = history.filter((message) => message.role !== "system");
+    const baselineSystem = nonSystem.length > 0 ? (getCurrentSystemMessage(run.agent.state.messages) ?? null) : null;
+    return recordSessionContext(sessionId, nonSystem, baselineSystem, run.model);
+  }
+  let liveConfig: K9Config;
+  let model: Model<Api>;
+  try {
+    liveConfig = currentConfig(config);
+    model = resolveAgentModel(liveConfig).model;
+  } catch {
+    sessionContexts.set(sessionId, null);
+    return null;
+  }
+  const nonSystem = history.filter((message) => message.role !== "system");
+  const baselineSystem = nonSystem.length > 0 ? buildBaselineSystemMessage(liveConfig, db, projectId, host) : null;
+  return recordSessionContext(sessionId, nonSystem, baselineSystem, model);
 }
 
 export function repoToolSpec(name: "list_repo_files" | "read_repo_file" | "search_repo" | "run_git_read"): {
@@ -5073,6 +5205,9 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
     if (message.role === "k9_event") {
       return [{ role: "user", content: message.content, timestamp: message.timestamp }];
     }
+    if (message.role === "k9_compaction") {
+      return [{ role: "user", content: `[Conversation summary]\n${message.summary}`, timestamp: message.timestamp }];
+    }
     if (
       message.role === "system" ||
       message.role === "user" ||
@@ -5180,6 +5315,7 @@ function persist(run: LiveRun): void {
     run.conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
   saveConversation(run.host.db, run.conversation);
+  updateRunContext(run);
 }
 
 function announceEvent(run: LiveRun, event: WorkbenchEventMessage): void {
@@ -5202,13 +5338,59 @@ function toolCallNames(message: AssistantMessage): string[] {
   return message.content.flatMap((block) => (block.type === "toolCall" ? [block.name] : []));
 }
 
-function beginInput(run: LiveRun): void {
+function resolveInputIndex(history: AgentMessage[], run: LiveRun): number {
+  if (run.inputMessage) {
+    const index = history.indexOf(run.inputMessage);
+    if (index >= 0) {
+      return index;
+    }
+  }
+  return Math.min(Math.max(0, run.inputIndex), history.length);
+}
+
+function pendingActionsOf(messages: WorkbenchMessage[]): WorkbenchAction[] {
+  const pending: WorkbenchAction[] = [];
+  for (const message of messages) {
+    if (message.action && actionState(message.action) === "pending") {
+      pending.push(message.action);
+    }
+  }
+  return pending;
+}
+
+function syncCompactedHistory(
+  run: LiveRun,
+  agent: Agent,
+  messages: AgentMessage[],
+  nonSystem: AgentMessage[]
+): void {
+  agent.state.messages = messages;
+  run.conversation.history = nonSystem;
+  run.inputIndex = resolveInputIndex(nonSystem, run);
+  saveConversation(run.host.db, run.conversation);
+  updateRunContext(run, messages);
+}
+
+function emitCompactedNotice(run: LiveRun): void {
+  const entry = notice("compacted", COMPACTED_NOTICE_TEXT);
+  run.conversation.messages.push(entry);
+  persist(run);
+  run.host.changed(false);
+  clearStream(run, entry.id);
+}
+
+function beginInput(run: LiveRun, input?: AgentMessage): void {
   run.steps = 1;
   run.nudged = false;
   run.replied = false;
   run.asking = false;
+  run.proactiveCompactionsThisTurn = 0;
+  run.overflowLlmRetries = 0;
+  run.overflowPruneRetries = 0;
+  run.retryableOverflow = null;
   run.inputStartedMs = Date.now();
   run.turnStartedAt = new Date().toISOString();
+  run.inputMessage = input ?? null;
   run.inputIndex = run.agent
     ? run.agent.state.messages.filter((message) => message.role !== "system").length
     : run.conversation.history.length;
@@ -5257,8 +5439,20 @@ function takeSteered(run: LiveRun, input: AgentMessage): void {
       "Answer this message now. Then finish the previous request too, without repeating what they can already read, unless this message replaces it.",
     ].join("\n\n");
   }
-  beginInput(run);
+  beginInput(run, input);
   setActivity(run, "thinking");
+}
+
+function canRecoverOverflow(run: LiveRun, message: AssistantMessage): boolean {
+  if (run.stopped || run.aborting || !run.model || !run.agent) {
+    return false;
+  }
+  if (run.overflowLlmRetries >= 1 && run.overflowPruneRetries >= 1) {
+    return false;
+  }
+  const preMessages = run.agent.state.messages.filter((entry) => entry !== message);
+  const estimated = estimateContextTokens(convertToLlm(preMessages)).tokens;
+  return isRetryableOverflowMessage(run.conversation.id, run.model, message, MAX_OUTPUT_TOKENS, estimated);
 }
 
 function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | undefined {
@@ -5278,11 +5472,17 @@ function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | u
       run.refused = true;
       conversation.messages.push(notice("refused"));
       host.log("Workbench agent: the model declined the request");
+    } else if (canRecoverOverflow(run, message)) {
+      run.retryableOverflow = message;
     } else {
       const detail = message.errorMessage || "The request failed";
       conversation.messages.push(notice("failed", detail));
       host.log(`Workbench agent failed: ${detail}`);
     }
+    return undefined;
+  }
+  if (message.stopReason === "length" && canRecoverOverflow(run, message)) {
+    run.retryableOverflow = message;
     return undefined;
   }
   const text = assistantText(message);
@@ -5322,6 +5522,9 @@ function handleToolEnd(run: LiveRun, event: Extract<AgentEvent, { type: "tool_ex
   run.toolStarts.delete(event.toolCallId);
   const proposal = proposedActions.get(event.toolCallId);
   proposedActions.delete(event.toolCallId);
+  if (run.retryableOverflow) {
+    return;
+  }
   if (proposal) {
     run.conversation.messages.push(
       makeMessage("action", actionText(proposal), {
@@ -5380,7 +5583,7 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         announceEvent(run, event.message);
         run.maintainerInput = false;
         run.askedUnderPause = null;
-        beginInput(run);
+        beginInput(run, event.message);
         setActivity(run, "thinking");
       } else if (run.steered.has(event.message)) {
         takeSteered(run, event.message);
@@ -5418,6 +5621,8 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         persist(run);
         run.host.changed(false);
         clearStream(run, persistedId);
+      } else {
+        updateRunContext(run);
       }
       break;
     case "tool_execution_start": {
@@ -5499,7 +5704,57 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
         },
       };
     },
+    prepareRequest: async ({ context }, signal) => {
+      const nonSystem = context.messages.filter((message) => message.role !== "system");
+      const protectedStart = resolveInputIndex(nonSystem, run);
+      const threadState = describeThread(
+        run.conversation.messages,
+        run.conversation.plan,
+        carriedTasks(run.conversation.messages)
+      );
+      const outcome = await compactProactively({
+        sessionId: run.conversation.id,
+        projectId: run.conversation.projectId,
+        config: toolCtx.config,
+        choice,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        contextMessages: context.messages,
+        protectedStartIndex: protectedStart,
+        threadState,
+        pendingActions: pendingActionsOf(run.conversation.messages),
+        convertToLlm,
+        log: run.host.log,
+        onStartCompacting: () => {
+          clearStream(run);
+          setActivity(run, "compacting");
+        },
+        signal,
+        proactiveCompactionsThisTurn: run.proactiveCompactionsThisTurn,
+      });
+      if (outcome.kind === "none" || outcome.kind === "aborted") {
+        updateRunContext(run, context.messages);
+        if (activities.get(run.conversation.id)?.phase === "compacting") {
+          setActivity(run, "thinking");
+        }
+        return undefined;
+      }
+      syncCompactedHistory(run, agent, outcome.messages, outcome.nonSystem);
+      if (outcome.kind === "compacted" || outcome.kind === "pruned") {
+        run.proactiveCompactionsThisTurn += 1;
+        emitCompactedNotice(run);
+      }
+      setActivity(run, "thinking");
+      return {
+        context: {
+          ...context,
+          messages: outcome.messages,
+        },
+      };
+    },
     finishTurn: ({ message }) => {
+      if (run.retryableOverflow === message) {
+        return { action: "end" };
+      }
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         return undefined;
       }
@@ -5525,6 +5780,105 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
   return agent;
 }
 
+function popFailedOverflowTurn(messages: AgentMessage[], failed: AssistantMessage): AgentMessage[] {
+  const index = messages.lastIndexOf(failed);
+  return index >= 0 ? messages.slice(0, index) : messages;
+}
+
+function surfaceUnrecoveredOverflow(run: LiveRun, failed: AssistantMessage): void {
+  if (failed.stopReason === "error") {
+    const detail = failed.errorMessage || "The request failed";
+    run.conversation.messages.push(notice("failed", detail));
+    run.host.log(`Workbench agent failed: ${detail}`);
+    return;
+  }
+  const text = assistantText(failed);
+  if (text) {
+    const calls = toolCallNames(failed);
+    const closes = calls.length === 0;
+    run.conversation.messages.push(
+      makeMessage("assistant", text, closes ? { duration_ms: Date.now() - run.inputStartedMs } : {})
+    );
+  }
+  run.conversation.messages.push(notice("truncated"));
+}
+
+async function recoverFromOverflow(
+  run: LiveRun,
+  agent: Agent,
+  config: K9Config,
+  choice: AgentModelChoice,
+  failed: AssistantMessage
+): Promise<boolean> {
+  const rolledBack = popFailedOverflowTurn(agent.state.messages, failed);
+  const beforeTokens = estimateContextTokens(convertToLlm(rolledBack)).tokens;
+  if (failed.stopReason === "error") {
+    recordEmpiricalCeiling(run.conversation.id, choice.model.contextWindow, beforeTokens);
+  }
+  const abortController = new AbortController();
+  run.compactionAbort = abortController;
+  try {
+    const threadState = describeThread(
+      run.conversation.messages,
+      run.conversation.plan,
+      carriedTasks(run.conversation.messages)
+    );
+    const outcome = await compactReactively({
+      sessionId: run.conversation.id,
+      projectId: run.conversation.projectId,
+      config: run.toolContext?.config ?? config,
+      choice,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      contextMessages: rolledBack,
+      protectedStartIndex: rolledBack.filter((message) => message.role !== "system").length,
+      threadState,
+      pendingActions: pendingActionsOf(run.conversation.messages),
+      convertToLlm,
+      log: run.host.log,
+      onStartCompacting: () => {
+        clearStream(run);
+        setActivity(run, "compacting");
+      },
+      signal: abortController.signal,
+      allowLlm: run.overflowLlmRetries < 1,
+      allowPrune: run.overflowPruneRetries < 1,
+    });
+    if (outcome.usedLlm) {
+      run.overflowLlmRetries += 1;
+    }
+    if (outcome.usedPrune) {
+      run.overflowPruneRetries += 1;
+    }
+    if (outcome.kind === "aborted" || run.stopped) {
+      agent.state.messages = rolledBack;
+      run.conversation.messages.push(notice("stopped"));
+      persist(run);
+      run.host.changed(false);
+      return false;
+    }
+    if (outcome.kind === "compacted" || outcome.kind === "pruned" || outcome.kind === "folded") {
+      syncCompactedHistory(run, agent, outcome.messages, outcome.nonSystem);
+      if (outcome.kind === "compacted" || outcome.kind === "pruned") {
+        run.proactiveCompactionsThisTurn += 1;
+        emitCompactedNotice(run);
+      } else if (outcome.usedLlm) {
+        run.proactiveCompactionsThisTurn += 1;
+      }
+      setActivity(run, "thinking");
+      return true;
+    }
+    agent.state.messages = rolledBack;
+    surfaceUnrecoveredOverflow(run, failed);
+    persist(run);
+    run.host.changed(false);
+    return false;
+  } finally {
+    if (run.compactionAbort === abortController) {
+      run.compactionAbort = null;
+    }
+  }
+}
+
 async function execute(run: LiveRun): Promise<void> {
   let config: K9Config;
   let choice: AgentModelChoice;
@@ -5532,15 +5886,10 @@ async function execute(run: LiveRun): Promise<void> {
   try {
     config = run.host.currentConfig();
     choice = resolveAgentModel(config);
-    run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
-    const only = config.projects.length === 1 ? config.projects[0] : null;
-    const isRead = run.conversation.projectId ? run.project !== null : only !== null;
-    systemPrompt = buildSystemPrompt(
-      config,
-      run.project,
-      maintainerNotes(config, run.project ?? only, isRead, run.host),
-      enabledSkills(config)
-    );
+    run.model = choice.model;
+    const baseline = buildBaselineSystemPrompt(config, run.conversation.projectId, run.host);
+    run.project = baseline.project;
+    systemPrompt = baseline.systemPrompt;
   } catch (err) {
     const detail = errorText(err);
     run.conversation.messages.push(notice("failed", detail));
@@ -5549,8 +5898,19 @@ async function execute(run: LiveRun): Promise<void> {
   }
   const agent = createAgent(run, config, choice, systemPrompt);
   run.agent = agent;
+  updateRunContext(run);
   await agent.continue();
   while (!run.stopped) {
+    if (run.retryableOverflow) {
+      const failed = run.retryableOverflow;
+      run.retryableOverflow = null;
+      const recovered = await recoverFromOverflow(run, agent, config, choice, failed);
+      if (recovered) {
+        await agent.continue();
+        continue;
+      }
+      break;
+    }
     if (!agent.hasQueuedMessages()) {
       const last = agent.state.messages.at(-1);
       if (!run.aborting || last?.role !== "assistant" || last.stopReason !== "aborted") {
@@ -5578,7 +5938,7 @@ function settle(run: LiveRun): void {
     conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
   if (run.refused) {
-    const removed = conversation.history.splice(run.inputIndex);
+    const removed = conversation.history.splice(resolveInputIndex(conversation.history, run));
     const calls = new Set(
       removed.flatMap((message) =>
         message.role === "assistant"
@@ -5607,12 +5967,17 @@ function settle(run: LiveRun): void {
   const unanswered = leftovers.filter((message) => run.steered.has(message));
   const next = run.stopped ? undefined : unanswered.pop();
   conversation.history.push(...unanswered, ...run.notes);
+  const baselineSystem = run.agent ? (getCurrentSystemMessage(run.agent.state.messages) ?? null) : null;
+  const model = run.model;
   run.agent = null;
+  run.model = null;
+  run.compactionAbort = null;
   clearStream(run);
   run.toolContext = null;
   liveRuns.delete(conversation.id);
   activities.delete(conversation.id);
   saveConversation(host.db, conversation);
+  recordSessionContext(conversation.id, conversation.history, baselineSystem, model);
   host.changed(false);
   if (next) {
     launch(host, conversation, next, run.steered.get(next) ?? null);
@@ -5630,10 +5995,17 @@ function launch(
     conversation,
     project: null,
     agent: null,
+    model: null,
     toolContext: null,
     maintainerInput: input.role !== "k9_event",
     askedUnderPause,
     inputIndex: 0,
+    inputMessage: input,
+    proactiveCompactionsThisTurn: 0,
+    overflowLlmRetries: 0,
+    overflowPruneRetries: 0,
+    retryableOverflow: null,
+    compactionAbort: null,
     steps: 0,
     nudged: false,
     refused: false,
@@ -5667,7 +6039,15 @@ function launch(
     turn_started_at: run.turnStartedAt,
   });
   saveConversation(host.db, conversation);
-  run.inputIndex = conversation.history.length - 1;
+  computeSessionContext(
+    host.currentConfig(),
+    host.db,
+    conversation.id,
+    conversation.projectId,
+    conversation.history,
+    host
+  );
+  run.inputIndex = resolveInputIndex(conversation.history, run);
   host.changed(false);
   void execute(run)
     .catch((err) => {
@@ -5678,11 +6058,130 @@ function launch(
 }
 
 export function stopWorkbenchSession(sessionId: string): boolean {
+  const compaction = manualCompactions.get(sessionId);
+  if (compaction) {
+    compaction.abort();
+    return true;
+  }
   const run = liveRuns.get(sessionId);
   if (!run) return false;
   run.stopped = true;
+  run.compactionAbort?.abort();
   run.agent?.abort();
   return true;
+}
+
+export async function compactWorkbenchSession(
+  db: K9Database,
+  config: K9Config,
+  host: WorkbenchHost,
+  sessionId: string,
+  focus?: string
+): Promise<WorkbenchCompactResult> {
+  const session = requireSession(db, sessionId);
+  if (session.status === "archived") {
+    throw new Error("This conversation is archived. Restore it before continuing");
+  }
+  if (liveRuns.has(sessionId) || sendingSessions.has(sessionId) || manualCompactions.has(sessionId)) {
+    throw new Error(STILL_WORKING);
+  }
+  const liveConfig = currentConfig(config);
+  const conversation = loadConversation(session);
+  if (!canCompactManually(conversation.history)) {
+    return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false };
+  }
+  const abortController = new AbortController();
+  sendingSessions.set(sessionId, []);
+  manualCompactions.set(sessionId, abortController);
+  const startedAt = new Date().toISOString();
+  let activityShown = false;
+  try {
+    const choice = resolveAgentModel(liveConfig);
+    const { systemPrompt } = buildBaselineSystemPrompt(liveConfig, conversation.projectId, host);
+    const baselineSystem = createInitialSystemMessage(systemPrompt, agentToolDeclarations(liveConfig, db));
+    const contextMessages: AgentMessage[] = baselineSystem
+      ? [baselineSystem, ...conversation.history]
+      : conversation.history.slice();
+    const knownEventIds = new Set(
+      conversation.history.flatMap((message) => (message.role === "k9_event" ? [message.event_id] : []))
+    );
+    const threadState = describeThread(
+      conversation.messages,
+      conversation.plan,
+      carriedTasks(conversation.messages)
+    );
+    const outcome = await compactManually({
+      sessionId,
+      projectId: conversation.projectId,
+      config: liveConfig,
+      choice,
+      contextMessages,
+      threadState,
+      pendingActions: pendingActionsOf(conversation.messages),
+      convertToLlm,
+      log: host.log,
+      onStartCompacting: () => {
+        activityShown = true;
+        activities.set(sessionId, {
+          phase: "compacting",
+          step: 0,
+          started_at: startedAt,
+          turn_started_at: startedAt,
+        });
+        host.changed(false);
+      },
+      signal: abortController.signal,
+      focus,
+    });
+    if (outcome.kind === "skipped") {
+      return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false };
+    }
+    if (outcome.kind === "aborted") {
+      return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: false, stopped: true };
+    }
+    if (outcome.kind === "failed") {
+      throw new Error(outcome.error);
+    }
+    const latestRecord = db.getWorkbenchSession(sessionId);
+    const latest = latestRecord ? loadConversation(latestRecord) : conversation;
+    const appendedNotes = latest.history.filter(
+      (message) => message.role === "k9_event" && !knownEventIds.has(message.event_id)
+    );
+    latest.history = [...outcome.nonSystem, ...appendedNotes];
+    const entry = notice("compacted", COMPACTED_NOTICE_TEXT);
+    latest.messages.push(entry);
+    manualCompactions.delete(sessionId);
+    activities.delete(sessionId);
+    activityShown = false;
+    saveConversation(db, latest);
+    recordSessionContext(sessionId, latest.history, baselineSystem ?? null, choice.model);
+    host.changed(false);
+    host.stream?.({
+      session_id: sessionId,
+      phase: "clear",
+      text: "",
+      step: 0,
+      persisted_message_id: entry.id,
+    });
+    return { session: getWorkbenchSession(liveConfig, db, sessionId), compacted: true };
+  } finally {
+    manualCompactions.delete(sessionId);
+    const hadActivity = activities.delete(sessionId);
+    if (hadActivity || activityShown) {
+      host.changed(false);
+      host.stream?.({
+        session_id: sessionId,
+        phase: "clear",
+        text: "",
+        step: 0,
+      });
+    }
+    const deferred = sendingSessions.get(sessionId) ?? [];
+    sendingSessions.delete(sessionId);
+    for (const event of deferred) {
+      deliverEvent(host, sessionId, event);
+    }
+  }
 }
 
 function assertNotArchived(host: WorkbenchHost, sessionId: string): WorkbenchSessionRecord {
@@ -5911,6 +6410,14 @@ function addQuietNote(host: WorkbenchHost, sessionId: string, note: WorkbenchEve
   const conversation = loadConversation(session);
   conversation.history.push(note);
   saveConversation(host.db, conversation);
+  computeSessionContext(
+    host.currentConfig(),
+    host.db,
+    conversation.id,
+    conversation.projectId,
+    conversation.history,
+    host
+  );
 }
 
 function carriedTasks(messages: WorkbenchMessage[]): string[] {

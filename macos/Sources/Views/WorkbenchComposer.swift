@@ -472,6 +472,7 @@ struct WorkbenchCommand: Identifiable {
         case fill(String)
         case newConversation
         case rename
+        case compact(String?)
         case archive
     }
 
@@ -538,6 +539,7 @@ struct WorkbenchComposer: View {
     var externalDrop: WorkbenchDropBatch? = nil
     var onConsumeExternalDrop: (() -> Void)? = nil
     var onNewConversation: (() -> Void)? = nil
+    var onCompact: ((String?) -> Void)? = nil
     var onFocusChange: ((Bool) -> Void)? = nil
     var onUserInteraction: (() -> Void)? = nil
     var onEscapeWhenIdle: (() -> Void)? = nil
@@ -597,6 +599,10 @@ struct WorkbenchComposer: View {
         draft.taskIds.compactMap { store.task(for: $0) }
     }
 
+    private var isCompacting: Bool {
+        sessionId.map { store.compactingWorkbenchSessionIds.contains($0) } ?? false
+    }
+
     private var canSubmit: Bool {
         canSend && !(isBusy && queued != nil)
     }
@@ -605,6 +611,7 @@ struct WorkbenchComposer: View {
         draft.canSend
             && store.connectionState.isConnected
             && !store.isSendingWorkbenchMessage
+            && !isCompacting
     }
 
     private var suggestions: [WorkbenchComposerSuggestion] {
@@ -768,6 +775,9 @@ struct WorkbenchComposer: View {
     }
 
     private var placeholder: String {
+        if isCompacting {
+            return String(localized: "Summarizing earlier messages…")
+        }
         if isBusy {
             return String(localized: "Write the next message to queue it")
         }
@@ -883,8 +893,18 @@ struct WorkbenchComposer: View {
         }
     }
 
+    private var contextUsage: WorkbenchContextUsage? {
+        guard let usage = store.workbenchContextUsage(for: sessionId), usage.triggerTokens > 0 else {
+            return nil
+        }
+        return usage
+    }
+
     private var toolbar: some View {
-        HStack(alignment: .center, spacing: 4) {
+        let usage = contextUsage
+        let extraWidth: CGFloat = usage == nil ? 0 : K9TextScale.shared.scaled(56)
+        let minimumContextWidth = max(220, K9TextScale.shared.scaled(200))
+        return HStack(alignment: .center, spacing: 4) {
             toolbarButton(symbolName: "paperclip", label: String(localized: "Attach Files or Folders…")) {
                 presentAttachPanel()
             }
@@ -895,7 +915,7 @@ struct WorkbenchComposer: View {
                 startTrigger("/")
             }
             Spacer(minLength: 8)
-            if let hint, composerWidth >= 420 {
+            if let hint, composerWidth >= 420 + extraWidth {
                 Text(hint)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -903,7 +923,7 @@ struct WorkbenchComposer: View {
                     .truncationMode(.head)
                     .frame(minHeight: 28, alignment: .center)
                     .padding(.trailing, 6)
-            } else if let provider = store.workbench.provider, composerWidth >= 360 {
+            } else if let provider = store.workbench.provider, composerWidth >= 360 + extraWidth {
                 Text(verbatim: K9HarnessMark.modelTitle(for: provider))
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -911,6 +931,9 @@ struct WorkbenchComposer: View {
                     .truncationMode(.middle)
                     .padding(.trailing, 6)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
+            }
+            if let usage, composerWidth >= minimumContextWidth {
+                contextIndicator(usage)
             }
             if isBusy {
                 K9ComposerActionButton(
@@ -927,6 +950,51 @@ struct WorkbenchComposer: View {
                 submitButton
             }
         }
+    }
+
+    private func contextIndicator(_ usage: WorkbenchContextUsage) -> some View {
+        let ringSize = K9TextScale.shared.scaled(12)
+        let textColor = usage.tone == .gray ? K9TextColor.tertiary : usage.tone.textColor
+        return HStack(alignment: .center, spacing: 4) {
+            ZStack {
+                Circle()
+                    .stroke(K9Surface.hairlineBorder(colorScheme), lineWidth: 1.5)
+                if usage.fraction > 0 {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(usage.fraction))
+                        .stroke(
+                            usage.tone.symbolColor,
+                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                }
+            }
+            .padding(0.75)
+            .frame(width: ringSize, height: ringSize)
+            .accessibilityHidden(true)
+            Text(verbatim: "\(usage.percent)%")
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(textColor)
+        }
+        .fixedSize()
+        .frame(minHeight: 28, alignment: .center)
+        .padding(.trailing, 6)
+        .contentShape(Rectangle())
+        .help(contextHelp(usage))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(contextAccessibilityLabel(usage))
+    }
+
+    private func contextHelp(_ usage: WorkbenchContextUsage) -> String {
+        [
+            String(localized: "Context: \(usage.formattedTokens) / \(usage.formattedTriggerTokens) (\(usage.percent)%)"),
+            String(localized: "Earlier messages are summarized automatically near \(usage.formattedTriggerTokens).")
+        ].joined(separator: "\n")
+    }
+
+    private func contextAccessibilityLabel(_ usage: WorkbenchContextUsage) -> String {
+        String(localized: "Context \(usage.percent)%, \(usage.formattedTokens) of \(usage.formattedTriggerTokens)")
     }
 
     private func toolbarButton(
@@ -947,8 +1015,8 @@ struct WorkbenchComposer: View {
     }
 
     private var submitButton: some View {
-        let sendsNow = isBusy && queued != nil
-        let queues = isBusy && !sendsNow
+        let sendsNow = isBusy && !isCompacting && queued != nil
+        let queues = isBusy && !isCompacting && !sendsNow
         return K9ComposerActionButton(
             role: .submit,
             symbolName: queues ? "text.append" : "arrow.up",
@@ -956,7 +1024,7 @@ struct WorkbenchComposer: View {
             shortcut: "⏎",
             help: submitHelp,
             isLoading: store.isSendingWorkbenchMessage,
-            disabledReason: store.offlineReason
+            disabledReason: store.offlineReason ?? (isCompacting ? String(localized: "Summarizing earlier messages…") : nil)
         ) {
             submit(now: sendsNow)
         }
@@ -964,13 +1032,16 @@ struct WorkbenchComposer: View {
     }
 
     private var submitHelp: String? {
-        guard isBusy else { return nil }
+        guard isBusy && !isCompacting else { return nil }
         return queued == nil ? String(localized: "Queue this message (⏎), or send it now (⌘⏎).") : sendNowHelp
     }
 
     private var hint: String? {
         if !suggestions.isEmpty {
             return String(localized: "↑↓ to choose · ⏎ to pick · Esc to close")
+        }
+        if isCompacting {
+            return nil
         }
         if isBusy {
             return queued == nil
@@ -1093,7 +1164,7 @@ struct WorkbenchComposer: View {
         switch command.action {
         case .send: return String(localized: "Asks now")
         case .fill: return String(localized: "Fills the box")
-        case .newConversation, .rename, .archive: return String(localized: "Conversation")
+        case .newConversation, .rename, .compact, .archive: return String(localized: "Conversation")
         }
     }
 
@@ -1124,6 +1195,11 @@ struct WorkbenchComposer: View {
         if sessionId != nil {
             list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename Conversation"), action: .rename))
             if !isBusy {
+                list.append(WorkbenchCommand(
+                    id: "compact",
+                    title: String(localized: "Summarize Earlier Messages"),
+                    action: .compact(nil)
+                ))
                 list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), action: .archive))
             }
         }
@@ -1266,6 +1342,19 @@ struct WorkbenchComposer: View {
                 }
             }
         case .command(let command):
+            if case .compact(let presetFocus) = command.action {
+                let nsText = draft.text as NSString
+                let end = NSMaxRange(trigger.range)
+                let trailing = end < nsText.length
+                    ? nsText.substring(from: end).trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
+                let focus = trailing.isEmpty ? presetFocus : trailing
+                updateDraft { $0.text = "" }
+                self.trigger = nil
+                dismissedTrigger = nil
+                executeCompact(focus: focus)
+                return
+            }
             controller.replace(trigger.range, with: "")
             run(command)
         }
@@ -1288,11 +1377,38 @@ struct WorkbenchComposer: View {
             }
         case .rename:
             store.renamingWorkbenchSessionId = sessionId
+        case .compact(let focus):
+            executeCompact(focus: focus)
         case .archive:
             if let sessionId {
                 Task { await store.setWorkbenchSessionArchived(sessionId, archived: true) }
             }
         }
+    }
+
+    private func executeCompact(focus: String?) {
+        historyIndex = nil
+        onUserInteraction?()
+        if let onCompact {
+            onCompact(focus)
+        } else if let sessionId {
+            Task { await store.compactWorkbenchSession(sessionId: sessionId, focus: focus) }
+        }
+    }
+
+    private struct ParsedCompactCommand {
+        let focus: String?
+    }
+
+    private static func parseCompactCommand(_ text: String) -> ParsedCompactCommand? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") || trimmed.hasPrefix("／") else { return nil }
+        let body = trimmed.dropFirst()
+        guard body.count >= 7, body.prefix(7).lowercased() == "compact" else { return nil }
+        let afterCommand = body.dropFirst(7)
+        guard afterCommand.isEmpty || afterCommand.first?.isWhitespace == true else { return nil }
+        let focus = afterCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ParsedCompactCommand(focus: focus.isEmpty ? nil : focus)
     }
 
     private func submitNow() {
@@ -1307,6 +1423,23 @@ struct WorkbenchComposer: View {
     }
 
     private func submit(now: Bool = false) {
+        if draft.images.isEmpty && draft.attachments.isEmpty,
+           let parsed = Self.parseCompactCommand(draft.text) {
+            guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isCompacting else { return }
+            if isBusy {
+                store.noticeMessage = String(localized: "K9 Agent is still working.")
+                return
+            }
+            updateDraft { $0.text = "" }
+            trigger = nil
+            dismissedTrigger = nil
+            guard sessionId != nil else {
+                store.noticeMessage = String(localized: "Nothing earlier to summarize yet.")
+                return
+            }
+            executeCompact(focus: parsed.focus)
+            return
+        }
         guard now ? canSend : canSubmit else { return }
         let missing = Set(draft.images.filter { $0.isReady && !FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
         if !missing.isEmpty {

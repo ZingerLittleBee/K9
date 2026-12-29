@@ -406,6 +406,7 @@ public final class K9Store {
     }
     public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
     public private(set) var workbenchPlansBySessionId: [String: [WorkbenchPlanStep]] = [:]
+    public private(set) var workbenchContextBySessionId: [String: WorkbenchContextUsage] = [:]
     public private(set) var workbenchAwayMarks: [String: WorkbenchAwayMark] = [:]
     private var workbenchReadMarks: [String: WorkbenchReadMark] = [:]
     public var workbenchQuestionDrafts: [String: [Int: String]] = [:]
@@ -417,6 +418,7 @@ public final class K9Store {
     public private(set) var pendingWorkbenchMessage: String?
     public private(set) var pendingWorkbenchImages: [WorkbenchMessageImage] = []
     public private(set) var workbenchSessionLoadErrors: [String: String] = [:]
+    public private(set) var compactingWorkbenchSessionIds: Set<String> = []
     @ObservationIgnored private var workbenchLoadedRevisions: [String: String] = [:]
     @ObservationIgnored private var workbenchLoadingIds: Set<String> = []
     public private(set) var resolvingWorkbenchActionIds: Set<String> = []
@@ -508,6 +510,7 @@ public final class K9Store {
     public var settingsLoadError: String?
     var settingsScrollRequest: SettingsScrollTarget?
     public var editingDocumentProject: ProjectSummary?
+    var previewedFile: K9FilePreviewTarget?
     public var setupGuidePresented = false
     public var setupGuideStep: SetupGuideStep = .welcome
     public let projectDraftCenter = ProjectDraftCenter()
@@ -1038,6 +1041,14 @@ public final class K9Store {
 
     public var selectedWorkbenchStream: WorkbenchLiveStream? {
         selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public func workbenchContextUsage(for sessionId: String?) -> WorkbenchContextUsage? {
+        guard let sessionId else { return nil }
+        if let summary = workbenchSessionsById[sessionId], summary.busy, let live = summary.context {
+            return live
+        }
+        return workbenchContextBySessionId[sessionId] ?? workbenchSessionsById[sessionId]?.context
     }
 
     public var isSideChatSuppressed: Bool {
@@ -3622,7 +3633,10 @@ public final class K9Store {
     }
 
     public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?, now: Bool = false) async -> Bool {
-        guard !outgoing.isEmpty, connectionState.isConnected else { return false }
+        guard !outgoing.isEmpty,
+              connectionState.isConnected,
+              sessionId.map({ !compactingWorkbenchSessionIds.contains($0) }) ?? true
+        else { return false }
         let message = outgoing.messageText
         let taskIds = outgoing.messageTaskIds
         var payload: [String: JSONValue] = [
@@ -3993,6 +4007,88 @@ public final class K9Store {
         }
     }
 
+    public func compactWorkbenchSession(sessionId: String, focus: String? = nil) async {
+        guard connectionState.isConnected,
+              !compactingWorkbenchSessionIds.contains(sessionId),
+              !isSendingWorkbenchMessage,
+              workbenchSessionsById[sessionId]?.isArchived != true,
+              workbenchSessionsById[sessionId]?.busy != true
+        else { return }
+        let failure = String(localized: "Couldn't summarize earlier messages.")
+        errorMessage = nil
+        compactingWorkbenchSessionIds.insert(sessionId)
+        defer {
+            compactingWorkbenchSessionIds.remove(sessionId)
+        }
+        var payload: [String: JSONValue] = [
+            "session_id": .string(sessionId)
+        ]
+        let trimmedFocus = focus?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedFocus, !trimmedFocus.isEmpty {
+            payload["focus"] = .string(trimmedFocus)
+        }
+        do {
+            let response = try await client.send(
+                action: .workbenchCompact,
+                payload: payload,
+                timeoutSeconds: 180.0,
+                decoding: WorkbenchCompactResponse.self
+            )
+            guard response.ok == true, let data = response.data else {
+                errorMessage = K9Failure.message(failure, reason: response.error)
+                return
+            }
+            applyWorkbenchSession(data.session)
+            setLoadError(nil, for: sessionId, in: \.workbenchSessionLoadErrors)
+            if let updated = response.snapshot {
+                if let summary = updated.workbench.sessions.first(where: { $0.id == sessionId }),
+                   summary.messageCount == data.session.messages.count {
+                    workbenchLoadedRevisions[sessionId] = summary.revision
+                }
+                applySnapshot(updated)
+            } else {
+                workbenchLoadedRevisions[sessionId] = nil
+            }
+            if !data.compacted && data.stopped != true {
+                noticeMessage = String(localized: "Nothing earlier to summarize yet.")
+            }
+        } catch {
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
+        }
+    }
+
+    private func applyWorkbenchSession(_ session: WorkbenchSession, expectedRevision: String? = nil) {
+        let sessionId = session.id
+        if workbenchMessagesBySessionId[sessionId] != session.messages {
+            workbenchMessagesBySessionId[sessionId] = session.messages
+        }
+        let plan = session.plan ?? []
+        if workbenchPlansBySessionId[sessionId] ?? [] != plan {
+            workbenchPlansBySessionId[sessionId] = plan
+        }
+        let canUpdateContext = expectedRevision == nil
+            || workbenchSessionsById[sessionId]?.revision == expectedRevision
+            || workbenchContextBySessionId[sessionId] == nil
+        if canUpdateContext {
+            if let context = session.context {
+                if workbenchContextBySessionId[sessionId] != context {
+                    workbenchContextBySessionId[sessionId] = context
+                }
+            } else if workbenchSessionsById[sessionId]?.context == nil {
+                workbenchContextBySessionId.removeValue(forKey: sessionId)
+            }
+        }
+        if let live = workbenchStreamsBySessionId[sessionId] {
+            let isBusy = workbenchSessionsById[sessionId]?.busy == true
+            if let awaitingId = live.awaitingMessageId,
+               session.messages.contains(where: { $0.id == awaitingId }) {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+            } else if !isBusy {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+            }
+        }
+    }
+
     private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
         guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
@@ -4074,22 +4170,7 @@ public final class K9Store {
                 decoding: WorkbenchSessionEnvelope.self
             )
             if response.ok == true, let session = response.data?.session {
-                if workbenchMessagesBySessionId[sessionId] != session.messages {
-                    workbenchMessagesBySessionId[sessionId] = session.messages
-                }
-                let plan = session.plan ?? []
-                if workbenchPlansBySessionId[sessionId] ?? [] != plan {
-                    workbenchPlansBySessionId[sessionId] = plan
-                }
-                if let live = workbenchStreamsBySessionId[sessionId] {
-                    let isBusy = workbenchSessionsById[sessionId]?.busy == true
-                    if let awaitingId = live.awaitingMessageId,
-                       session.messages.contains(where: { $0.id == awaitingId }) {
-                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
-                    } else if !isBusy {
-                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
-                    }
-                }
+                applyWorkbenchSession(session, expectedRevision: revision)
             } else {
                 loadError = response.error ?? String(localized: "The K9 server sent an unexpected reply.")
             }
@@ -5497,6 +5578,140 @@ public final class K9Store {
         NSWorkspace.shared.open(url)
     }
 
+    func candidateFileRoots(
+        taskId: String? = nil,
+        projectId: String? = nil,
+        workingDirectory: String? = nil
+    ) -> [URL] {
+        candidateFileRoots(
+            taskIds: taskId.map { [$0] } ?? [],
+            projectId: projectId,
+            workingDirectory: workingDirectory
+        )
+    }
+
+    func candidateFileRoots(
+        taskIds: [String],
+        projectId: String? = nil,
+        workingDirectory: String? = nil
+    ) -> [URL] {
+        var roots: [URL] = []
+        var seen: Set<String> = []
+        func appendPath(_ raw: String?) {
+            guard let raw else { return }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let expanded = (trimmed as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+            if seen.insert(url.path).inserted {
+                roots.append(url)
+            }
+        }
+
+        var taskProjectIds: [String] = []
+        for id in taskIds {
+            guard let task = task(for: id) else { continue }
+            appendPath(task.worktreePath)
+            appendPath(repo(for: task)?.repoPath)
+            if let pid = task.projectId {
+                taskProjectIds.append(pid)
+            }
+        }
+        appendPath(workingDirectory)
+        if let projectId, let project = projects.first(where: { $0.id == projectId }) {
+            for repo in project.repos {
+                appendPath(repo.repoPath)
+            }
+        }
+        for pid in taskProjectIds where pid != projectId {
+            if let project = projects.first(where: { $0.id == pid }) {
+                for repo in project.repos {
+                    appendPath(repo.repoPath)
+                }
+            }
+        }
+        for repo in scopeRepos {
+            appendPath(repo.repoPath)
+        }
+        for repo in allRepos {
+            appendPath(repo.repoPath)
+        }
+        return roots
+    }
+
+    func openFileInK9(_ target: K9FilePreviewTarget) {
+        guard FileManager.default.fileExists(atPath: target.url.path) else {
+            errorMessage = String(localized: "File not found.")
+            return
+        }
+        let mainWindow = NSApp.windows.first(where: { $0.isVisible && !$0.isSheet && $0.canBecomeMain })
+        if previewedFile == nil {
+            guard mainWindow?.attachedSheet == nil,
+                  editingDocumentProject == nil,
+                  !setupGuidePresented
+            else {
+                return
+            }
+        }
+        previewedFile = target
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func openPathInK9(_ rawPath: String, baseRoots: [URL], lineRange: K9FileLineRange? = nil) {
+        guard let resolved = K9AgentLinkResolver.resolvePathString(
+            rawPath,
+            baseRoots: baseRoots,
+            requireExisting: true
+        ) else {
+            errorMessage = String(localized: "File not found.")
+            return
+        }
+        let target: K9FilePreviewTarget
+        if let lineRange, resolved.lineRange == nil {
+            target = K9FilePreviewTarget(
+                url: resolved.url,
+                displayPath: resolved.displayPath,
+                lineRange: lineRange,
+                baseRoots: resolved.baseRoots
+            )
+        } else {
+            target = resolved
+        }
+        openFileInK9(target)
+    }
+
+    @discardableResult
+    func openAgentURL(
+        _ url: URL,
+        baseRoots: [URL],
+        onOpenTask: ((String) -> Void)? = nil,
+        onOpenView: ((String) -> Void)? = nil
+    ) -> Bool {
+        guard let resolved = K9AgentLinkResolver.resolveURL(url, baseRoots: baseRoots) else {
+            return true
+        }
+        switch resolved {
+        case .task(let taskId):
+            if let onOpenTask {
+                onOpenTask(taskId)
+            } else if let task = task(for: taskId) {
+                jumpToTaskDetail(task)
+            }
+            return true
+        case .view(let viewRaw):
+            onOpenView?(viewRaw)
+            return onOpenView != nil
+        case .file(let target):
+            openFileInK9(target)
+            return true
+        case .externalURL(let externalURL):
+            if !K9ExternalOpener.openExternalURL(externalURL) {
+                errorMessage = String(localized: "Couldn't open the link \(externalURL.absoluteString).")
+            }
+            return true
+        }
+    }
+
     public func revealWorktreeInFinder(for task: TaskRecord) {
         guard let worktreePath = task.worktreePath, !worktreePath.isEmpty else {
             errorMessage = String(localized: "\(task.displayNumber) has no worktree.")
@@ -6031,11 +6246,30 @@ public final class K9Store {
             allRepos = nextRepos
         }
         if workbench != incoming.workbench {
+            let previousSessionsById = workbenchSessionsById
             workbench = incoming.workbench
             workbenchSessionsById = Dictionary(
                 incoming.workbench.sessions.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            if incoming.workbench.provider == nil {
+                if !workbenchContextBySessionId.isEmpty {
+                    workbenchContextBySessionId.removeAll()
+                }
+            } else {
+                let validIds = Set(workbenchSessionsById.keys)
+                var nextContext = workbenchContextBySessionId.filter { validIds.contains($0.key) }
+                for session in incoming.workbench.sessions {
+                    if let context = session.context {
+                        nextContext[session.id] = context
+                    } else if previousSessionsById[session.id]?.context != nil {
+                        nextContext.removeValue(forKey: session.id)
+                    }
+                }
+                if workbenchContextBySessionId != nextContext {
+                    workbenchContextBySessionId = nextContext
+                }
+            }
         }
     }
 

@@ -28,6 +28,10 @@ struct FollowupRunActivityView: View {
             && (message.runId != nil || message.content.allSatisfy(\.isWhitespace))
     }
 
+    private var baseRoots: [URL] {
+        store.candidateFileRoots(taskId: taskId)
+    }
+
     var body: some View {
         if isRunning {
             VStack(alignment: .leading, spacing: 4) {
@@ -46,7 +50,7 @@ struct FollowupRunActivityView: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    TranscriptRowsView(rows: rows)
+                    TranscriptRowsView(store: store, baseRoots: baseRoots, rows: rows)
                 }
             }
         } else if let loadError = store.followupTranscriptErrors[message.id] {
@@ -71,7 +75,7 @@ struct FollowupRunActivityView: View {
             .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: isOpen)
 
             if isOpen {
-                TranscriptRowsView(rows: rows)
+                TranscriptRowsView(store: store, baseRoots: baseRoots, rows: rows)
                     .padding(.bottom, 2)
             }
         }
@@ -179,6 +183,8 @@ private enum TranscriptItem: Identifiable {
 }
 
 struct TranscriptRowsView: View {
+    let store: K9Store
+    let baseRoots: [URL]
     let rows: [TranscriptRow]
 
     @State private var expanded: Set<String> = []
@@ -213,15 +219,18 @@ struct TranscriptRowsView: View {
     private func rowView(_ row: TranscriptRow) -> some View {
         switch row.type {
         case .text:
-            K9MarkdownBody(markdown: row.text)
+            let linked = K9AgentLinkResolver.linkifyMarkdown(row.text, baseRoots: baseRoots) { _ in nil }
+            K9MarkdownBody(markdown: linked)
                 .equatable()
                 .padding(.vertical, 2)
         case .user:
+            let linked = K9AgentLinkResolver.linkifyMarkdown(row.text, baseRoots: baseRoots) { _ in nil }
             HStack(alignment: .firstTextBaseline, spacing: TranscriptRowIcon.gap) {
                 TranscriptRowIcon(symbolName: "person")
-                Text(row.text)
+                Text(K9MarkdownBlock.inline(linked))
                     .font(.k9(.body))
                     .foregroundStyle(K9TextColor.primary)
+                    .tint(K9Hue.blue.textColor)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -239,6 +248,8 @@ struct TranscriptRowsView: View {
 
     private func toolRow(_ tool: TranscriptRow) -> some View {
         TranscriptToolRow(
+            store: store,
+            baseRoots: baseRoots,
             tool: tool,
             isOpen: expanded.contains(tool.id),
             toggle: { toggle(tool.id) }
@@ -418,12 +429,15 @@ private struct TranscriptToolGroupRow: View {
 }
 
 private struct TranscriptToolRow: View {
+    let store: K9Store
+    let baseRoots: [URL]
     let tool: TranscriptRow
     let isOpen: Bool
     let toggle: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var copiedOutput = false
+    @State private var isFileRowHovered = false
 
     private var canExpand: Bool {
         tool.detail?.isEmpty == false || tool.output?.isEmpty == false || tool.title.contains(where: \.isNewline)
@@ -437,21 +451,116 @@ private struct TranscriptToolRow: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TranscriptRowButton(
-                symbolName: Self.symbolName(for: tool.kind),
-                canExpand: canExpand,
-                isOpen: isOpen,
-                toggle: toggle
-            ) {
-                Text(tool.title)
-                    .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(.caption))
-                    .lineLimit(isOpen ? nil : 1)
-                    .truncationMode(.middle)
-                statusBadge
+    private var primaryFileTarget: K9FilePreviewTarget? {
+        if let direct = K9AgentLinkResolver.resolvePathString(tool.title, baseRoots: baseRoots, requireExisting: true) {
+            return direct
+        }
+        if let fromTitle = K9AgentLinkResolver.extractFilePaths(in: tool.title, baseRoots: baseRoots).first {
+            return fromTitle
+        }
+        if let detail = tool.detail,
+           let fromDetail = K9AgentLinkResolver.extractFilePaths(in: detail, baseRoots: baseRoots).first
+        {
+            return fromDetail
+        }
+        return nil
+    }
+
+    private var detailExtractedFiles: [K9FilePreviewTarget] {
+        var combined: [K9FilePreviewTarget] = []
+        var seen: Set<String> = []
+        func appendAll(_ targets: [K9FilePreviewTarget]) {
+            for target in targets where seen.insert(target.id).inserted {
+                combined.append(target)
+                if combined.count >= 8 { return }
             }
-            .help(tool.title)
+        }
+        if let detail = tool.detail, !detail.isEmpty {
+            appendAll(K9AgentLinkResolver.extractFilePaths(in: detail, baseRoots: baseRoots))
+        }
+        if combined.count < 8, let output = tool.output, !output.isEmpty {
+            appendAll(K9AgentLinkResolver.extractFilePaths(in: output, baseRoots: baseRoots))
+        }
+        return combined
+    }
+
+    var body: some View {
+        let primaryTarget = primaryFileTarget
+        VStack(alignment: .leading, spacing: 4) {
+            if !canExpand, let primaryTarget {
+                Button {
+                    store.openFileInK9(primaryTarget)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: TranscriptRowIcon.gap) {
+                        TranscriptRowIcon(symbolName: Self.symbolName(for: tool.kind))
+                        Text(tool.title)
+                            .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(.caption))
+                            .foregroundStyle(isFileRowHovered ? K9Hue.blue.textColor : K9TextColor.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        statusBadge
+                        Spacer(minLength: 0)
+                        if isFileRowHovered {
+                            Image(systemName: "chevron.right")
+                                .font(.k9Icon(K9IconSize.link, weight: .semibold))
+                                .foregroundStyle(K9TextColor.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(K9BareButtonStyle())
+                .onHover { hovering in
+                    withAnimation(K9Motion.hoverEase) {
+                        isFileRowHovered = hovering
+                    }
+                }
+                .help(primaryTarget.url.path)
+                .contextMenu {
+                    K9FileTargetMenuItems(target: primaryTarget) {
+                        store.openFileInK9(primaryTarget)
+                    }
+                }
+            } else {
+                HStack(alignment: .center, spacing: 6) {
+                    TranscriptRowButton(
+                        symbolName: Self.symbolName(for: tool.kind),
+                        canExpand: canExpand,
+                        isOpen: isOpen,
+                        toggle: toggle
+                    ) {
+                        Text(tool.title)
+                            .font(titleIsCode ? .k9(.meta, design: .monospaced) : .k9(.caption))
+                            .lineLimit(isOpen ? nil : 1)
+                            .truncationMode(.middle)
+                        statusBadge
+                    }
+                    .help(tool.title)
+
+                    if let primaryTarget {
+                        K9IconButton(
+                            symbolName: primaryTarget.isDirectory ? "folder" : "doc.text",
+                            label: String(localized: "Open in K9"),
+                            size: .compact
+                        ) {
+                            store.openFileInK9(primaryTarget)
+                        }
+                        .contextMenu {
+                            K9FileTargetMenuItems(target: primaryTarget) {
+                                store.openFileInK9(primaryTarget)
+                            }
+                        }
+                    }
+                }
+                .contextMenu {
+                    if let primaryTarget {
+                        K9FileTargetMenuItems(target: primaryTarget) {
+                            store.openFileInK9(primaryTarget)
+                        }
+                    }
+                }
+            }
 
             if isOpen, canExpand {
                 details
@@ -533,6 +642,16 @@ private struct TranscriptToolRow: View {
                 Text(String(localized: "No output."))
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
+            }
+            let extracted = detailExtractedFiles
+            if !extracted.isEmpty {
+                K9FlowLayout(spacing: 12, lineSpacing: 4) {
+                    ForEach(extracted) { target in
+                        K9FileLinkButton(target: target) {
+                            store.openFileInK9(target)
+                        }
+                    }
+                }
             }
         }
     }

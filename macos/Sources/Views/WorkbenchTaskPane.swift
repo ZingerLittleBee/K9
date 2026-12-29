@@ -23,7 +23,12 @@ struct WorkbenchTaskPane: View {
         }
     }
 
+    private var taskBaseRoots: [URL] {
+        store.candidateFileRoots(taskId: task.id, projectId: task.projectId)
+    }
+
     var body: some View {
+        let baseRoots = taskBaseRoots
         VStack(spacing: 0) {
             header
             tabs
@@ -32,6 +37,25 @@ struct WorkbenchTaskPane: View {
                 .k9ScrollEdgeFade(K9Surface.panelBackground(colorScheme), bottom: 0)
         }
         .background(K9Surface.panelBackground(colorScheme))
+        .environment(\.openURL, OpenURLAction { url in
+            store.openAgentURL(
+                url,
+                baseRoots: baseRoots,
+                onOpenTask: { taskId in
+                    store.openWorkbenchTask(taskId)
+                },
+                onOpenView: { viewRaw in
+                    if let view = WorkbenchTaskView(rawValue: viewRaw) {
+                        store.workbenchTaskView = view
+                    }
+                }
+            ) ? .handled : .systemAction
+        })
+        .environment(\.k9MarkdownLinkContext, K9MarkdownLinkContext(
+            baseRoots: baseRoots,
+            onOpenFileInK9: { store.openFileInK9($0) },
+            onNotice: { store.noticeMessage = $0 }
+        ))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width.rounded()
         } action: { width in
@@ -199,6 +223,7 @@ struct WorkbenchTaskPane: View {
             WorkbenchTaskResultView(
                 task: task,
                 artifacts: artifacts,
+                baseRoots: taskBaseRoots,
                 isLoaded: store.hasLoadedArtifacts(for: task.id),
                 gutter: gutter
             ) {
@@ -216,6 +241,8 @@ struct WorkbenchTaskPane: View {
             .id(task.id)
         case .changes:
             WorkbenchTaskChangesView(
+                store: store,
+                baseRoots: taskBaseRoots,
                 isLoading: !store.hasLoadedArtifacts(for: task.id) || store.isLoadingDiff(for: task.id),
                 gutter: gutter,
                 files: artifacts.diffSummary?.files ?? artifacts.decisionCard?.filesChanged ?? [],
@@ -308,6 +335,7 @@ private extension K9Store {
 private struct WorkbenchTaskResultView: View {
     let task: TaskRecord
     let artifacts: TaskArtifacts
+    let baseRoots: [URL]
     let isLoaded: Bool
     let gutter: CGFloat
     let onOpenConversation: () -> Void
@@ -324,6 +352,10 @@ private struct WorkbenchTaskResultView: View {
         return text.isEmpty ? trimmed(artifacts.runResult?.reply) : text
     }
 
+    private func linkified(_ markdown: String) -> String {
+        K9AgentLinkResolver.linkifyMarkdown(markdown, baseRoots: baseRoots) { _ in nil }
+    }
+
     var body: some View {
         if !isLoaded {
             K9Spinner(size: .area)
@@ -333,7 +365,7 @@ private struct WorkbenchTaskResultView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     if !summary.isEmpty {
-                        K9MarkdownBody(markdown: summary)
+                        K9MarkdownBody(markdown: linkified(summary))
                             .textSelection(.enabled)
                     }
                     if let card = artifacts.decisionCard {
@@ -345,7 +377,7 @@ private struct WorkbenchTaskResultView: View {
                         K9Section(title: String(localized: "Full Report")) {
                             EmptyView()
                         } content: {
-                            K9MarkdownBody(markdown: details)
+                            K9MarkdownBody(markdown: linkified(details))
                                 .textSelection(.enabled)
                                 .padding(K9Layout.cardInset)
                         }
@@ -397,7 +429,7 @@ private struct WorkbenchTaskResultView: View {
             K9Section(title: title, count: lines.count) {
                 EmptyView()
             } content: {
-                K9MarkdownBody(markdown: lines.map { "- \($0)" }.joined(separator: "\n"))
+                K9MarkdownBody(markdown: linkified(lines.map { "- \($0)" }.joined(separator: "\n")))
                     .textSelection(.enabled)
                     .padding(K9Layout.cardInset)
             }
@@ -459,6 +491,8 @@ private struct WorkbenchTaskResultView: View {
 }
 
 private struct WorkbenchTaskChangesView: View {
+    let store: K9Store
+    let baseRoots: [URL]
     let isLoading: Bool
     let gutter: CGFloat
     let files: [String]
@@ -521,12 +555,21 @@ private struct WorkbenchTaskChangesView: View {
                         K9Section(title: String(localized: "Files"), count: files.count) {
                             EmptyView()
                         } content: {
-                            LazyVStack(alignment: .leading, spacing: 6) {
+                            LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(files, id: \.self) { file in
-                                    fileRow(file)
+                                    WorkbenchChangedFileRow(
+                                        path: file,
+                                        target: K9AgentLinkResolver.resolvePathString(
+                                            file,
+                                            baseRoots: baseRoots,
+                                            requireExisting: true
+                                        )
+                                    ) { target in
+                                        store.openFileInK9(target)
+                                    }
                                 }
                             }
-                            .padding(K9Layout.cardInset)
+                            .padding(.vertical, 4)
                         }
                     }
                 }
@@ -566,23 +609,82 @@ private struct WorkbenchTaskChangesView: View {
         .textSelection(.enabled)
     }
 
-    private func fileRow(_ path: String) -> some View {
-        let name = path.split(separator: "/").last.map(String.init) ?? path
-        let folder = String(path.dropLast(name.count))
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+}
+
+private struct WorkbenchChangedFileRow: View {
+    let path: String
+    let target: K9FilePreviewTarget?
+    let onOpen: (K9FilePreviewTarget) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+
+    private var name: String {
+        path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    private var folder: String {
+        String(path.dropLast(name.count))
+    }
+
+    var body: some View {
+        if let target {
+            Button {
+                onOpen(target)
+            } label: {
+                rowContent(showsChevron: isHovered)
+                    .padding(.horizontal, K9Layout.cardInset)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        K9RowBackground(isSelected: false, isHovered: isHovered, colorScheme: colorScheme)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(K9BareButtonStyle())
+            .onHover { hovering in
+                withAnimation(K9Motion.hoverEase) {
+                    isHovered = hovering
+                }
+            }
+            .help(target.url.path)
+            .contextMenu {
+                K9FileTargetMenuItems(target: target) {
+                    onOpen(target)
+                }
+            }
+        } else {
+            rowContent(showsChevron: false)
+                .padding(.horizontal, K9Layout.cardInset)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+                .help(path)
+        }
+    }
+
+    private func rowContent(showsChevron: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(name)
                 .font(.k9(.meta, design: .monospaced))
                 .foregroundStyle(K9TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(1)
-            Text(folder)
-                .font(.k9(.meta, design: .monospaced))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            if !folder.isEmpty {
+                Text(folder)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.k9Icon(K9IconSize.link, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
-        .textSelection(.enabled)
-        .help(path)
     }
 }

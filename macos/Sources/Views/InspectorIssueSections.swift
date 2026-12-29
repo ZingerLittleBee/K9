@@ -564,10 +564,125 @@ private extension K9MarkdownBlock {
     }
 }
 
+struct K9MarkdownLinkContext {
+    var baseRoots: [URL] = []
+    var onOpenFileInK9: ((K9FilePreviewTarget) -> Void)? = nil
+    var onNotice: ((String) -> Void)? = nil
+}
+
+private struct K9MarkdownLinkContextKey: EnvironmentKey {
+    static let defaultValue = K9MarkdownLinkContext()
+}
+
+extension EnvironmentValues {
+    var k9MarkdownLinkContext: K9MarkdownLinkContext {
+        get { self[K9MarkdownLinkContextKey.self] }
+        set { self[K9MarkdownLinkContextKey.self] = newValue }
+    }
+}
+
+struct K9FileTargetMenuItems: View {
+    let target: K9FilePreviewTarget
+    var onNotice: ((String) -> Void)? = nil
+    let onOpenInK9: () -> Void
+
+    @Environment(\.k9MarkdownLinkContext) private var linkContext
+
+    var body: some View {
+        let apps = K9ExternalOpener.installedApps(for: target.url)
+        Button(action: onOpenInK9) {
+            Label(String(localized: "Open in K9"), systemImage: target.isDirectory ? "folder" : "doc.text")
+        }
+        Button {
+            K9ExternalOpener.openExternally(target.url)
+        } label: {
+            Label(String(localized: "Open Externally"), systemImage: "arrow.up.forward.app")
+        }
+        if !apps.isEmpty {
+            Menu {
+                ForEach(apps) { app in
+                    Button {
+                        K9ExternalOpener.open(target.url, withApplication: app.url)
+                    } label: {
+                        Label {
+                            Text(app.name)
+                        } icon: {
+                            Image(nsImage: Self.menuAppIcon(for: app.url))
+                        }
+                    }
+                }
+            } label: {
+                Label(String(localized: "Open With"), systemImage: "arrow.up.forward.app")
+            }
+        }
+        Divider()
+        Button {
+            K9ExternalOpener.revealInFinder(target.url)
+        } label: {
+            Label(String(localized: "Reveal in Finder"), systemImage: "folder")
+        }
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(target.url.path, forType: .string)
+            (onNotice ?? linkContext.onNotice)?(String(localized: "Copied path"))
+        } label: {
+            Label(String(localized: "Copy Path"), systemImage: "doc.on.doc")
+        }
+    }
+
+    private static func menuAppIcon(for appURL: URL) -> NSImage {
+        let rawIcon = NSWorkspace.shared.icon(forFile: appURL.path)
+        let icon = (rawIcon.copy() as? NSImage) ?? rawIcon
+        icon.size = NSSize(width: 16, height: 16)
+        return icon
+    }
+}
+
+struct K9FileLinkButton: View {
+    let target: K9FilePreviewTarget
+    var label: String? = nil
+    var showsIcon: Bool = true
+    let onOpenInK9: () -> Void
+
+    private var displayTitle: String {
+        if let label, !label.isEmpty {
+            return label
+        }
+        if let lineRange = target.lineRange {
+            return "\(target.displayPath):\(lineRange.displayLabel)"
+        }
+        return target.displayPath
+    }
+
+    var body: some View {
+        Button(action: onOpenInK9) {
+            HStack(alignment: .center, spacing: 4) {
+                if showsIcon {
+                    Image(systemName: target.isDirectory ? "folder" : "doc.text")
+                        .font(.k9Icon(K9IconSize.mini, weight: .medium))
+                        .foregroundStyle(K9Hue.blue.symbolColor)
+                        .accessibilityHidden(true)
+                }
+                Text(verbatim: displayTitle)
+                    .font(.k9(.meta, weight: .medium, design: .monospaced))
+                    .foregroundStyle(K9Hue.blue.textColor)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .buttonStyle(K9TagButtonStyle())
+        .help(target.url.path)
+        .contextMenu {
+            K9FileTargetMenuItems(target: target, onOpenInK9: onOpenInK9)
+        }
+    }
+}
+
 struct K9MarkdownBody: View, Equatable {
     let markdown: String
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var openURL
+    @Environment(\.k9MarkdownLinkContext) private var linkContext
 
     init(markdown: String) {
         self.markdown = markdown
@@ -596,7 +711,8 @@ struct K9MarkdownBody: View, Equatable {
                 blocks: blocks,
                 textScalePercent: textScalePercent,
                 colorScheme: colorScheme,
-                openURL: openURL
+                openURL: openURL,
+                linkContext: linkContext
             )
             .alignmentGuide(.firstTextBaseline) { _ in
                 NSFont.systemFont(ofSize: K9TextStyle.body.pointSize).ascender
@@ -709,6 +825,7 @@ private struct K9MarkdownTableView: View {
             .font(isHeader ? .k9(.caption, weight: .semibold) : .k9(.caption))
             .lineSpacing(isHeader ? 0 : 2)
             .foregroundStyle(isHeader ? K9TextColor.secondary : K9TextColor.primary)
+            .tint(K9Hue.blue.textColor)
             .multilineTextAlignment(colAlign.textAlignment)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)

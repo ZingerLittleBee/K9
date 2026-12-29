@@ -3603,6 +3603,7 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
     case failed = "failed"
     case stepLimit = "step_limit"
     case truncated = "truncated"
+    case compacted = "compacted"
     case empty = "empty"
     case refused = "refused"
 
@@ -3612,6 +3613,7 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
         case .failed: return String(localized: "Couldn't get a reply")
         case .stepLimit: return String(localized: "K9 Agent paused after many steps. Send a message to let it continue.")
         case .truncated: return String(localized: "The reply was cut off at the output limit.")
+        case .compacted: return String(localized: "Earlier messages summarized")
         case .empty: return String(localized: "K9 Agent returned no reply.")
         case .refused: return String(localized: "The model declined this request. Rephrase it, or start a new conversation.")
         }
@@ -3621,7 +3623,7 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .failed, .empty, .refused: return .red
         case .stepLimit: return .amber
-        case .stopped, .truncated: return .gray
+        case .stopped, .truncated, .compacted: return .gray
         }
     }
 
@@ -3630,7 +3632,7 @@ public enum WorkbenchNoticeCode: String, CaseIterable, Hashable, Sendable {
         case .stopped: return "stop.fill"
         case .failed, .empty, .refused: return "exclamationmark.triangle.fill"
         case .stepLimit: return "pause.fill"
-        case .truncated: return "info.circle"
+        case .truncated, .compacted: return "info.circle"
         }
     }
 }
@@ -4114,6 +4116,81 @@ public struct WorkbenchLiveStream: Equatable, Sendable {
     public let awaitingMessageId: String?
 }
 
+public struct WorkbenchContextUsage: Codable, Hashable, Sendable {
+    public let tokens: Int
+    public let triggerTokens: Int
+    public let windowTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+        case tokens
+        case triggerTokens = "trigger_tokens"
+        case windowTokens = "window_tokens"
+    }
+
+    public init(tokens: Int, triggerTokens: Int, windowTokens: Int) {
+        self.tokens = tokens
+        self.triggerTokens = triggerTokens
+        self.windowTokens = windowTokens
+    }
+
+    public var fraction: Double {
+        triggerTokens > 0 ? min(max(Double(tokens) / Double(triggerTokens), 0), 1) : 0
+    }
+
+    public var percent: Int {
+        triggerTokens > 0 ? min(max(Int((Double(tokens) / Double(triggerTokens) * 100).rounded()), 0), 100) : 0
+    }
+
+    public var tone: K9StatusTone {
+        if fraction >= 0.90 {
+            return .red
+        }
+        if fraction >= 0.75 {
+            return .amber
+        }
+        return .gray
+    }
+
+    public var formattedTokens: String {
+        Self.formatTokens(tokens)
+    }
+
+    public var formattedTriggerTokens: String {
+        Self.formatTokens(triggerTokens)
+    }
+
+    public var formattedWindowTokens: String {
+        Self.formatTokens(windowTokens)
+    }
+
+    public static func formatTokens(_ count: Int) -> String {
+        let value = max(0, count)
+        if value < 1_000 {
+            return String(value)
+        }
+        if value < 999_500 {
+            let thousands = Double(value) / 1_000
+            if thousands < 10 {
+                let rounded = (thousands * 10).rounded() / 10
+                if rounded >= 10 {
+                    return "10K"
+                }
+                if rounded == rounded.rounded() {
+                    return "\(Int(rounded))K"
+                }
+                return String(format: "%.1fK", rounded)
+            }
+            return "\(Int(thousands.rounded()))K"
+        }
+        let millions = Double(value) / 1_000_000
+        let rounded = (millions * 10).rounded() / 10
+        if rounded == rounded.rounded() {
+            return "\(Int(rounded))M"
+        }
+        return String(format: "%.1fM", rounded)
+    }
+}
+
 public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let projectId: String?
@@ -4129,6 +4206,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
     public let createdAt: String
     public let updatedAt: String
     public let usage: ApiUsageTotals?
+    public let context: WorkbenchContextUsage?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -4145,6 +4223,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         case createdAt = "created_at"
         case updatedAt = "updated_at"
         case usage
+        case context
     }
 
     public init(from decoder: Decoder) throws {
@@ -4163,6 +4242,7 @@ public struct WorkbenchSessionSummary: Codable, Identifiable, Hashable, Sendable
         createdAt = try container.decode(String.self, forKey: .createdAt)
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         usage = try? container.decodeIfPresent(ApiUsageTotals.self, forKey: .usage)
+        context = try? container.decodeIfPresent(WorkbenchContextUsage.self, forKey: .context)
     }
 
     public var isArchived: Bool {
@@ -4184,6 +4264,13 @@ public struct WorkbenchSession: Codable, Hashable, Sendable {
     public let status: String
     public let messages: [WorkbenchMessage]
     public let plan: [WorkbenchPlanStep]?
+    public let context: WorkbenchContextUsage?
+}
+
+public struct WorkbenchCompactResponse: Decodable, Sendable {
+    public let session: WorkbenchSession
+    public let compacted: Bool
+    public let stopped: Bool?
 }
 
 public struct WorkbenchState: Codable, Hashable, Sendable {
@@ -6044,6 +6131,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case workbenchArchive = "workbench_archive"
     case workbenchUnarchive = "workbench_unarchive"
     case workbenchRename = "workbench_rename"
+    case workbenchCompact = "workbench_compact"
     case workbenchConfirmAction = "workbench_confirm_action"
     case workbenchCancelAction = "workbench_cancel_action"
     case workbenchCloseQuestion = "workbench_close_question"
@@ -7043,13 +7131,14 @@ public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
     case idle
     case thinking
     case tool(String)
+    case compacting
     case writing
     case watching(Int)
     case error(String?)
 
     public var isBusy: Bool {
         switch self {
-        case .thinking, .tool, .writing:
+        case .thinking, .tool, .compacting, .writing:
             return true
         case .offline, .idle, .watching, .error:
             return false
@@ -7062,6 +7151,7 @@ public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
         case .idle: return String(localized: "Ready")
         case .thinking: return String(localized: "Thinking…")
         case .tool(let name): return name
+        case .compacting: return String(localized: "Summarizing earlier messages…")
         case .writing: return String(localized: "Replying…")
         case .watching(let count): return String(localized: "Monitoring \(count) Tasks")
         case .error: return String(localized: "Error")
@@ -7072,7 +7162,7 @@ public enum K9SideChatAgentStatus: Equatable, Hashable, Sendable {
         switch self {
         case .offline(let state): return state.tone
         case .idle: return .green
-        case .thinking, .tool, .writing: return .blue
+        case .thinking, .tool, .compacting, .writing: return .blue
         case .watching: return .gray
         case .error: return .red
         }

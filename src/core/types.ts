@@ -991,7 +991,7 @@ export interface OpenRunSummary {
 
 export type WorkbenchRole = "user" | "assistant" | "tool" | "error" | "event" | "action" | "question";
 
-export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused";
+export type WorkbenchNoticeCode = "stopped" | "failed" | "step_limit" | "truncated" | "empty" | "refused" | "compacted";
 
 export type WorkbenchEventCode =
   | "finished"
@@ -1195,12 +1195,18 @@ export interface WorkbenchSessionRecord {
 export type WorkbenchSessionRow = Omit<WorkbenchSessionRecord, "messages_json" | "history_json" | "plan_json">;
 
 export interface WorkbenchActivity {
-  phase: "thinking" | "tool" | "writing";
+  phase: "thinking" | "tool" | "writing" | "compacting";
   tool_name?: string;
   detail?: string;
   step: number;
   started_at: string;
   turn_started_at: string;
+}
+
+export interface WorkbenchContextUsage {
+  tokens: number;
+  trigger_tokens: number;
+  window_tokens: number;
 }
 
 export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
@@ -1210,6 +1216,7 @@ export interface WorkbenchSessionSummary extends WorkbenchSessionRow {
   pending_actions: number;
   open_questions: number;
   usage: ApiUsageTotals | null;
+  context: WorkbenchContextUsage | null;
 }
 
 export interface WorkbenchState {
@@ -1328,6 +1335,7 @@ export const IPC_ACTIONS = [
   "workbench_send",
   "workbench_get_session",
   "workbench_stop",
+  "workbench_compact",
   "workbench_archive",
   "workbench_unarchive",
   "workbench_rename",
