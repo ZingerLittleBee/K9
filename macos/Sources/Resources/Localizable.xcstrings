@@ -44036,6 +44036,38 @@
           }
         }
       }
+    },
+    "Earlier messages summarized": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier messages summarized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已整理较早的消息"
+          }
+        }
+      }
+    },
+    "Summarizing earlier messages…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarizing earlier messages…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在整理较早的消息…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

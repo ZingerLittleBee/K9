@@ -108,6 +108,9 @@ private struct SideChatConversation {
                 if activity.phase == "tool", let name = activity.toolName {
                     return .tool(WorkbenchFormat.toolTitle(name))
                 }
+                if activity.phase == "compacting" {
+                    return .compacting
+                }
                 if activity.phase == "writing" {
                     return .writing
                 }
@@ -1080,7 +1083,7 @@ private struct SideChatIsland: View {
                 .k9IconSlot(7, height: 7)
         case .thinking:
             SideChatBreathingDot(color: status.tone.symbolColor)
-        case .tool:
+        case .tool, .compacting:
             SideChatSpinnerRing(color: status.tone.symbolColor)
         case .writing:
             SideChatWaveformBars(color: status.tone.symbolColor)

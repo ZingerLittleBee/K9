@@ -8,6 +8,10 @@ struct WorkbenchActivityRow: View {
         activity?.phase == "writing"
     }
 
+    private var isCompacting: Bool {
+        activity?.phase == "compacting"
+    }
+
     private var isTool: Bool {
         activity?.phase == "tool" && activity?.toolName != nil
     }
@@ -15,6 +19,9 @@ struct WorkbenchActivityRow: View {
     private var label: String {
         if isTool {
             return WorkbenchFormat.activityLabel(activity)
+        }
+        if isCompacting {
+            return String(localized: "Summarizing earlier messages…")
         }
         if isWriting {
             return String(localized: "Writing the document…")

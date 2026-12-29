@@ -326,6 +326,9 @@ enum WorkbenchFormat {
     }
 
     static func activityLabel(_ activity: WorkbenchActivity?) -> String {
+        if activity?.phase == "compacting" {
+            return String(localized: "Summarizing earlier messages…")
+        }
         guard let activity, activity.phase == "tool", let name = activity.toolName else {
             return String(localized: "Thinking…")
         }
@@ -2439,7 +2442,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                 if isDispatch(message) {
                     result.append(.dispatch(message))
                 }
-            case "error":
+            case "error", "notice":
                 result.append(.notice(message))
             case "action":
                 result.append(.action(message))
@@ -2502,7 +2505,15 @@ struct WorkbenchTranscriptView: View, Equatable {
                     .foregroundStyle(K9TextColor.tertiary)
             }
         case .notice(let message):
-            noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
+            if message.noticeCode == .compacted {
+                WorkbenchTranscriptDivider(
+                    text: WorkbenchNoticeCode.compacted.displayLabel,
+                    showsLine: true
+                )
+                .padding(.vertical, 4)
+            } else {
+                noticeCard(message, turn: turn, canAct: isLast && !isBusy && !isArchived)
+            }
         case .action(let message):
             if let action = message.action {
                 actionCard(action, messageId: message.id, isPrimaryAsk: action.id == primaryAskId)
@@ -3025,7 +3036,7 @@ struct WorkbenchTranscriptView: View, Equatable {
         let label = notice?.displayLabel ?? message.text
         let isFailure = notice == .failed && !message.text.isEmpty
         let resumes = notice == .stepLimit
-        let next = canAct && notice != .truncated
+        let next = canAct && notice != .truncated && notice != .compacted
             ? outgoing(repeating: turn.user, text: resumes ? String(localized: "Continue") : nil)
             : nil
 
