@@ -663,13 +663,21 @@ struct InspectorView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             K9SectionHeader {
-                Text(verbatim: identityLine(for: task))
-                    .font(.k9(.caption))
-                    .foregroundStyle(K9TextColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .k9Help(nonEmpty(task.repoSlug))
+                HStack(alignment: .center, spacing: 6) {
+                    Text(verbatim: identityLine(for: task))
+                        .layoutPriority(1)
+                    if !task.author.isEmpty {
+                        K9AvatarView(login: task.author, size: 18)
+                            .id(task.author)
+                        Text(verbatim: "@\(task.author)")
+                    }
+                }
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .k9Help(nonEmpty(task.repoSlug))
             } trailing: {
                 HStack(alignment: .center, spacing: 10) {
                     Text(String(localized: "Updated \(task.relativeUpdatedAge) ago"))
@@ -736,10 +744,8 @@ struct InspectorView: View {
         if let repo = store.repoTag(for: task) {
             parts.append(repo)
         }
-        if !task.author.isEmpty {
-            parts.append("@\(task.author)")
-        }
-        return parts.joined(separator: " · ")
+        let line = parts.joined(separator: " · ")
+        return task.author.isEmpty ? line : "\(line) ·"
     }
 
     private func heroState(
