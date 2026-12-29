@@ -893,8 +893,18 @@ struct WorkbenchComposer: View {
         }
     }
 
+    private var contextUsage: WorkbenchContextUsage? {
+        guard let usage = store.workbenchContextUsage(for: sessionId), usage.triggerTokens > 0 else {
+            return nil
+        }
+        return usage
+    }
+
     private var toolbar: some View {
-        HStack(alignment: .center, spacing: 4) {
+        let usage = contextUsage
+        let extraWidth: CGFloat = usage == nil ? 0 : K9TextScale.shared.scaled(56)
+        let minimumContextWidth = max(220, K9TextScale.shared.scaled(200))
+        return HStack(alignment: .center, spacing: 4) {
             toolbarButton(symbolName: "paperclip", label: String(localized: "Attach Files or Folders…")) {
                 presentAttachPanel()
             }
@@ -905,7 +915,7 @@ struct WorkbenchComposer: View {
                 startTrigger("/")
             }
             Spacer(minLength: 8)
-            if let hint, composerWidth >= 420 {
+            if let hint, composerWidth >= 420 + extraWidth {
                 Text(hint)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -913,7 +923,7 @@ struct WorkbenchComposer: View {
                     .truncationMode(.head)
                     .frame(minHeight: 28, alignment: .center)
                     .padding(.trailing, 6)
-            } else if let provider = store.workbench.provider, composerWidth >= 360 {
+            } else if let provider = store.workbench.provider, composerWidth >= 360 + extraWidth {
                 Text(verbatim: K9HarnessMark.modelTitle(for: provider))
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.tertiary)
@@ -921,6 +931,9 @@ struct WorkbenchComposer: View {
                     .truncationMode(.middle)
                     .padding(.trailing, 6)
                     .help(String(localized: "Runs on the first ready Anthropic, Gemini or ChatGPT provider."))
+            }
+            if let usage, composerWidth >= minimumContextWidth {
+                contextIndicator(usage)
             }
             if isBusy {
                 K9ComposerActionButton(
@@ -937,6 +950,51 @@ struct WorkbenchComposer: View {
                 submitButton
             }
         }
+    }
+
+    private func contextIndicator(_ usage: WorkbenchContextUsage) -> some View {
+        let ringSize = K9TextScale.shared.scaled(12)
+        let textColor = usage.tone == .gray ? K9TextColor.tertiary : usage.tone.textColor
+        return HStack(alignment: .center, spacing: 4) {
+            ZStack {
+                Circle()
+                    .stroke(K9Surface.hairlineBorder(colorScheme), lineWidth: 1.5)
+                if usage.fraction > 0 {
+                    Circle()
+                        .trim(from: 0, to: CGFloat(usage.fraction))
+                        .stroke(
+                            usage.tone.symbolColor,
+                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                }
+            }
+            .padding(0.75)
+            .frame(width: ringSize, height: ringSize)
+            .accessibilityHidden(true)
+            Text(verbatim: "\(usage.percent)%")
+                .font(.k9(.meta))
+                .monospacedDigit()
+                .foregroundStyle(textColor)
+        }
+        .fixedSize()
+        .frame(minHeight: 28, alignment: .center)
+        .padding(.trailing, 6)
+        .contentShape(Rectangle())
+        .help(contextHelp(usage))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(contextAccessibilityLabel(usage))
+    }
+
+    private func contextHelp(_ usage: WorkbenchContextUsage) -> String {
+        [
+            String(localized: "Context: \(usage.formattedTokens) / \(usage.formattedTriggerTokens) (\(usage.percent)%)"),
+            String(localized: "Earlier messages are summarized automatically near \(usage.formattedTriggerTokens).")
+        ].joined(separator: "\n")
+    }
+
+    private func contextAccessibilityLabel(_ usage: WorkbenchContextUsage) -> String {
+        String(localized: "Context \(usage.percent)%, \(usage.formattedTokens) of \(usage.formattedTriggerTokens)")
     }
 
     private func toolbarButton(

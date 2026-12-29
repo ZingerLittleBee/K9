@@ -44136,6 +44136,57 @@
           }
         }
       }
+    },
+    "Context %lld%%, %@ of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context %1$lld%%, %2$@ of %3$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文 %1$lld%%，已用 %2$@ / %3$@"
+          }
+        }
+      }
+    },
+    "Context: %@ / %@ (%lld%%)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context: %1$@ / %2$@ (%3$lld%%)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文：%1$@ / %2$@（%3$lld%%）"
+          }
+        }
+      }
+    },
+    "Earlier messages are summarized automatically near %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier messages are summarized automatically near %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接近 %@ 时会自动整理较早的消息。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

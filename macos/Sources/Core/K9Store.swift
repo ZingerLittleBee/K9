@@ -406,6 +406,7 @@ public final class K9Store {
     }
     public private(set) var workbenchMessagesBySessionId: [String: [WorkbenchMessage]] = [:]
     public private(set) var workbenchPlansBySessionId: [String: [WorkbenchPlanStep]] = [:]
+    public private(set) var workbenchContextBySessionId: [String: WorkbenchContextUsage] = [:]
     public private(set) var workbenchAwayMarks: [String: WorkbenchAwayMark] = [:]
     private var workbenchReadMarks: [String: WorkbenchReadMark] = [:]
     public var workbenchQuestionDrafts: [String: [Int: String]] = [:]
@@ -1040,6 +1041,14 @@ public final class K9Store {
 
     public var selectedWorkbenchStream: WorkbenchLiveStream? {
         selectedWorkbenchSessionId.flatMap { workbenchStreamsBySessionId[$0] }
+    }
+
+    public func workbenchContextUsage(for sessionId: String?) -> WorkbenchContextUsage? {
+        guard let sessionId else { return nil }
+        if let summary = workbenchSessionsById[sessionId], summary.busy, let live = summary.context {
+            return live
+        }
+        return workbenchContextBySessionId[sessionId] ?? workbenchSessionsById[sessionId]?.context
     }
 
     public var isSideChatSuppressed: Bool {
@@ -4048,7 +4057,7 @@ public final class K9Store {
         }
     }
 
-    private func applyWorkbenchSession(_ session: WorkbenchSession) {
+    private func applyWorkbenchSession(_ session: WorkbenchSession, expectedRevision: String? = nil) {
         let sessionId = session.id
         if workbenchMessagesBySessionId[sessionId] != session.messages {
             workbenchMessagesBySessionId[sessionId] = session.messages
@@ -4056,6 +4065,18 @@ public final class K9Store {
         let plan = session.plan ?? []
         if workbenchPlansBySessionId[sessionId] ?? [] != plan {
             workbenchPlansBySessionId[sessionId] = plan
+        }
+        let canUpdateContext = expectedRevision == nil
+            || workbenchSessionsById[sessionId]?.revision == expectedRevision
+            || workbenchContextBySessionId[sessionId] == nil
+        if canUpdateContext {
+            if let context = session.context {
+                if workbenchContextBySessionId[sessionId] != context {
+                    workbenchContextBySessionId[sessionId] = context
+                }
+            } else if workbenchSessionsById[sessionId]?.context == nil {
+                workbenchContextBySessionId.removeValue(forKey: sessionId)
+            }
         }
         if let live = workbenchStreamsBySessionId[sessionId] {
             let isBusy = workbenchSessionsById[sessionId]?.busy == true
@@ -4149,7 +4170,7 @@ public final class K9Store {
                 decoding: WorkbenchSessionEnvelope.self
             )
             if response.ok == true, let session = response.data?.session {
-                applyWorkbenchSession(session)
+                applyWorkbenchSession(session, expectedRevision: revision)
             } else {
                 loadError = response.error ?? String(localized: "The K9 server sent an unexpected reply.")
             }
@@ -6225,11 +6246,30 @@ public final class K9Store {
             allRepos = nextRepos
         }
         if workbench != incoming.workbench {
+            let previousSessionsById = workbenchSessionsById
             workbench = incoming.workbench
             workbenchSessionsById = Dictionary(
                 incoming.workbench.sessions.map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            if incoming.workbench.provider == nil {
+                if !workbenchContextBySessionId.isEmpty {
+                    workbenchContextBySessionId.removeAll()
+                }
+            } else {
+                let validIds = Set(workbenchSessionsById.keys)
+                var nextContext = workbenchContextBySessionId.filter { validIds.contains($0.key) }
+                for session in incoming.workbench.sessions {
+                    if let context = session.context {
+                        nextContext[session.id] = context
+                    } else if previousSessionsById[session.id]?.context != nil {
+                        nextContext.removeValue(forKey: session.id)
+                    }
+                }
+                if workbenchContextBySessionId != nextContext {
+                    workbenchContextBySessionId = nextContext
+                }
+            }
         }
     }
 
