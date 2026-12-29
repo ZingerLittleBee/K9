@@ -23,10 +23,16 @@ enum WorkbenchEditorKey {
 
 final class WorkbenchEditorController {
     weak var textView: NSTextView?
+    var holdsFocus = true
 
     func focus() {
         guard let textView, textView.isSelectable else { return }
         textView.window?.makeFirstResponder(textView)
+    }
+
+    func resignFocus() {
+        guard let textView, let window = textView.window, window.firstResponder === textView else { return }
+        window.makeFirstResponder(nil)
     }
 
     func replace(_ range: NSRange, with string: String) {
@@ -75,6 +81,7 @@ final class WorkbenchTextView: NSTextView {
     var onMarkedTextLayoutChange: (() -> Void)?
     var onSubmitNow: (() -> Void)?
     var isUpdatingFromSwiftUI = false
+    weak var controller: WorkbenchEditorController?
     private var lastMeasuredWidth: CGFloat = 0
     private var lastReportedHasMarkedText = false
 
@@ -123,6 +130,10 @@ final class WorkbenchTextView: NSTextView {
         }
         onSubmitNow()
         return true
+    }
+
+    override var acceptsFirstResponder: Bool {
+        controller?.holdsFocus != false && super.acceptsFirstResponder
     }
 
     override func becomeFirstResponder() -> Bool {
@@ -289,6 +300,7 @@ struct WorkbenchTextEditor: NSViewRepresentable {
 
         scrollView.documentView = textView
         controller.textView = textView
+        textView.controller = controller
         context.coordinator.scrollView = scrollView
         context.coordinator.textView = textView
         context.coordinator.singleLineHeight = Self.singleLineHeight(fontSize: fontSize)
@@ -521,6 +533,7 @@ struct WorkbenchComposer: View {
     let history: [String]
     let focusRequest: Int
     var autoFocus: Bool = true
+    var holdsFocus: Bool = true
     var compact: Bool = false
     var externalDrop: WorkbenchDropBatch? = nil
     var onConsumeExternalDrop: (() -> Void)? = nil
@@ -605,6 +618,7 @@ struct WorkbenchComposer: View {
     }
 
     var body: some View {
+        let _ = controller.holdsFocus = holdsFocus
         VStack(spacing: 0) {
             Color.clear
                 .frame(height: 0)
@@ -629,6 +643,11 @@ struct WorkbenchComposer: View {
         .onChange(of: focusRequest) {
             if focusRequest > 0 {
                 controller.focus()
+            }
+        }
+        .onChange(of: holdsFocus) {
+            if !holdsFocus {
+                controller.resignFocus()
             }
         }
         .onChange(of: trigger) {

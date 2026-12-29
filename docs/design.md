@@ -298,6 +298,8 @@ Work that takes minutes shows who works, the current step and Stop, in the place
 ## Motion and access
 
 - Animate with a `K9Motion` token by event: `sidebarSpring` for columns and panels, `selectionSpring` for a changed selection, `revealSpring` for content that opens or appears, `hoverEase` for hover. Under Reduce Motion, movement becomes `.opacity`.
+- An object that changes size, like the side chat from pill to card to panel, is one surface that animates its frame, corner and shadow. Its content stands still while the edge reveals it, and fades.
+- Heavy content (a transcript, a long list, a terminal) is mounted before an animation starts and removed after it ends, and is neither laid out nor moved in between. `SideChatView` does this with `isPanelMounted`.
 - A loop means an agent or a transfer is working right now. Live counts, times and logs update without animation.
 - Growing content (chat, log, transcript) follows new lines while the reader is at the end, and otherwise stays put. Nothing covers its last line: a terminal keeps `SideChatView.pillStripHeight` free at the bottom of the window.
 - Everything clickable is a `Button` and reacts to hover. An object that is also dragged keeps its gesture and gets the button trait and an accessibility action. The target is at least 20 by 20 pt.

@@ -34,6 +34,183 @@ struct SideChatStarGlyph: Shape {
     }
 }
 
+private enum SideChatForm: Hashable {
+    case pill
+    case card
+    case panel
+}
+
+@MainActor
+private struct SideChatConversation {
+    let store: K9Store
+
+    var sessionId: String? {
+        store.sideChatSessionId
+    }
+
+    var session: WorkbenchSessionSummary? {
+        store.sideChatSession
+    }
+
+    var messages: [WorkbenchMessage] {
+        store.sideChatMessages ?? []
+    }
+
+    var liveStream: WorkbenchLiveStream? {
+        guard let session, let stream = store.workbenchStreamsBySessionId[session.id] else {
+            return nil
+        }
+        if let awaitingId = stream.awaitingMessageId, messages.contains(where: { $0.id == awaitingId }) {
+            return nil
+        }
+        return stream
+    }
+
+    var isSending: Bool {
+        store.isSendingWorkbenchMessage && store.pendingWorkbenchTargetSessionId == sessionId
+    }
+
+    var isBusy: Bool {
+        ((session?.busy ?? false) && store.connectionState != .serverStopped) || isSending
+    }
+
+    var draft: WorkbenchDraft {
+        store.workbenchDrafts[store.workbenchDraftKey(sessionId)] ?? WorkbenchDraft()
+    }
+
+    var hasQueuedMessage: Bool {
+        sessionId.flatMap { store.queuedWorkbenchMessages[$0] } != nil
+    }
+
+    var isSettled: Bool {
+        !isBusy && !hasQueuedMessage && draft.isEmpty
+    }
+
+    var userHistory: [String] {
+        messages
+            .filter { $0.role == "user" }
+            .map { WorkbenchAttachment.split($0.text).text }
+            .filter { !$0.isEmpty }
+            .reversed()
+    }
+
+    var attachedContext: K9SideChatContext? {
+        guard let context = store.activeSideChatContext else { return nil }
+        return store.sideChatDismissedContextId == context.id ? nil : context
+    }
+
+    var status: K9SideChatAgentStatus {
+        guard store.connectionState.isConnected else {
+            return .offline(store.connectionState)
+        }
+        if isBusy {
+            if let activity = session?.activity {
+                if activity.phase == "tool", let name = activity.toolName {
+                    return .tool(WorkbenchFormat.toolTitle(name))
+                }
+                if activity.phase == "writing" {
+                    return .writing
+                }
+            }
+            if let liveStream, liveStream.phase == "writing", !liveStream.text.isEmpty {
+                return .writing
+            }
+            return .thinking
+        }
+        if let last = messages.last, last.role == "error", last.code == "failed" {
+            return .error(last.text)
+        }
+        if let watching = session?.watchedTaskIds, !watching.isEmpty {
+            return .watching(watching.count)
+        }
+        return .idle
+    }
+}
+
+@MainActor
+private final class SideChatPointer {
+    var isInside = false
+    static var hasWarmedUp = false
+
+    var quietUntil = Date.distantPast
+    var cardHeight: CGFloat = 56
+    var pillWidth: CGFloat = 0
+    var preview: Task<Void, Never>?
+    var mounting: Task<Void, Never>?
+}
+
+@MainActor
+private final class SideChatIdleDock {
+    private static let seconds: Double = 6.0
+
+    var panelRect: CGRect = .zero
+    var hasPresentedSheet = false
+    var isPointerInside = false
+    var isResizing = false
+    private var pending: Task<Void, Never>?
+
+    func note(_ store: K9Store, reduceMotion: Bool) {
+        cancel()
+        guard canDock(store) else { return }
+        pending = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.seconds))
+            guard !Task.isCancelled, let self, self.canDock(store) else { return }
+            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                store.dockSideChat()
+            }
+        }
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+
+    private func canDock(_ store: K9Store) -> Bool {
+        let conversation = SideChatConversation(store: store)
+        return store.isSideChatVisible
+            && conversation.isSettled
+            && conversation.liveStream == nil
+            && !store.isSideChatComposerFocused
+            && !store.isSideChatUnread
+            && !isPointerInside
+            && !isResizing
+            && !hasPresentedSheet
+            && NSApp.modalWindow == nil
+            && NSApp.keyWindow?.attachedSheet == nil
+    }
+}
+
+private struct SideChatIdleWatch: View {
+    let store: K9Store
+    let idle: SideChatIdleDock
+    let hasPresentedSheet: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var fingerprint: [Bool] {
+        let conversation = SideChatConversation(store: store)
+        return [
+            store.isSideChatVisible,
+            conversation.isSettled,
+            conversation.liveStream == nil,
+            store.isSideChatComposerFocused,
+            store.isSideChatUnread,
+            hasPresentedSheet
+        ]
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: fingerprint, initial: true) {
+                idle.hasPresentedSheet = hasPresentedSheet
+                idle.note(store, reduceMotion: reduceMotion)
+            }
+    }
+}
+
 struct SideChatView: View {
     @Bindable var store: K9Store
     let windowWidth: CGFloat
@@ -45,33 +222,56 @@ struct SideChatView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var isHoveringIsland = false
+    @State private var isPreviewing = false
+    @State private var isPanelMounted = false
     @State private var isDraggingIsland = false
     @State private var islandDragTranslation: CGSize = .zero
     @State private var islandDragStartOffset: CGFloat = 0
     @State private var islandDragTargetSide: K9SideChatDockSide?
 
-    @State private var isHoveringPanel = false
-    @State private var isResizingPanel = false
     @State private var resizeStartSize: CGSize = .zero
     @State private var liveFloatingSize: CGSize?
-    @State private var externalDrop: WorkbenchDropBatch?
-    @State private var isPanelDropTargeted = false
     @State private var imageLightbox: K9ImageLightboxItem?
-    @State private var idleDockTask: Task<Void, Never>?
     @State private var outsideClickMonitor: Any?
-    @State private var interactionNonce: Int = 0
+    @State private var pointer = SideChatPointer()
+    @State private var idle = SideChatIdleDock()
 
     private static let stageCoordinateSpace = "k9-sidechat-stage"
-    private static let idleAutoDockSeconds: Double = 6.0
-    private static let defaultFloatingWidth: CGFloat = 380
-    private static let defaultFloatingHeight: CGFloat = 520
+    private static let previewDelay: Double = 0.09
+    private static let previewGrace: Double = 0.14
+    private static let previewQuiet: Double = 0.45
+    private static let previewHandover: Double = 0.3
+    private static let mountDelay: Double = 0.35
+    private static let unmountDelay: Double = 0.4
+    private static let warmUpDelay: Double = 1.5
+    private static let snapToBarOffset: CGFloat = 12
     private static let minFloatingWidth: CGFloat = 320
     private static let minFloatingHeight: CGFloat = 340
     private static let edgeInset: CGFloat = K9Layout.floatingInset
-    private static var pillHeight: CGFloat { K9TextScale.shared.scaled(28) }
+    fileprivate static var pillHeight: CGFloat { K9TextScale.shared.scaled(28) }
     static var pillStripHeight: CGFloat { pillHeight + 12 }
     private static let panelRadius = K9Radius.panel + K9Layout.panelMargin
+
+    private var conversation: SideChatConversation {
+        SideChatConversation(store: store)
+    }
+
+    private var form: SideChatForm {
+        if store.isSideChatExpanded { return .panel }
+        return showsCard ? .card : .pill
+    }
+
+    private var showsCard: Bool {
+        isPreviewing && (isDraggingIsland || !conversation.status.isBusy)
+    }
+
+    private var isOnRight: Bool {
+        store.sideChatDockSide == .right
+    }
+
+    private var corner: Alignment {
+        isOnRight ? .bottomTrailing : .bottomLeading
+    }
 
     private var stageMinX: CGFloat {
         sidebarOccupiedWidth
@@ -132,246 +332,332 @@ struct SideChatView: View {
         return min(max(0, raw), maxDockedVerticalOffset)
     }
 
+    private var maxFloatingSize: CGSize {
+        CGSize(
+            width: max(Self.minFloatingWidth, stageWidth - Self.edgeInset * 2),
+            height: max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset - expandedBottomInset)
+        )
+    }
+
     private var clampedFloatingSize: CGSize {
         let desired = liveFloatingSize ?? CGSize(
             width: CGFloat(store.sideChatFloatingWidth),
             height: CGFloat(store.sideChatFloatingHeight)
         )
-        let maxW = max(Self.minFloatingWidth, stageWidth - Self.edgeInset * 2)
-        let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset - expandedBottomInset)
         return CGSize(
-            width: min(max(Self.minFloatingWidth, desired.width), maxW),
-            height: min(max(Self.minFloatingHeight, desired.height), maxH)
+            width: min(max(Self.minFloatingWidth, desired.width), maxFloatingSize.width),
+            height: min(max(Self.minFloatingHeight, desired.height), maxFloatingSize.height)
         )
     }
 
     private var floatingPanelRect: CGRect {
         let size = clampedFloatingSize
         let maxAllowedX = max(Self.edgeInset, stageMaxX - Self.edgeInset - size.width)
-        let x: CGFloat = store.sideChatDockSide == .left
-            ? min(stageMinX + Self.edgeInset, maxAllowedX)
-            : max(Self.edgeInset, stageMaxX - Self.edgeInset - size.width)
+        let x: CGFloat = isOnRight ? maxAllowedX : min(stageMinX + Self.edgeInset, maxAllowedX)
         let y: CGFloat = max(topSafeInset, windowHeight - expandedBottomInset - size.height)
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
-    private var session: WorkbenchSessionSummary? {
-        store.sideChatSession
-    }
-
-    private var sessionId: String? {
-        store.sideChatSessionId
-    }
-
-    private var messages: [WorkbenchMessage] {
-        store.sideChatMessages ?? []
-    }
-
-    private var liveStream: WorkbenchLiveStream? {
-        guard let session, let stream = store.workbenchStreamsBySessionId[session.id] else {
-            return nil
-        }
-        if let awaitingId = stream.awaitingMessageId, messages.contains(where: { $0.id == awaitingId }) {
-            return nil
-        }
-        return stream
-    }
-
-    private var isSendingForActiveSession: Bool {
-        store.isSendingWorkbenchMessage && store.pendingWorkbenchTargetSessionId == sessionId
-    }
-
-    private var isBusy: Bool {
-        ((session?.busy ?? false) && store.connectionState != .serverStopped) || isSendingForActiveSession
-    }
-
-    private var currentDraft: WorkbenchDraft {
-        store.workbenchDrafts[store.workbenchDraftKey(sessionId)] ?? WorkbenchDraft()
-    }
-
-    private var hasQueuedMessage: Bool {
-        sessionId.flatMap { store.queuedWorkbenchMessages[$0] } != nil
-    }
-
-    private var userHistory: [String] {
-        messages
-            .filter { $0.role == "user" }
-            .map { WorkbenchAttachment.split($0.text).text }
-            .filter { !$0.isEmpty }
-            .reversed()
-    }
-
-    private var agentStatus: K9SideChatAgentStatus {
-        guard store.connectionState.isConnected else {
-            return .offline(store.connectionState)
-        }
-        if isBusy {
-            if let activity = session?.activity {
-                if activity.phase == "tool", let name = activity.toolName {
-                    return .tool(WorkbenchFormat.toolTitle(name))
-                }
-                if activity.phase == "writing" {
-                    return .writing
-                }
-            }
-            if let liveStream, liveStream.phase == "writing", !liveStream.text.isEmpty {
-                return .writing
-            }
-            return .thinking
-        }
-        if let last = messages.last, last.role == "error", last.code == "failed" {
-            return .error(last.text)
-        }
-        if let watching = session?.watchedTaskIds, !watching.isEmpty {
-            return .watching(watching.count)
-        }
-        return .idle
-    }
-
-    private var activeContext: K9SideChatContext? {
-        store.activeSideChatContext
-    }
-
-    private var attachedContext: K9SideChatContext? {
-        guard let activeContext else { return nil }
-        return store.sideChatDismissedContextId == activeContext.id ? nil : activeContext
-    }
-
-    private var idleAutoDockFingerprint: String {
-        [
-            store.isSideChatVisible ? "1" : "0",
-            isBusy ? "1" : "0",
-            liveStream == nil ? "0" : "1",
-            hasQueuedMessage ? "1" : "0",
-            store.isSideChatComposerFocused ? "1" : "0",
-            currentDraft.isEmpty ? "1" : "0",
-            isHoveringPanel ? "1" : "0",
-            isResizingPanel ? "1" : "0",
-            hasPresentedSheet ? "1" : "0",
-            store.isSideChatUnread ? "1" : "0",
-            String(interactionNonce)
-        ].joined(separator: "|")
-    }
-
     var body: some View {
+        let form = form
+        let panelRect = floatingPanelRect
+        let _ = idle.panelRect = panelRect
         ZStack(alignment: .topLeading) {
             if isDraggingIsland, let targetSide = islandDragTargetSide {
                 magneticGuideRail(for: targetSide)
                     .transition(.opacity)
             }
 
-            if store.isSideChatExpanded {
-                floatingPanelContainer
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .scale(scale: 0.94, anchor: store.sideChatDockSide == .right ? .bottomTrailing : .bottomLeading)
-                                .combined(with: .opacity)
-                    )
-            } else {
-                dockedIslandContainer
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .scale(scale: 0.92, anchor: store.sideChatDockSide == .right ? .bottomTrailing : .bottomLeading)
-                                .combined(with: .opacity)
-                    )
+            surface(form, panelRect: panelRect)
+                .id(reduceMotion ? form : .pill)
+                .transition(.opacity)
+
+            if form == .panel || isPanelMounted {
+                panel(panelRect, isOpen: form == .panel)
+                    .transition(reveal(panelRect))
             }
+
+            SideChatIdleWatch(store: store, idle: idle, hasPresentedSheet: hasPresentedSheet)
         }
         .frame(width: windowWidth, height: windowHeight, alignment: .topLeading)
         .coordinateSpace(name: Self.stageCoordinateSpace)
-        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: store.isSideChatExpanded)
+        .animation(K9Motion.revealSpring(reduceMotion: reduceMotion), value: form)
+        .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: conversation.status.displayLabel)
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.sideChatDockSide)
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: sidebarOccupiedWidth)
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.inspectorTab)
-        .animation(K9Motion.hoverEase, value: isDraggingIsland)
+        .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isDraggingIsland)
         .sheet(item: $imageLightbox) { item in
             K9ImageLightboxSheet(urls: item.urls, initialIndex: item.initialIndex, title: item.title, titles: item.titles)
                 .focusEffectDisabled()
         }
         .onChange(of: store.isSideChatExpanded, initial: true) { _, expanded in
+            pointer.preview?.cancel()
+            pointer.mounting?.cancel()
             if expanded {
-                isHoveringIsland = false
+                isPanelMounted = true
+                isDraggingIsland = false
+                islandDragTranslation = .zero
+                islandDragTargetSide = nil
+                endPreview(after: Self.previewHandover)
                 installOutsideClickMonitor()
-                if let activeId = sessionId {
-                    store.loadWorkbenchSessionIfNeeded(activeId)
-                }
+                store.loadWorkbenchSessionIfNeeded(store.sideChatSessionId)
             } else {
+                isPreviewing = false
+                if pointer.pillWidth > 0 {
+                    reservePillWidth()
+                }
+                pointer.quietUntil = Date().addingTimeInterval(Self.previewQuiet)
                 removeOutsideClickMonitor()
-                isHoveringPanel = false
-                isResizingPanel = false
+                idle.isPointerInside = false
+                idle.isResizing = false
                 liveFloatingSize = nil
+                if isPanelMounted {
+                    mountPanel(false, after: Self.unmountDelay)
+                }
             }
-            rescheduleIdleAutoDock()
-        }
-        .onChange(of: idleAutoDockFingerprint) {
-            rescheduleIdleAutoDock()
         }
         .onChange(of: store.selectedTab) {
             if store.isSideChatSuppressed {
                 removeOutsideClickMonitor()
-                idleDockTask?.cancel()
-                idleDockTask = nil
+                idle.cancel()
             }
         }
+        .task {
+            await warmUp()
+        }
         .onDisappear {
+            pointer.preview?.cancel()
+            pointer.mounting?.cancel()
             removeOutsideClickMonitor()
-            idleDockTask?.cancel()
-            idleDockTask = nil
+            idle.cancel()
         }
     }
 
-    private var dockedIslandContainer: some View {
-        let baseBottom = dockedBottomSafeInset + effectiveVerticalOffset
-        let isLeft = store.sideChatDockSide == .left
-        let dragX = isDraggingIsland ? islandDragTranslation.width : 0
-        let horizontalLeading = isLeft ? stageMinX + Self.edgeInset : 0
-        let horizontalTrailing = isLeft ? 0 : (windowWidth - stageMaxX) + dockedTrailingInset
+    private func surface(_ form: SideChatForm, panelRect: CGRect) -> some View {
+        let isPanel = form == .panel
+        let look = SideChatSurfaceLook(form: form, isFlat: form == .pill && isInActionBar, scheme: colorScheme)
+        let shape = RoundedRectangle(
+            cornerRadius: look.radius(pillHeight: Self.pillHeight, panelRadius: Self.panelRadius),
+            style: form == .pill ? .circular : .continuous
+        )
+        let panelInset = isOnRight ? windowWidth - panelRect.maxX : panelRect.minX
+        return island(form)
+            .frame(width: isPanel ? panelRect.width : nil, height: isPanel ? panelRect.height : nil, alignment: corner)
+            .clipShape(shape)
+            .background {
+                shape
+                    .fill(look.fill)
+                    .shadow(color: .black.opacity(look.wideShadow.opacity), radius: look.wideShadow.radius, y: look.wideShadow.offset)
+                    .shadow(color: .black.opacity(look.tightShadow.opacity), radius: look.tightShadow.radius, y: look.tightShadow.offset)
+            }
+            .overlay {
+                K9SurfaceEdge(shape: shape, color: look.edge)
+            }
+            .offset(x: isDraggingIsland ? islandDragTranslation.width : 0)
+            .scaleEffect(isDraggingIsland ? 1.04 : 1, anchor: isOnRight ? .bottomTrailing : .bottomLeading)
+            .padding(isOnRight ? .trailing : .leading, isPanel ? panelInset : dockedInset)
+            .padding(.bottom, isPanel ? windowHeight - panelRect.maxY : dockedBottomSafeInset + effectiveVerticalOffset)
+            .frame(width: windowWidth, height: windowHeight, alignment: corner)
+    }
 
-        return VStack {
-            Spacer(minLength: 0)
-            HStack {
-                if !isLeft {
-                    Spacer(minLength: 0)
+    private var dockedInset: CGFloat {
+        isOnRight
+            ? (windowWidth - stageMaxX) + dockedTrailingInset
+            : stageMinX + Self.edgeInset
+    }
+
+    private var dockedRect: CGRect {
+        let size = showsCard
+            ? CGSize(width: SideChatIslandLayout.cardWidth, height: pointer.cardHeight)
+            : CGSize(width: CGFloat(store.sideChatPillWidth), height: Self.pillHeight)
+        let origin = CGPoint(
+            x: isOnRight ? windowWidth - dockedInset - size.width : dockedInset,
+            y: windowHeight - dockedBottomSafeInset - effectiveVerticalOffset - size.height
+        )
+        return CGRect(origin: origin, size: size)
+    }
+
+    private var dockedShape: SideChatRevealShape {
+        SideChatRevealShape(rect: dockedRect, radius: showsCard ? K9Radius.panel : Self.pillHeight / 2)
+    }
+
+    private func reveal(_ panelRect: CGRect) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return AnyTransition(SideChatReveal(
+            docked: dockedShape,
+            opened: SideChatRevealShape(rect: panelRect, radius: Self.panelRadius)
+        ))
+        .combined(with: .opacity.animation(contentFade(isOpen: true)))
+    }
+
+    private func island(_ form: SideChatForm) -> some View {
+        let isPanel = form == .panel
+        let isCard = form == .card || (isPanel && showsCard)
+        let status = conversation.status
+        return SideChatIsland(store: store, status: status, isCard: isCard)
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { size in
+                if isCard {
+                    pointer.cardHeight = size.height
+                    return
                 }
-                dockedIslandView
-                    .offset(x: dragX, y: 0)
-                    .scaleEffect(isDraggingIsland ? 1.04 : 1.0)
-                    .animation(K9Motion.selectionSpring(reduceMotion: reduceMotion), value: isDraggingIsland)
-                    .gesture(islandDragGesture)
-                if isLeft {
-                    Spacer(minLength: 0)
+                pointer.pillWidth = size.width.rounded(.up)
+                if form == .pill {
+                    reservePillWidth()
                 }
             }
-            .padding(.leading, horizontalLeading)
-            .padding(.trailing, horizontalTrailing)
-            .padding(.bottom, baseBottom)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                pointer.isInside = inside
+                schedulePreview()
+            }
+            .gesture(islandDragGesture)
+            .help(String(localized: "Click to open Side Chat (⌘J). Drag it up, down or to the other side."))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("k9.sideChat.island")
+            .accessibilityLabel(Text(String(localized: "K9 Side Chat: \(status.displayLabel)")))
+            .accessibilityValue(store.isSideChatUnread ? String(localized: "Unread Reply") : "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction {
+                expand()
+            }
+            .accessibilityHidden(isPanel)
+            .allowsHitTesting(!isPanel)
+            .animation(reduceMotion ? nil : .easeOut(duration: isPanel ? 0.09 : 0.16).delay(isPanel ? 0 : 0.06)) { content in
+                content.opacity(isPanel ? 0 : 1)
+            }
+    }
+
+    private func reservePillWidth() {
+        let width = Double(pointer.pillWidth)
+        let reserved = conversation.status.isBusy ? max(width, store.sideChatPillWidth) : width
+        if store.sideChatPillWidth != reserved {
+            store.sideChatPillWidth = reserved
         }
-        .frame(width: windowWidth, height: windowHeight)
+    }
+
+    private func panel(_ rect: CGRect, isOpen: Bool) -> some View {
+        ZStack {
+            SideChatPanel(
+                store: store,
+                width: rect.width,
+                isOpen: isOpen,
+                onInteraction: noteInteraction,
+                onDock: dock,
+                onOpenImageLightbox: { imageLightbox = $0 }
+            )
+            resizeHandlesOverlay(currentSize: rect.size)
+        }
+        .frame(width: rect.width, height: rect.height)
+        .overlay {
+            K9SurfaceEdge(
+                shape: RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous),
+                color: K9Surface.strongBorder(colorScheme)
+            )
+        }
+        .onHover { hovering in
+            idle.isPointerInside = hovering
+            noteInteraction()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("k9.sideChat.panel")
+        .accessibilityHidden(!isOpen)
+        .allowsHitTesting(isOpen)
+        .offset(x: rect.minX, y: rect.minY)
+        .clipShape(isOpen || reduceMotion ? SideChatRevealShape(rect: rect, radius: Self.panelRadius) : dockedShape)
+        .animation(contentFade(isOpen: isOpen)) { view in
+            view.opacity(isOpen ? 1 : 0)
+        }
+    }
+
+    private func contentFade(isOpen: Bool) -> Animation {
+        if reduceMotion { return .easeInOut(duration: 0.14) }
+        return isOpen ? .easeOut(duration: 0.18).delay(0.03) : .easeOut(duration: 0.12)
+    }
+
+    private func schedulePreview() {
+        pointer.preview?.cancel()
+        guard !isDraggingIsland, !store.isSideChatExpanded, pointer.isInside != isPreviewing else { return }
+        let wanted = pointer.isInside
+        let delay = wanted
+            ? max(Self.previewDelay, pointer.quietUntil.timeIntervalSinceNow)
+            : Self.previewGrace
+        pointer.preview = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !store.isSideChatExpanded, !isDraggingIsland else { return }
+            isPreviewing = wanted
+            mountPanel(wanted, after: wanted ? Self.mountDelay : 0)
+        }
+    }
+
+    private func endPreview(after delay: Double) {
+        guard isPreviewing else { return }
+        pointer.preview = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            isPreviewing = false
+        }
+    }
+
+    private func mountPanel(_ wanted: Bool, after delay: Double) {
+        pointer.mounting?.cancel()
+        pointer.mounting = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, !store.isSideChatExpanded, !(wanted && isDraggingIsland) else { return }
+            isPanelMounted = wanted
+        }
+    }
+
+    private func warmUp() async {
+        guard !SideChatPointer.hasWarmedUp else { return }
+        try? await Task.sleep(for: .seconds(Self.warmUpDelay))
+        guard !Task.isCancelled, !SideChatPointer.hasWarmedUp else { return }
+        SideChatPointer.hasWarmedUp = true
+        guard !store.isSideChatExpanded, !isPreviewing else { return }
+        isPanelMounted = true
+        mountPanel(false, after: Self.unmountDelay)
+    }
+
+    private func expand() {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+            store.expandSideChat(focusComposer: true)
+        }
+    }
+
+    private func dock() {
+        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+            store.dockSideChat()
+        }
+    }
+
+    private func noteInteraction() {
+        idle.note(store, reduceMotion: reduceMotion)
     }
 
     private var islandDragGesture: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.stageCoordinateSpace))
             .onChanged { value in
-                let distance = hypot(value.translation.width, value.translation.height)
-                if !isDraggingIsland && distance >= 5 {
+                guard !store.isSideChatExpanded else { return }
+                if !isDraggingIsland {
+                    pointer.preview?.cancel()
+                    guard hypot(value.translation.width, value.translation.height) >= 5 else { return }
+                    isPreviewing = showsCard
                     isDraggingIsland = true
-                    isHoveringIsland = false
                     islandDragStartOffset = CGFloat(store.sideChatDockVerticalOffset)
                 }
-                guard isDraggingIsland else { return }
                 islandDragTranslation = value.translation
                 let midpoint = stageMinX + stageWidth / 2
                 islandDragTargetSide = value.location.x < midpoint ? .left : .right
             }
             .onEnded { value in
+                guard !store.isSideChatExpanded else { return }
                 if !isDraggingIsland {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        store.expandSideChat(focusComposer: true)
-                    }
+                    expand()
                     return
                 }
-                let finalOffset = min(
+                let dropped = min(
                     max(0, islandDragStartOffset - value.translation.height),
                     maxDockedVerticalOffset
                 )
@@ -379,11 +665,15 @@ struct SideChatView: View {
                 let finalSide: K9SideChatDockSide = value.location.x < midpoint ? .left : .right
                 withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                     store.sideChatDockSide = finalSide
-                    store.sideChatDockVerticalOffset = Double(finalOffset)
+                    store.sideChatDockVerticalOffset = dropped < Self.snapToBarOffset ? 0 : Double(dropped)
                     isDraggingIsland = false
                     islandDragTranslation = .zero
                     islandDragTargetSide = nil
                 }
+                if isPreviewing {
+                    mountPanel(true, after: Self.mountDelay)
+                }
+                schedulePreview()
             }
     }
 
@@ -397,436 +687,6 @@ struct SideChatView: View {
         }
         .position(x: railX + 2, y: topSafeInset + railHeight / 2 + 8)
         .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private var dockedIslandView: some View {
-        let showsHoverBloom = isHoveringIsland && !isDraggingIsland && !agentStatus.isBusy
-        Group {
-            if showsHoverBloom {
-                islandHoverBloom
-            } else {
-                Group {
-                    if agentStatus.isBusy {
-                        islandBusyPill
-                    } else {
-                        islandCompactPill
-                    }
-                }
-                .onGeometryChange(for: Double.self) { proxy in
-                    proxy.size.width.rounded(.up)
-                } action: { width in
-                    store.sideChatPillWidth = width
-                }
-            }
-        }
-        .onHover { hovering in
-            if !isDraggingIsland {
-                withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                    isHoveringIsland = hovering
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("k9.sideChat.island")
-        .accessibilityLabel(Text(islandAccessibilityLabel))
-        .accessibilityValue(store.isSideChatUnread ? String(localized: "Unread Reply") : "")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                store.expandSideChat(focusComposer: true)
-            }
-        }
-        .help(String(localized: "Click to open Side Chat (⌘J). Drag it up, down or to the other side."))
-    }
-
-    private var islandAccessibilityLabel: String {
-        String(localized: "K9 Side Chat: \(agentStatus.displayLabel)")
-    }
-
-    private var unreadDot: some View {
-        Circle()
-            .fill(K9Hue.blue.symbolColor)
-            .k9IconSlot(6, height: 6)
-            .help(String(localized: "Unread Reply"))
-            .accessibilityLabel(String(localized: "Unread Reply"))
-    }
-
-    private var islandCompactPill: some View {
-        HStack(alignment: .center, spacing: 6) {
-            statusCueView(for: agentStatus)
-            SideChatStarGlyph()
-                .fill(K9TextColor.primary)
-                .k9IconSlot(12.5, height: 12.5)
-            Text(agentStatus.displayLabel)
-                .font(.k9(.meta, weight: .medium))
-                .foregroundStyle(K9TextColor.primary)
-                .lineLimit(1)
-            if store.isSideChatUnread {
-                unreadDot
-            }
-            if case .idle = agentStatus {
-                shortcutHint
-            }
-        }
-        .modifier(SideChatPillSurface(height: Self.pillHeight, isInActionBar: isInActionBar))
-    }
-
-    private var islandBusyPill: some View {
-        HStack(alignment: .center, spacing: 8) {
-            statusCueView(for: agentStatus)
-            Text(agentStatus.displayLabel)
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 128, alignment: .leading)
-        }
-        .fixedSize(horizontal: true, vertical: true)
-        .modifier(SideChatPillSurface(height: Self.pillHeight, isInActionBar: isInActionBar))
-    }
-
-    private var islandHoverBloom: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 6) {
-                statusCueView(for: agentStatus)
-                SideChatStarGlyph()
-                    .fill(K9TextColor.primary)
-                    .k9IconSlot(12.5, height: 12.5)
-                Text(session?.title ?? String(localized: "New Conversation"))
-                    .font(.k9(.caption, weight: .medium))
-                    .foregroundStyle(K9TextColor.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 6)
-                if store.isSideChatUnread {
-                    unreadDot
-                }
-                shortcutHint
-            }
-            HStack(alignment: .center, spacing: 8) {
-                if let ctx = activeContext {
-                    K9MetaTag(text: ctx.label, symbolName: ctx.symbolName)
-                }
-                Spacer(minLength: 4)
-                Text(agentStatus.displayLabel)
-                    .font(.k9(.meta, weight: .medium))
-                    .foregroundStyle(agentStatus.tone.textColor)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minWidth: 224, maxWidth: 268, alignment: .leading)
-        .k9FloatingSurface(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: K9Radius.panel, style: .continuous))
-    }
-
-    private var floatingPanelContainer: some View {
-        let rect = floatingPanelRect
-        return floatingPanelCard(width: rect.width, height: rect.height)
-            .frame(width: rect.width, height: rect.height)
-            .offset(x: rect.minX, y: rect.minY)
-    }
-
-    private func floatingPanelCard(width: CGFloat, height: CGFloat) -> some View {
-        let gutter = K9Layout.pageGutter(for: width)
-        return ZStack {
-            SideChatEventAbsorber {
-                store.isSideChatFocused = true
-                noteInteraction()
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous))
-
-            VStack(spacing: 0) {
-                floatingHeader
-                    .padding(.horizontal, gutter)
-                floatingBody(width: width, gutter: gutter)
-                if let activeContext {
-                    contextBar(activeContext)
-                        .padding(.horizontal, gutter - K9Layout.raisedInset)
-                        .padding(.top, 6)
-                }
-                WorkbenchComposer(
-                    store: store,
-                    sessionId: sessionId,
-                    isBusy: isBusy,
-                    history: userHistory,
-                    focusRequest: store.sideChatFocusRequestId,
-                    autoFocus: store.isSideChatFocused,
-                    compact: true,
-                    externalDrop: externalDrop,
-                    onConsumeExternalDrop: { externalDrop = nil },
-                    onNewConversation: {
-                        store.startSideChatNewConversation()
-                        noteInteraction()
-                    },
-                    onFocusChange: { focused in
-                        store.isSideChatComposerFocused = focused
-                        if focused {
-                            store.isSideChatFocused = true
-                        }
-                        noteInteraction()
-                    },
-                    onUserInteraction: {
-                        noteInteraction()
-                    },
-                    onEscapeWhenIdle: {
-                        handleComposerEscape()
-                    },
-                    contextPrefix: attachedContext?.promptPrefix,
-                    contextTaskId: attachedContext?.taskId,
-                    onDidSend: {
-                        noteInteraction()
-                    }
-                )
-                .padding(.horizontal, gutter)
-                .padding(.top, 6)
-                .padding(.bottom, K9Layout.panelMargin)
-            }
-            .coordinateSpace(.named(WorkbenchComposer.popupSpace))
-            .background(K9Surface.panelBackground(colorScheme))
-            .clipShape(RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous)
-                    .strokeBorder(
-                        isPanelDropTargeted ? Color.accentColor : K9Surface.strongBorder(colorScheme),
-                        lineWidth: isPanelDropTargeted ? 2 : 0.5
-                    )
-            )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.56 : 0.18),
-                radius: 26,
-                y: 12
-            )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.08),
-                radius: 6,
-                y: 2
-            )
-            .dropDestination(for: WorkbenchDropItem.self) { items, _ in
-                guard store.connectionState.isConnected, !items.isEmpty else { return false }
-                externalDrop = WorkbenchDropBatch(items: items)
-                noteInteraction()
-                return true
-            } isTargeted: { targeted in
-                isPanelDropTargeted = targeted && store.connectionState.isConnected
-            }
-
-            resizeHandlesOverlay(currentSize: CGSize(width: width, height: height))
-        }
-        .onHover { hovering in
-            isHoveringPanel = hovering
-            if hovering {
-                noteInteraction()
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("k9.sideChat.panel")
-    }
-
-    private var floatingHeader: some View {
-        HStack(alignment: .center, spacing: 6) {
-            SideChatStarGlyph()
-                .fill(K9TextColor.primary)
-                .k9IconSlot(13, height: 13)
-
-            SideChatSessionMenu(
-                store: store,
-                sessionId: sessionId,
-                title: session?.title ?? String(localized: "New Conversation"),
-                onInteraction: noteInteraction
-            )
-
-            headerStatus
-
-            HStack(alignment: .center, spacing: 4) {
-                K9IconButton(symbolName: "square.and.pencil", label: String(localized: "New Conversation")) {
-                    store.startSideChatNewConversation()
-                    noteInteraction()
-                }
-                .accessibilityIdentifier("k9.sideChat.newSessionButton")
-
-                K9IconButton(symbolName: "arrow.right.circle", label: String(localized: "Open in Workbench")) {
-                    store.openSideChatInWorkbench()
-                }
-                .accessibilityIdentifier("k9.sideChat.openWorkbenchButton")
-
-                K9IconButton(
-                    symbolName: store.sideChatDockSide == .right ? "arrow.down.right" : "arrow.down.left",
-                    label: String(localized: "Hide Side Chat"),
-                    shortcut: "⌘J"
-                ) {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        store.dockSideChat()
-                    }
-                    store.returnKeyboardToLiveRexTerminal()
-                }
-                .accessibilityIdentifier("k9.sideChat.dockButton")
-            }
-        }
-        .frame(height: K9TextScale.shared.scaled(36))
-    }
-
-    private var headerStatus: some View {
-        Group {
-            if agentStatus.tone == .blue {
-                K9Spinner()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(agentStatus.displayLabel)
-            } else {
-                K9StatusBadge(text: agentStatus.displayLabel, tone: agentStatus.tone, style: .subtleDot)
-            }
-        }
-        .frame(maxWidth: 120, alignment: .trailing)
-        .fixedSize(horizontal: true, vertical: false)
-        .help(statusDetail)
-    }
-
-    private var statusDetail: String {
-        guard case .error(let message?) = agentStatus else { return agentStatus.displayLabel }
-        return message
-    }
-
-    @ViewBuilder
-    private func floatingBody(width: CGFloat, gutter: CGFloat) -> some View {
-        if session != nil || isSendingForActiveSession {
-            WorkbenchTranscriptView(
-                store: store,
-                sessionId: sessionId,
-                compact: true,
-                suppressInlineApprovals: true,
-                columnWidth: width,
-                horizontalPadding: gutter,
-                topPadding: 12,
-                onOpenTask: { task in
-                    store.jumpToTaskDetail(task)
-                },
-                onOpenInWorkbench: {
-                    store.openSideChatInWorkbench()
-                },
-                onOpenImageLightbox: { item in
-                    imageLightbox = item
-                }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if store.connectionState == .serverStopped {
-            K9EmptyState(
-                symbolName: "server.rack",
-                title: String(localized: "K9 server is stopped"),
-                message: String(localized: "Your conversation with K9 Agent shows up here once the K9 server is running.")
-            )
-        } else if !store.connectionState.isConnected || store.snapshot == nil {
-            K9Spinner(size: .area)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ViewThatFits(in: .vertical) {
-                startScreen
-                ScrollView {
-                    startScreen
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private var startScreen: some View {
-        let prompts: [(String, String, String)] = [
-            (String(localized: "How is K9 doing right now?"), "gauge.with.dots.needle.33percent", String(localized: "Check Status")),
-            (String(localized: "Which tasks are stuck or failed, and why?"), "exclamationmark.triangle", String(localized: "Find Stuck Tasks")),
-            (String(localized: "What is waiting on my decision?"), "tray.full", String(localized: "Show What Waits for You"))
-        ]
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(String(localized: "workbench.intro.title", defaultValue: "Ask K9 Agent"))
-                .font(.k9(.headline, weight: .semibold))
-                .foregroundStyle(K9TextColor.primary)
-                .accessibilityAddTraits(.isHeader)
-
-            Text(String(localized: "Ask about the current terminal, task, or logs without leaving this page."))
-                .font(.k9(.caption))
-                .foregroundStyle(K9TextColor.secondary)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(prompts, id: \.0) { prompt, symbol, title in
-                    WorkbenchSuggestionRow(title: title, symbolName: symbol) {
-                        sendQuickPrompt(prompt)
-                    }
-                    .disabled(store.isSendingWorkbenchMessage)
-                    .help(prompt)
-                }
-            }
-            .padding(.horizontal, -12)
-            .padding(.top, 8)
-        }
-        .frame(maxWidth: 360, alignment: .leading)
-        .frame(maxWidth: .infinity)
-        .padding(20)
-    }
-
-    private func sendQuickPrompt(_ prompt: String) {
-        guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage else { return }
-        var text = prompt
-        var taskIds: [String] = []
-        if let ctx = attachedContext {
-            text = "\(ctx.promptPrefix)\n\n\(prompt)"
-            if let taskId = ctx.taskId {
-                taskIds.append(taskId)
-            }
-        }
-        let target = sessionId
-        noteInteraction()
-        Task {
-            _ = await store.sendWorkbenchMessage(WorkbenchOutgoing(text: text, taskIds: taskIds), to: target)
-        }
-    }
-
-    private func chipTexts(_ context: K9SideChatContext) -> (title: String, detail: String?) {
-        guard context.kind == .task,
-              let task = context.taskId.flatMap({ store.task(for: $0) }),
-              context.label.hasSuffix(task.title)
-        else {
-            return (context.label, context.detail)
-        }
-        return ([task.workbenchReferenceLabel, context.detail].compactMap { $0 }.joined(separator: " · "), task.title)
-    }
-
-    private func contextBar(_ context: K9SideChatContext) -> some View {
-        let texts = chipTexts(context)
-        return HStack(alignment: .center, spacing: 6) {
-            if store.sideChatDismissedContextId == context.id {
-                Button {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                        store.sideChatDismissedContextId = nil
-                    }
-                    noteInteraction()
-                } label: {
-                    K9ActionButtonLabel(title: String(localized: "Attach Context"), symbolName: "paperclip")
-                }
-                .buttonStyle(.k9Filled)
-                .controlSize(.small)
-                .help(context.label)
-            } else {
-                K9ContextChip(
-                    symbolName: context.symbolName,
-                    title: texts.title,
-                    detail: texts.detail,
-                    removeLabel: String(localized: "Remove Context"),
-                    onRemove: {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            store.sideChatDismissedContextId = context.id
-                        }
-                        noteInteraction()
-                    }
-                )
-                .help([context.label, context.detail].compactMap { $0 }.joined(separator: " · "))
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("k9.sideChat.contextChip")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -889,16 +749,14 @@ struct SideChatView: View {
     private func resizeGesture(horizontalSign: CGFloat, verticalSign: CGFloat, currentSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.stageCoordinateSpace))
             .onChanged { value in
-                if !isResizingPanel {
-                    isResizingPanel = true
+                if !idle.isResizing {
+                    idle.isResizing = true
+                    idle.cancel()
                     resizeStartSize = currentSize
                 }
-                let maxW = max(Self.minFloatingWidth, stageWidth - Self.edgeInset * 2)
-                let maxH = max(Self.minFloatingHeight, windowHeight - topSafeInset - Self.edgeInset - expandedBottomInset)
-                let nextW = min(max(Self.minFloatingWidth, resizeStartSize.width + value.translation.width * horizontalSign), maxW)
-                let nextH = min(max(Self.minFloatingHeight, resizeStartSize.height + value.translation.height * verticalSign), maxH)
-                liveFloatingSize = CGSize(width: nextW, height: nextH)
-                noteInteraction()
+                let nextW = min(max(Self.minFloatingWidth, resizeStartSize.width + value.translation.width * horizontalSign), maxFloatingSize.width)
+                let nextH = min(max(Self.minFloatingHeight, resizeStartSize.height + value.translation.height * verticalSign), maxFloatingSize.height)
+                liveFloatingSize = CGSize(width: nextW.rounded(), height: nextH.rounded())
             }
             .onEnded { _ in
                 if let final = liveFloatingSize {
@@ -906,13 +764,313 @@ struct SideChatView: View {
                     store.sideChatFloatingHeight = Double(final.height)
                 }
                 liveFloatingSize = nil
-                isResizingPanel = false
+                idle.isResizing = false
                 noteInteraction()
             }
     }
 
+    private func installOutsideClickMonitor() {
+        guard outsideClickMonitor == nil else { return }
+        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            MainActor.assumeIsolated {
+                guard store.isSideChatVisible,
+                      event.clickCount == 1,
+                      let window = event.window,
+                      window === NSApp.keyWindow || window === NSApp.mainWindow,
+                      window.attachedSheet == nil,
+                      NSApp.modalWindow == nil,
+                      !idle.hasPresentedSheet
+                else { return }
+                let contentHeight = window.contentLayoutRect.height > 0
+                    ? window.contentLayoutRect.height
+                    : window.frame.height
+                let pt = CGPoint(
+                    x: event.locationInWindow.x,
+                    y: contentHeight - event.locationInWindow.y
+                )
+                let inside = idle.panelRect.insetBy(dx: -4, dy: -4).contains(pt)
+                if inside {
+                    store.isSideChatFocused = true
+                    noteInteraction()
+                } else {
+                    store.isSideChatFocused = false
+                    store.isSideChatComposerFocused = false
+                    if conversation.isSettled {
+                        dock()
+                    }
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
+    }
+}
+
+private struct SideChatSurfaceLook {
+    struct Shadow {
+        var opacity: Double = 0
+        var radius: CGFloat = 0
+        var offset: CGFloat = 0
+    }
+
+    let form: SideChatForm
+    let isFlat: Bool
+    let scheme: ColorScheme
+
+    func radius(pillHeight: CGFloat, panelRadius: CGFloat) -> CGFloat {
+        switch form {
+        case .pill: return pillHeight / 2
+        case .card: return K9Radius.panel
+        case .panel: return panelRadius
+        }
+    }
+
+    var fill: Color {
+        switch form {
+        case .pill: return K9Surface.raisedFill(scheme)
+        case .card: return K9Surface.floatingFill(scheme)
+        case .panel: return K9Surface.panelBackground(scheme)
+        }
+    }
+
+    var edge: Color {
+        switch form {
+        case .pill: return K9Surface.raisedEdge(scheme)
+        case .card: return K9Surface.hairlineBorder(scheme)
+        case .panel: return .clear
+        }
+    }
+
+    var wideShadow: Shadow {
+        if form == .panel {
+            return Shadow(opacity: scheme == .dark ? 0.56 : 0.18, radius: 26, offset: 12)
+        }
+        guard !isFlat else { return Shadow() }
+        let floating = K9Elevation.floating
+        return Shadow(opacity: floating.opacity(scheme), radius: floating.radius, offset: floating.offset.height)
+    }
+
+    var tightShadow: Shadow {
+        form == .panel ? Shadow(opacity: scheme == .dark ? 0.30 : 0.08, radius: 6, offset: 2) : Shadow()
+    }
+}
+
+private struct SideChatRevealShape: Shape {
+    var rect: CGRect
+    var radius: CGFloat
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, CGFloat> {
+        get { AnimatablePair(rect.animatableData, radius) }
+        set {
+            rect.animatableData = newValue.first
+            radius = newValue.second
+        }
+    }
+
+    func path(in _: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+    }
+}
+
+private struct SideChatReveal: Transition {
+    let docked: SideChatRevealShape
+    let opened: SideChatRevealShape
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content.clipShape(phase.isIdentity ? opened : docked)
+    }
+}
+
+private struct SideChatIslandLayout: Layout {
+    static let cardWidth: CGFloat = 268
+    private static let inset: CGFloat = 12
+    private static let cardInset: CGFloat = 8
+    private static let gap: CGFloat = 6
+
+    let isCard: Bool
+    let isBusy: Bool
+    let showsUnread: Bool
+    let showsShortcut: Bool
+    let pillHeight: CGFloat
+
+    private struct Parts {
+        let cue, star, status, unread, shortcut, title, context: LayoutSubview
+
+        init(_ views: Subviews) {
+            cue = views[0]
+            star = views[1]
+            status = views[2]
+            unread = views[3]
+            shortcut = views[4]
+            title = views[5]
+            context = views[6]
+        }
+    }
+
+    private struct Sizes {
+        let cue, star, status, unread, shortcut, title, context: CGSize
+        let rowHeight: CGFloat
+        let detailHeight: CGFloat
+    }
+
+    private func sizes(_ parts: Parts) -> Sizes {
+        let cue = parts.cue.sizeThatFits(.unspecified)
+        let star = parts.star.sizeThatFits(.unspecified)
+        let status = parts.status.sizeThatFits(.unspecified)
+        let unread = parts.unread.sizeThatFits(.unspecified)
+        let shortcut = parts.shortcut.sizeThatFits(.unspecified)
+        let content = Self.cardWidth - Self.inset * 2
+        let title = parts.title.sizeThatFits(ProposedViewSize(
+            width: max(0, content - cue.width - star.width - shortcut.width - Self.gap * 3 - (showsUnread ? unread.width + Self.gap : 0)),
+            height: nil
+        ))
+        let context = parts.context.sizeThatFits(ProposedViewSize(
+            width: max(0, content - min(status.width, content / 2) - Self.gap * 2),
+            height: nil
+        ))
+        return Sizes(
+            cue: cue,
+            star: star,
+            status: status,
+            unread: unread,
+            shortcut: shortcut,
+            title: title,
+            context: context,
+            rowHeight: max(cue.height, star.height, title.height, shortcut.height),
+            detailHeight: max(context.height, status.height)
+        )
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = sizes(Parts(subviews))
+        if isCard {
+            return CGSize(
+                width: Self.cardWidth,
+                height: Self.cardInset * 2 + sizes.rowHeight + Self.gap + sizes.detailHeight
+            )
+        }
+        var width = Self.inset * 2 + sizes.cue.width + sizes.status.width
+        if isBusy {
+            width += Self.gap + 2
+        } else {
+            width += Self.gap * 2 + sizes.star.width
+            if showsUnread { width += Self.gap + sizes.unread.width }
+            if showsShortcut { width += Self.gap + sizes.shortcut.width }
+        }
+        return CGSize(width: width, height: max(pillHeight, sizes.status.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let parts = Parts(subviews)
+        let sizes = sizes(parts)
+        let top = isCard ? bounds.minY + Self.cardInset + sizes.rowHeight / 2 : bounds.midY
+        let detail = isCard
+            ? bounds.minY + Self.cardInset + sizes.rowHeight + Self.gap + sizes.detailHeight / 2
+            : bounds.midY + sizes.rowHeight / 2 + Self.gap + sizes.detailHeight / 2
+        let leading = bounds.minX + Self.inset
+        let trailing = bounds.maxX - Self.inset
+
+        func put(_ view: LayoutSubview, _ size: CGSize, x: CGFloat, y: CGFloat) {
+            view.place(at: CGPoint(x: x, y: y), anchor: .leading, proposal: ProposedViewSize(size))
+        }
+
+        put(parts.cue, sizes.cue, x: leading, y: top)
+        let starX = leading + sizes.cue.width + Self.gap
+        put(parts.star, sizes.star, x: starX, y: top)
+        let textX = starX + sizes.star.width + Self.gap
+        put(parts.title, sizes.title, x: textX, y: top)
+        put(parts.context, sizes.context, x: leading, y: detail)
+        put(parts.shortcut, sizes.shortcut, x: trailing - sizes.shortcut.width, y: top)
+
+        if isCard {
+            put(parts.status, sizes.status, x: trailing - sizes.status.width, y: detail)
+            put(parts.unread, sizes.unread, x: trailing - sizes.shortcut.width - Self.gap - sizes.unread.width, y: top)
+        } else {
+            let statusX = isBusy ? leading + sizes.cue.width + Self.gap + 2 : textX
+            put(parts.status, sizes.status, x: statusX, y: top)
+            put(parts.unread, sizes.unread, x: statusX + sizes.status.width + Self.gap, y: top)
+        }
+    }
+}
+
+private struct SideChatIsland: View {
+    let store: K9Store
+    let status: K9SideChatAgentStatus
+    let isCard: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsShortcut: Bool {
+        isCard || status == .idle
+    }
+
+    private var isUnread: Bool {
+        store.isSideChatUnread
+    }
+
+    var body: some View {
+        let isBusy = status.isBusy
+        let context = store.activeSideChatContext
+        SideChatIslandLayout(
+            isCard: isCard,
+            isBusy: isBusy,
+            showsUnread: isUnread,
+            showsShortcut: showsShortcut,
+            pillHeight: SideChatView.pillHeight
+        ) {
+            cue
+            SideChatStarGlyph()
+                .fill(K9TextColor.primary)
+                .k9IconSlot(12.5, height: 12.5)
+                .opacity(isBusy ? 0 : 1)
+            Text(status.displayLabel)
+                .font(isBusy ? .k9(.caption) : .k9(.meta, weight: .medium))
+                .foregroundStyle(isCard ? status.tone.textColor : K9TextColor.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: isBusy ? 128 : nil, alignment: .leading)
+                .fixedSize()
+            Circle()
+                .fill(K9Hue.blue.symbolColor)
+                .k9IconSlot(6, height: 6)
+                .help(String(localized: "Unread Reply"))
+                .accessibilityLabel(String(localized: "Unread Reply"))
+                .accessibilityHidden(!isUnread)
+                .opacity(isUnread && !isBusy ? 1 : 0)
+            Text(verbatim: "⌘J")
+                .font(.k9(.meta, weight: .medium))
+                .foregroundStyle(K9TextColor.tertiary)
+                .fixedSize()
+                .opacity(showsShortcut && !isBusy ? 1 : 0)
+            revealed {
+                Text(SideChatConversation(store: store).session?.title ?? String(localized: "New Conversation"))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            revealed {
+                K9MetaTag(text: context?.label ?? "", symbolName: context?.symbolName)
+            }
+        }
+    }
+
+    private func revealed(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .accessibilityHidden(!isCard)
+            .animation(reduceMotion ? nil : .easeOut(duration: isCard ? 0.14 : 0.06).delay(isCard ? 0.11 : 0)) { view in
+                view.opacity(isCard ? 1 : 0)
+            }
+    }
+
     @ViewBuilder
-    private func statusCueView(for status: K9SideChatAgentStatus) -> some View {
+    private var cue: some View {
         switch status {
         case .offline(.connecting), .offline(.disconnected):
             K9Spinner()
@@ -928,114 +1086,309 @@ struct SideChatView: View {
             SideChatWaveformBars(color: status.tone.symbolColor)
         }
     }
+}
 
-    private var shortcutHint: some View {
-        Text(verbatim: "⌘J")
-            .font(.k9(.meta, weight: .medium))
-            .foregroundStyle(K9TextColor.tertiary)
+private struct SideChatPanel: View {
+    let store: K9Store
+    let width: CGFloat
+    let isOpen: Bool
+    let onInteraction: () -> Void
+    let onDock: () -> Void
+    let onOpenImageLightbox: (K9ImageLightboxItem) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var externalDrop: WorkbenchDropBatch?
+    @State private var isDropTargeted = false
+
+    private var conversation: SideChatConversation {
+        SideChatConversation(store: store)
     }
 
-    private func noteInteraction() {
-        interactionNonce &+= 1
+    var body: some View {
+        let gutter = K9Layout.pageGutter(for: width)
+        ZStack {
+            SideChatEventAbsorber {
+                store.isSideChatFocused = true
+                onInteraction()
+            }
+
+            VStack(spacing: 0) {
+                floatingHeader
+                    .padding(.horizontal, gutter)
+                transcript(gutter: gutter)
+                if let context = store.activeSideChatContext {
+                    contextBar(context)
+                        .padding(.horizontal, gutter - K9Layout.raisedInset)
+                        .padding(.top, 6)
+                }
+                composer
+                    .padding(.horizontal, gutter)
+                    .padding(.top, 6)
+                    .padding(.bottom, K9Layout.panelMargin)
+            }
+            .coordinateSpace(.named(WorkbenchComposer.popupSpace))
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: K9Radius.panel + K9Layout.panelMargin, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: WorkbenchDropItem.self) { items, _ in
+                guard store.connectionState.isConnected, !items.isEmpty else { return false }
+                externalDrop = WorkbenchDropBatch(items: items)
+                onInteraction()
+                return true
+            } isTargeted: { targeted in
+                isDropTargeted = targeted && store.connectionState.isConnected
+            }
+        }
+    }
+
+    private var composer: some View {
+        let context = conversation.attachedContext
+        return WorkbenchComposer(
+            store: store,
+            sessionId: conversation.sessionId,
+            isBusy: conversation.isBusy,
+            history: conversation.userHistory,
+            focusRequest: store.sideChatFocusRequestId,
+            autoFocus: store.isSideChatFocused,
+            holdsFocus: isOpen,
+            compact: true,
+            externalDrop: externalDrop,
+            onConsumeExternalDrop: { externalDrop = nil },
+            onNewConversation: {
+                store.startSideChatNewConversation()
+                onInteraction()
+            },
+            onFocusChange: { focused in
+                store.isSideChatComposerFocused = focused
+                if focused {
+                    store.isSideChatFocused = true
+                }
+                onInteraction()
+            },
+            onUserInteraction: onInteraction,
+            onEscapeWhenIdle: handleComposerEscape,
+            contextPrefix: context?.promptPrefix,
+            contextTaskId: context?.taskId,
+            onDidSend: onInteraction
+        )
     }
 
     private func handleComposerEscape() {
-        if !currentDraft.isEmpty {
-            NSApp.keyWindow?.makeFirstResponder(nil)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        if conversation.draft.isEmpty {
+            onDock()
+        } else {
             store.isSideChatComposerFocused = false
             store.isSideChatFocused = false
-            noteInteraction()
-        } else {
-            NSApp.keyWindow?.makeFirstResponder(nil)
-            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                store.dockSideChat()
-            }
+            onInteraction()
         }
         store.returnKeyboardToLiveRexTerminal()
     }
 
-    private func rescheduleIdleAutoDock() {
-        idleDockTask?.cancel()
-        idleDockTask = nil
+    private var floatingHeader: some View {
+        HStack(alignment: .center, spacing: 6) {
+            SideChatStarGlyph()
+                .fill(K9TextColor.primary)
+                .k9IconSlot(13, height: 13)
 
-        let canAutoDock = store.isSideChatVisible
-            && !isBusy
-            && liveStream == nil
-            && !hasQueuedMessage
-            && !store.isSideChatComposerFocused
-            && currentDraft.isEmpty
-            && !isHoveringPanel
-            && !isResizingPanel
-            && !hasPresentedSheet
-            && !store.isSideChatUnread
-            && NSApp.modalWindow == nil
-            && NSApp.keyWindow?.attachedSheet == nil
+            SideChatSessionMenu(
+                store: store,
+                sessionId: conversation.sessionId,
+                title: conversation.session?.title ?? String(localized: "New Conversation"),
+                onInteraction: onInteraction
+            )
 
-        guard canAutoDock else { return }
+            headerStatus
 
-        idleDockTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(Self.idleAutoDockSeconds))
-            guard !Task.isCancelled else { return }
-            guard store.isSideChatVisible,
-                  !isBusy,
-                  liveStream == nil,
-                  !hasQueuedMessage,
-                  !store.isSideChatComposerFocused,
-                  currentDraft.isEmpty,
-                  !isHoveringPanel,
-                  !isResizingPanel,
-                  !hasPresentedSheet,
-                  !store.isSideChatUnread,
-                  NSApp.modalWindow == nil,
-                  NSApp.keyWindow?.attachedSheet == nil
-            else { return }
-            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                store.dockSideChat()
+            HStack(alignment: .center, spacing: 4) {
+                K9IconButton(symbolName: "square.and.pencil", label: String(localized: "New Conversation")) {
+                    store.startSideChatNewConversation()
+                    onInteraction()
+                }
+                .accessibilityIdentifier("k9.sideChat.newSessionButton")
+
+                K9IconButton(symbolName: "arrow.right.circle", label: String(localized: "Open in Workbench")) {
+                    store.openSideChatInWorkbench()
+                }
+                .accessibilityIdentifier("k9.sideChat.openWorkbenchButton")
+
+                K9IconButton(
+                    symbolName: store.sideChatDockSide == .right ? "arrow.down.right" : "arrow.down.left",
+                    label: String(localized: "Hide Side Chat"),
+                    shortcut: "⌘J"
+                ) {
+                    onDock()
+                    store.returnKeyboardToLiveRexTerminal()
+                }
+                .accessibilityIdentifier("k9.sideChat.dockButton")
             }
         }
+        .frame(height: K9TextScale.shared.scaled(36))
     }
 
-    private func installOutsideClickMonitor() {
-        guard outsideClickMonitor == nil else { return }
-        outsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            MainActor.assumeIsolated {
-                guard store.isSideChatVisible,
-                      let window = event.window,
-                      window === NSApp.keyWindow || window === NSApp.mainWindow,
-                      window.attachedSheet == nil,
-                      NSApp.modalWindow == nil,
-                      !hasPresentedSheet
-                else { return }
-                let contentHeight = window.contentLayoutRect.height > 0
-                    ? window.contentLayoutRect.height
-                    : window.frame.height
-                let pt = CGPoint(
-                    x: event.locationInWindow.x,
-                    y: contentHeight - event.locationInWindow.y
-                )
-                let inside = floatingPanelRect.insetBy(dx: -4, dy: -4).contains(pt)
-                if inside {
-                    store.isSideChatFocused = true
-                    noteInteraction()
-                } else {
-                    store.isSideChatFocused = false
-                    store.isSideChatComposerFocused = false
-                    if !isBusy && !hasQueuedMessage && currentDraft.isEmpty {
-                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                            store.dockSideChat()
-                        }
-                    }
+    private var headerStatus: some View {
+        let agentStatus = conversation.status
+        return Group {
+            if agentStatus.tone == .blue {
+                K9Spinner()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(agentStatus.displayLabel)
+            } else {
+                K9StatusBadge(text: agentStatus.displayLabel, tone: agentStatus.tone, style: .subtleDot)
+            }
+        }
+        .frame(maxWidth: 120, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+        .help(statusDetail(agentStatus))
+    }
+
+    private func statusDetail(_ status: K9SideChatAgentStatus) -> String {
+        guard case .error(let message?) = status else { return status.displayLabel }
+        return message
+    }
+
+    @ViewBuilder
+    private func transcript(gutter: CGFloat) -> some View {
+        if conversation.session != nil || conversation.isSending {
+            WorkbenchTranscriptView(
+                store: store,
+                sessionId: conversation.sessionId,
+                compact: true,
+                suppressInlineApprovals: true,
+                columnWidth: width,
+                horizontalPadding: gutter,
+                topPadding: 12,
+                onOpenTask: { task in
+                    store.jumpToTaskDetail(task)
+                },
+                onOpenInWorkbench: {
+                    store.openSideChatInWorkbench()
+                },
+                onOpenImageLightbox: onOpenImageLightbox
+            )
+            .equatable()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.connectionState == .serverStopped {
+            K9EmptyState(
+                symbolName: "server.rack",
+                title: String(localized: "K9 server is stopped"),
+                message: String(localized: "Your conversation with K9 Agent shows up here once the K9 server is running.")
+            )
+        } else if !store.connectionState.isConnected || store.snapshot == nil {
+            K9Spinner(size: .area)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ViewThatFits(in: .vertical) {
+                startScreen
+                ScrollView {
+                    startScreen
                 }
             }
-            return event
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func removeOutsideClickMonitor() {
-        if let outsideClickMonitor {
-            NSEvent.removeMonitor(outsideClickMonitor)
-            self.outsideClickMonitor = nil
+    private var startScreen: some View {
+        let prompts: [(String, String, String)] = [
+            (String(localized: "How is K9 doing right now?"), "gauge.with.dots.needle.33percent", String(localized: "Check Status")),
+            (String(localized: "Which tasks are stuck or failed, and why?"), "exclamationmark.triangle", String(localized: "Find Stuck Tasks")),
+            (String(localized: "What is waiting on my decision?"), "tray.full", String(localized: "Show What Waits for You"))
+        ]
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(String(localized: "workbench.intro.title", defaultValue: "Ask K9 Agent"))
+                .font(.k9(.headline, weight: .semibold))
+                .foregroundStyle(K9TextColor.primary)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(String(localized: "Ask about the current terminal, task, or logs without leaving this page."))
+                .font(.k9(.caption))
+                .foregroundStyle(K9TextColor.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(prompts, id: \.0) { prompt, symbol, title in
+                    WorkbenchSuggestionRow(title: title, symbolName: symbol) {
+                        sendQuickPrompt(prompt)
+                    }
+                    .disabled(store.isSendingWorkbenchMessage)
+                    .help(prompt)
+                }
+            }
+            .padding(.horizontal, -12)
+            .padding(.top, 8)
         }
+        .frame(maxWidth: 360, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .padding(20)
+    }
+
+    private func sendQuickPrompt(_ prompt: String) {
+        guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage else { return }
+        var text = prompt
+        var taskIds: [String] = []
+        if let ctx = conversation.attachedContext {
+            text = "\(ctx.promptPrefix)\n\n\(prompt)"
+            if let taskId = ctx.taskId {
+                taskIds.append(taskId)
+            }
+        }
+        let target = conversation.sessionId
+        onInteraction()
+        Task {
+            _ = await store.sendWorkbenchMessage(WorkbenchOutgoing(text: text, taskIds: taskIds), to: target)
+        }
+    }
+
+    private func chipTexts(_ context: K9SideChatContext) -> (title: String, detail: String?) {
+        guard context.kind == .task,
+              let task = context.taskId.flatMap({ store.task(for: $0) }),
+              context.label.hasSuffix(task.title)
+        else {
+            return (context.label, context.detail)
+        }
+        return ([task.workbenchReferenceLabel, context.detail].compactMap { $0 }.joined(separator: " · "), task.title)
+    }
+
+    private func contextBar(_ context: K9SideChatContext) -> some View {
+        let texts = chipTexts(context)
+        return HStack(alignment: .center, spacing: 6) {
+            if store.sideChatDismissedContextId == context.id {
+                Button {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        store.sideChatDismissedContextId = nil
+                    }
+                    onInteraction()
+                } label: {
+                    K9ActionButtonLabel(title: String(localized: "Attach Context"), symbolName: "paperclip")
+                }
+                .buttonStyle(.k9Filled)
+                .controlSize(.small)
+                .help(context.label)
+            } else {
+                K9ContextChip(
+                    symbolName: context.symbolName,
+                    title: texts.title,
+                    detail: texts.detail,
+                    removeLabel: String(localized: "Remove Context"),
+                    onRemove: {
+                        withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                            store.sideChatDismissedContextId = context.id
+                        }
+                        onInteraction()
+                    }
+                )
+                .help([context.label, context.detail].compactMap { $0 }.joined(separator: " · "))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("k9.sideChat.contextChip")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1101,28 +1454,6 @@ private struct SideChatSessionMenu: View {
     }
 }
 
-private struct SideChatPillSurface: ViewModifier {
-    let height: CGFloat
-    let isInActionBar: Bool
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 12)
-            .frame(minHeight: height)
-            .background {
-                Capsule(style: .circular)
-                    .fill(K9Surface.raisedFill(colorScheme))
-                    .k9Elevation(isInActionBar ? nil : .floating)
-            }
-            .overlay {
-                K9SurfaceEdge(shape: Capsule(style: .circular), color: K9Surface.raisedEdge(colorScheme))
-            }
-            .contentShape(Capsule(style: .circular))
-    }
-}
-
 private struct SideChatBreathingDot: View {
     let color: Color
 
@@ -1177,15 +1508,9 @@ private struct SideChatWaveformBars: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 1.8) {
-            Capsule(style: .continuous)
-                .fill(color)
-                .frame(width: 2, height: phase ? 9 : 4.5)
-            Capsule(style: .continuous)
-                .fill(color)
-                .frame(width: 2, height: phase ? 5 : 10)
-            Capsule(style: .continuous)
-                .fill(color)
-                .frame(width: 2, height: phase ? 8 : 4)
+            bar(from: 0.45, to: 0.9)
+            bar(from: 1, to: 0.5)
+            bar(from: 0.4, to: 0.8)
         }
         .frame(width: 10, height: 11)
         .onAppear {
@@ -1194,6 +1519,13 @@ private struct SideChatWaveformBars: View {
                 phase = true
             }
         }
+    }
+
+    private func bar(from low: CGFloat, to high: CGFloat) -> some View {
+        Capsule(style: .continuous)
+            .fill(color)
+            .frame(width: 2, height: 10)
+            .scaleEffect(x: 1, y: phase ? high : low)
     }
 }
 
