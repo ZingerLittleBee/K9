@@ -20,25 +20,23 @@ struct SidebarView: View {
                 onSelectNavigation: onSelectNavigation
             )
             .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.bottom, 4)
 
             let previews = visiblePreviews
-            VStack(alignment: .leading, spacing: 20) {
-                queuesSection
-                if !previews.isEmpty {
-                    previewsSection(previews)
-                }
-            }
-            .padding(.horizontal, 8)
-
-            conversationsHeader
-                .padding(.horizontal, 8)
-                .padding(.top, 20)
-
             ScrollView(.vertical, showsIndicators: false) {
-                conversationsList
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 14)
+                VStack(alignment: .leading, spacing: 0) {
+                    queuesSection
+                    if !previews.isEmpty {
+                        previewsSection(previews)
+                            .padding(.top, 20)
+                    }
+                    conversationsHeader
+                        .padding(.top, 20)
+                    conversationsList
+                }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
             }
             .k9ScrollEdgeFade(K9Surface.baseBackground(colorScheme), top: 28, bottom: 40)
             .frame(maxHeight: .infinity)
@@ -68,6 +66,7 @@ struct SidebarView: View {
             .padding(.top, 8)
             .padding(.bottom, 10)
         }
+        .frame(maxHeight: .infinity)
         .background(K9Surface.baseBackground(colorScheme))
     }
 

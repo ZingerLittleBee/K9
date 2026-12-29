@@ -148,6 +148,7 @@ struct ContentView: View {
                     if showsInlineSidebar {
                         SidebarView(store: store)
                             .frame(width: K9Layout.sidebarWidth)
+                            .frame(maxHeight: .infinity)
                             .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     }
 
@@ -462,6 +463,7 @@ struct ContentView: View {
                     }
                 }
                 .frame(width: drawerWidth)
+                .frame(maxHeight: .infinity)
             }
             .background {
                 K9Surface.baseBackground(colorScheme)
