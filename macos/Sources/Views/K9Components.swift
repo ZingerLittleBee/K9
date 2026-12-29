@@ -611,6 +611,8 @@ struct K9IconButtonLabel: View {
                 Image(systemName: symbolName)
                     .font(.k9Icon(size.iconSize, weight: .medium))
                     .foregroundStyle(tone)
+                    .contentTransition(.identity)
+                    .transaction(value: symbolName) { $0.animation = nil }
             }
         }
         .frame(width: slot(size.side.width), height: slot(size.side.height))

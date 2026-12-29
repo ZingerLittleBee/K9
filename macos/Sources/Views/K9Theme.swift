@@ -709,7 +709,7 @@ struct K9TrailingFadeMask: View {
 
 enum K9Motion {
     static func sidebarSpring(reduceMotion: Bool) -> Animation {
-        reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 0.88)
+        reduceMotion ? .easeInOut(duration: 0.14) : .spring(response: 0.28, dampingFraction: 1.0)
     }
 
     static func selectionSpring(reduceMotion: Bool) -> Animation {
@@ -743,7 +743,6 @@ struct K9FocusExpandButton: View {
     let restoreAccessibilityLabel: String
     let action: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     private var symbolName: String {
@@ -752,9 +751,7 @@ struct K9FocusExpandButton: View {
 
     var body: some View {
         Button {
-            withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
-                action()
-            }
+            action()
         } label: {
             K9IconButtonLabel(symbolName: symbolName, isHighlighted: isHovered)
         }

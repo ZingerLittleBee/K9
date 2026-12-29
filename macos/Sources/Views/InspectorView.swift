@@ -13,10 +13,10 @@ struct InspectorView: View {
     var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
     var onBackToList: (() -> Void)? = nil
     var backLabel: String? = nil
+    let inspectorWidth: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @State private var inspectorWidth: CGFloat = 700
     @State private var highlightsExpandedByTaskId: [String: Bool] = [:]
     @State private var changedFilesExpandedByTaskId: [String: Bool] = [:]
     @K9StoredExpansion("k9.inspector.ciChecksExpanded") private var isCIChecksExpanded = false
@@ -78,13 +78,6 @@ struct InspectorView: View {
             }
         } message: { _ in
             Text(String(localized: "The text is removed from K9. Nothing is posted on GitHub."))
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            if abs(width - inspectorWidth) >= 1 {
-                inspectorWidth = width
-            }
         }
     }
 
@@ -692,11 +685,14 @@ struct InspectorView: View {
                 .k9Help(nonEmpty(task.repoSlug))
             } trailing: {
                 HStack(alignment: .center, spacing: 4) {
-                    Text(String(localized: "Updated \(task.relativeUpdatedAge) ago"))
+                    let updatedAge = task.relativeUpdatedAge
+                    Text(String(localized: "Updated \(updatedAge) ago"))
                         .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.tertiary)
                         .lineLimit(1)
+                        .contentTransition(.identity)
+                        .transaction(value: updatedAge) { $0.animation = nil }
                     if task.hasGitHubItem && task.status != .archived {
                         githubSyncButton(task)
                     }

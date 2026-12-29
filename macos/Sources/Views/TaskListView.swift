@@ -23,8 +23,13 @@ struct TaskListView: View {
         }
         .background(K9Surface.baseBackground(colorScheme))
         .onChange(of: store.searchFocusRequestId) {
-            if store.selectedTab.showsTaskList {
+            if store.selectedTab.showsTaskList && !store.isSecondarySidebarCollapsed {
                 isSearchFocused = true
+            }
+        }
+        .onChange(of: store.isSecondarySidebarCollapsed) { _, collapsed in
+            if collapsed {
+                isSearchFocused = false
             }
         }
         .onAppear {
@@ -413,8 +418,11 @@ struct TaskListView: View {
             else {
                 return event
             }
-            let tab = MainActor.assumeIsolated { store.selectedTab }
-            guard tab.showsTaskList else {
+            let canHandleKeys = MainActor.assumeIsolated {
+                store.selectedTab.showsTaskList
+                    && !(store.isSecondarySidebarCollapsed && store.selectedTask != nil)
+            }
+            guard canHandleKeys else {
                 return event
             }
             if Self.isInteractiveSurfaceResponder(keyWindow.firstResponder) {

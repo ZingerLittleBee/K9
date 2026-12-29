@@ -145,16 +145,30 @@ struct ContentView: View {
         ZStack(alignment: .bottomTrailing) {
             ZStack(alignment: .topLeading) {
                 HStack(spacing: 0) {
-                    if showsInlineSidebar {
-                        SidebarView(store: store)
-                            .frame(width: K9Layout.sidebarWidth)
-                            .frame(maxHeight: .infinity)
-                            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
-                    }
+                    K9LeadingCollapsibleSplit(
+                        reveal: showsInlineSidebar ? 1 : 0,
+                        leadingWidth: K9Layout.sidebarWidth,
+                        collapsedLeadingInset: 0,
+                        reduceMotion: reduceMotion
+                    ) {
+                        Group {
+                            if usesInlineSidebar {
+                                SidebarView(store: store)
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .opacity(showsInlineSidebar ? 1 : 0)
+                        .allowsHitTesting(showsInlineSidebar)
+                        .disabled(!showsInlineSidebar)
+                        .accessibilityHidden(!showsInlineSidebar)
 
-                    rightPane
-                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
+                        rightPane
+                            .clipped()
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsInlineSidebar)
 
                     if isLiveSimulatorDocked, let activeSimUdid = store.activeSimulatorUdid {
                         K9LiveSimulatorPanel(store: store, udid: activeSimUdid)
@@ -170,7 +184,6 @@ struct ContentView: View {
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsInlineSidebar)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activeSimulatorUdid)
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.activePreviewTaskId)
 
@@ -204,6 +217,7 @@ struct ContentView: View {
                         store: store,
                         leadingPadding: showsInlineSidebar ? Self.expandedNavigationLeading : Self.collapsedNavigationLeading
                     )
+                    .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showsInlineSidebar)
                     .zIndex(30)
                 }
             }
@@ -1564,7 +1578,6 @@ private struct ContentTabHostView: View {
     var body: some View {
         let activeTab = store.selectedTab
         let isTaskListActive = activeTab.showsTaskList
-        let isSidebarCollapsed = store.isSidebarCollapsed
         let hasTaskListPane = isTaskListActive || visitedTabs.contains(where: \.showsTaskList)
         let hasWorkbenchPane = activeTab == .workbench || visitedTabs.contains(.workbench)
         let hasCommentsPane = activeTab == .comments || visitedTabs.contains(.comments)
@@ -1574,7 +1587,7 @@ private struct ContentTabHostView: View {
 
         ZStack {
             if hasTaskListPane {
-                ContentTabPane(isActive: isTaskListActive, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: isTaskListActive) {
                     ContentTaskSplitPane(
                         store: store,
                         layoutMode: layoutMode,
@@ -1594,13 +1607,13 @@ private struct ContentTabHostView: View {
             }
 
             if hasCommentsPane {
-                ContentTabPane(isActive: activeTab == .comments, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: activeTab == .comments) {
                     CommentsPane(store: store, isActive: activeTab == .comments)
                 }
             }
 
             if hasWorkbenchPane {
-                ContentTabPane(isActive: activeTab == .workbench, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: activeTab == .workbench) {
                     ContentWorkbenchPane(
                         store: store,
                         onOpenLightbox: onOpenLightbox
@@ -1609,20 +1622,20 @@ private struct ContentTabHostView: View {
             }
 
             if hasLiveRexPane {
-                ContentTabPane(isActive: activeTab == .liveRex, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: activeTab == .liveRex) {
                     LiveRexView(store: store)
                 }
             }
 
             if hasRuntimePane {
-                ContentTabPane(isActive: activeTab == .runtime, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: activeTab == .runtime) {
                     RuntimeView(store: store)
                         .k9RaisedPanel(isLeading: true)
                 }
             }
 
             if hasSettingsPane {
-                ContentTabPane(isActive: activeTab == .settings, isSidebarCollapsed: isSidebarCollapsed) {
+                ContentTabPane(isActive: activeTab == .settings) {
                     SettingsView(store: store, initialWidth: rightPaneWidth)
                 }
             }
@@ -1651,7 +1664,6 @@ private struct ContentTabHostView: View {
 
 private struct ContentTabPane<Content: View>: View {
     let isActive: Bool
-    let isSidebarCollapsed: Bool
     @ViewBuilder var content: Content
 
     @State private var paneSize = K9TabPaneSize()
@@ -1667,7 +1679,6 @@ private struct ContentTabPane<Content: View>: View {
         } action: { size in
             paneSize.live = size
         }
-        .k9SettlesWhenColumnToggles(isSidebarCollapsed)
         .transaction { transaction in
             if !isActive {
                 transaction.animation = nil
@@ -1711,10 +1722,92 @@ private struct K9InactivePaneLayout: Layout {
     }
 }
 
-private extension View {
-    func k9SettlesWhenColumnToggles<Value: Equatable>(_ value: Value) -> some View {
-        transaction(value: value) { $0.animation = nil }
-            .geometryGroup()
+private struct K9LeadingCollapsibleSplit: Layout {
+    var reveal: CGFloat
+    var leadingWidth: CGFloat
+    var collapsedLeadingInset: CGFloat
+    var reduceMotion: Bool
+
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(reveal, AnimatablePair(leadingWidth, collapsedLeadingInset))
+        }
+        set {
+            reveal = newValue.first
+            leadingWidth = newValue.second.first
+            collapsedLeadingInset = newValue.second.second
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else {
+            for subview in subviews {
+                subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+            }
+            return
+        }
+        let clampedReveal = min(max(reveal, 0), 1)
+        let visibleLeading = clampedReveal * leadingWidth
+        let leadingX = reduceMotion ? bounds.minX : bounds.minX + visibleLeading - leadingWidth
+        subviews[0].place(
+            at: CGPoint(x: leadingX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: leadingWidth, height: bounds.height)
+        )
+        let detailLeading = visibleLeading + (1 - clampedReveal) * collapsedLeadingInset
+        let detailWidth = max(0, bounds.width - detailLeading)
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + detailLeading, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: detailWidth, height: bounds.height)
+        )
+    }
+}
+
+private struct K9TrailingCollapsibleSplit: Layout {
+    var reveal: CGFloat
+    var trailingWidth: CGFloat
+    var reduceMotion: Bool
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get {
+            AnimatablePair(reveal, trailingWidth)
+        }
+        set {
+            reveal = newValue.first
+            trailingWidth = newValue.second
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else {
+            for subview in subviews {
+                subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+            }
+            return
+        }
+        let clampedReveal = min(max(reveal, 0), 1)
+        let visibleTrailing = clampedReveal * trailingWidth
+        let primaryWidth = max(0, bounds.width - visibleTrailing)
+        subviews[0].place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: primaryWidth, height: bounds.height)
+        )
+        let trailingX = reduceMotion ? bounds.maxX - trailingWidth : bounds.minX + primaryWidth
+        subviews[1].place(
+            at: CGPoint(x: trailingX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: trailingWidth, height: bounds.height)
+        )
     }
 }
 
@@ -1745,45 +1838,61 @@ private struct ContentWorkbenchPane: View {
             let sidePane: SidePane = task != nil ? .task : canShowPanel && !store.isWorkbenchPanelCollapsed ? .overview : .hidden
             let coversConversation = task != nil && !canShowPanel
             let conversationWidth = resolvedConversationWidth(total: total)
-            HStack(spacing: 0) {
+            let showsInlineSidePane = sidePane != .hidden && !coversConversation
+            let targetTrailingWidth: CGFloat = sidePane == .task
+                ? max(0, total - conversationWidth)
+                : ContentView.workbenchPanelWidth
+            K9TrailingCollapsibleSplit(
+                reveal: showsInlineSidePane ? 1 : 0,
+                trailingWidth: targetTrailingWidth,
+                reduceMotion: reduceMotion
+            ) {
                 WorkbenchAgentView(
                     store: store,
                     canShowTaskPanel: canShowPanel,
                     isSidePaneVisible: sidePane != .hidden
                 )
                 .k9RaisedPanel(isLeading: true)
-                .frame(width: sidePane == .task && !coversConversation ? conversationWidth : nil)
-                .frame(maxWidth: sidePane == .task && !coversConversation ? nil : .infinity, maxHeight: .infinity)
-                .k9SettlesWhenColumnToggles(sidePane)
                 .disabled(coversConversation)
                 .accessibilityHidden(coversConversation)
 
-                switch sidePane {
-                case .task where !coversConversation:
-                    K9ColumnResizeDivider(
-                        onDragBegan: {
-                            dragStartWidth = conversationWidth
-                        },
-                        onDragChanged: { delta in
-                            storedConversationWidth = Double((dragStartWidth ?? conversationWidth) + delta)
-                        },
-                        onDragEnded: {
-                            storedConversationWidth = Double(conversationWidth)
-                            dragStartWidth = nil
-                        },
-                        onReset: {
-                            storedConversationWidth = 0
-                        }
-                    )
-                    taskPane(task, coversConversation: false)
-                case .overview:
-                    WorkbenchContextPanel(store: store)
-                        .frame(width: ContentView.workbenchPanelWidth)
-                        .frame(maxHeight: .infinity)
-                        .transition(slide)
-                default:
-                    EmptyView()
+                ZStack {
+                    if canShowPanel {
+                        WorkbenchContextPanel(store: store)
+                            .opacity(sidePane == .overview ? 1 : 0)
+                            .allowsHitTesting(sidePane == .overview)
+                            .disabled(sidePane != .overview)
+                            .accessibilityHidden(sidePane != .overview)
+                    }
+                    if sidePane == .task && !coversConversation {
+                        taskPane(task, coversConversation: false)
+                    }
                 }
+                .overlay(alignment: .leading) {
+                    if sidePane == .task && !coversConversation {
+                        K9ColumnResizeDivider(
+                            onDragBegan: {
+                                dragStartWidth = conversationWidth
+                            },
+                            onDragChanged: { delta in
+                                storedConversationWidth = Double((dragStartWidth ?? conversationWidth) + delta)
+                            },
+                            onDragEnded: {
+                                storedConversationWidth = Double(conversationWidth)
+                                dragStartWidth = nil
+                            },
+                            onReset: {
+                                withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
+                                    storedConversationWidth = 0
+                                }
+                            }
+                        )
+                    }
+                }
+                .opacity(showsInlineSidePane ? 1 : 0)
+                .allowsHitTesting(showsInlineSidePane)
+                .disabled(!showsInlineSidePane)
+                .accessibilityHidden(!showsInlineSidePane)
             }
             .overlay {
                 if coversConversation {
@@ -1811,7 +1920,7 @@ private struct ContentWorkbenchPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .k9RaisedPanel(isLeading: coversConversation)
             .background(K9Surface.baseBackground(colorScheme))
-            .transition(slide)
+            .transition(coversConversation ? slide : .opacity)
         }
     }
 
@@ -1842,6 +1951,7 @@ private struct ContentTaskSplitPane: View {
     var onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.k9LeadingPanelMargin) private var leadingPanelMargin
     @State private var taskListDragStartWidth: CGFloat?
     @State private var compactShowsDetail = false
     @State private var lastOpenedTaskId: String?
@@ -1850,27 +1960,40 @@ private struct ContentTaskSplitPane: View {
         GeometryReader { splitGeo in
             let usesSinglePane = layoutMode == .compact || splitGeo.size.width < 600
             if usesSinglePane {
-                singlePaneSplitContent
+                singlePaneSplitContent(width: splitGeo.size.width)
             } else {
                 let minListWidth: CGFloat = splitGeo.size.width < 760 ? 228 : 260
                 let minDetailWidth: CGFloat = splitGeo.size.width < 760 ? 340 : 420
                 let maxAllowedList = max(minListWidth, min(460, splitGeo.size.width - minDetailWidth))
                 let resolvedListWidth = min(max(CGFloat(taskListWidth), minListWidth), maxAllowedList)
                 let isSecondaryCollapsed = store.isSecondarySidebarCollapsed && store.selectedTask != nil
-                HStack(spacing: 0) {
-                    if !isSecondaryCollapsed {
-                        TaskListView(
-                            store: store,
-                            onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
-                        )
-                        .frame(width: resolvedListWidth)
-                        .frame(maxHeight: .infinity)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .leading).combined(with: .opacity)
-                        )
+                let resolvedDetailWidth = max(
+                    0,
+                    splitGeo.size.width
+                        - (isSecondaryCollapsed ? leadingPanelMargin : resolvedListWidth)
+                        - K9Layout.panelMargin
+                )
+                K9LeadingCollapsibleSplit(
+                    reveal: isSecondaryCollapsed ? 0 : 1,
+                    leadingWidth: resolvedListWidth,
+                    collapsedLeadingInset: leadingPanelMargin,
+                    reduceMotion: reduceMotion
+                ) {
+                    TaskListView(
+                        store: store,
+                        onRequestForceApproveEvaluation: onRequestForceApproveEvaluation
+                    )
+                    .opacity(isSecondaryCollapsed ? 0 : 1)
+                    .allowsHitTesting(!isSecondaryCollapsed)
+                    .disabled(isSecondaryCollapsed)
+                    .accessibilityHidden(isSecondaryCollapsed)
 
+                    detailPaneView(
+                        isLeading: false,
+                        inspectorWidth: resolvedDetailWidth,
+                        onBackToList: nil
+                    )
+                    .overlay(alignment: .leading) {
                         K9ColumnResizeDivider(
                             onDragBegan: {
                                 taskListDragStartWidth = resolvedListWidth
@@ -1889,14 +2012,12 @@ private struct ContentTaskSplitPane: View {
                                 }
                             }
                         )
+                        .opacity(isSecondaryCollapsed ? 0 : 1)
+                        .allowsHitTesting(!isSecondaryCollapsed)
                     }
-
-                    detailPaneView(isLeading: isSecondaryCollapsed, onBackToList: nil)
-                        .k9SettlesWhenColumnToggles(store.isSecondarySidebarCollapsed)
                 }
                 .clipped()
                 .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: isSecondaryCollapsed)
-                .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: store.isSecondarySidebarCollapsed)
             }
         }
         .onChange(of: store.selectedTab) { _, _ in
@@ -1932,12 +2053,13 @@ private struct ContentTaskSplitPane: View {
     }
 
     @ViewBuilder
-    private var singlePaneSplitContent: some View {
+    private func singlePaneSplitContent(width: CGFloat) -> some View {
         let showDetail = compactShowsDetail && store.selectedTask != nil
+        let detailWidth = max(0, width - leadingPanelMargin - K9Layout.panelMargin)
 
         ZStack {
             if showDetail {
-                detailPaneView(isLeading: true, onBackToList: {
+                detailPaneView(isLeading: true, inspectorWidth: detailWidth, onBackToList: {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
                         compactShowsDetail = false
                     }
@@ -1961,7 +2083,11 @@ private struct ContentTaskSplitPane: View {
         .animation(K9Motion.sidebarSpring(reduceMotion: reduceMotion), value: showDetail)
     }
 
-    private func detailPaneView(isLeading: Bool, onBackToList: (() -> Void)?) -> some View {
+    private func detailPaneView(
+        isLeading: Bool,
+        inspectorWidth: CGFloat,
+        onBackToList: (() -> Void)?
+    ) -> some View {
         InspectorView(
             store: store,
             onOpenLightbox: onOpenLightbox,
@@ -1974,7 +2100,8 @@ private struct ContentTaskSplitPane: View {
             onRequestRejectEvaluation: onRequestRejectEvaluation,
             onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
             onBackToList: onBackToList,
-            backLabel: store.selectedTab.title
+            backLabel: store.selectedTab.title,
+            inspectorWidth: inspectorWidth
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .k9RaisedPanel(isLeading: isLeading)
