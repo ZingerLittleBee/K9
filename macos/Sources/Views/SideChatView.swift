@@ -315,12 +315,6 @@ struct SideChatView: View {
         isOnTaskPage ? K9Layout.panelMargin + K9Layout.actionBarHeight : Self.edgeInset
     }
 
-    private var dockedTrailingInset: CGFloat {
-        isOnTaskPage
-            ? K9Layout.panelMargin + K9Layout.pageColumnInset(for: stageWidth - K9Layout.panelMargin)
-            : Self.edgeInset
-    }
-
     private var maxDockedVerticalOffset: CGFloat {
         max(0, windowHeight - topSafeInset - dockedBottomSafeInset - 54)
     }
@@ -462,9 +456,7 @@ struct SideChatView: View {
     }
 
     private var dockedInset: CGFloat {
-        isOnRight
-            ? (windowWidth - stageMaxX) + dockedTrailingInset
-            : stageMinX + Self.edgeInset
+        (isOnRight ? windowWidth - stageMaxX : stageMinX) + Self.edgeInset
     }
 
     private var dockedRect: CGRect {

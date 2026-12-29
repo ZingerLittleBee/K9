@@ -2678,6 +2678,7 @@ struct InspectorView: View {
         }
         .modifier(SideChatPillClearance(
             store: store,
+            width: inspectorWidth,
             trailingInset: showsUtilityButtons && !includesPrimary ? K9QuietButtonStyle.inset : 0
         ))
         .k9PageColumn(width: inspectorWidth)
@@ -3931,13 +3932,17 @@ private struct InspectorShaTag: View {
 
 private struct SideChatPillClearance: ViewModifier {
     let store: K9Store
+    let width: CGFloat
     let trailingInset: CGFloat
 
+    private var overlap: CGFloat {
+        guard store.isSideChatPillInActionBar else { return -trailingInset }
+        let pillReach = K9Layout.floatingInset - K9Layout.panelMargin + store.sideChatPillWidth + 8
+        return max(pillReach - K9Layout.pageColumnInset(for: width), -trailingInset)
+    }
+
     func body(content: Content) -> some View {
-        content.padding(
-            .trailing,
-            store.isSideChatPillInActionBar ? store.sideChatPillWidth + 8 : -trailingInset
-        )
+        content.padding(.trailing, overlap)
     }
 }
 
