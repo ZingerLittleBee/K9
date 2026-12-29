@@ -374,12 +374,14 @@ struct InspectorView: View {
             )
         }
         let briefingHoldsDecision = briefing != nil && decisionCardContent?.isEmpty == true
+        let hasComments = store.taskCommentsByTaskId[task.id].map { !$0.comments.isEmpty } ?? (task.latestCommentAt != nil)
 
         return ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     heroSection(
                         task: task,
+                        turn: turn,
                         simulator: simulator,
                         conflictState: conflictState,
                         hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
@@ -488,7 +490,7 @@ struct InspectorView: View {
                         StackedPRCardView(store: store, task: task, onRequestMergeStack: onRequestMergeStack)
                     }
 
-                    if task.latestCommentAt != nil {
+                    if hasComments {
                         TaskCommentsCardView(store: store, task: task)
                             .id(Self.commentsAnchorId)
                     }
@@ -585,7 +587,7 @@ struct InspectorView: View {
                         detailsMarkdownCard(markdown)
                     }
 
-                    if task.latestCommentAt == nil && task.acceptsGitHubComments {
+                    if !hasComments && task.acceptsGitHubComments {
                         TaskCommentsCardView(store: store, task: task)
                             .id(Self.commentsAnchorId)
                     }
@@ -664,6 +666,7 @@ struct InspectorView: View {
 
     private func heroSection(
         task: TaskRecord,
+        turn: K9TurnGroup?,
         simulator: SimulatorLease?,
         conflictState: MergeConflictState,
         hasAheadCommits: Bool,
@@ -727,7 +730,7 @@ struct InspectorView: View {
                 verticalSpacing: 4,
                 stackedTrailingInset: -K9QuietButtonStyle.inset
             ) {
-                heroState(task: task, conflictState: conflictState, hasAheadCommits: hasAheadCommits)
+                heroState(task: task, turn: turn, conflictState: conflictState, hasAheadCommits: hasAheadCommits)
             } trailing: {
                 if task.status != .archived {
                     InspectorAutonomyMenu(store: store, task: task)
@@ -764,6 +767,7 @@ struct InspectorView: View {
 
     private func heroState(
         task: TaskRecord,
+        turn: K9TurnGroup?,
         conflictState: MergeConflictState,
         hasAheadCommits: Bool
     ) -> some View {
@@ -801,7 +805,7 @@ struct InspectorView: View {
                 )
                 .fixedSize(horizontal: true, vertical: false)
             }
-            if task.isPR && (conflictState == .conflicting || conflictState == .resolvedLocally) {
+            if task.isPR, turn != .resolveConflicts, conflictState == .conflicting || conflictState == .resolvedLocally {
                 K9StatusBadge(
                     text: conflictState.displayLabel,
                     tone: conflictState.tone,
@@ -1281,6 +1285,7 @@ struct InspectorView: View {
         let verdict = task.effectiveVerdict(for: card, conflictState: conflictState)
         let isSaidByNextStep = staleHead == nil && turn.map {
             ($0 == .merge && verdict == EffectiveVerdict(.merge))
+                || ($0 == .resolveConflicts && conflictState == .conflicting)
                 || ($0.owner == .you && verdict == EffectiveVerdict(.needsReview))
         } == true
         let isDiffSaidAbove = task.isPR && task.additions != nil && task.deletions != nil
