@@ -8,7 +8,8 @@ import {
   type AgentToolResult,
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, Message, ToolCall, Usage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Message, Model, ToolCall, Usage } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   agentBudgetBlocked,
   agentProviderLabel,
@@ -192,6 +193,15 @@ import {
   type WorkbenchAnswerInput,
   type WorkbenchViewing,
 } from "./workbench-thread";
+import {
+  COMPACTED_NOTICE_TEXT,
+  clearEmpiricalCeiling,
+  compactProactively,
+  compactReactively,
+  isRetryableOverflowMessage,
+  recordEmpiricalCeiling,
+  trimHistoryBounded,
+} from "./workbench-compaction";
 
 interface WorkbenchEventMessage {
   role: "k9_event";
@@ -327,10 +337,17 @@ interface LiveRun {
   conversation: WorkbenchConversation;
   project: ProjectConfig | null;
   agent: Agent | null;
+  model: Model<Api> | null;
   toolContext: ToolContext | null;
   maintainerInput: boolean;
   askedUnderPause: number | null;
   inputIndex: number;
+  inputMessage: AgentMessage | null;
+  proactiveCompactionsThisTurn: number;
+  overflowLlmRetries: number;
+  overflowPruneRetries: number;
+  retryableOverflow: AssistantMessage | null;
+  compactionAbort: AbortController | null;
   steps: number;
   nudged: boolean;
   refused: boolean;
@@ -358,7 +375,7 @@ const TITLE_LIMIT = 60;
 const PREVIEW_LIMIT = 120;
 const CUT_REPLY_LIMIT = 1500;
 const STILL_WORKING = "The agent is still working on the previous message in this conversation";
-const HISTORY_LIMIT = 80;
+const HISTORY_LIMIT = 400;
 const MAX_STEPS = 20;
 const MAX_OUTPUT_TOKENS = 32000;
 export const TOOL_OUTPUT_LIMIT = 16000;
@@ -535,16 +552,7 @@ function parseArray<T>(raw: string | null | undefined): T[] {
 }
 
 function trimHistory(history: AgentMessage[]): AgentMessage[] {
-  if (history.length <= HISTORY_LIMIT) {
-    return history;
-  }
-  for (let start = history.length - HISTORY_LIMIT; start < history.length; start += 1) {
-    const role = history[start].role;
-    if (role === "user" || role === "k9_user" || role === "k9_event") {
-      return history.slice(start);
-    }
-  }
-  return history;
+  return trimHistoryBounded(history, HISTORY_LIMIT);
 }
 
 function legacyBlocks(content: unknown): Array<Record<string, unknown>> {
@@ -784,6 +792,7 @@ export function setWorkbenchSessionArchived(db: K9Database, sessionId: string, a
   }
   db.setWorkbenchSessionStatus(sessionId, archived ? "archived" : "active");
   if (archived) {
+    clearEmpiricalCeiling(sessionId);
     saveWatches(db, loadWatches(db).filter((watch) => watch.session_id !== sessionId));
     closeActions(db, session, (action) => {
       if (action.state !== "pending") return null;
@@ -5073,6 +5082,9 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
     if (message.role === "k9_event") {
       return [{ role: "user", content: message.content, timestamp: message.timestamp }];
     }
+    if (message.role === "k9_compaction") {
+      return [{ role: "user", content: `[Conversation summary]\n${message.summary}`, timestamp: message.timestamp }];
+    }
     if (
       message.role === "system" ||
       message.role === "user" ||
@@ -5202,13 +5214,58 @@ function toolCallNames(message: AssistantMessage): string[] {
   return message.content.flatMap((block) => (block.type === "toolCall" ? [block.name] : []));
 }
 
-function beginInput(run: LiveRun): void {
+function resolveInputIndex(history: AgentMessage[], run: LiveRun): number {
+  if (run.inputMessage) {
+    const index = history.indexOf(run.inputMessage);
+    if (index >= 0) {
+      return index;
+    }
+  }
+  return Math.min(Math.max(0, run.inputIndex), history.length);
+}
+
+function pendingActionsOf(messages: WorkbenchMessage[]): WorkbenchAction[] {
+  const pending: WorkbenchAction[] = [];
+  for (const message of messages) {
+    if (message.action && actionState(message.action) === "pending") {
+      pending.push(message.action);
+    }
+  }
+  return pending;
+}
+
+function syncCompactedHistory(
+  run: LiveRun,
+  agent: Agent,
+  messages: AgentMessage[],
+  nonSystem: AgentMessage[]
+): void {
+  agent.state.messages = messages;
+  run.conversation.history = nonSystem;
+  run.inputIndex = resolveInputIndex(nonSystem, run);
+  saveConversation(run.host.db, run.conversation);
+}
+
+function emitCompactedNotice(run: LiveRun): void {
+  const entry = notice("compacted", COMPACTED_NOTICE_TEXT);
+  run.conversation.messages.push(entry);
+  persist(run);
+  run.host.changed(false);
+  clearStream(run, entry.id);
+}
+
+function beginInput(run: LiveRun, input?: AgentMessage): void {
   run.steps = 1;
   run.nudged = false;
   run.replied = false;
   run.asking = false;
+  run.proactiveCompactionsThisTurn = 0;
+  run.overflowLlmRetries = 0;
+  run.overflowPruneRetries = 0;
+  run.retryableOverflow = null;
   run.inputStartedMs = Date.now();
   run.turnStartedAt = new Date().toISOString();
+  run.inputMessage = input ?? null;
   run.inputIndex = run.agent
     ? run.agent.state.messages.filter((message) => message.role !== "system").length
     : run.conversation.history.length;
@@ -5257,8 +5314,20 @@ function takeSteered(run: LiveRun, input: AgentMessage): void {
       "Answer this message now. Then finish the previous request too, without repeating what they can already read, unless this message replaces it.",
     ].join("\n\n");
   }
-  beginInput(run);
+  beginInput(run, input);
   setActivity(run, "thinking");
+}
+
+function canRecoverOverflow(run: LiveRun, message: AssistantMessage): boolean {
+  if (run.stopped || run.aborting || !run.model || !run.agent) {
+    return false;
+  }
+  if (run.overflowLlmRetries >= 1 && run.overflowPruneRetries >= 1) {
+    return false;
+  }
+  const preMessages = run.agent.state.messages.filter((entry) => entry !== message);
+  const estimated = estimateContextTokens(convertToLlm(preMessages)).tokens;
+  return isRetryableOverflowMessage(run.conversation.id, run.model, message, MAX_OUTPUT_TOKENS, estimated);
 }
 
 function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | undefined {
@@ -5278,11 +5347,17 @@ function handleAssistantEnd(run: LiveRun, message: AssistantMessage): string | u
       run.refused = true;
       conversation.messages.push(notice("refused"));
       host.log("Workbench agent: the model declined the request");
+    } else if (canRecoverOverflow(run, message)) {
+      run.retryableOverflow = message;
     } else {
       const detail = message.errorMessage || "The request failed";
       conversation.messages.push(notice("failed", detail));
       host.log(`Workbench agent failed: ${detail}`);
     }
+    return undefined;
+  }
+  if (message.stopReason === "length" && canRecoverOverflow(run, message)) {
+    run.retryableOverflow = message;
     return undefined;
   }
   const text = assistantText(message);
@@ -5322,6 +5397,9 @@ function handleToolEnd(run: LiveRun, event: Extract<AgentEvent, { type: "tool_ex
   run.toolStarts.delete(event.toolCallId);
   const proposal = proposedActions.get(event.toolCallId);
   proposedActions.delete(event.toolCallId);
+  if (run.retryableOverflow) {
+    return;
+  }
   if (proposal) {
     run.conversation.messages.push(
       makeMessage("action", actionText(proposal), {
@@ -5380,7 +5458,7 @@ function handleEvent(run: LiveRun, event: AgentEvent): void {
         announceEvent(run, event.message);
         run.maintainerInput = false;
         run.askedUnderPause = null;
-        beginInput(run);
+        beginInput(run, event.message);
         setActivity(run, "thinking");
       } else if (run.steered.has(event.message)) {
         takeSteered(run, event.message);
@@ -5499,7 +5577,56 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
         },
       };
     },
+    prepareRequest: async ({ context }, signal) => {
+      const nonSystem = context.messages.filter((message) => message.role !== "system");
+      const protectedStart = resolveInputIndex(nonSystem, run);
+      const threadState = describeThread(
+        run.conversation.messages,
+        run.conversation.plan,
+        carriedTasks(run.conversation.messages)
+      );
+      const outcome = await compactProactively({
+        sessionId: run.conversation.id,
+        projectId: run.conversation.projectId,
+        config: toolCtx.config,
+        choice,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+        contextMessages: context.messages,
+        protectedStartIndex: protectedStart,
+        threadState,
+        pendingActions: pendingActionsOf(run.conversation.messages),
+        convertToLlm,
+        log: run.host.log,
+        onStartCompacting: () => {
+          clearStream(run);
+          setActivity(run, "compacting");
+        },
+        signal,
+        proactiveCompactionsThisTurn: run.proactiveCompactionsThisTurn,
+      });
+      if (outcome.kind === "none" || outcome.kind === "aborted") {
+        if (activities.get(run.conversation.id)?.phase === "compacting") {
+          setActivity(run, "thinking");
+        }
+        return undefined;
+      }
+      syncCompactedHistory(run, agent, outcome.messages, outcome.nonSystem);
+      if (outcome.kind === "compacted" || outcome.kind === "pruned") {
+        run.proactiveCompactionsThisTurn += 1;
+        emitCompactedNotice(run);
+      }
+      setActivity(run, "thinking");
+      return {
+        context: {
+          ...context,
+          messages: outcome.messages,
+        },
+      };
+    },
     finishTurn: ({ message }) => {
+      if (run.retryableOverflow === message) {
+        return { action: "end" };
+      }
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         return undefined;
       }
@@ -5525,6 +5652,102 @@ function createAgent(run: LiveRun, config: K9Config, choice: AgentModelChoice, s
   return agent;
 }
 
+function popFailedOverflowTurn(messages: AgentMessage[], failed: AssistantMessage): AgentMessage[] {
+  const index = messages.lastIndexOf(failed);
+  return index >= 0 ? messages.slice(0, index) : messages;
+}
+
+function surfaceUnrecoveredOverflow(run: LiveRun, failed: AssistantMessage): void {
+  if (failed.stopReason === "error") {
+    const detail = failed.errorMessage || "The request failed";
+    run.conversation.messages.push(notice("failed", detail));
+    run.host.log(`Workbench agent failed: ${detail}`);
+    return;
+  }
+  const text = assistantText(failed);
+  if (text) {
+    const calls = toolCallNames(failed);
+    const closes = calls.length === 0;
+    run.conversation.messages.push(
+      makeMessage("assistant", text, closes ? { duration_ms: Date.now() - run.inputStartedMs } : {})
+    );
+  }
+  run.conversation.messages.push(notice("truncated"));
+}
+
+async function recoverFromOverflow(
+  run: LiveRun,
+  agent: Agent,
+  config: K9Config,
+  choice: AgentModelChoice,
+  failed: AssistantMessage
+): Promise<boolean> {
+  const rolledBack = popFailedOverflowTurn(agent.state.messages, failed);
+  const beforeTokens = estimateContextTokens(convertToLlm(rolledBack)).tokens;
+  if (failed.stopReason === "error") {
+    recordEmpiricalCeiling(run.conversation.id, choice.model.contextWindow, beforeTokens);
+  }
+  const abortController = new AbortController();
+  run.compactionAbort = abortController;
+  try {
+    const threadState = describeThread(
+      run.conversation.messages,
+      run.conversation.plan,
+      carriedTasks(run.conversation.messages)
+    );
+    const outcome = await compactReactively({
+      sessionId: run.conversation.id,
+      projectId: run.conversation.projectId,
+      config: run.toolContext?.config ?? config,
+      choice,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      contextMessages: rolledBack,
+      protectedStartIndex: rolledBack.filter((message) => message.role !== "system").length,
+      threadState,
+      pendingActions: pendingActionsOf(run.conversation.messages),
+      convertToLlm,
+      log: run.host.log,
+      onStartCompacting: () => {
+        clearStream(run);
+        setActivity(run, "compacting");
+      },
+      signal: abortController.signal,
+      allowLlm: run.overflowLlmRetries < 1,
+      allowPrune: run.overflowPruneRetries < 1,
+    });
+    if (outcome.usedLlm) {
+      run.overflowLlmRetries += 1;
+    }
+    if (outcome.usedPrune) {
+      run.overflowPruneRetries += 1;
+    }
+    if (outcome.kind === "aborted" || run.stopped) {
+      agent.state.messages = rolledBack;
+      run.conversation.messages.push(notice("stopped"));
+      persist(run);
+      run.host.changed(false);
+      return false;
+    }
+    if (outcome.kind === "compacted" || outcome.kind === "pruned" || outcome.kind === "folded") {
+      syncCompactedHistory(run, agent, outcome.messages, outcome.nonSystem);
+      if (outcome.kind === "compacted" || outcome.kind === "pruned") {
+        emitCompactedNotice(run);
+      }
+      setActivity(run, "thinking");
+      return true;
+    }
+    agent.state.messages = rolledBack;
+    surfaceUnrecoveredOverflow(run, failed);
+    persist(run);
+    run.host.changed(false);
+    return false;
+  } finally {
+    if (run.compactionAbort === abortController) {
+      run.compactionAbort = null;
+    }
+  }
+}
+
 async function execute(run: LiveRun): Promise<void> {
   let config: K9Config;
   let choice: AgentModelChoice;
@@ -5532,6 +5755,7 @@ async function execute(run: LiveRun): Promise<void> {
   try {
     config = run.host.currentConfig();
     choice = resolveAgentModel(config);
+    run.model = choice.model;
     run.project = run.conversation.projectId ? findProject(config, run.conversation.projectId) : null;
     const only = config.projects.length === 1 ? config.projects[0] : null;
     const isRead = run.conversation.projectId ? run.project !== null : only !== null;
@@ -5551,6 +5775,16 @@ async function execute(run: LiveRun): Promise<void> {
   run.agent = agent;
   await agent.continue();
   while (!run.stopped) {
+    if (run.retryableOverflow) {
+      const failed = run.retryableOverflow;
+      run.retryableOverflow = null;
+      const recovered = await recoverFromOverflow(run, agent, config, choice, failed);
+      if (recovered) {
+        await agent.continue();
+        continue;
+      }
+      break;
+    }
     if (!agent.hasQueuedMessages()) {
       const last = agent.state.messages.at(-1);
       if (!run.aborting || last?.role !== "assistant" || last.stopReason !== "aborted") {
@@ -5578,7 +5812,7 @@ function settle(run: LiveRun): void {
     conversation.history = run.agent.state.messages.filter((message) => message.role !== "system");
   }
   if (run.refused) {
-    const removed = conversation.history.splice(run.inputIndex);
+    const removed = conversation.history.splice(resolveInputIndex(conversation.history, run));
     const calls = new Set(
       removed.flatMap((message) =>
         message.role === "assistant"
@@ -5608,6 +5842,8 @@ function settle(run: LiveRun): void {
   const next = run.stopped ? undefined : unanswered.pop();
   conversation.history.push(...unanswered, ...run.notes);
   run.agent = null;
+  run.model = null;
+  run.compactionAbort = null;
   clearStream(run);
   run.toolContext = null;
   liveRuns.delete(conversation.id);
@@ -5630,10 +5866,17 @@ function launch(
     conversation,
     project: null,
     agent: null,
+    model: null,
     toolContext: null,
     maintainerInput: input.role !== "k9_event",
     askedUnderPause,
     inputIndex: 0,
+    inputMessage: input,
+    proactiveCompactionsThisTurn: 0,
+    overflowLlmRetries: 0,
+    overflowPruneRetries: 0,
+    retryableOverflow: null,
+    compactionAbort: null,
     steps: 0,
     nudged: false,
     refused: false,
@@ -5667,7 +5910,7 @@ function launch(
     turn_started_at: run.turnStartedAt,
   });
   saveConversation(host.db, conversation);
-  run.inputIndex = conversation.history.length - 1;
+  run.inputIndex = resolveInputIndex(conversation.history, run);
   host.changed(false);
   void execute(run)
     .catch((err) => {
@@ -5681,6 +5924,7 @@ export function stopWorkbenchSession(sessionId: string): boolean {
   const run = liveRuns.get(sessionId);
   if (!run) return false;
   run.stopped = true;
+  run.compactionAbort?.abort();
   run.agent?.abort();
   return true;
 }
