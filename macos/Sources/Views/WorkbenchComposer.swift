@@ -472,6 +472,7 @@ struct WorkbenchCommand: Identifiable {
         case fill(String)
         case newConversation
         case rename
+        case compact(String?)
         case archive
     }
 
@@ -538,6 +539,7 @@ struct WorkbenchComposer: View {
     var externalDrop: WorkbenchDropBatch? = nil
     var onConsumeExternalDrop: (() -> Void)? = nil
     var onNewConversation: (() -> Void)? = nil
+    var onCompact: ((String?) -> Void)? = nil
     var onFocusChange: ((Bool) -> Void)? = nil
     var onUserInteraction: (() -> Void)? = nil
     var onEscapeWhenIdle: (() -> Void)? = nil
@@ -597,6 +599,10 @@ struct WorkbenchComposer: View {
         draft.taskIds.compactMap { store.task(for: $0) }
     }
 
+    private var isCompacting: Bool {
+        sessionId.map { store.compactingWorkbenchSessionIds.contains($0) } ?? false
+    }
+
     private var canSubmit: Bool {
         canSend && !(isBusy && queued != nil)
     }
@@ -605,6 +611,7 @@ struct WorkbenchComposer: View {
         draft.canSend
             && store.connectionState.isConnected
             && !store.isSendingWorkbenchMessage
+            && !isCompacting
     }
 
     private var suggestions: [WorkbenchComposerSuggestion] {
@@ -768,6 +775,9 @@ struct WorkbenchComposer: View {
     }
 
     private var placeholder: String {
+        if isCompacting {
+            return String(localized: "Summarizing earlier messages…")
+        }
         if isBusy {
             return String(localized: "Write the next message to queue it")
         }
@@ -972,6 +982,9 @@ struct WorkbenchComposer: View {
         if !suggestions.isEmpty {
             return String(localized: "↑↓ to choose · ⏎ to pick · Esc to close")
         }
+        if isCompacting {
+            return nil
+        }
         if isBusy {
             return queued == nil
                 ? String(localized: "⏎ to queue · ⌘⏎ to send now")
@@ -1093,7 +1106,7 @@ struct WorkbenchComposer: View {
         switch command.action {
         case .send: return String(localized: "Asks now")
         case .fill: return String(localized: "Fills the box")
-        case .newConversation, .rename, .archive: return String(localized: "Conversation")
+        case .newConversation, .rename, .compact, .archive: return String(localized: "Conversation")
         }
     }
 
@@ -1124,6 +1137,11 @@ struct WorkbenchComposer: View {
         if sessionId != nil {
             list.append(WorkbenchCommand(id: "rename", title: String(localized: "Rename Conversation"), action: .rename))
             if !isBusy {
+                list.append(WorkbenchCommand(
+                    id: "compact",
+                    title: String(localized: "Summarize earlier messages to keep the conversation focused"),
+                    action: .compact(nil)
+                ))
                 list.append(WorkbenchCommand(id: "archive", title: String(localized: "Archive Conversation"), action: .archive))
             }
         }
@@ -1266,6 +1284,19 @@ struct WorkbenchComposer: View {
                 }
             }
         case .command(let command):
+            if case .compact(let presetFocus) = command.action {
+                let nsText = draft.text as NSString
+                let end = NSMaxRange(trigger.range)
+                let trailing = end < nsText.length
+                    ? nsText.substring(from: end).trimmingCharacters(in: .whitespacesAndNewlines)
+                    : ""
+                let focus = trailing.isEmpty ? presetFocus : trailing
+                updateDraft { $0.text = "" }
+                self.trigger = nil
+                dismissedTrigger = nil
+                executeCompact(focus: focus)
+                return
+            }
             controller.replace(trigger.range, with: "")
             run(command)
         }
@@ -1288,11 +1319,38 @@ struct WorkbenchComposer: View {
             }
         case .rename:
             store.renamingWorkbenchSessionId = sessionId
+        case .compact(let focus):
+            executeCompact(focus: focus)
         case .archive:
             if let sessionId {
                 Task { await store.setWorkbenchSessionArchived(sessionId, archived: true) }
             }
         }
+    }
+
+    private func executeCompact(focus: String?) {
+        historyIndex = nil
+        onUserInteraction?()
+        if let onCompact {
+            onCompact(focus)
+        } else if let sessionId {
+            Task { await store.compactWorkbenchSession(sessionId: sessionId, focus: focus) }
+        }
+    }
+
+    private struct ParsedCompactCommand {
+        let focus: String?
+    }
+
+    private static func parseCompactCommand(_ text: String) -> ParsedCompactCommand? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") || trimmed.hasPrefix("／") else { return nil }
+        let body = trimmed.dropFirst()
+        guard body.count >= 7, body.prefix(7).lowercased() == "compact" else { return nil }
+        let afterCommand = body.dropFirst(7)
+        guard afterCommand.isEmpty || afterCommand.first?.isWhitespace == true else { return nil }
+        let focus = afterCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ParsedCompactCommand(focus: focus.isEmpty ? nil : focus)
     }
 
     private func submitNow() {
@@ -1307,6 +1365,23 @@ struct WorkbenchComposer: View {
     }
 
     private func submit(now: Bool = false) {
+        if draft.images.isEmpty && draft.attachments.isEmpty,
+           let parsed = Self.parseCompactCommand(draft.text) {
+            guard store.connectionState.isConnected, !store.isSendingWorkbenchMessage, !isCompacting else { return }
+            if isBusy {
+                store.noticeMessage = String(localized: "K9 Agent is still working.")
+                return
+            }
+            updateDraft { $0.text = "" }
+            trigger = nil
+            dismissedTrigger = nil
+            guard sessionId != nil else {
+                store.noticeMessage = String(localized: "Nothing earlier to summarize yet.")
+                return
+            }
+            executeCompact(focus: parsed.focus)
+            return
+        }
         guard now ? canSend : canSubmit else { return }
         let missing = Set(draft.images.filter { $0.isReady && !FileManager.default.fileExists(atPath: $0.url.path) }.map(\.id))
         if !missing.isEmpty {

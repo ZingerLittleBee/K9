@@ -89,16 +89,21 @@ struct WorkbenchActivityRow: View {
                 Spacer(minLength: 6)
             }
             if let activity {
-                Text(String(localized: "Step \(activity.step)"))
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .fixedSize()
-                Text(WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: now))
-                    .font(.k9(.meta))
-                    .monospacedDigit()
-                    .foregroundStyle(K9TextColor.tertiary)
-                    .fixedSize()
+                if activity.step > 0 {
+                    Text(String(localized: "Step \(activity.step)"))
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize()
+                }
+                let elapsed = WorkbenchFormat.elapsed(since: activity.turnStartedAt, now: now)
+                if !elapsed.isEmpty {
+                    Text(elapsed)
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .fixedSize()
+                }
             }
         }
     }

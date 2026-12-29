@@ -834,8 +834,12 @@ struct WorkbenchAgentView: View {
         store.selectedWorkbenchMessages ?? []
     }
 
+    private var isCompacting: Bool {
+        session.map { store.compactingWorkbenchSessionIds.contains($0.id) } ?? false
+    }
+
     private var isBusy: Bool {
-        (session?.busy ?? false) && store.connectionState != .serverStopped
+        ((session?.busy ?? false) || isCompacting) && store.connectionState != .serverStopped
     }
 
     private var isArchived: Bool {
@@ -1051,6 +1055,10 @@ struct WorkbenchAgentView: View {
             focusRequest: focusRequest,
             externalDrop: externalDrop,
             onConsumeExternalDrop: { externalDrop = nil },
+            onCompact: { focus in
+                guard let sessionId = session?.id else { return }
+                Task { await store.compactWorkbenchSession(sessionId: sessionId, focus: focus) }
+            },
             viewing: viewing
         )
     }
@@ -1101,6 +1109,10 @@ struct WorkbenchAgentView: View {
                         copyConversation(session)
                     }
                     .k9Disabled(messages.isEmpty ? String(localized: "This conversation has no messages to copy.") : nil)
+                    Button(String(localized: "Summarize Earlier Messages")) {
+                        Task { await store.compactWorkbenchSession(sessionId: session.id) }
+                    }
+                    .k9Disabled(compactDisabledReason(for: session))
                     Divider()
                     Button(session.isArchived ? String(localized: "Restore") : String(localized: "Archive")) {
                         Task { await store.setWorkbenchSessionArchived(session.id, archived: !session.isArchived) }
@@ -1142,6 +1154,22 @@ struct WorkbenchAgentView: View {
     private func stopAgent() {
         let target = session?.id
         Task { await store.stopWorkbench(sessionId: target) }
+    }
+
+    private func compactDisabledReason(for session: WorkbenchSessionSummary) -> String? {
+        if let offline = store.offlineReason {
+            return offline
+        }
+        if session.isArchived {
+            return String(localized: "This conversation is archived.")
+        }
+        if isBusy || store.isSendingWorkbenchMessage {
+            return String(localized: "K9 Agent is still working.")
+        }
+        if messages.isEmpty {
+            return String(localized: "This conversation has no messages to summarize.")
+        }
+        return nil
     }
 
     private var headerTitle: String {
@@ -1474,8 +1502,29 @@ struct WorkbenchTranscriptView: View, Equatable {
         return sessionId.flatMap { store.workbenchSessionLoadErrors[$0] }
     }
 
+    private var isCompacting: Bool {
+        sessionId.map { store.compactingWorkbenchSessionIds.contains($0) } ?? false
+    }
+
     private var isBusy: Bool {
-        (session?.busy ?? false) && store.connectionState != .serverStopped
+        ((session?.busy ?? false) || isCompacting) && store.connectionState != .serverStopped
+    }
+
+    private var effectiveActivity: WorkbenchActivity? {
+        if let activity = session?.activity {
+            return activity
+        }
+        if isCompacting {
+            return WorkbenchActivity(
+                phase: "compacting",
+                toolName: nil,
+                detail: nil,
+                step: 0,
+                startedAt: "",
+                turnStartedAt: ""
+            )
+        }
+        return nil
     }
 
     private var isArchived: Bool {
@@ -1625,7 +1674,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                             }
                             if isBusy {
                                 liveActivityRow(
-                                    session?.activity,
+                                    effectiveActivity,
                                     isStreamingResponse: liveStream?.phase == "writing" && !(liveStream?.text.isEmpty ?? true)
                                 )
                             }
@@ -2384,7 +2433,7 @@ struct WorkbenchTranscriptView: View, Equatable {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if isLive {
-                    liveActivityRow(session?.activity, isStreamingResponse: isStreamingResponse)
+                    liveActivityRow(effectiveActivity, isStreamingResponse: isStreamingResponse)
                 }
             } pinned: {
                 if !steps.isEmpty {

@@ -44068,6 +44068,91 @@
           }
         }
       }
+    },
+    "Summarize Earlier Messages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize Earlier Messages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理较早的消息"
+          }
+        }
+      }
+    },
+    "Summarize earlier messages to keep the conversation focused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize earlier messages to keep the conversation focused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整理较早的消息，保持对话聚焦"
+          }
+        }
+      }
+    },
+    "Nothing earlier to summarize yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing earlier to summarize yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时没有较早的消息需要整理。"
+          }
+        }
+      }
+    },
+    "Couldn't summarize earlier messages.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't summarize earlier messages."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法整理较早的消息。"
+          }
+        }
+      }
+    },
+    "This conversation has no messages to summarize.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This conversation has no messages to summarize."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个对话没有可整理的消息。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

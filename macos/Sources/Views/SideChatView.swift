@@ -70,8 +70,12 @@ private struct SideChatConversation {
         store.isSendingWorkbenchMessage && store.pendingWorkbenchTargetSessionId == sessionId
     }
 
+    var isCompacting: Bool {
+        sessionId.map { store.compactingWorkbenchSessionIds.contains($0) } ?? false
+    }
+
     var isBusy: Bool {
-        ((session?.busy ?? false) && store.connectionState != .serverStopped) || isSending
+        (((session?.busy ?? false) || isCompacting) && store.connectionState != .serverStopped) || isSending
     }
 
     var draft: WorkbenchDraft {
@@ -114,6 +118,9 @@ private struct SideChatConversation {
                 if activity.phase == "writing" {
                     return .writing
                 }
+            }
+            if isCompacting {
+                return .compacting
             }
             if let liveStream, liveStream.phase == "writing", !liveStream.text.isEmpty {
                 return .writing
@@ -1165,6 +1172,11 @@ private struct SideChatPanel: View {
             onNewConversation: {
                 store.startSideChatNewConversation()
                 onInteraction()
+            },
+            onCompact: { focus in
+                guard let sessionId = conversation.sessionId else { return }
+                onInteraction()
+                Task { await store.compactWorkbenchSession(sessionId: sessionId, focus: focus) }
             },
             onFocusChange: { focused in
                 store.isSideChatComposerFocused = focused

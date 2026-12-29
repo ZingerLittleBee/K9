@@ -4188,6 +4188,12 @@ public struct WorkbenchSession: Codable, Hashable, Sendable {
     public let plan: [WorkbenchPlanStep]?
 }
 
+public struct WorkbenchCompactResponse: Decodable, Sendable {
+    public let session: WorkbenchSession
+    public let compacted: Bool
+    public let stopped: Bool?
+}
+
 public struct WorkbenchState: Codable, Hashable, Sendable {
     public let provider: String?
     public let providerBudgetBlocked: Bool?
@@ -6046,6 +6052,7 @@ public enum IpcAction: String, Codable, Sendable, CaseIterable {
     case workbenchArchive = "workbench_archive"
     case workbenchUnarchive = "workbench_unarchive"
     case workbenchRename = "workbench_rename"
+    case workbenchCompact = "workbench_compact"
     case workbenchConfirmAction = "workbench_confirm_action"
     case workbenchCancelAction = "workbench_cancel_action"
     case workbenchCloseQuestion = "workbench_close_question"

@@ -417,6 +417,7 @@ public final class K9Store {
     public private(set) var pendingWorkbenchMessage: String?
     public private(set) var pendingWorkbenchImages: [WorkbenchMessageImage] = []
     public private(set) var workbenchSessionLoadErrors: [String: String] = [:]
+    public private(set) var compactingWorkbenchSessionIds: Set<String> = []
     @ObservationIgnored private var workbenchLoadedRevisions: [String: String] = [:]
     @ObservationIgnored private var workbenchLoadingIds: Set<String> = []
     public private(set) var resolvingWorkbenchActionIds: Set<String> = []
@@ -3623,7 +3624,10 @@ public final class K9Store {
     }
 
     public func sendWorkbenchMessage(_ outgoing: WorkbenchOutgoing, to sessionId: String?, now: Bool = false) async -> Bool {
-        guard !outgoing.isEmpty, connectionState.isConnected else { return false }
+        guard !outgoing.isEmpty,
+              connectionState.isConnected,
+              sessionId.map({ !compactingWorkbenchSessionIds.contains($0) }) ?? true
+        else { return false }
         let message = outgoing.messageText
         let taskIds = outgoing.messageTaskIds
         var payload: [String: JSONValue] = [
@@ -3994,6 +3998,76 @@ public final class K9Store {
         }
     }
 
+    public func compactWorkbenchSession(sessionId: String, focus: String? = nil) async {
+        guard connectionState.isConnected,
+              !compactingWorkbenchSessionIds.contains(sessionId),
+              !isSendingWorkbenchMessage,
+              workbenchSessionsById[sessionId]?.isArchived != true,
+              workbenchSessionsById[sessionId]?.busy != true
+        else { return }
+        let failure = String(localized: "Couldn't summarize earlier messages.")
+        errorMessage = nil
+        compactingWorkbenchSessionIds.insert(sessionId)
+        defer {
+            compactingWorkbenchSessionIds.remove(sessionId)
+        }
+        var payload: [String: JSONValue] = [
+            "session_id": .string(sessionId)
+        ]
+        let trimmedFocus = focus?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedFocus, !trimmedFocus.isEmpty {
+            payload["focus"] = .string(trimmedFocus)
+        }
+        do {
+            let response = try await client.send(
+                action: .workbenchCompact,
+                payload: payload,
+                timeoutSeconds: 180.0,
+                decoding: WorkbenchCompactResponse.self
+            )
+            guard response.ok == true, let data = response.data else {
+                errorMessage = K9Failure.message(failure, reason: response.error)
+                return
+            }
+            applyWorkbenchSession(data.session)
+            setLoadError(nil, for: sessionId, in: \.workbenchSessionLoadErrors)
+            if let updated = response.snapshot {
+                if let summary = updated.workbench.sessions.first(where: { $0.id == sessionId }),
+                   summary.messageCount == data.session.messages.count {
+                    workbenchLoadedRevisions[sessionId] = summary.revision
+                }
+                applySnapshot(updated)
+            } else {
+                workbenchLoadedRevisions[sessionId] = nil
+            }
+            if !data.compacted && data.stopped != true {
+                noticeMessage = String(localized: "Nothing earlier to summarize yet.")
+            }
+        } catch {
+            errorMessage = K9Failure.message(failure, reason: error.localizedDescription)
+        }
+    }
+
+    private func applyWorkbenchSession(_ session: WorkbenchSession) {
+        let sessionId = session.id
+        if workbenchMessagesBySessionId[sessionId] != session.messages {
+            workbenchMessagesBySessionId[sessionId] = session.messages
+        }
+        let plan = session.plan ?? []
+        if workbenchPlansBySessionId[sessionId] ?? [] != plan {
+            workbenchPlansBySessionId[sessionId] = plan
+        }
+        if let live = workbenchStreamsBySessionId[sessionId] {
+            let isBusy = workbenchSessionsById[sessionId]?.busy == true
+            if let awaitingId = live.awaitingMessageId,
+               session.messages.contains(where: { $0.id == awaitingId }) {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+            } else if !isBusy {
+                workbenchStreamsBySessionId.removeValue(forKey: sessionId)
+            }
+        }
+    }
+
     private func trackFinishedWorkbenchTurns(_ incoming: ServerSnapshot) -> Set<String> {
         guard let previous = snapshot?.workbench.sessions else { return [] }
         let wasBusy = Set(previous.filter(\.busy).map(\.id))
@@ -4075,22 +4149,7 @@ public final class K9Store {
                 decoding: WorkbenchSessionEnvelope.self
             )
             if response.ok == true, let session = response.data?.session {
-                if workbenchMessagesBySessionId[sessionId] != session.messages {
-                    workbenchMessagesBySessionId[sessionId] = session.messages
-                }
-                let plan = session.plan ?? []
-                if workbenchPlansBySessionId[sessionId] ?? [] != plan {
-                    workbenchPlansBySessionId[sessionId] = plan
-                }
-                if let live = workbenchStreamsBySessionId[sessionId] {
-                    let isBusy = workbenchSessionsById[sessionId]?.busy == true
-                    if let awaitingId = live.awaitingMessageId,
-                       session.messages.contains(where: { $0.id == awaitingId }) {
-                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
-                    } else if !isBusy {
-                        workbenchStreamsBySessionId.removeValue(forKey: sessionId)
-                    }
-                }
+                applyWorkbenchSession(session)
             } else {
                 loadError = response.error ?? String(localized: "The K9 server sent an unexpected reply.")
             }
