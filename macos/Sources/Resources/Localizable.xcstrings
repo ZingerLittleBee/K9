@@ -404,35 +404,6 @@
         }
       }
     },
-    "%lld fixes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld fix"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld fixes"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项修复"
-          }
-        }
-      }
-    },
     "%lld images": {
       "extractionState": "manual",
       "localizations": {
@@ -24504,19 +24475,19 @@
         }
       }
     },
-    "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.": {
+    "Once you approve, K9 verifies the PR and pushes its fixes as your autonomy settings allow.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 ran this PR. Review its screenshots and report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it."
+            "value": "Once you approve, K9 verifies the PR and pushes its fixes as your autonomy settings allow."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 已经跑完这个 PR。先看截图和报告，再批准让它继续（验证和推送 K9 的修复按自治设置执行），或者搁置、关闭。"
+            "value": "批准后，K9 会按你的自治设置验证这个 PR 并推送它的修复。"
           }
         }
       }
@@ -24606,19 +24577,19 @@
         }
       }
     },
-    "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it.": {
+    "Other Checks": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 ran this PR. Review its report, then approve to continue (verification and pushing K9's fixes follow your autonomy settings), hold it, or close it."
+            "value": "Other Checks"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 已经跑完这个 PR。先看报告，再批准让它继续（验证和推送 K9 的修复按自治设置执行），或者搁置、关闭。"
+            "value": "其余检查"
           }
         }
       }
@@ -42666,23 +42637,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "GitHub 上有冲突，但 Agent 的本地提交能与最新的 %@ 干净合并，推送后即可合并。"
-          }
-        }
-      }
-    },
-    "Agent Fixes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent Fixes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 的修复"
           }
         }
       }

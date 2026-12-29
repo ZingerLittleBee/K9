@@ -73,15 +73,31 @@ struct InspectorAutonomyMenu: View {
 
 struct NonVisualVerificationCardView: View {
     let reason: String?
+    let reduceMotion: Bool
+    @K9StoredExpansion("k9.inspector.nonVisualExpanded") private var isExpanded = false
 
     var body: some View {
-        K9Callout(
-            hue: nil,
-            symbolName: "info.circle",
-            title: String(localized: "No Screenshots Needed"),
-            message: reason
-                ?? String(localized: "This change does not touch the interface, so K9 checked it with build and runtime checks instead of screenshots.")
-        )
+        K9CollapsibleSection(
+            title: String(localized: "Screenshots"),
+            isExpanded: isExpanded,
+            reduceMotion: reduceMotion,
+            onToggle: { isExpanded.toggle() }
+        ) {
+            K9MetaTag(text: String(localized: "No Screenshots Needed"))
+        } content: {
+            Text(
+                K9MarkdownBlock.inline(
+                    reason
+                        ?? String(localized: "This change does not touch the interface, so K9 checked it with build and runtime checks instead of screenshots.")
+                )
+            )
+            .font(.k9(.body))
+            .lineSpacing(3)
+            .foregroundStyle(K9TextColor.primary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(K9Layout.cardInset)
+        }
     }
 }
 
@@ -101,6 +117,7 @@ struct ExistingFixBannerView: View {
 
 struct DecisionSaidTexts {
     private static let decisionPrefix = "needs decision: "
+    private static let shortestRepeat = 8
 
     private let texts: Set<String>
 
@@ -110,6 +127,11 @@ struct DecisionSaidTexts {
 
     func contains(_ text: String) -> Bool {
         texts.contains(Self.normalized(text))
+    }
+
+    func isRepeated(in text: String) -> Bool {
+        let words = Self.normalized(text)
+        return texts.contains { $0.count >= Self.shortestRepeat && words.contains($0) }
     }
 
     static func normalized(_ text: String) -> String {
@@ -129,9 +151,18 @@ struct DecisionBriefingCardView<Facts: View>: View {
     @State private var showsFullChange = false
     @State private var collapsedChangeHeight: CGFloat = 0
     @State private var fullChangeHeight: CGFloat = 0
-    @State private var showsFiles = false
-    @State private var showsVerified = false
-    @State private var showsFixes = false
+    @State private var openTopics: Set<Topic> = []
+
+    private enum Topic: Hashable {
+        case scope
+        case tradeoffs
+        case gaps
+        case verification
+    }
+
+    private var attention: [String] {
+        briefing.attention.filter { !saidAbove.isRepeated(in: $0) }
+    }
 
     var body: some View {
         K9CollapsibleSection(
@@ -159,59 +190,71 @@ struct DecisionBriefingCardView<Facts: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    if !briefing.attention.isEmpty {
-                        briefRow(String(localized: "Needs Attention"), color: K9Hue.amber.textColor) {
-                            bulletList(briefing.attention)
-                        }
+                if !attention.isEmpty {
+                    briefRow(String(localized: "Needs Attention"), color: K9Hue.amber.textColor) {
+                        bulletList(attention)
                     }
-                    if !briefing.why.isEmpty, !leavesOut(briefing.why) {
-                        briefRow(String(localized: "Why")) {
-                            paragraph(briefing.why)
-                        }
+                }
+                if !briefing.why.isEmpty, !leavesOut(briefing.why) {
+                    briefRow(String(localized: "Why")) {
+                        paragraph(briefing.why)
                     }
-                    if !briefing.whatChanged.isEmpty, !leavesOut(briefing.whatChanged) {
-                        briefRow(String(localized: "What Changed")) {
-                            changeParagraph
-                        }
+                }
+                if !briefing.whatChanged.isEmpty, !leavesOut(briefing.whatChanged) {
+                    briefRow(String(localized: "What Changed")) {
+                        changeParagraph
                     }
+                }
+                if let riskReason = briefing.riskReason, !riskReason.isEmpty {
+                    briefRow(String(localized: "Risk")) {
+                        paragraph(riskReason)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
                     if !briefing.scope.isEmpty || !briefing.files.isEmpty {
-                        briefRow(String(localized: "Blast Radius")) {
+                        foldedRow(
+                            .scope,
+                            title: String(localized: "Blast Radius"),
+                            summary: briefing.files.isEmpty
+                                ? String(localized: "Details")
+                                : String(localized: "\(briefing.files.count) files")
+                        ) {
                             scopeContent
                         }
                     }
-                    if let riskReason = briefing.riskReason, !riskReason.isEmpty {
-                        briefRow(String(localized: "Risk")) {
-                            paragraph(riskReason)
-                        }
-                    }
                     if !briefing.tradeoffs.isEmpty {
-                        briefRow(String(localized: "Tradeoffs")) {
+                        foldedRow(
+                            .tradeoffs,
+                            title: String(localized: "Tradeoffs"),
+                            summary: String(localized: "\(briefing.tradeoffs.count) items")
+                        ) {
                             bulletList(briefing.tradeoffs)
                         }
                     }
                     if !briefing.gaps.isEmpty {
-                        briefRow(String(localized: "Blind Spots")) {
+                        foldedRow(
+                            .gaps,
+                            title: String(localized: "Blind Spots"),
+                            summary: String(localized: "\(briefing.gaps.count) items")
+                        ) {
                             bulletList(briefing.gaps)
                         }
                     }
-                    if !briefing.signals.isEmpty || !briefing.verified.isEmpty {
-                        briefRow(String(localized: "Verification Verdict")) {
-                            verificationContent
-                        }
-                    }
-                    if !briefing.agentFixes.isEmpty {
-                        briefRow(String(localized: "Agent Fixes")) {
+                    if !briefing.verified.isEmpty {
+                        foldedRow(
+                            .verification,
+                            title: String(localized: "Verification Verdict"),
+                            summary: String(localized: "\(briefing.verified.count) verified")
+                        ) {
                             VStack(alignment: .leading, spacing: 8) {
-                                disclosure(
-                                    String(localized: "\(briefing.agentFixes.count) fixes"),
-                                    isOpen: $showsFixes
-                                )
-                                if showsFixes {
-                                    bulletList(briefing.agentFixes)
-                                        .transition(.opacity)
-                                }
+                                signalTags
+                                bulletList(briefing.verified, isVerified: true)
                             }
+                        }
+                    } else if !briefing.signals.isEmpty {
+                        briefRow(String(localized: "Verification Verdict")) {
+                            signalTags
                         }
                     }
                 }
@@ -220,9 +263,7 @@ struct DecisionBriefingCardView<Facts: View>: View {
         }
         .onChange(of: briefing) { _, _ in
             showsFullChange = false
-            showsFiles = false
-            showsVerified = false
-            showsFixes = false
+            openTopics = []
         }
     }
 
@@ -230,7 +271,7 @@ struct DecisionBriefingCardView<Facts: View>: View {
 
     private func leavesOut(_ text: String) -> Bool {
         saidAbove.contains(text)
-            && (!briefing.attention.isEmpty
+            && (!attention.isEmpty
                 || !briefing.signals.isEmpty
                 || [briefing.why, briefing.whatChanged].contains { !$0.isEmpty && !saidAbove.contains($0) })
     }
@@ -280,41 +321,26 @@ struct DecisionBriefingCardView<Facts: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !briefing.files.isEmpty {
-                disclosure(String(localized: "Changed Files"), count: briefing.files.count, isOpen: $showsFiles)
-                if showsFiles {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(briefing.files, id: \.self) { path in
-                            K9FilePathRow(path: path)
-                        }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(briefing.files, id: \.self) { path in
+                        K9FilePathRow(path: path)
                     }
-                    .transition(.opacity)
                 }
             }
         }
     }
 
-    private var verificationContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !briefing.signals.isEmpty {
-                K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 6) {
-                    ForEach(Array(briefing.signals.enumerated()), id: \.offset) { _, signal in
-                        K9StatusBadge(
-                            text: signal.label,
-                            tone: signal.tone.statusTone,
-                            symbolName: signal.tone.symbolName
-                        )
-                        .k9Help(signal.detail)
-                    }
-                }
-            }
-            if !briefing.verified.isEmpty {
-                disclosure(
-                    String(localized: "\(briefing.verified.count) verified"),
-                    isOpen: $showsVerified
-                )
-                if showsVerified {
-                    bulletList(briefing.verified, isVerified: true)
-                        .transition(.opacity)
+    @ViewBuilder
+    private var signalTags: some View {
+        if !briefing.signals.isEmpty {
+            K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 6) {
+                ForEach(Array(briefing.signals.enumerated()), id: \.offset) { _, signal in
+                    K9StatusBadge(
+                        text: signal.label,
+                        tone: signal.tone.statusTone,
+                        symbolName: signal.tone.symbolName
+                    )
+                    .k9Help(signal.detail)
                 }
             }
         }
@@ -346,10 +372,25 @@ struct DecisionBriefingCardView<Facts: View>: View {
         }
     }
 
-    private func disclosure(_ title: String, count: Int? = nil, isOpen: Binding<Bool>) -> some View {
-        K9DisclosureButton(title: title, count: count, isExpanded: isOpen.wrappedValue) {
-            withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
-                isOpen.wrappedValue.toggle()
+    private func foldedRow<Content: View>(
+        _ topic: Topic,
+        title: String,
+        summary: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        let isOpen = openTopics.contains(topic)
+        return briefRow(title) {
+            VStack(alignment: .leading, spacing: 6) {
+                K9DisclosureButton(title: summary, isExpanded: isOpen) {
+                    withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
+                        openTopics.formSymmetricDifference([topic])
+                    }
+                }
+                if isOpen {
+                    content()
+                        .padding(.bottom, 8)
+                        .transition(.opacity)
+                }
             }
         }
     }
@@ -633,7 +674,7 @@ struct QualityGatesCardView: View {
     let task: TaskRecord
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @K9StoredExpansion("k9.inspector.qualityGatesExpanded") private var isExpanded = true
+    @K9StoredExpansion("k9.inspector.qualityGatesExpanded") private var isExpanded = false
     @State private var concernExpansion: Bool?
     @State private var isSlopExpanded = false
     @State private var verifierExpansion: Bool?
@@ -784,6 +825,9 @@ struct QualityGatesCardView: View {
         let verdict = task.verifierVerdictEnum
         let verifierPassed = verdict == .pass || verdict == .passNotes
         let commentsPassed = !store.autonomyConfig.commentGate || task.commentSlopReport?.passed == true
+        if commentsPassed, verdict == .passNotes, let verdict {
+            return K9StatusBadge(text: verdict.displayLabel, tone: verdict.tone, symbolName: verdict.symbolName)
+        }
         if commentsPassed && verifierPassed {
             return K9StatusBadge(
                 text: String(localized: "All Passed"),

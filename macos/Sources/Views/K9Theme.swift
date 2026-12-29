@@ -1446,7 +1446,7 @@ struct K9CollapsibleSection<HeaderTrailing: View, Content: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(title)
                         .font(.k9(.headline, weight: .semibold))
-                        .foregroundStyle(K9TextColor.primary)
+                        .foregroundStyle(isExpanded || isHeaderHovered ? K9TextColor.primary : K9TextColor.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if let count {
