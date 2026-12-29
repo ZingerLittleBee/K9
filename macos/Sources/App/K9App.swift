@@ -134,17 +134,7 @@ struct K9App: App {
                 .keyboardShortcut("b", modifiers: [.command])
                 .disabled(!store.canToggleSecondarySidebar)
 
-                Button(
-                    store.isSideChatExpanded
-                        ? String(localized: "Hide Side Chat")
-                        : String(localized: "Show Side Chat")
-                ) {
-                    withAnimation(K9Motion.revealSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
-                        store.toggleSideChat(focusComposer: true)
-                    }
-                }
-                .keyboardShortcut("j", modifiers: [.command])
-                .disabled(store.isSideChatSuppressed)
+                SideChatCommand(store: store)
 
                 Button("Switch Project or Repository…") {
                     store.requestToggleScopeSwitcher()
@@ -387,5 +377,23 @@ struct K9App: App {
                 }
             }
         }
+    }
+}
+
+private struct SideChatCommand: View {
+    let store: K9Store
+
+    var body: some View {
+        Button(
+            store.isSideChatExpanded
+                ? String(localized: "Hide Side Chat")
+                : String(localized: "Show Side Chat")
+        ) {
+            withAnimation(K9Motion.revealSpring(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
+                store.toggleSideChat(focusComposer: true)
+            }
+        }
+        .keyboardShortcut("j", modifiers: [.command])
+        .disabled(store.isSideChatSuppressed)
     }
 }

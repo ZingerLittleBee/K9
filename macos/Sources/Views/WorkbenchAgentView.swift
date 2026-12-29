@@ -553,12 +553,17 @@ fileprivate final class WorkbenchDerivedCache {
     }
 
     private var cachedIndex: WorkbenchTaskIndex?
+    private var cachedIndexVersion: Int?
     private var linkedMarkdownCache: [LinkedMarkdownKey: String] = [:]
     private var turnsCache: [TurnsKey: [WorkbenchTurn]] = [:]
     private var involvedCache: [InvolvedKey: ExtractedInvolved] = [:]
     private var reportCache: [String: WorkbenchReportText] = [:]
 
-    func taskIndex(for tasks: [TaskRecord]) -> WorkbenchTaskIndex {
+    func taskIndex(for tasks: [TaskRecord], version: Int) -> WorkbenchTaskIndex {
+        if let cachedIndex, cachedIndexVersion == version {
+            return cachedIndex
+        }
+        cachedIndexVersion = version
         let fp = WorkbenchTaskIndex.fingerprint(for: tasks)
         if let cachedIndex, cachedIndex.structureFingerprint == fp {
             return cachedIndex
@@ -597,9 +602,9 @@ fileprivate final class WorkbenchDerivedCache {
         return report
     }
 
-    func linkedMarkdown(for markdown: String, tasks: [TaskRecord]) -> String {
+    func linkedMarkdown(for markdown: String, tasks: [TaskRecord], version: Int) -> String {
         guard markdown.contains("`") else { return markdown }
-        let index = taskIndex(for: tasks)
+        let index = taskIndex(for: tasks, version: version)
         let key = LinkedMarkdownKey(structureFingerprint: index.structureFingerprint, markdown: markdown)
         if let cached = linkedMarkdownCache[key] {
             return cached
@@ -652,6 +657,7 @@ fileprivate final class WorkbenchDerivedCache {
         messages: [WorkbenchMessage],
         session: WorkbenchSessionSummary?,
         allTasks: [TaskRecord],
+        tasksVersion: Int,
         projects: [ProjectSummary],
         allRepos: [RepoSummary],
         resolveLiveTask: (String) -> TaskRecord?,
@@ -660,7 +666,7 @@ fileprivate final class WorkbenchDerivedCache {
         let sessionProject = session?.projectId.flatMap { id in projects.first(where: { $0.id == id }) }
         let preferredRepoKeys = Set(sessionProject?.repos.map(\.key) ?? [])
         let repoKeys = Set(allRepos.map(\.key))
-        let index = taskIndex(for: allTasks)
+        let index = taskIndex(for: allTasks, version: tasksVersion)
         let key = InvolvedKey(
             sessionId: session?.id,
             projectId: session?.projectId,
@@ -742,6 +748,7 @@ extension K9Store {
             messages: messages,
             session: session,
             allTasks: allTasks,
+            tasksVersion: tasksVersion,
             projects: projects,
             allRepos: allRepos,
             resolveLiveTask: { [self] id in task(for: id) },
@@ -1389,7 +1396,7 @@ struct WorkbenchAgentView: View {
     }
 }
 
-struct WorkbenchTranscriptView: View {
+struct WorkbenchTranscriptView: View, Equatable {
     @Bindable var store: K9Store
     let sessionId: String?
     var compact: Bool = false
@@ -1412,7 +1419,8 @@ struct WorkbenchTranscriptView: View {
     @State private var lastScrolledSessionId: String?
     @State private var landingTask: Task<Void, Never>?
     @State private var readingPlace = WorkbenchReadingPlace()
-    @State private var shownTurnLimit = Self.turnPage
+    @State private var links = WorkbenchTaskLinks()
+    @State private var firstShownTurnId: String?
     @State private var isUserScrolling = false
     @State private var expandedUserMessages: Set<String> = []
     @State private var openedReports: Set<String> = []
@@ -1422,6 +1430,7 @@ struct WorkbenchTranscriptView: View {
     @State private var isAppActive = NSApp.isActive
 
     private static let turnPage = 60
+    private static let compactTurnPage = 8
     private static let bottomAnchor = "workbench-bottom"
     private static let destructiveTools: Set<String> = ["close_task", "clean_disk"]
     private static let markdownPreviewTools: Set<String> = [
@@ -1491,6 +1500,19 @@ struct WorkbenchTranscriptView: View {
         WorkbenchDerivedCache.shared.turns(for: session?.id, messages: messages)
     }
 
+    private func hiddenTurnCount(in all: [WorkbenchTurn]) -> Int {
+        let beyondPage = max(0, all.count - (compact ? Self.compactTurnPage : Self.turnPage))
+        guard let firstShownTurnId, let index = all.firstIndex(where: { $0.id == firstShownTurnId }) else {
+            return beyondPage
+        }
+        return min(index, beyondPage)
+    }
+
+    private func showTurns(from index: Int, in all: [WorkbenchTurn]) {
+        guard !all.isEmpty else { return }
+        firstShownTurnId = all[max(0, min(index, hiddenTurnCount(in: all)))].id
+    }
+
     private var watchedSessionId: String? {
         guard isAppActive, !messages.isEmpty, store.activeViewedWorkbenchSessionId == sessionId else { return nil }
         return sessionId
@@ -1500,10 +1522,20 @@ struct WorkbenchTranscriptView: View {
         compact ? nil : sessionId.flatMap { store.workbenchAwayMarks[$0] }
     }
 
+    static func == (lhs: WorkbenchTranscriptView, rhs: WorkbenchTranscriptView) -> Bool {
+        lhs.store === rhs.store
+            && lhs.sessionId == rhs.sessionId
+            && lhs.compact == rhs.compact
+            && lhs.suppressInlineApprovals == rhs.suppressInlineApprovals
+            && lhs.columnWidth == rhs.columnWidth
+            && lhs.horizontalPadding == rhs.horizontalPadding
+            && lhs.topPadding == rhs.topPadding
+    }
+
     var body: some View {
         let allTurns = turns
         let superseded = supersededReportIds(allTurns)
-        let hiddenCount = max(0, allTurns.count - shownTurnLimit)
+        let hiddenCount = hiddenTurnCount(in: allTurns)
         let askId = primaryAskId(in: allTurns, superseded: superseded)
         VStack(spacing: 0) {
             if let refreshError {
@@ -1599,13 +1631,7 @@ struct WorkbenchTranscriptView: View {
             .overlay(alignment: .bottom) {
                 floatingControls(allTurns, proxy: proxy)
             }
-            .environment(\.openURL, OpenURLAction { url in
-                guard let taskId = WorkbenchFormat.taskId(fromLink: url),
-                      let task = store.task(for: taskId)
-                else { return .systemAction }
-                onOpenTask(task)
-                return .handled
-            })
+            .environment(\.openURL, links.action(store: store, onOpenTask: onOpenTask))
             .onAppear {
                 lastScrolledSessionId = sessionId
                 land(proxy)
@@ -1617,8 +1643,13 @@ struct WorkbenchTranscriptView: View {
                 lastScrolledSessionId = nextSessionId
                 openedReports = []
                 visibleQuestions = []
-                shownTurnLimit = Self.turnPage
+                firstShownTurnId = nil
                 land(proxy)
+            }
+            .onChange(of: isFollowing) {
+                if !isFollowing {
+                    showTurns(from: hiddenCount, in: allTurns)
+                }
             }
             .onChange(of: watchedSessionId, initial: true) { previous, current in
                 if let previous, previous != current {
@@ -1794,12 +1825,13 @@ struct WorkbenchTranscriptView: View {
     private func reveal(_ turnId: String) {
         let all = turns
         guard let index = all.firstIndex(where: { $0.id == turnId }) else { return }
-        shownTurnLimit = max(shownTurnLimit, all.count - index + 1)
+        showTurns(from: index - 1, in: all)
     }
 
     private func showEarlier(than turnId: String, proxy: ScrollViewProxy) {
         isFollowing = false
-        shownTurnLimit += Self.turnPage
+        let all = turns
+        showTurns(from: hiddenTurnCount(in: all) - Self.turnPage, in: all)
         settle {
             proxy.scrollTo(turnId, anchor: UnitPoint(x: 0, y: 0.15))
         }
@@ -2337,7 +2369,7 @@ struct WorkbenchTranscriptView: View {
     }
 
     private func linkingTaskIds(_ markdown: String) -> String {
-        WorkbenchDerivedCache.shared.linkedMarkdown(for: markdown, tasks: store.allTasks)
+        WorkbenchDerivedCache.shared.linkedMarkdown(for: markdown, tasks: store.allTasks, version: store.tasksVersion)
     }
 
     private func segments(for turn: WorkbenchTurn, report: WorkbenchReportText?) -> [WorkbenchSegment] {
@@ -2977,6 +3009,29 @@ private struct WorkbenchScrollPosition: Equatable {
         width = Int(geometry.containerSize.width.rounded())
         offset = Int((geometry.contentOffset.y / 24).rounded())
         distanceFromEnd = Int((max(0, end - geometry.contentOffset.y) / 24).rounded())
+    }
+}
+
+@MainActor
+private final class WorkbenchTaskLinks {
+    private var onOpenTask: (TaskRecord) -> Void = { _ in }
+    private var cached: OpenURLAction?
+
+    func action(store: K9Store, onOpenTask: @escaping (TaskRecord) -> Void) -> OpenURLAction {
+        self.onOpenTask = onOpenTask
+        if let cached {
+            return cached
+        }
+        let action = OpenURLAction { [weak self, weak store] url in
+            guard let self,
+                  let taskId = WorkbenchFormat.taskId(fromLink: url),
+                  let task = store?.task(for: taskId)
+            else { return .systemAction }
+            self.onOpenTask(task)
+            return .handled
+        }
+        cached = action
+        return action
     }
 }
 

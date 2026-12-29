@@ -338,7 +338,9 @@ public final class K9Store {
             guard oldValue != isSideChatExpanded else { return }
             if isSideChatExpanded {
                 if let activeId = sideChatSessionId {
-                    unreadWorkbenchSessionIds.remove(activeId)
+                    if unreadWorkbenchSessionIds.contains(activeId) {
+                        unreadWorkbenchSessionIds.remove(activeId)
+                    }
                     loadWorkbenchSessionIfNeeded(activeId)
                 }
             } else {
@@ -1213,10 +1215,6 @@ public final class K9Store {
     public func expandSideChat(focusComposer: Bool = true) {
         guard !isSideChatSuppressed else { return }
         isSideChatExpanded = true
-        if let activeId = sideChatSessionId {
-            unreadWorkbenchSessionIds.remove(activeId)
-            loadWorkbenchSessionIfNeeded(activeId)
-        }
         if focusComposer {
             isSideChatFocused = true
             sideChatFocusRequestId += 1
@@ -4007,7 +4005,9 @@ public final class K9Store {
             }
         }
         let known = Set(incoming.workbench.sessions.map(\.id))
-        unreadWorkbenchSessionIds.formIntersection(known)
+        if !unreadWorkbenchSessionIds.isSubset(of: known) {
+            unreadWorkbenchSessionIds.formIntersection(known)
+        }
         return finished
     }
 
