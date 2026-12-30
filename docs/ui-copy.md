@@ -50,7 +50,7 @@ One idea has one name in each language.
 | Draft | 草稿 | Text for GitHub that waits for approval |
 | Quality Gate | 质量门禁 | A check a change must pass |
 | Blind Spots | 未覆盖 | What a run could not check |
-| Verification | 验证 | Verdicts: Verified 已验证, Verified with Notes 已验证，有备注, Verification Failed 验证未通过 |
+| Verification | 验证 | Verdicts: Verified 已验证, Verified with Notes 已验证，有备注, Verification Failed 验证未通过. Verification Passed 验证通过 covers both passing verdicts where the exact one is already on the page |
 | Screenshot | 截图 | "Shot 3" (图 3) only as a number on a thumbnail or tag |
 | Simulator | 模拟器 | |
 | Preview | 预览 | |

@@ -1238,6 +1238,22 @@ function listTasks({ host, config }: ToolContext, input: Record<string, unknown>
   return { total: matches.length, tasks: matches.slice(0, limit).map((task) => compactTask(config, task)) };
 }
 
+export function describeOutdatedReview(review: {
+  outdated?: boolean;
+  fix?: { commit: string; verified: boolean } | null;
+}): string | undefined {
+  if (!review.outdated) {
+    return undefined;
+  }
+  if (!review.fix) {
+    return "covers an earlier commit; the change was updated since, so do not report these findings as open";
+  }
+  const verification = review.fix.verified
+    ? "the current change passed independent verification"
+    : "the current change has not passed independent verification";
+  return `describes the change before the fix: an agent committed a fix for these findings in ${review.fix.commit.slice(0, 7)} and ${verification}, so do not report them as open`;
+}
+
 function taskDetail({ host, config }: ToolContext, input: Record<string, unknown>): unknown {
   const task = requireTask(host.db, input);
   const slop = config.autonomy.comment_gate
@@ -1249,6 +1265,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
     : null;
   const interrogate = parseJson<{
     outdated?: boolean;
+    fix?: { commit: string; verified: boolean } | null;
     summary?: string;
     findings?: Array<{ severity?: string; title: string; file?: string; line?: number; recommendation?: string }>;
   }>(task.interrogate_report_json);
@@ -1341,9 +1358,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
       : undefined,
     adversarial_review: interrogate
       ? prune({
-          outdated: interrogate.outdated
-            ? "covers an earlier commit; the change was updated since, so do not report these findings as open"
-            : undefined,
+          outdated: describeOutdatedReview(interrogate),
           summary: clip(interrogate.summary, 600),
           findings: (interrogate.findings ?? []).slice(0, 8).map((finding) =>
             prune({

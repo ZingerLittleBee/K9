@@ -1532,6 +1532,7 @@ function seedPr481(ctx: SeedContext): void {
         headSha: qaSha,
         generatedAt: ctx.iso(interrogateEnd),
         outdated: true,
+        fix: null,
       }),
     },
   });

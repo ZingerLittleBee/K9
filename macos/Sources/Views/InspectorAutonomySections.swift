@@ -1068,8 +1068,7 @@ struct QualityGatesCardView: View {
                     tone: report.isOutdated ? .gray : findings.isEmpty ? .green : .amber
                 )
                 if report.isOutdated {
-                    K9MetaTag(text: String(localized: "Earlier Commit"))
-                        .k9Help(String(localized: "This review describes an earlier commit. The change was updated since then."))
+                    outdatedReviewTag(fix: report.fix)
                 }
                 if let engine = report.engine, !engine.isEmpty {
                     K9HarnessMetaTag(name: engine)
@@ -1101,6 +1100,12 @@ struct QualityGatesCardView: View {
                 }
             }
         } details: {
+            if let fix = report?.fix {
+                Text(String(localized: "The review below is from before the fix in \(fix.shortSha)."))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !reportSummary.isEmpty {
                 let linkedSummary = K9AgentLinkResolver.linkifyMarkdown(
                     reportSummary,
@@ -1118,16 +1123,34 @@ struct QualityGatesCardView: View {
                     ))
             }
             ForEach(findings) { finding in
-                interrogateFindingRow(finding)
+                interrogateFindingRow(finding, isOutdated: report?.isOutdated == true)
             }
         }
     }
 
-    private func interrogateFindingRow(_ finding: InterrogateFinding) -> some View {
+    @ViewBuilder
+    private func outdatedReviewTag(fix: InterrogateFix?) -> some View {
+        if let fix, fix.isVerified {
+            K9StatusBadge(
+                text: String(localized: "Fixed in \(fix.shortSha) · Verification Passed"),
+                tone: .green,
+                symbolName: "checkmark.circle.fill"
+            )
+            .k9Help(String(localized: "An agent got these findings and committed its changes in \(fix.shortSha). The current commit passed independent verification."))
+        } else if let fix {
+            K9MetaTag(text: String(localized: "Fix Committed in \(fix.shortSha)"))
+                .k9Help(String(localized: "An agent got these findings and committed its changes in \(fix.shortSha). The current commit has not passed independent verification."))
+        } else {
+            K9MetaTag(text: String(localized: "Earlier Commit"))
+                .k9Help(String(localized: "This review describes an earlier commit. The change was updated since then."))
+        }
+    }
+
+    private func interrogateFindingRow(_ finding: InterrogateFinding, isOutdated: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             K9AdaptiveRow(alignment: .center, horizontalSpacing: 6, verticalSpacing: 4) {
                 if let severity = finding.severityLabel {
-                    K9StatusBadge(text: severity, tone: finding.severityTone)
+                    K9StatusBadge(text: severity, tone: isOutdated ? .gray : finding.severityTone)
                 }
                 Text(K9MarkdownBlock.inline(finding.title))
                     .font(.k9(.caption, weight: .medium))

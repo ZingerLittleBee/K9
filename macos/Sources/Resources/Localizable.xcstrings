@@ -4394,6 +4394,91 @@
         }
       }
     },
+    "Fixed in %@ · Verification Passed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixed in %@ · Verification Passed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 %@ 修复 · 验证通过"
+          }
+        }
+      }
+    },
+    "An agent got these findings and committed its changes in %@. The current commit passed independent verification.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An agent got these findings and committed its changes in %@. The current commit passed independent verification."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 收到这些发现后，在 %@ 提交了改动。当前提交已通过独立验证。"
+          }
+        }
+      }
+    },
+    "Fix Committed in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix Committed in %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在 %@ 提交修复"
+          }
+        }
+      }
+    },
+    "An agent got these findings and committed its changes in %@. The current commit has not passed independent verification.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An agent got these findings and committed its changes in %@. The current commit has not passed independent verification."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 收到这些发现后，在 %@ 提交了改动。当前提交还没有通过独立验证。"
+          }
+        }
+      }
+    },
+    "The review below is from before the fix in %@.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The review below is from before the fix in %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下面是 %@ 修复之前的审查记录。"
+          }
+        }
+      }
+    },
     "Errored": {
       "extractionState": "manual",
       "localizations": {

@@ -12,7 +12,7 @@ import type {
   WorkbenchImage,
 } from "../../core/types";
 import { usageCost } from "../../core/usage";
-import { TOOL_OUTPUT_LIMIT, describeInput } from "../../core/workbench";
+import { TOOL_OUTPUT_LIMIT, describeInput, describeOutdatedReview } from "../../core/workbench";
 import { hashHex, sha, type SeedContext, type WorkbenchMessageSeed } from "../context";
 import { PROJECTS, SIMULATORS, projectOfRepo, providerByName, repoByKey } from "../world";
 
@@ -414,6 +414,7 @@ function detailAt(ctx: SeedContext, base: TaskRecord, atMs: number, over: Partia
   }>(task.comment_slop_json);
   const interrogate = parseJson<{
     outdated?: boolean;
+    fix?: { commit: string; verified: boolean } | null;
     summary?: string;
     findings?: Array<{ severity?: string; title: string; file?: string; line?: number; recommendation?: string }>;
   }>(task.interrogate_report_json);
@@ -493,9 +494,7 @@ function detailAt(ctx: SeedContext, base: TaskRecord, atMs: number, over: Partia
       : undefined,
     adversarial_review: interrogate
       ? prune({
-          outdated: interrogate.outdated
-            ? "covers an earlier commit; the change was updated since, so do not report these findings as open"
-            : undefined,
+          outdated: describeOutdatedReview(interrogate),
           summary: clip(interrogate.summary, 600),
           findings: (interrogate.findings ?? []).slice(0, 8).map((finding) =>
             prune({

@@ -505,6 +505,20 @@ public struct InterrogateFinding: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct InterrogateFix: Codable, Hashable, Sendable {
+    public let commit: String
+    public let isVerified: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case commit
+        case isVerified = "verified"
+    }
+
+    public var shortSha: String {
+        String(commit.prefix(7))
+    }
+}
+
 public struct InterrogateReport: Codable, Hashable, Sendable {
     public let engine: String?
     public let summary: String
@@ -512,6 +526,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
     public let generatedAt: String?
     public let headSha: String?
     public let isOutdated: Bool
+    public let fix: InterrogateFix?
 
     enum CodingKeys: String, CodingKey {
         case engine
@@ -520,6 +535,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
         case generatedAt
         case headSha
         case isOutdated = "outdated"
+        case fix
     }
 
     public init(from decoder: Decoder) throws {
@@ -530,6 +546,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
         headSha = try? container.decodeIfPresent(String.self, forKey: .headSha)
         isOutdated = (try? container.decodeIfPresent(Bool.self, forKey: .isOutdated)) ?? false
+        fix = try? container.decodeIfPresent(InterrogateFix.self, forKey: .fix)
     }
 }
 

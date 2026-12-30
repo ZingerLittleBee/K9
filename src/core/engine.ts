@@ -1403,19 +1403,70 @@ interface InterrogateReportRecord {
   headSha?: string | null;
   generatedAt?: string;
   outdated?: boolean;
+  fix?: FindingsFix | null;
 }
 
-function interrogateReportMarked(reportJson: string | null, outdated: boolean): string | null {
+interface FindingsFix {
+  commit: string;
+  verified: boolean;
+}
+
+function interrogateReportMarked(
+  reportJson: string | null,
+  outdated: boolean,
+  fix: FindingsFix | null
+): string | null {
   const report = parseJsonSafe<InterrogateReportRecord | null>(reportJson, null);
-  return report ? JSON.stringify({ ...report, outdated }) : reportJson;
+  return report ? JSON.stringify({ ...report, outdated, fix: outdated ? fix : null }) : reportJson;
 }
 
-function markInterrogateReport(
+function committedAnswer(run: RunRecord, report: InterrogateReportRecord): string | null {
+  const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+  const headBefore = (!request.resume_interrupted && request.head_sha_before) || report.headSha;
+  const message = request.message || "";
+  const receivedFindings = (report.findings ?? []).every((finding) => message.includes(finding.title.trim()));
+  return receivedFindings && run.head_sha && run.head_sha !== headBefore ? run.head_sha : null;
+}
+
+async function resolveFindingsFix(
+  db: K9Database,
+  taskId: string,
+  change: ChangeIdentity
+): Promise<FindingsFix | null> {
+  const task = db.getTask(taskId);
+  const report = parseJsonSafe<InterrogateReportRecord | null>(task?.interrogate_report_json, null);
+  const reportedAt = report?.generatedAt;
+  if (!task || !report?.findings?.length || !reportedAt) {
+    return null;
+  }
+  const runs = db.listRuns(taskId, { status: "done" });
+  const commit = runs
+    .filter((run) => (run.finished_at || "") >= reportedAt && answersFindings(run))
+    .map((run) => committedAnswer(run, report))
+    .find((sha) => sha !== null);
+  if (!commit) {
+    return null;
+  }
+  const verified = isPassingVerdict(findCoveringRun(db, taskId, "verify", change)?.verdict);
+  const coveredHeads = runs.filter((run) => runCoversChange(run, change)).map((run) => run.head_sha);
+  for (const head of new Set([change.headSha, ...coveredHeads])) {
+    if (
+      head === commit ||
+      (head && task.worktree_path && (await isAncestorCommit(task.worktree_path, commit, head)) === true)
+    ) {
+      return { commit, verified };
+    }
+  }
+  return null;
+}
+
+async function markInterrogateReport(
   db: K9Database,
   taskId: string,
   change: ChangeIdentity,
   changedOutsideK9 = false
-): boolean {
+): Promise<boolean> {
+  const fix = await resolveFindingsFix(db, taskId, change);
   const task = db.getTask(taskId);
   const reported = db.listRuns(taskId, { kind: "interrogate", status: "done" })[0];
   if (!task?.interrogate_report_json || !reported) {
@@ -1424,7 +1475,7 @@ function markInterrogateReport(
   const outdated =
     !runCoversChange(reported, change) && (changedOutsideK9 || openInterrogation(db, task) === null);
   db.updateTask(taskId, {
-    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, outdated),
+    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, outdated, fix),
   });
   return true;
 }
@@ -1435,9 +1486,9 @@ export async function markUncheckedInterrogateReports(db: K9Database): Promise<n
     const report = parseJsonSafe<InterrogateReportRecord | null>(task.interrogate_report_json, null);
     if (
       report &&
-      report.outdated === undefined &&
+      report.fix === undefined &&
       task.base_branch &&
-      markInterrogateReport(db, task.id, await resolveTaskChange(task))
+      (await markInterrogateReport(db, task.id, await resolveTaskChange(task)))
     ) {
       marked += 1;
     }
@@ -1452,7 +1503,7 @@ function reviewsOfEarlierHead(task: TaskRecord): Partial<TaskRecord> {
     verifier_summary: null,
     verified_head_sha: null,
     verified_patch_id: null,
-    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, true),
+    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, true, null),
     ci_fix_attempt: 0,
   };
 }
@@ -1476,7 +1527,7 @@ async function syncVerdictCache(
     verified_head_sha: verified?.head_sha || null,
     verified_patch_id: verified?.patch_id || null,
   });
-  markInterrogateReport(db, taskId, change);
+  await markInterrogateReport(db, taskId, change);
   return verified;
 }
 
@@ -6586,6 +6637,7 @@ function applyInterrogationOutcome(
     headSha: context.headSha,
     generatedAt: new Date().toISOString(),
     outdated: false,
+    fix: null,
   };
   db.updateTask(taskId, {
     interrogate_report_json: JSON.stringify(report),
@@ -9627,7 +9679,7 @@ async function adoptSelfPRHead(
   const task = db.getTask(taskId);
   if (task?.interrogate_report_json) {
     await ensureCommit(config, liveHead).catch((err) => log(`${taskId}: ${String(err)}`));
-    markInterrogateReport(db, taskId, await resolveTaskChange(task, liveHead), true);
+    await markInterrogateReport(db, taskId, await resolveTaskChange(task, liveHead), true);
   }
 }
 
