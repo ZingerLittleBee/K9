@@ -9141,6 +9141,7 @@ async function linkIssuesToOpenPRs(
 }
 
 const localHandOffsHeld = new Set<string>();
+const mergedHeadsWithoutTip = new Set<string>();
 
 function isMergedPRTask(task: TaskRecord): boolean {
   return task.status === "archived" && task.archive_reason !== null && MERGED_ARCHIVE_REASONS.has(task.archive_reason);
@@ -9192,6 +9193,57 @@ function retargetLocalTaskBase(
   return current;
 }
 
+async function localBranchTip(config: RepoScopedConfig, task: TaskRecord, branch: string): Promise<string | null> {
+  const tipRes = await runCommand(
+    ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+    { timeoutMs: 10000 }
+  );
+  return (tipRes.exitCode === 0 && tipRes.stdout.trim()) || task.head_sha;
+}
+
+async function isOnBaseLine(config: RepoScopedConfig, tip: string, base: string): Promise<boolean> {
+  const line = await runCommand(
+    ["git", "-C", config.repo_path, "rev-list", "--first-parent", `origin/${base}`, `^${tip}^@`],
+    { timeoutMs: 15000 }
+  );
+  return line.exitCode !== 0 || line.stdout.split("\n").includes(tip);
+}
+
+async function findMergedPRWithTip(
+  config: RepoScopedConfig,
+  task: TaskRecord,
+  branch: string,
+  prTasks: TaskRecord[]
+): Promise<TaskRecord | null> {
+  const base = task.base_branch || config.base_branch;
+  const tip = task.status === "fix_ready_for_pr" ? await localBranchTip(config, task, branch) : null;
+  if (!tip) {
+    return null;
+  }
+  let first: TaskRecord | null = null;
+  for (const pr of prTasks) {
+    const head = pr.head_sha;
+    const pair = `${tip} ${head}`;
+    if (
+      !head ||
+      !isMergedPRTask(pr) ||
+      (pr.base_branch || config.base_branch) !== base ||
+      pr.updated_at < task.created_at ||
+      mergedHeadsWithoutTip.has(pair)
+    ) {
+      continue;
+    }
+    const contained = await isAncestorCommit(config.repo_path, tip, head);
+    if (contained === false) {
+      mergedHeadsWithoutTip.add(pair);
+    }
+    if (contained && (!first?.head_sha || (await isAncestorCommit(config.repo_path, head, first.head_sha)) === true)) {
+      first = pr;
+    }
+  }
+  return first && !(await isOnBaseLine(config, tip, base)) ? first : null;
+}
+
 async function localWorkMissingFrom(
   config: RepoScopedConfig,
   task: TaskRecord,
@@ -9201,11 +9253,7 @@ async function localWorkMissingFrom(
   if (task.worktree_path && existsSync(task.worktree_path) && !(await isWorktreeClean(task.worktree_path))) {
     return `the worktree ${task.worktree_path} has uncommitted changes`;
   }
-  const tipRes = await runCommand(
-    ["git", "-C", config.repo_path, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
-    { timeoutMs: 10000 }
-  );
-  const tip = (tipRes.exitCode === 0 && tipRes.stdout.trim()) || task.head_sha;
+  const tip = await localBranchTip(config, task, branch);
   if (!tip) {
     return `K9 cannot tell which commit ${branch} is at`;
   }
@@ -9239,7 +9287,7 @@ async function handOffLocalTaskToPR(
   const open = openPRs.find(
     (pr) => !pr.isCrossRepository && pr.headRefName === branch && Date.parse(pr.createdAt || "") >= startedAt
   );
-  const merged = open
+  const mergedFromBranch = open
     ? null
     : prTasks.find(
         (pr) =>
@@ -9248,6 +9296,8 @@ async function handOffLocalTaskToPR(
           pr.head_ref_name === branch &&
           Date.parse(pr.created_at) >= startedAt
       );
+  const merged = open ? null : mergedFromBranch || (await findMergedPRWithTip(config, task, branch, prTasks));
+  const origin = open || mergedFromBranch ? `opened from ${branch} outside K9` : `merged with the commits of ${branch}`;
   const pr = open
     ? { number: open.number, url: open.url, targets: [open.headRefOid] }
     : merged
@@ -9271,11 +9321,11 @@ async function handOffLocalTaskToPR(
       recordTaskDecision(task.id, {
         phase: "triage",
         decision: "pr-handoff-held",
-        why: `PR #${pr.number} was opened from ${branch} outside K9, but ${missing}, so K9 keeps this task until the PR has all of its work`,
+        why: `PR #${pr.number} was ${origin}, but ${missing}, so K9 keeps this task`,
         evidence: `pr=${pr.number} branch=${branch}`,
         result: "kept",
       });
-      log(`${task.id} keeps its own work: PR #${pr.number} was opened from ${branch}, but ${missing}`);
+      log(`${task.id} keeps its own work: PR #${pr.number} was ${origin}, but ${missing}`);
     }
     return;
   }
@@ -9303,7 +9353,9 @@ async function handOffLocalTaskToPR(
     decision: open ? "handed-to-pr" : "linked-pr-merged",
     why: open
       ? `PR #${pr.number} was opened from ${branch} outside K9, so the work continues there`
-      : `PR #${pr.number}, opened from ${branch} outside K9, was merged`,
+      : mergedFromBranch
+        ? `PR #${pr.number}, opened from ${branch} outside K9, was merged`
+        : `PR #${pr.number} was merged with all commits of ${branch}`,
     evidence: `pr=${pr.number} branch=${branch}`,
     result: "archived",
   });
