@@ -6912,8 +6912,13 @@ function formatGateFixMessage(stage: GateFixStage, findings: GateFixFindings): s
   const sections = [
     stage === "cleanup"
       ? "K9's comment hygiene scan flagged the items below. Clean them up before independent verification runs, then commit locally."
-      : "K9's quality gates failed on this change. Fix each problem below with the smallest change that resolves it, then commit locally. If a point is wrong, say why instead of changing code.",
+      : "K9's quality gates failed on this change. Fix each problem below with the smallest change that resolves it, then commit locally. If a point is wrong or no longer applies, say why instead of changing code.",
   ];
+  if (stage === "findings") {
+    sections.push(
+      "Before you commit, make sure the fix breaks nothing that worked without it. List the nearby cases that go through the code you changed (other inputs, states and callers), check them with and without your fix, and keep fixing until none of them got worse. Name the cases you checked and their results in `details_markdown`."
+    );
+  }
   if (findings.verifierSummary) {
     sections.push(`## Independent verification failed\n\n${findings.verifierSummary}`);
   }

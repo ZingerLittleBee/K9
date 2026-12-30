@@ -60,6 +60,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - The buttons at the bottom of the inspector keep their places from task to task. GitHub, Rex and Hold are dimmed when they do not apply instead of disappearing, and Hold and Archive form a group of their own.
 - Screening, triage and the other API dispatcher calls see the first 16,000 characters of a project's shared document, as the coding agents do, instead of the first 2,000. Conventions and build notes further down now count when K9 screens a PR or triages an issue.
 - Showing or hiding the sidebar (⌘/) or the task list (⌘B) lays the page out once and then slides it, instead of laying it out again on every frame, so the animation no longer stutters on long task pages. Pages that are not showing are laid out when you open them.
+- When K9 sends quality gate findings to an agent, it also asks the agent to check nearby cases that worked before the fix, because fixes used to break some of them and fail the next verification.
 
 ### Removed
 
