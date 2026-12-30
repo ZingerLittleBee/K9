@@ -17,6 +17,9 @@ export interface ShellRequest {
   command: string;
   cwd?: string;
   timeoutSeconds?: number;
+  shell?: string;
+  env?: Record<string, string | undefined>;
+  stopLeftovers?: boolean;
 }
 
 export interface ShellResult {
@@ -98,11 +101,11 @@ export async function runShell(request: ShellRequest, abort?: AbortSignal): Prom
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const window = new OutputWindow();
-    const child = spawn("/bin/bash", ["-c", command], {
+    const child = spawn(request.shell ?? "/bin/bash", ["-c", command], {
       cwd,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, TERM: "dumb", PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
+      env: { ...(request.env ?? process.env), TERM: "dumb", PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" },
     });
     let timedOut = false;
     let stopped = false;
@@ -138,6 +141,9 @@ export async function runShell(request: ShellRequest, abort?: AbortSignal): Prom
       abort?.removeEventListener("abort", onAbort);
       if (!timedOut && !stopped) {
         clearTimeout(hardKill);
+      }
+      if (request.stopLeftovers && child.pid) {
+        signalGroup(child.pid, "SIGKILL");
       }
       child.stdout?.destroy();
       child.stderr?.destroy();

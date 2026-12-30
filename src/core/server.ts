@@ -53,6 +53,7 @@ import {
   installOnDeviceAction,
   killTaskSession,
   latestTaskAgentSession,
+  markUncheckedInterrogateReports,
   mergeLocalTaskAction,
   mergePRAction,
   onLaunchRetryDue,
@@ -78,6 +79,7 @@ import {
   setTaskAutonomyAction,
   shipStackAction,
   skipTaskAction,
+  stopInterrogationReruns,
   syncDecisionBriefsToCommentGate,
   syncSimulatorPool,
   testEvaluationAction,
@@ -530,6 +532,18 @@ export async function runServerDaemon(): Promise<void> {
   } catch (err) {
     log(`K9 Agent confirmation card cleanup error: ${err instanceof Error ? err.message : String(err)}`);
   }
+
+  const checkInterrogateReports = async () => {
+    try {
+      const marked = await markUncheckedInterrogateReports(db);
+      if (marked > 0) {
+        log(`Checked which commit the adversarial review of ${marked} task(s) covers`);
+        broadcastSnapshot();
+      }
+    } catch (err) {
+      log(`Adversarial review check error: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   const refreshRexSessions = async () => {
     if (DEMO_MODE) {
@@ -2661,6 +2675,7 @@ export async function runServerDaemon(): Promise<void> {
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
     curatingMemory?.abort();
+    stopInterrogationReruns();
     stopAllSubscriptionLogins();
     if (webConsole) {
       webConsole.stop();
@@ -2758,6 +2773,7 @@ export async function runServerDaemon(): Promise<void> {
       if (bootCfg) {
         runPendingBackfill(bootCfg);
         startupPending = false;
+        void checkInterrogateReports();
         await syncSimulatorPool(bootCfg, db);
         refreshDecisionBriefs(bootCfg, db, true);
       }
@@ -2779,6 +2795,7 @@ export async function runServerDaemon(): Promise<void> {
       runPendingBackfill(cfg);
       if (!startupPending) return;
       startupPending = false;
+      void checkInterrogateReports();
       syncPollingLifecycle(cfg, { triggerTickOnStart: true });
       void (async () => {
         await syncSimulatorPool(cfg, db);

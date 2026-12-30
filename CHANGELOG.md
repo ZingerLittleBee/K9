@@ -67,6 +67,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 
 ### Fixed
 
+- K9 no longer loses findings of an adversarial review or pushes the fix for them unverified. While K9 checked the findings after the review, the task looked idle, so a CI fix could start in between: the findings were then never handed to an agent, or their fix was pushed together with the CI fix before it was verified. The task now stays running until the check is done, also across a restart of the K9 server, and findings that had to wait for another run, or whose fix failed, are fixed after it. A finding whose command hangs or leaves a process running no longer takes the other findings with it.
 - The Comments page says why the comments could not be loaded and offers Retry, instead of showing a spinner that never ends.
 - Opening another task after you scrolled down on a task page no longer sometimes shows an empty page until you scroll.
 - The New Task sheet no longer cuts off its buttons at large text sizes, and sheets with many fields scroll when the screen is too short for them.

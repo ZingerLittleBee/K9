@@ -11,6 +11,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { currentConfig } from "./agent-model";
 import {
@@ -207,6 +208,7 @@ import {
   transferLiveRexBinding,
 } from "./rex";
 import { leasePreviewPort, previewPromptVars, releasePreview } from "./preview";
+import { runShell } from "./shell";
 import { discoverSimulators } from "./sim-pool";
 import { agentSessionExists, resolveRunAgentSessionId, runAgentSession, sameRealPath } from "./transcript";
 import type {
@@ -1129,12 +1131,7 @@ async function checkoutAcceptedPRHead(
     if (accepted === liveSha) {
       db.updateTask(task.id, {
         head_sha: liveSha,
-        verifier_verdict: null,
-        verifier_engine: null,
-        verifier_summary: null,
-        verified_head_sha: null,
-        verified_patch_id: null,
-        ci_fix_attempt: 0,
+        ...reviewsOfEarlierHead(db.getTask(task.id) || current),
       });
     }
   }
@@ -1382,22 +1379,82 @@ async function resolveTaskChange(task: TaskRecord, headRef = "HEAD"): Promise<Ch
   };
 }
 
+function runCoversChange(run: RunRecord, change: ChangeIdentity): boolean {
+  return (
+    Boolean(change.headSha && run.head_sha === change.headSha) ||
+    Boolean(change.patchId && run.patch_id === change.patchId) ||
+    Boolean(run.head_sha && change.headsBeforeBaseMerges.includes(run.head_sha))
+  );
+}
+
 function findCoveringRun(
   db: K9Database,
   taskId: string,
   kind: "verify" | "interrogate",
   change: ChangeIdentity
 ): RunRecord | null {
-  return (
-    db
-      .listRuns(taskId, { kind, status: "done" })
-      .find(
-        (run) =>
-          Boolean(change.headSha && run.head_sha === change.headSha) ||
-          Boolean(change.patchId && run.patch_id === change.patchId) ||
-          Boolean(run.head_sha && change.headsBeforeBaseMerges.includes(run.head_sha))
-      ) || null
-  );
+  return db.listRuns(taskId, { kind, status: "done" }).find((run) => runCoversChange(run, change)) || null;
+}
+
+interface InterrogateReportRecord {
+  engine?: string;
+  summary?: string;
+  findings?: InterrogateFinding[];
+  headSha?: string | null;
+  generatedAt?: string;
+  outdated?: boolean;
+}
+
+function interrogateReportMarked(reportJson: string | null, outdated: boolean): string | null {
+  const report = parseJsonSafe<InterrogateReportRecord | null>(reportJson, null);
+  return report ? JSON.stringify({ ...report, outdated }) : reportJson;
+}
+
+function markInterrogateReport(
+  db: K9Database,
+  taskId: string,
+  change: ChangeIdentity,
+  changedOutsideK9 = false
+): boolean {
+  const task = db.getTask(taskId);
+  const reported = db.listRuns(taskId, { kind: "interrogate", status: "done" })[0];
+  if (!task?.interrogate_report_json || !reported) {
+    return false;
+  }
+  const outdated =
+    !runCoversChange(reported, change) && (changedOutsideK9 || openInterrogation(db, task) === null);
+  db.updateTask(taskId, {
+    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, outdated),
+  });
+  return true;
+}
+
+export async function markUncheckedInterrogateReports(db: K9Database): Promise<number> {
+  let marked = 0;
+  for (const task of db.listTasks(false)) {
+    const report = parseJsonSafe<InterrogateReportRecord | null>(task.interrogate_report_json, null);
+    if (
+      report &&
+      report.outdated === undefined &&
+      task.base_branch &&
+      markInterrogateReport(db, task.id, await resolveTaskChange(task))
+    ) {
+      marked += 1;
+    }
+  }
+  return marked;
+}
+
+function reviewsOfEarlierHead(task: TaskRecord): Partial<TaskRecord> {
+  return {
+    verifier_verdict: null,
+    verifier_engine: null,
+    verifier_summary: null,
+    verified_head_sha: null,
+    verified_patch_id: null,
+    interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, true),
+    ci_fix_attempt: 0,
+  };
 }
 
 async function syncVerdictCache(
@@ -1409,7 +1466,8 @@ async function syncVerdictCache(
   if (!task) {
     return null;
   }
-  const covering = findCoveringRun(db, taskId, "verify", await resolveTaskChange(task, headRef));
+  const change = await resolveTaskChange(task, headRef);
+  const covering = findCoveringRun(db, taskId, "verify", change);
   const verified = covering?.verdict ? covering : null;
   db.updateTask(taskId, {
     verifier_verdict: verified?.verdict || null,
@@ -1418,6 +1476,7 @@ async function syncVerdictCache(
     verified_head_sha: verified?.head_sha || null,
     verified_patch_id: verified?.patch_id || null,
   });
+  markInterrogateReport(db, taskId, change);
   return verified;
 }
 
@@ -2113,14 +2172,7 @@ async function enqueuePRAtHead(
     }
     db.updateTask(taskId, { accepted_head_sha: null });
     if (existing.head_sha !== pr.headRefOid) {
-      db.updateTask(taskId, {
-        verifier_verdict: null,
-        verifier_engine: null,
-        verifier_summary: null,
-        verified_head_sha: null,
-        verified_patch_id: null,
-        ci_fix_attempt: 0,
-      });
+      db.updateTask(taskId, reviewsOfEarlierHead(db.getTask(taskId) || existing));
     }
     const failedFollowupJson = failPendingFollowupMessages(
       taskId,
@@ -4891,11 +4943,14 @@ async function dispatchQueuedTasksOnce(
               expectedHeadSha: rerouteHead,
               requestedBy: "autonomy",
               log,
-            }).catch((rerouteErr) => {
-              log(
-                `Could not re-route ${task.id} to resolve_conflicts: ${rerouteErr instanceof Error ? rerouteErr.message : String(rerouteErr)}`
-              );
-            });
+            })
+              .catch((rerouteErr) => {
+                log(
+                  `Could not re-route ${task.id} to resolve_conflicts: ${rerouteErr instanceof Error ? rerouteErr.message : String(rerouteErr)}`
+                );
+              })
+              .then(() => advanceRunQueue(config, db, task.id, log))
+              .catch(() => {});
           });
         } else {
           queueMicrotask(() => {
@@ -5216,16 +5271,7 @@ function holdUnacceptedPRHead(
     status: "needs_decision",
     decision_after_run_status: null,
     head_sha: err.liveSha,
-    ...(current.head_sha !== err.liveSha
-      ? {
-          verifier_verdict: null,
-          verifier_engine: null,
-          verifier_summary: null,
-          verified_head_sha: null,
-          verified_patch_id: null,
-          ci_fix_attempt: 0,
-        }
-      : {}),
+    ...(current.head_sha !== err.liveSha ? reviewsOfEarlierHead(current) : {}),
     summary: err.message,
     progress_step: null,
     finished_at: nowIso,
@@ -5895,6 +5941,9 @@ async function requestRun(
     db.updateRun(pending.id, {
       engine: nextRunEngine,
       request_json: JSON.stringify(mergedRequest),
+      ...(spec.kind === "followup" && pending.requested_by === "autonomy"
+        ? { requested_by: spec.requestedBy }
+        : {}),
     });
   } else {
     db.createRun({
@@ -6416,7 +6465,7 @@ export function reportTaskProgress(
   return db.updateTask(taskId, patch);
 }
 
-const REPRO_TIMEOUT_MS = 5 * 60 * 1000;
+const REPRO_TIMEOUT_SECONDS = 5 * 60;
 const REPRO_MAX_FINDINGS = 12;
 const BLOCKING_SEVERITIES = new Set(["high", "critical"]);
 const scratchWorktreesInUse = new Set<string>();
@@ -6427,7 +6476,6 @@ interface InterrogationContext {
   result: RunResult;
   headSha: string | null;
   priorStatus: TaskStatus | null;
-  scratchPath: string | null;
 }
 
 interface InterrogationOutcome {
@@ -6528,36 +6576,30 @@ function applyInterrogationOutcome(
       ? `[K9 reproduced ${outcome.reproduced.length}/${claimedCount} claimed finding(s)]`
       : "";
 
-  const settled =
-    current !== null &&
-    current.status !== "queued" &&
-    current.status !== "running" &&
-    current.status !== "awaiting_input" &&
-    current.status !== "archived" &&
-    current.status !== "on_hold";
-  const parked = settled && awaitsDecisionAfterRun(current) && REVIEWABLE_STATUSES.includes(status);
+  const awaitsDecision = current !== null && awaitsDecisionAfterRun(current);
+  const parked = awaitsDecision && REVIEWABLE_STATUSES.includes(status);
+  const report: InterrogateReportRecord & { dropped: InterrogationOutcome["dropped"] } = {
+    engine,
+    summary: [rerunNote, result.summary].filter(Boolean).join(" "),
+    findings: outcome.reproduced,
+    dropped: outcome.dropped,
+    headSha: context.headSha,
+    generatedAt: new Date().toISOString(),
+    outdated: false,
+  };
   db.updateTask(taskId, {
-    interrogate_report_json: JSON.stringify({
-      engine,
-      summary: [rerunNote, result.summary].filter(Boolean).join(" "),
-      findings: outcome.reproduced,
-      dropped: outcome.dropped,
-      headSha: context.headSha,
-      generatedAt: new Date().toISOString(),
-    }),
+    interrogate_report_json: JSON.stringify(report),
     ...(parked
       ? {
           status: "needs_decision" as const,
           decision_after_run_status: status,
           progress_step: `Finished (${status}); waits for your decision`,
         }
-      : settled
-        ? {
-            status,
-            progress_step: `Finished (${status})`,
-            ...(awaitsDecisionAfterRun(current) ? { decision_after_run_status: null } : {}),
-          }
-        : {}),
+      : {
+          status,
+          progress_step: `Finished (${status})`,
+          ...(awaitsDecision ? { decision_after_run_status: null } : {}),
+        }),
   });
   if (run) {
     db.updateRun(run.id, {
@@ -6583,68 +6625,138 @@ function applyInterrogationOutcome(
 
 async function reproduceInterrogateFindings(
   config: K9Config,
-  db: K9Database,
   taskId: string,
-  context: InterrogationContext,
+  scratchPath: string | null,
   claimed: InterrogateFinding[],
+  stop: AbortSignal,
   log: LogFn
-): Promise<void> {
-  const scratchPath = context.scratchPath;
-  let outcome: InterrogationOutcome = { reproduced: claimed, dropped: [], rerun: false };
-  if (scratchPath && existsSync(scratchPath)) {
-    scratchWorktreesInUse.add(scratchPath);
-    const rerun: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
-    try {
-      const env = untrustedCodeEnv(config);
-      for (const finding of claimed) {
-        const res = await runCommand(["bash", "-c", finding.command], {
-          cwd: scratchPath,
-          timeoutMs: REPRO_TIMEOUT_MS,
-          env,
-        });
-        const dropReason =
-          res.exitCode === 0
-            ? "command exited 0"
-            : res.exitCode === 124
-              ? "command timed out"
-              : res.exitCode === 126 || res.exitCode === 127
-                ? "command could not run"
-                : null;
-        if (dropReason) {
-          rerun.dropped.push({ title: finding.title, reason: dropReason });
-        } else {
-          rerun.reproduced.push({
-            ...finding,
-            output: `${res.stdout}\n${res.stderr}`.trim().slice(-2000),
-            exit_code: res.exitCode,
-          });
-        }
-      }
-      outcome = rerun;
-    } catch (err) {
-      log(
-        `Interrogation rerun failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    } finally {
-      await releaseScratchWorktree(config, scratchPath);
-    }
+): Promise<InterrogationOutcome> {
+  const unverified: InterrogationOutcome = { reproduced: claimed, dropped: [], rerun: false };
+  if (!scratchPath || !existsSync(scratchPath)) {
+    return unverified;
   }
+  scratchWorktreesInUse.add(scratchPath);
+  const rerun: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
+  try {
+    const env = untrustedCodeEnv(config);
+    for (const finding of claimed) {
+      const res = await runShell(
+        {
+          command: finding.command,
+          cwd: scratchPath,
+          timeoutSeconds: REPRO_TIMEOUT_SECONDS,
+          shell: "bash",
+          env,
+          stopLeftovers: true,
+        },
+        stop
+      );
+      if (res.stopped) {
+        return unverified;
+      }
+      const exitCode = res.exit_code ?? 128 + (osConstants.signals[res.signal as NodeJS.Signals] ?? 0);
+      const dropReason =
+        res.timed_out || exitCode === 124
+          ? "command timed out"
+          : exitCode === 0
+            ? "command exited 0"
+            : exitCode === 126 || exitCode === 127
+              ? "command could not run"
+              : null;
+      if (dropReason) {
+        rerun.dropped.push({ title: finding.title, reason: dropReason });
+      } else {
+        rerun.reproduced.push({
+          ...finding,
+          output: res.output.trim().slice(-2000),
+          exit_code: exitCode,
+        });
+      }
+    }
+    return rerun;
+  } catch (err) {
+    log(`Interrogation rerun failed for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
+    return unverified;
+  } finally {
+    scratchWorktreesInUse.delete(scratchPath);
+  }
+}
 
-  const status = applyInterrogationOutcome(config, db, taskId, context, outcome);
+interface InterrogationRerun {
+  runId: number;
+  outcome: InterrogationOutcome | null;
+  stop: AbortController;
+}
+
+const interrogationReruns = new Map<string, InterrogationRerun>();
+const settlingInterrogations = new Set<string>();
+
+export function stopInterrogationReruns(): void {
+  for (const rerun of interrogationReruns.values()) {
+    rerun.stop.abort();
+  }
+}
+
+function interrogationOutcome(
+  config: K9Config,
+  db: K9Database,
+  task: TaskRecord,
+  run: RunRecord,
+  result: RunResult,
+  log: LogFn
+): InterrogationOutcome | null {
+  const claimed = normalizeInterrogateFindings(result.interrogate_findings);
+  if (claimed.length === 0) {
+    return { reproduced: [], dropped: [], rerun: true };
+  }
+  if (result.status === "security_blocked" || result.status === "close_recommended") {
+    return { reproduced: claimed, dropped: [], rerun: false };
+  }
+  const known = interrogationReruns.get(task.id);
+  if (known?.runId === run.id) {
+    return known.outcome;
+  }
+  const rerun: InterrogationRerun = { runId: run.id, outcome: null, stop: new AbortController() };
+  interrogationReruns.set(task.id, rerun);
+  db.updateTask(task.id, {
+    status: "running",
+    progress_step: `Reproducing ${claimed.length} interrogation finding(s)`,
+    live_activity: null,
+  });
+  const scratchPath = parseJsonSafe<RunRequestPayload>(run.request_json, {}).scratch_worktree || null;
+  void reproduceInterrogateFindings(config, task.id, scratchPath, claimed, rerun.stop.signal, log).then(
+    (outcome) => {
+      if (!rerun.stop.signal.aborted) {
+        rerun.outcome = outcome;
+      }
+    }
+  );
+  return null;
+}
+
+function reportInterrogationOutcome(
+  config: K9Config,
+  task: TaskRecord,
+  outcome: InterrogationOutcome,
+  status: TaskStatus,
+  log: LogFn
+): void {
+  const claimed = outcome.reproduced.length + outcome.dropped.length;
+  if (claimed === 0) {
+    return;
+  }
   log(
     outcome.rerun
-      ? `Interrogation of ${taskId}: reproduced ${outcome.reproduced.length}/${claimed.length} finding(s) -> ${status}`
-      : `Interrogation of ${taskId}: ${claimed.length} finding(s) could not be re-run and stay unverified -> ${status}`
+      ? `Interrogation of ${task.id}: reproduced ${outcome.reproduced.length}/${claimed} finding(s) -> ${status}`
+      : `Interrogation of ${task.id}: ${claimed} finding(s) could not be re-run and stay unverified -> ${status}`
   );
-  await continueAfterInterrogation(config, db, taskId, outcome, log);
-  const task = db.getTask(taskId);
   if (config.notifications.macos_popup && outcome.reproduced.length > 0) {
     notifyMacOS(
-      `K9 · ${taskId} interrogation`,
+      `K9 · ${task.id} interrogation`,
       outcome.rerun
-        ? `${outcome.reproduced.length} of ${claimed.length} finding(s) reproduced`
-        : `${claimed.length} finding(s) could not be re-run and stay unverified`,
-      task?.title || taskId
+        ? `${outcome.reproduced.length} of ${claimed} finding(s) reproduced`
+        : `${claimed} finding(s) could not be re-run and stay unverified`,
+      task.title
     );
   }
 }
@@ -6675,6 +6787,7 @@ type GateFixStage = "cleanup" | "findings";
 
 const GATE_FIX_MAX_ROUNDS = 2;
 const GATE_FIX_SLOP_LIMIT = 40;
+const FINDINGS_ANSWER_KINDS: RunKind[] = ["default", "followup", "implement"];
 const AUTHORING_RUN_KINDS: RunKind[] = ["default", "followup", "threads", "fix_ci", "resolve_conflicts", "implement"];
 
 interface GateFixCycle {
@@ -6689,14 +6802,42 @@ interface GateFixFindings {
   interrogate: InterrogateFinding[];
 }
 
-function readGateFixCycle(db: K9Database, taskId: string): GateFixCycle {
+function isCommentRecheck(run: RunRecord): boolean {
+  const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
+  return (
+    run.kind === "followup" &&
+    run.requested_by === "autonomy" &&
+    request.reads_comments === true &&
+    !request.gate_fix &&
+    (!run.head_sha || !request.head_sha_before || run.head_sha === request.head_sha_before)
+  );
+}
+
+function answersFindings(run: RunRecord): boolean {
+  return (
+    FINDINGS_ANSWER_KINDS.includes(run.kind) &&
+    run.status !== "failed" &&
+    run.status !== "cancelled" &&
+    parseJsonSafe<Partial<RunResult> | null>(run.result_json, null)?.status !== "failed" &&
+    !isCommentRecheck(run)
+  );
+}
+
+function readGateFixCycle(
+  db: K9Database,
+  taskId: string,
+  unanswered: RunRecord | null = null
+): GateFixCycle {
   const cycle: GateFixCycle = { startRunId: 0, cleanups: 0, rounds: 0 };
   for (const run of db.listRuns(taskId)) {
     if (!AUTHORING_RUN_KINDS.includes(run.kind)) {
       continue;
     }
+    if (unanswered && run.id > unanswered.id && !FINDINGS_ANSWER_KINDS.includes(run.kind)) {
+      continue;
+    }
     const request = parseJsonSafe<RunRequestPayload>(run.request_json, {});
-    if (request.before_review) {
+    if (request.before_review || isCommentRecheck(run)) {
       continue;
     }
     const stage = run.kind === "followup" && run.requested_by === "autonomy" ? request.gate_fix : undefined;
@@ -6711,6 +6852,32 @@ function readGateFixCycle(db: K9Database, taskId: string): GateFixCycle {
     }
   }
   return cycle;
+}
+
+function reproducedFindings(run: RunRecord | null): InterrogateFinding[] {
+  const recorded = parseJsonSafe<{
+    interrogate_findings?: unknown;
+    findings_reproduced?: boolean;
+  } | null>(run?.result_json, null);
+  return recorded?.findings_reproduced ? normalizeInterrogateFindings(recorded.interrogate_findings) : [];
+}
+
+function openInterrogation(db: K9Database, task: TaskRecord): RunRecord | null {
+  const run = db.listRuns(task.id, { kind: "interrogate", status: "done" })[0];
+  const report = parseJsonSafe<InterrogateReportRecord | null>(task.interrogate_report_json, null);
+  const reportedAt = report?.findings?.length && !report.outdated ? report.generatedAt : undefined;
+  if (!run || !reportedAt) {
+    return null;
+  }
+  const answered = db
+    .listRuns(task.id)
+    .some((later) => later.created_at >= reportedAt && answersFindings(later));
+  return answered ? null : run;
+}
+
+function unansweredInterrogation(db: K9Database, task: TaskRecord): RunRecord | null {
+  const run = openInterrogation(db, task);
+  return reproducedFindings(run).length > 0 ? run : null;
 }
 
 function collectGateFixFindings(
@@ -6735,13 +6902,9 @@ function collectGateFixFindings(
     verifyRun?.verdict === "FAIL"
       ? parseJsonSafe<RunResult | null>(verifyRun.result_json, null)?.summary?.trim() || null
       : null;
-  const interrogation = parseJsonSafe<{
-    interrogate_findings?: unknown;
-    findings_reproduced?: boolean;
-  } | null>(findCoveringRun(db, task.id, "interrogate", change)?.result_json, null);
-  const interrogate = interrogation?.findings_reproduced
-    ? normalizeInterrogateFindings(interrogation.interrogate_findings)
-    : [];
+  const interrogate = reproducedFindings(
+    unansweredInterrogation(db, task) ?? findCoveringRun(db, task.id, "interrogate", change)
+  );
   return { slop, verifierSummary, interrogate };
 }
 
@@ -6787,12 +6950,14 @@ function formatGateFixMessage(stage: GateFixStage, findings: GateFixFindings): s
 async function queueGateFix(
   config: K9Config,
   db: K9Database,
-  task: TaskRecord,
+  taskId: string,
   change: ChangeIdentity,
   stage: GateFixStage,
   log: LogFn
 ): Promise<boolean> {
+  const task = db.getTask(taskId);
   if (
+    !task ||
     !config.autonomy.auto_fix_gate_findings ||
     effectiveAutonomyLevel(config, task) === "manual" ||
     !joinsGateChain(db, task) ||
@@ -6802,7 +6967,7 @@ async function queueGateFix(
   ) {
     return false;
   }
-  const cycle = readGateFixCycle(db, task.id);
+  const cycle = readGateFixCycle(db, task.id, unansweredInterrogation(db, task));
   if (stage === "cleanup" && cycle.cleanups > 0) {
     return false;
   }
@@ -6978,6 +7143,10 @@ async function handleNewComments(
     thread = await fetchItemComments(config.repo, item.number);
   } catch (err) {
     log(`Could not read new comments on ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const latest = db.getTask(task.id);
+  if (!latest || commentResponse(db, latest) !== response) {
     return;
   }
   const fresh = newComments({ comments: thread }, since, selfAuthors);
@@ -7351,7 +7520,7 @@ async function continueAfterInterrogation(
   }
   const change = await resolveTaskChange(task);
   if (outcome.rerun && outcome.reproduced.length > 0) {
-    await queueGateFix(config, db, task, change, "findings", log);
+    await queueGateFix(config, db, task.id, change, "findings", log);
     return;
   }
   await shipAfterGates(config, db, task, change, log);
@@ -7386,7 +7555,7 @@ async function runPostRunAutonomy(
   }
   const level = effectiveAutonomyLevel(config, task);
   const approvedEvalAutoPR = task.kind === "feature_eval" && task.eval_auto_pr === 1;
-  if (runKind === "interrogate" || runKind === "eval_test") {
+  if (runKind === "eval_test") {
     return;
   }
   if ((level !== "manual" || approvedEvalAutoPR) && deferWhilePaused(config, db, task, runKind, log)) {
@@ -7437,10 +7606,14 @@ async function runPostRunAutonomy(
   const change = await resolveTaskChange(task);
   const verified = findCoveringRun(db, taskId, "verify", change);
   const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
+  const hasUnansweredFindings = unansweredInterrogation(db, task) !== null;
 
   if (runKind === "verify") {
-    if (verified?.verdict === "FAIL") {
-      await queueGateFix(config, db, task, change, "findings", log);
+    if (
+      (verified?.verdict === "FAIL" || hasUnansweredFindings) &&
+      (await queueGateFix(config, db, taskId, change, "findings", log))
+    ) {
+      return;
     }
     if (!isPassingVerdict(verified?.verdict)) {
       return;
@@ -7449,7 +7622,7 @@ async function runPostRunAutonomy(
     if (!REVIEWABLE_STATUSES.includes(task.status)) {
       return;
     }
-    if (await queueGateFix(config, db, task, change, "cleanup", log)) {
+    if (await queueGateFix(config, db, taskId, change, hasUnansweredFindings ? "findings" : "cleanup", log)) {
       return;
     }
     if (verified?.verdict === "FAIL") {
@@ -7508,6 +7681,10 @@ async function runPostRunAutonomy(
     await requestFollowOnRun(taskId, log, () =>
       runInterrogateAction(config, db, taskId, { requestedBy: "autonomy", log })
     );
+    return;
+  }
+  if (hasUnansweredFindings) {
+    log(`Held ${taskId}: nothing has answered the findings of its adversarial review yet`);
     return;
   }
   await shipAfterGates(config, db, task, change, log);
@@ -7648,6 +7825,13 @@ function reapSuperseded(db: K9Database, taskId: string, runId: number | null, lo
 }
 
 async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<ReapResult> {
+  settlingInterrogations.clear();
+  for (const [taskId, rerun] of interrogationReruns) {
+    if (db.getRun(rerun.runId)?.status !== "running") {
+      rerun.stop.abort();
+      interrogationReruns.delete(taskId);
+    }
+  }
   const active = db
     .listTasks(false)
     .filter((t) => t.status === "running" || t.status === "awaiting_input");
@@ -7684,6 +7868,12 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
         const worktreePath =
           task.worktree_path && existsSync(task.worktree_path) ? task.worktree_path : null;
         if (reapSuperseded(db, task.id, runId, log)) {
+          continue;
+        }
+        const interrogated =
+          run && runKind === "interrogate" ? interrogationOutcome(config, db, task, run, result, log) : undefined;
+        if (interrogated === null) {
+          activityChanged = true;
           continue;
         }
         if (invalidStatus) {
@@ -8060,40 +8250,25 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             db.updateTask(task.id, { screenshot_count: archivedShotCount });
           }
         }
-        if (runKind === "interrogate") {
+        if (interrogated) {
           const request = parseJsonSafe<RunRequestPayload>(run?.request_json, {});
-          const claimed = normalizeInterrogateFindings(result.interrogate_findings);
-          const interrogation: InterrogationContext = {
-            run,
-            result,
-            headSha: runHeadSha,
-            priorStatus: request.prior_status || null,
-            scratchPath: request.scratch_worktree || null,
-          };
-          if (claimed.length === 0) {
-            const outcome: InterrogationOutcome = { reproduced: [], dropped: [], rerun: true };
-            applyInterrogationOutcome(config, db, task.id, interrogation, outcome);
-            void releaseScratchWorktree(config, interrogation.scratchPath);
-            await continueAfterInterrogation(config, db, task.id, outcome, log);
-          } else {
-            db.updateTask(task.id, {
-              status: "needs_review",
-              progress_step: `Reproducing ${claimed.length} interrogation finding(s)`,
-            });
-            refreshTaskDecisionBrief(config, db, task.id, result);
-            void reproduceInterrogateFindings(config, db, task.id, interrogation, claimed, log).catch(
-              (err) =>
-                log(
-                  `Interrogation outcome for ${task.id} could not be recorded: ${err instanceof Error ? err.message : String(err)}`
-                )
-            );
-          }
+          const status = applyInterrogationOutcome(
+            config,
+            db,
+            task.id,
+            { run, result, headSha: runHeadSha, priorStatus: request.prior_status || null },
+            interrogated
+          );
+          interrogationReruns.delete(task.id);
+          settlingInterrogations.add(task.id);
+          void releaseScratchWorktree(config, request.scratch_worktree || null);
+          reportInterrogationOutcome(config, task, interrogated, status, log);
         }
         await syncVerdictCache(db, task.id);
         refreshTaskDecisionBrief(config, db, task.id, result);
 
         await resumeReviewAfterConflictRound(config, db, task.id, run, log);
-        if (!staleBase) {
+        if (!interrogated && !staleBase) {
           await runPostRunAutonomy(config, db, task.id, runKind, result, log);
         }
 
@@ -8232,6 +8407,10 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
               }
             }
           }
+        }
+        if (interrogated) {
+          await continueAfterInterrogation(config, db, task.id, interrogated, log);
+          settlingInterrogations.delete(task.id);
         }
         log(`Completed ${task.id} -> ${completionPatch.status || result.status}`);
         await requestFollowOnRun(task.id, log, () => advanceRunQueue(config, db, task.id, log));
@@ -9379,20 +9558,37 @@ export async function runGC(
 }
 
 async function adoptSelfPRHead(
-  config: K9Config,
+  config: RepoScopedConfig,
   db: K9Database,
   taskId: string,
   liveHead: string,
   log: LogFn = () => {}
 ): Promise<void> {
+  if (!(await replaceSelfPRHead(config, db, taskId, liveHead, log))) {
+    return;
+  }
+  const task = db.getTask(taskId);
+  if (task?.interrogate_report_json) {
+    await ensureCommit(config, liveHead).catch((err) => log(`${taskId}: ${String(err)}`));
+    markInterrogateReport(db, taskId, await resolveTaskChange(task, liveHead), true);
+  }
+}
+
+async function replaceSelfPRHead(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  liveHead: string,
+  log: LogFn
+): Promise<boolean> {
   const fresh = db.getTask(taskId);
   if (!fresh || fresh.head_sha === liveHead) {
     db.updateTask(taskId, { head_sha: liveHead });
-    return;
+    return false;
   }
   if (fresh.ci_fix_watched_sha && liveHead === fresh.ci_fix_watched_sha) {
     db.updateTask(taskId, { head_sha: liveHead });
-    return;
+    return false;
   }
   const activeRun = getActiveOrPendingRun(db, fresh);
   if (
@@ -9402,10 +9598,10 @@ async function adoptSelfPRHead(
     fresh.ci_fix_pushed_at &&
     Math.max(0, Date.now() - Date.parse(fresh.ci_fix_pushed_at)) < 90_000
   ) {
-    return;
+    return false;
   }
   if (isCIFixRunKind(activeRun?.kind) || fresh.ci_fix_loop_active === 1) {
-    await abortCIFixRunOnTask(config, db, fresh, {
+    return await abortCIFixRunOnTask(config, db, fresh, {
       decision: "aborted:head-changed",
       why: `PR #${fresh.number} head moved from ${shortSha(fresh.head_sha) || "none"} to ${shortSha(liveHead)}; stopped active CI/conflict fix`,
       evidence: `status=${fresh.status} run=${activeRun ? `${activeRun.id}:${activeRun.kind}` : "none"} head=${shortSha(fresh.head_sha) || "none"}->${shortSha(liveHead)}`,
@@ -9417,11 +9613,10 @@ async function adoptSelfPRHead(
       expectedRunId: activeRun?.id,
       log,
     });
-    return;
   }
   if (fresh.status !== "failed" && fresh.status !== "stalled") {
     db.updateTask(taskId, { head_sha: liveHead, ci_fix_attempt: 0 });
-    return;
+    return true;
   }
   const why = `PR #${fresh.number} got commits that K9 did not push after its last run ${fresh.status}, so babysitting may fix its CI and conflicts again`;
   db.updateTask(taskId, {
@@ -9438,6 +9633,7 @@ async function adoptSelfPRHead(
     result: "resumed",
   });
   refreshTaskDecisionBrief(config, db, taskId);
+  return true;
 }
 
 async function runAutoBabysitIfEligible(
@@ -11492,6 +11688,20 @@ export async function fixPRCIAction(
   const operatorGuidance = (options.guidance || "").trim();
   const mergedGuidance = [roundPrompt.roundNote, operatorGuidance].filter(Boolean).join("\n\n");
 
+  if (isAutonomous) {
+    const latest = db.getTask(taskId) || task;
+    const openRun = getActiveOrPendingRun(db, latest) ?? db.nextPendingRun(taskId);
+    if (openRun || settlingInterrogations.has(taskId)) {
+      log(
+        `Skipped CI fix for ${taskId}: ${openRun ? `its ${openRun.kind} run was queued` : "its adversarial review ended"} in the meantime`
+      );
+      return latest;
+    }
+    if (latest.status === "on_hold" || latest.status === "archived") {
+      log(`Skipped CI fix for ${taskId}: the task is ${latest.status} now`);
+      return latest;
+    }
+  }
   db.setTaskCIFixLoop(taskId, {
     active: true,
     attempt,
@@ -14342,9 +14552,8 @@ async function checkArmedAutoMergesOnce(cfg: K9Config, db: K9Database, log: LogF
     if (!hasMergeConflict && (ci.ciStatus === "passing" || mergeAllowedBeforeAllCI || hasNoChecks)) {
       if (
         (task.ci_fix_loop_active === 1 && !mergeAllowedBeforeAllCI) ||
-        task.status === "queued" ||
-        task.status === "running" ||
-        task.status === "awaiting_input" ||
+        BUSY_STATUSES.includes((db.getTask(task.id) || task).status) ||
+        settlingInterrogations.has(task.id) ||
         Boolean(db.nextPendingRun(task.id))
       ) {
         continue;
