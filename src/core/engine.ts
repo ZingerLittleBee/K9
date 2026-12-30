@@ -14,6 +14,7 @@ import {
 import { constants as osConstants } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { currentConfig } from "./agent-model";
+import { dropCliFooter } from "./cli-screen";
 import {
   DEVICE_DERIVED_PATH_TOKEN,
   resolveDeviceDerivedPath,
@@ -5474,24 +5475,6 @@ function isTerminalChromeLine(line: string): boolean {
     return true;
   }
   return false;
-}
-
-const INPUT_BOX_RULE_REGEX = /^[─━═]{8,}$/;
-
-function dropCliFooter(lines: string[]): string[] {
-  let close = -1;
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 12); i--) {
-    if (INPUT_BOX_RULE_REGEX.test(lines[i])) {
-      close = i;
-      break;
-    }
-  }
-  for (let open = close - 1; open >= Math.max(0, close - 8); open--) {
-    if (INPUT_BOX_RULE_REGEX.test(lines[open])) {
-      return /^[>❯›]/.test(lines[open + 1] || "") ? lines.slice(0, open) : lines;
-    }
-  }
-  return lines;
 }
 
 function isLiveActivityChromeLine(line: string): boolean {

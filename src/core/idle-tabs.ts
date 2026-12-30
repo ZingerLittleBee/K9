@@ -1,3 +1,4 @@
+import { dropCliStatusLine } from "./cli-screen";
 import type { K9Database } from "./db";
 import {
   captureRexBlock,
@@ -90,7 +91,7 @@ export async function closeIdleFinishedTabs(
     if (screen === null) {
       continue;
     }
-    const hash = String(Bun.hash(screen));
+    const hash = String(Bun.hash(dropCliStatusLine(screen)));
     const watch = watches.get(task.id);
     if (!watch || watch.windowId !== windowId || watch.hash !== hash) {
       watches.set(task.id, { windowId, hash, since: Date.now() });
