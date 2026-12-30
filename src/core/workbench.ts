@@ -1248,6 +1248,7 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
       }>(task.comment_slop_json)
     : null;
   const interrogate = parseJson<{
+    outdated?: boolean;
     summary?: string;
     findings?: Array<{ severity?: string; title: string; file?: string; line?: number; recommendation?: string }>;
   }>(task.interrogate_report_json);
@@ -1340,6 +1341,9 @@ function taskDetail({ host, config }: ToolContext, input: Record<string, unknown
       : undefined,
     adversarial_review: interrogate
       ? prune({
+          outdated: interrogate.outdated
+            ? "covers an earlier commit; the change was updated since, so do not report these findings as open"
+            : undefined,
           summary: clip(interrogate.summary, 600),
           findings: (interrogate.findings ?? []).slice(0, 8).map((finding) =>
             prune({

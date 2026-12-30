@@ -413,6 +413,7 @@ function detailAt(ctx: SeedContext, base: TaskRecord, atMs: number, over: Partia
     findings?: Array<{ file: string; line: number; rule: string; snippet: string }>;
   }>(task.comment_slop_json);
   const interrogate = parseJson<{
+    outdated?: boolean;
     summary?: string;
     findings?: Array<{ severity?: string; title: string; file?: string; line?: number; recommendation?: string }>;
   }>(task.interrogate_report_json);
@@ -492,6 +493,9 @@ function detailAt(ctx: SeedContext, base: TaskRecord, atMs: number, over: Partia
       : undefined,
     adversarial_review: interrogate
       ? prune({
+          outdated: interrogate.outdated
+            ? "covers an earlier commit; the change was updated since, so do not report these findings as open"
+            : undefined,
           summary: clip(interrogate.summary, 600),
           findings: (interrogate.findings ?? []).slice(0, 8).map((finding) =>
             prune({

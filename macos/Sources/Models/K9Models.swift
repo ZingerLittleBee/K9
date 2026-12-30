@@ -511,6 +511,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
     public let findings: [InterrogateFinding]
     public let generatedAt: String?
     public let headSha: String?
+    public let isOutdated: Bool
 
     enum CodingKeys: String, CodingKey {
         case engine
@@ -518,6 +519,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
         case findings
         case generatedAt
         case headSha
+        case isOutdated = "outdated"
     }
 
     public init(from decoder: Decoder) throws {
@@ -527,6 +529,7 @@ public struct InterrogateReport: Codable, Hashable, Sendable {
         findings = (try? container.decodeIfPresent([InterrogateFinding].self, forKey: .findings)) ?? []
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
         headSha = try? container.decodeIfPresent(String.self, forKey: .headSha)
+        isOutdated = (try? container.decodeIfPresent(Bool.self, forKey: .isOutdated)) ?? false
     }
 }
 
@@ -2205,7 +2208,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         if let slop = commentSlopReport, !slop.passed || slop.mustKillCount > 0 {
             return .commentCleanup
         }
-        if let report = interrogateReport, !report.findings.isEmpty {
+        if let report = interrogateReport, !report.isOutdated, !report.findings.isEmpty {
             return .reviewFindings
         }
         return nil

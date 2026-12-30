@@ -1531,6 +1531,7 @@ function seedPr481(ctx: SeedContext): void {
         dropped: [{ title: race.title, reason: "command exited 0" }],
         headSha: qaSha,
         generatedAt: ctx.iso(interrogateEnd),
+        outdated: true,
       }),
     },
   });

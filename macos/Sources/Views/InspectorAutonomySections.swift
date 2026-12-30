@@ -1065,8 +1065,12 @@ struct QualityGatesCardView: View {
                     text: findings.isEmpty
                         ? String(localized: "No Findings")
                         : String(localized: "\(findings.count) findings"),
-                    tone: findings.isEmpty ? .green : .amber
+                    tone: report.isOutdated ? .gray : findings.isEmpty ? .green : .amber
                 )
+                if report.isOutdated {
+                    K9MetaTag(text: String(localized: "Earlier Commit"))
+                        .k9Help(String(localized: "This review describes an earlier commit. The change was updated since then."))
+                }
                 if let engine = report.engine, !engine.isEmpty {
                     K9HarnessMetaTag(name: engine)
                 }
@@ -1087,7 +1091,7 @@ struct QualityGatesCardView: View {
                 Task { await store.runInterrogate(task) }
             }
 
-            if let report, !findings.isEmpty, interrogateRun == nil {
+            if let report, !report.isOutdated, !findings.isEmpty, interrogateRun == nil {
                 fixButton(
                     .review,
                     title: String(localized: "Fix Findings"),

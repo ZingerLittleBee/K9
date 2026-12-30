@@ -6723,6 +6723,23 @@
         }
       }
     },
+    "This review describes an earlier commit. The change was updated since then.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This review describes an earlier commit. The change was updated since then."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这份审查针对的是更早的提交，之后有了新改动。"
+          }
+        }
+      }
+    },
     "This PR has no CI checks so far. K9 merges and cleans up once none have shown up for 5 minutes. If some do, K9 waits for them.": {
       "extractionState": "manual",
       "localizations": {
