@@ -12,6 +12,7 @@ import {
   resolveXcodeCasPath,
 } from "./core/config";
 import { ensureBaseApp } from "./core/base-app";
+import { CLOUD_TEST_USAGE, parseCloudTestArgs, runCloudTest } from "./core/cloud-test";
 import { credentialStore, credentialSummarySync } from "./core/credentials";
 import { K9Database } from "./core/db";
 import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
@@ -119,6 +120,8 @@ Usage:
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
   k9 cache base-app --repo PATH --base REF [--sim-destination DEST | --udid UDID] [--scheme NAME]
                                   Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
+  k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
+                                  Run a shell command in a Grok cloud agent and return its exit code and output
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
   k9 memory show <id>             Show one learned note with its evidence
@@ -874,6 +877,51 @@ async function main(): Promise<void> {
   if (cmd === "web") {
     await runWebCommand(args);
     return;
+  }
+
+  if (cmd === "cloud-test") {
+    let parsed: ReturnType<typeof parseCloudTestArgs>;
+    try {
+      parsed = parseCloudTestArgs(args.slice(1));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      console.error(CLOUD_TEST_USAGE);
+      process.exit(1);
+    }
+    if (parsed.help) {
+      console.log(CLOUD_TEST_USAGE);
+      return;
+    }
+    const controller = new AbortController();
+    const onSignal = () => controller.abort();
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    try {
+      const result = await runCloudTest({
+        repo: parsed.repo,
+        cmd: parsed.cmd,
+        model: parsed.model,
+        dirty: parsed.dirty,
+        timeoutSec: parsed.timeoutSec,
+        pollSec: parsed.pollSec,
+        keepBranch: parsed.keepBranch,
+        signal: controller.signal,
+      });
+      if (parsed.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        if (result.output) {
+          process.stdout.write(result.output.endsWith("\n") ? result.output : `${result.output}\n`);
+        }
+        if (result.error) {
+          console.error(result.error);
+        }
+      }
+      process.exit(result.exitCode);
+    } finally {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+    }
   }
 
   ensureK9Home();
