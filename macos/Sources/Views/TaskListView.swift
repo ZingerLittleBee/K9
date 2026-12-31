@@ -49,19 +49,18 @@ struct TaskListView: View {
             )
 
             if store.selectedTab == .overview {
-                let counts = overviewOwnerCounts(overviewItems)
                 pillStrip {
-                    ForEach(K9TaskOwner.allCases, id: \.self) { owner in
+                    ForEach(K9OverviewTab.allCases, id: \.self) { tab in
                         FilterPillView(
-                            title: owner.title,
-                            isActive: store.overviewOwner == owner,
-                            count: counts[owner, default: 0],
+                            title: tab.title,
+                            isActive: store.overviewTab == tab,
+                            count: overviewItems.count { $0.tab == tab },
                             namespace: filterPillNamespace,
                             colorScheme: colorScheme,
                             inset: FilterPillView.listInset,
                             onSelect: {
                                 withAnimation(K9Motion.selectionSpring(reduceMotion: reduceMotion)) {
-                                    store.selectOverviewOwner(owner)
+                                    store.selectOverviewTab(tab)
                                 }
                             }
                         )
@@ -168,39 +167,39 @@ struct TaskListView: View {
         selectedTaskId: String?,
         scheme: ColorScheme
     ) -> some View {
-        let owner = store.overviewOwner
-        let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.state.owner == owner ? $0 : nil }
+        let tab = store.overviewTab
+        let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.tab == tab ? $0 : nil }
         let handledId = handledRow?.handled.id
-        let items = Self.inserting(handledRow, into: overviewItems.filter { $0.state.owner == owner })
+        let items = Self.inserting(handledRow, into: overviewItems.filter { $0.tab == tab && $0.id != handledId })
         if items.isEmpty {
             if store.snapshot == nil {
                 notLoadedView
             } else if hasActiveFilter {
                 noMatchingTasksView
             } else {
-                switch owner {
-                case .you:
+                switch tab {
+                case .inProgress:
+                    K9EmptyState(
+                        symbolName: "bolt",
+                        title: String(localized: "Nothing in Progress"),
+                        message: String(localized: "Approved tasks show up here until they are merged or closed.")
+                    )
+                case .pending:
                     K9EmptyState(
                         symbolName: "checkmark.circle",
                         title: String(localized: "All Caught Up"),
-                        message: String(localized: "Tasks that need a decision or an answer from you show up here.")
+                        message: String(localized: "New tasks and tasks you have not approved yet show up here.")
                     )
-                case .k9:
+                case .archive:
                     K9EmptyState(
-                        symbolName: "bolt",
-                        title: String(localized: "K9 Is Idle"),
-                        message: String(localized: "Running, queued and auto-merging tasks show up here.")
-                    )
-                case .others:
-                    K9EmptyState(
-                        symbolName: "hourglass",
-                        title: String(localized: "Nothing Waiting on Others"),
-                        message: String(localized: "Tasks waiting for an author or contributor show up here.")
+                        symbolName: "archivebox",
+                        title: String(localized: "No Archived Tasks"),
+                        message: String(localized: "Merged, closed and archived tasks show up here.")
                     )
                 }
             }
         } else {
-            let groups = overviewGroups(items, owner: owner)
+            let groups = overviewGroups(items, tab: tab)
             let collapsed = store.collapsedOverviewStates
             ScrollViewReader { proxy in
                 ScrollView {
@@ -265,17 +264,8 @@ struct TaskListView: View {
         }
     }
 
-    private func overviewOwnerCounts(_ items: [K9OverviewItem]) -> [K9TaskOwner: Int] {
-        var counts: [K9TaskOwner: Int] = [:]
-        for item in items {
-            guard let owner = item.state.owner else { continue }
-            counts[owner, default: 0] += 1
-        }
-        return counts
-    }
-
     private static func inserting(_ handoff: K9TurnHandoff?, into items: [K9OverviewItem]) -> [K9OverviewItem] {
-        guard let handoff, !items.contains(where: { $0.id == handoff.handled.id }) else { return items }
+        guard let handoff else { return items }
         let handled = handoff.handled
         var result = items
         if let precedingId = handoff.precedingItemId,
@@ -283,7 +273,7 @@ struct TaskListView: View {
             result.insert(handled, at: index + 1)
         } else if let index = result.firstIndex(where: { $0.state == handled.state }) {
             result.insert(handled, at: index)
-        } else if let index = result.firstIndex(where: { $0.state.rank > handled.state.rank }) {
+        } else if let index = result.firstIndex(where: { $0.groupRank > handled.groupRank }) {
             result.insert(handled, at: index)
         } else {
             result.append(handled)
@@ -293,9 +283,9 @@ struct TaskListView: View {
 
     private func overviewGroups(
         _ items: [K9OverviewItem],
-        owner: K9TaskOwner
+        tab: K9OverviewTab
     ) -> [(state: K9TaskState?, items: [K9OverviewItem])] {
-        guard owner == .you else { return [(nil, items)] }
+        guard tab != .archive else { return [(nil, items)] }
         var groups: [(state: K9TaskState?, items: [K9OverviewItem])] = []
         for item in items {
             if groups.last?.state == item.state {
@@ -1375,7 +1365,7 @@ private func repliesToSendText(_ count: Int) -> String {
 
 private extension K9OverviewItem {
     var listId: String {
-        "\(state.owner == .you ? state.rawValue : state.owner?.rawValue ?? "")/\(id)"
+        tab == .archive ? "\(tab.rawValue)/\(id)" : "\(tab.rawValue)/\(state.rawValue)/\(id)"
     }
 }
 
@@ -1549,16 +1539,22 @@ private struct OverviewRowView: View, Equatable {
             if task.progressPercent > 0 {
                 parts.append("\(String(task.progressPercent))%")
             }
-            parts.append(TaskRecord.firstLine(task.progressStep) ?? task.state.title)
+            if let step = TaskRecord.firstLine(task.progressStep) {
+                parts.append(step)
+            }
         case .queued:
-            parts.append(task.pausedProjectNotice ?? task.state.title)
+            if let notice = task.pausedProjectNotice {
+                parts.append(notice)
+            }
         case .running, .merging:
-            parts.append(reason ?? task.state.title)
+            if let reason {
+                parts.append(reason)
+            }
             if let ci = task.ciStatus, ci != .none {
                 parts.append(ci.displayLabel)
             }
         default:
-            if let reason = reason ?? (task.state.owner == .you ? nil : task.state.title) {
+            if let reason = reason ?? (item.tab == .archive ? task.state.title : nil) {
                 parts.append(reason)
             } else if let scope {
                 parts.insert(scope, at: parts.count - 1)

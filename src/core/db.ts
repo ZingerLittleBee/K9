@@ -54,6 +54,8 @@ const API_USAGE_TOTALS_SQL = `
 
 const REPO_BASELINE_ADOPTION_META = "repo_baseline_adoption";
 
+const ARCHIVED_AT_SQL = "archived_at = CASE WHEN ? = 'archived' THEN COALESCE(archived_at, ?) END";
+
 const TASK_ORDER_SQL = `
   ORDER BY
     CASE status
@@ -407,6 +409,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN requirements_json TEXT",
       "ALTER TABLE tasks ADD COLUMN merged_fix_checked TEXT",
       "ALTER TABLE tasks ADD COLUMN fixed_by_pr INTEGER",
+      "ALTER TABLE tasks ADD COLUMN archived_at TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN pending_action_count INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE workbench_sessions ADD COLUMN open_question_count INTEGER NOT NULL DEFAULT 0",
@@ -455,6 +458,7 @@ export class K9Database {
       "requirements_json",
       "merged_fix_checked",
       "fixed_by_pr",
+      "archived_at",
       "additions",
       "deletions",
       "changed_files",
@@ -470,6 +474,9 @@ export class K9Database {
       this.db.exec("UPDATE tasks SET comments_scanned_at = NULL");
       this.setMeta("comment_activity_version", "2");
     }
+    this.db.exec(
+      "UPDATE tasks SET archived_at = COALESCE(finished_at, created_at) WHERE status = 'archived' AND archived_at IS NULL"
+    );
     this.db.exec("UPDATE tasks SET progress_step = 'Finished' WHERE progress_step LIKE 'Finished (%'");
     this.db.exec(
       "UPDATE tasks SET summary = substr(summary, length('Needs decision: ') + 1) WHERE summary LIKE 'Needs decision: %'"
@@ -1343,7 +1350,7 @@ export class K9Database {
            SET kind = ?, title = ?, url = ?, author = ?, head_sha = COALESCE(?, head_sha),
                status = ?, engine = COALESCE(?, engine), summary = COALESCE(?, summary),
                head_ref_name = COALESCE(?, head_ref_name), is_cross_repository = COALESCE(?, is_cross_repository),
-               repo_key = COALESCE(repo_key, ?), updated_at = ?
+               repo_key = COALESCE(repo_key, ?), updated_at = ?, ${ARCHIVED_AT_SQL}
            WHERE id = ?`
         )
         .run(
@@ -1358,6 +1365,8 @@ export class K9Database {
           input.head_ref_name ?? null,
           input.is_cross_repository ?? null,
           input.repo_key,
+          now,
+          input.status,
           now,
           input.id
         );
@@ -1375,8 +1384,12 @@ export class K9Database {
     }
     const now = new Date().toISOString();
     const sets = [...keys.map((k) => `${k} = ?`), "updated_at = ?"];
-    const values = [...keys.map((k) => patch[k] ?? null), now, id];
-    this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    const values = [...keys.map((k) => patch[k] ?? null), now];
+    if (patch.status && !Object.hasOwn(patch, "archived_at")) {
+      sets.push(ARCHIVED_AT_SQL);
+      values.push(patch.status, now);
+    }
+    this.db.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = ?`).run(...values, id);
     if (patch.status === "archived") {
       this.dismissPendingDraftsForTask(id);
     }

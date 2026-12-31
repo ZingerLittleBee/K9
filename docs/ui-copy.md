@@ -40,6 +40,8 @@ One idea has one name in each language.
 | Workbench | 工作台 | |
 | Side Chat | 侧边对话 | |
 | Overview | 总览 | |
+| In Progress | 处理中 | Tab of the Overview: approved, or needs no approval, and not merged or closed yet |
+| Pending | 待处理 | Tab of the Overview: new, or not approved yet |
 | Your Turn | 等你 | Waits for the person at this Mac |
 | K9 Is on It | K9 在做 | |
 | Waiting on Others | 在等别人 | |

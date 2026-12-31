@@ -213,7 +213,7 @@ public final class K9Store {
             }
         }
     }
-    public private(set) var overviewOwner: K9TaskOwner = .you
+    public private(set) var overviewTab: K9OverviewTab = .inProgress
     public private(set) var collapsedOverviewStates: Set<K9TaskState> = [] {
         didSet {
             guard oldValue != collapsedOverviewStates, !K9DemoMode.isEnabled else { return }
@@ -1313,11 +1313,11 @@ public final class K9Store {
     }
 
     public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        items.filter { $0.state.owner == overviewOwner && !collapsedOverviewStates.contains($0.state) }
+        items.filter { $0.tab == overviewTab && ($0.tab == .archive || !collapsedOverviewStates.contains($0.state)) }
     }
 
-    private func waitingItemsInOrder(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        let waiting = items.filter { $0.state.owner == .you }
+    private func waitingItemsInOrder(_ items: [K9OverviewItem], in tab: K9OverviewTab) -> [K9OverviewItem] {
+        let waiting = items.filter { $0.tab == tab && $0.state.owner == .you }
         let open = waiting.filter { !collapsedOverviewStates.contains($0.state) }
         return open.isEmpty ? waiting : open
     }
@@ -1327,7 +1327,7 @@ public final class K9Store {
     }
 
     public func nextWaitingItem(after taskId: String) -> K9OverviewItem? {
-        let waiting = waitingItemsInOrder(overviewItems)
+        let waiting = waitingItemsInOrder(overviewItems, in: overviewTab)
         guard let index = waiting.firstIndex(where: { $0.task.id == taskId }) else {
             return waiting.first { $0.task.id != taskId }
         }
@@ -1336,26 +1336,15 @@ public final class K9Store {
 
     private func buildOverviewItems(applyingSearch: Bool) -> [K9OverviewItem] {
         var items: [K9OverviewItem] = []
-        for task in tasks where task.state.owner != nil {
+        for task in tasks {
+            guard let tab = K9OverviewTab(task) else { continue }
             if applyingSearch {
                 let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
                 guard matchesSearch(haystack) else { continue }
             }
-            items.append(K9OverviewItem(task: task, draftCount: pendingDraftCount(for: task.id)))
+            items.append(K9OverviewItem(task: task, tab: tab, draftCount: pendingDraftCount(for: task.id)))
         }
-        items.sort { lhs, rhs in
-            if lhs.state != rhs.state {
-                return lhs.state.rank < rhs.state.rank
-            }
-            if lhs.task.number != rhs.task.number {
-                return lhs.task.number > rhs.task.number
-            }
-            if lhs.task.createdAt != rhs.task.createdAt {
-                return lhs.task.createdAt > rhs.task.createdAt
-            }
-            return lhs.task.id < rhs.task.id
-        }
-        return items
+        return items.sorted(by: K9OverviewItem.inListOrder)
     }
 
     private func armTurnAdvance() {
@@ -1368,11 +1357,12 @@ public final class K9Store {
         }
         let items = overviewItems
         turnAdvanceTaskId = task.id
-        turnAdvanceOrder = waitingItemsInOrder(items).map(\.id)
+        turnAdvanceOrder = waitingItemsInOrder(items, in: overviewTab).map(\.id)
         if let index = items.firstIndex(where: { $0.task.id == task.id }) {
             let item = items[index]
             turnAdvanceItem = item
-            turnAdvancePrecedingId = index > 0 && items[index - 1].state == item.state ? items[index - 1].id : nil
+            let precedes = index > 0 && items[index - 1].tab == item.tab && items[index - 1].state == item.state
+            turnAdvancePrecedingId = precedes ? items[index - 1].id : nil
         } else {
             turnAdvanceItem = nil
             turnAdvancePrecedingId = nil
@@ -1388,13 +1378,13 @@ public final class K9Store {
 
     private func advanceTurnIfHandled(_ items: [K9OverviewItem]) -> Bool {
         guard let taskId = turnAdvanceTaskId, selectedTaskId == taskId else { return false }
-        let stillYours = items.contains { $0.task.id == taskId && $0.state.owner == .you }
+        let stillYours = items.contains { $0.id == taskId && $0.tab == overviewTab && $0.state.owner == .you }
         guard !stillYours else { return false }
         let order = turnAdvanceOrder
         let handled = turnAdvanceItem
         let precedingId = turnAdvancePrecedingId
         resetTurnAdvance()
-        let waiting = waitingItemsInOrder(items).filter { $0.task.id != taskId }
+        let waiting = waitingItemsInOrder(items, in: overviewTab).filter { $0.task.id != taskId }
         var next: K9OverviewItem?
         if let index = order.firstIndex(of: taskId) {
             next = order[(index + 1)...].lazy.compactMap { id in waiting.first { $0.id == id } }.first
@@ -1814,12 +1804,11 @@ public final class K9Store {
         }
     }
 
-    public func selectOverviewOwner(_ owner: K9TaskOwner) {
-        guard owner != overviewOwner else { return }
+    public func selectOverviewTab(_ tab: K9OverviewTab) {
+        guard tab != overviewTab else { return }
         performNavigationTransaction {
-            overviewOwner = owner
-            let items = overviewItems.filter { $0.state.owner == owner }
-            if let first = visibleOverviewItems(items).first {
+            overviewTab = tab
+            if let first = visibleOverviewItems(overviewItems).first {
                 applyOverviewSelection(first)
             } else {
                 selectedTaskId = nil
@@ -1846,19 +1835,18 @@ public final class K9Store {
     private func revealSelectedOverviewTask() {
         guard selectedTab == .overview,
               let task = selectedTask,
-              task.state.owner != nil
+              let tab = K9OverviewTab(task)
         else { return }
-        reveal(task.state)
+        reveal(task.state, in: tab)
     }
 
-    private func reveal(_ state: K9TaskState) {
-        guard let owner = state.owner else { return }
+    private func reveal(_ state: K9TaskState, in tab: K9OverviewTab) {
         collapsedOverviewStates.remove(state)
-        overviewOwner = owner
+        overviewTab = tab
     }
 
     private func applyOverviewSelection(_ item: K9OverviewItem) {
-        reveal(item.state)
+        reveal(item.state, in: item.tab)
         selectedTaskId = item.task.id
     }
 
@@ -6763,8 +6751,9 @@ public final class K9Store {
             if advanceTurnIfHandled(all) {
                 return
             }
-            if let current = all.first(where: { isSelected($0) }) {
-                overviewOwner = current.state.owner ?? overviewOwner
+            if let current = all.first(where: { isSelected($0) }),
+               current.tab == overviewTab || current.tab != .archive {
+                overviewTab = current.tab
                 return
             }
             if let first = visibleOverviewItems(all).first {

@@ -1665,6 +1665,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let updatedAt: String
     public let startedAt: String?
     public let finishedAt: String?
+    public let archivedAt: String?
     public let fixes: [String]
     public let ciChecks: [CICheckItem]
     public let ciPassedCount: Int
@@ -1797,6 +1798,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case updatedAt = "updated_at"
         case startedAt = "started_at"
         case finishedAt = "finished_at"
+        case archivedAt = "archived_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1931,6 +1933,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         updatedAt = try container.decode(String.self, forKey: .updatedAt)
         startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
         finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
+        archivedAt = try container.decodeIfPresent(String.self, forKey: .archivedAt)
         let needsJsonDecode = fixesJson != nil
             || ciChecksJson != nil
             || conflictFilesJson != nil
@@ -6673,6 +6676,45 @@ public enum K9TaskState: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum K9OverviewTab: String, CaseIterable, Hashable, Sendable {
+    case inProgress = "in_progress"
+    case pending
+    case archive
+
+    public init?(_ task: TaskRecord) {
+        switch task.state {
+        case .onHold:
+            return nil
+        case .merged, .closed, .archived:
+            self = .archive
+        case .proposal:
+            self = .pending
+        case .results where task.step == .acceptRun && task.pendingDecisionAfterRun != nil:
+            self = .pending
+        case .results where task.step == .reviewResult && task.isIssue:
+            self = .pending
+        default:
+            self = .inProgress
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .inProgress: return String(localized: "overview.inProgress", defaultValue: "In Progress")
+        case .pending: return String(localized: "overview.pending", defaultValue: "Pending")
+        case .archive: return K9TaskState.archived.title
+        }
+    }
+
+    public var rank: Int {
+        switch self {
+        case .inProgress: return 0
+        case .pending: return 1
+        case .archive: return 2
+        }
+    }
+}
+
 public enum K9TaskStep: String, Codable, CaseIterable, Hashable, Sendable {
     case answer
     case resolveConflicts = "resolve_conflicts"
@@ -6794,7 +6836,14 @@ public enum K9TurnOutcome: Hashable, Sendable {
             }
         case .others:
             return .waitingOnOthers
-        case .you, nil:
+        case .you:
+            switch previous {
+            case .acceptRun, .approveRun, .chooseDirection, .reviewEvaluation:
+                return .approved
+            default:
+                return .handled
+            }
+        case nil:
             return .handled
         }
     }
@@ -6814,6 +6863,7 @@ public struct K9TurnHandoff: Equatable, Sendable {
 
 public struct K9OverviewItem: Identifiable, Hashable, Sendable {
     public let task: TaskRecord
+    public let tab: K9OverviewTab
     public let draftCount: Int
 
     public var id: String {
@@ -6822,6 +6872,36 @@ public struct K9OverviewItem: Identifiable, Hashable, Sendable {
 
     public var state: K9TaskState {
         task.state
+    }
+
+    public var groupRank: Int {
+        Self.groupOrder.firstIndex(of: state) ?? Self.groupOrder.count
+    }
+
+    private static let groupOrder: [K9TaskState] = [
+        .running, .queued, .merging, .stuck, .ready, .results, .proposal, .waiting, .tracking
+    ]
+
+    public static func inListOrder(_ lhs: K9OverviewItem, _ rhs: K9OverviewItem) -> Bool {
+        if lhs.tab != rhs.tab {
+            return lhs.tab.rank < rhs.tab.rank
+        }
+        if lhs.tab == .archive {
+            let left = lhs.task.archivedAt ?? ""
+            let right = rhs.task.archivedAt ?? ""
+            if left != right {
+                return left > right
+            }
+        } else if lhs.groupRank != rhs.groupRank {
+            return lhs.groupRank < rhs.groupRank
+        }
+        if lhs.task.number != rhs.task.number {
+            return lhs.task.number > rhs.task.number
+        }
+        if lhs.task.createdAt != rhs.task.createdAt {
+            return lhs.task.createdAt > rhs.task.createdAt
+        }
+        return lhs.task.id < rhs.task.id
     }
 }
 

@@ -1180,7 +1180,7 @@ private struct TopChromeBarView: View {
     private var currentListCount: Int? {
         switch store.selectedTab {
         case .overview:
-            return store.overviewItems.count
+            return store.overviewItems.count { $0.tab == store.overviewTab }
         case .prs:
             return store.filteredPRTasks.count
         case .issues:

@@ -787,6 +787,40 @@
         }
       }
     },
+    "overview.inProgress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Progress"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理中"
+          }
+        }
+      }
+    },
+    "overview.pending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待处理"
+          }
+        }
+      }
+    },
     "All Caught Up": {
       "extractionState": "manual",
       "localizations": {
@@ -5091,19 +5125,19 @@
         }
       }
     },
-    "K9 Is Idle": {
+    "Nothing in Progress": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 Is Idle"
+            "value": "Nothing in Progress"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "K9 现在空闲"
+            "value": "没有处理中的任务"
           }
         }
       }
@@ -5584,19 +5618,19 @@
         }
       }
     },
-    "Nothing Waiting on Others": {
+    "No Archived Tasks": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing Waiting on Others"
+            "value": "No Archived Tasks"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有在等别人的任务"
+            "value": "没有已归档的任务"
           }
         }
       }
@@ -6077,19 +6111,19 @@
         }
       }
     },
-    "Running, queued and auto-merging tasks show up here.": {
+    "Approved tasks show up here until they are merged or closed.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Running, queued and auto-merging tasks show up here."
+            "value": "Approved tasks show up here until they are merged or closed."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "运行中、排队中和等待自动合并的任务会出现在这里。"
+            "value": "批准后的任务会出现在这里，直到合并或关闭。"
           }
         }
       }
@@ -6502,19 +6536,19 @@
         }
       }
     },
-    "Tasks waiting for an author or contributor show up here.": {
+    "Merged, closed and archived tasks show up here.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tasks waiting for an author or contributor show up here."
+            "value": "Merged, closed and archived tasks show up here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等作者或贡献者回复的任务会出现在这里。"
+            "value": "已合并、已关闭和已归档的任务会出现在这里。"
           }
         }
       }
@@ -35975,19 +36009,19 @@
         }
       }
     },
-    "Tasks that need a decision or an answer from you show up here.": {
+    "New tasks and tasks you have not approved yet show up here.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tasks that need a decision or an answer from you show up here."
+            "value": "New tasks and tasks you have not approved yet show up here."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "需要你决定或回答的任务会显示在这里。"
+            "value": "新来的和你还没批准的任务会出现在这里。"
           }
         }
       }
