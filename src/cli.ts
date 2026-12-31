@@ -11,6 +11,7 @@ import {
   resolveDeviceDerivedPath,
   resolveXcodeCasPath,
 } from "./core/config";
+import { ensureBaseApp } from "./core/base-app";
 import { credentialStore, credentialSummarySync } from "./core/credentials";
 import { K9Database } from "./core/db";
 import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
@@ -115,6 +116,8 @@ Usage:
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
+  k9 cache base-app --repo PATH --base REF [--sim-destination DEST | --udid UDID] [--scheme NAME]
+                                  Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
   k9 memory show <id>             Show one learned note with its evidence
@@ -1461,6 +1464,66 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "cache" || cmd === "base-app") {
+    const subArgs = cmd === "cache" ? args.slice(1) : args;
+    const sub = subArgs[0];
+    const usage =
+      "Usage: k9 cache base-app --repo <repo-root> --base <ref-or-sha> [--sim-destination <dest> | --udid <udid>] [--scheme <name>] [--max-entries <n>]";
+    if (sub !== "base-app" || subArgs.includes("-h") || subArgs.includes("--help")) {
+      console.log(usage);
+      if (sub !== "base-app") {
+        process.exit(1);
+      }
+      return;
+    }
+    let parsed: { positionals: string[]; values: Map<string, string>; flags: Set<string> };
+    try {
+      parsed = parseCommandArgs(
+        subArgs,
+        ["--repo", "--base", "--sim-destination", "--udid", "--scheme", "--max-entries"],
+        []
+      );
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      console.error(usage);
+      process.exit(1);
+    }
+    const repo = parsed.values.get("--repo")?.trim() || process.cwd();
+    const base = parsed.values.get("--base")?.trim() || "";
+    const udid = parsed.values.get("--udid")?.trim() || "";
+    const simDestination =
+      parsed.values.get("--sim-destination")?.trim() ||
+      (udid ? `platform=iOS Simulator,id=${udid}` : undefined);
+    const scheme = parsed.values.get("--scheme")?.trim() || undefined;
+    const rawMax = parsed.values.get("--max-entries")?.trim();
+    const maxEntries = rawMax ? Number(rawMax) : undefined;
+    if (!base) {
+      console.error("--base is required");
+      console.error(usage);
+      process.exit(1);
+    }
+    if (rawMax && (!Number.isInteger(maxEntries) || (maxEntries ?? 0) < 1)) {
+      console.error("--max-entries must be a positive integer");
+      process.exit(1);
+    }
+    try {
+      const cfg = loadConfig();
+      const result = await ensureBaseApp({
+        config: cfg,
+        repo,
+        base,
+        simDestination,
+        scheme,
+        maxEntries,
+      });
+      console.log(result.appPath);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    return;
+  }
+
   if (cmd === "gc") {
     const snap = await getServerStatus();
     if (snap) {
@@ -1522,8 +1585,9 @@ async function main(): Promise<void> {
       `Build cache: ${cfg.build_cache.enabled ? `enabled (${cfg.build_cache.root})` : "disabled"}`
     );
     console.log(`Device DerivedData: ${resolveDeviceDerivedPath(cfg)}`);
+    const casPath = resolveXcodeCasPath(cfg);
     console.log(
-      `Xcode CAS: ${cfg.build_cache.enabled && cfg.build_cache.enable_cas ? resolveXcodeCasPath(cfg) : "disabled"}`
+      `Xcode CAS: ${cfg.build_cache.enabled && cfg.build_cache.enable_cas ? casPath || "repo default" : "disabled"}`
     );
     return;
   }
