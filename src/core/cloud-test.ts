@@ -1,12 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import { parseConfig } from "./config";
 import { runCommand } from "./exec";
 import { CONFIG_PATH, K9_HOME, expandHome } from "./paths";
-import { findProject, repoForCwd, repoPolicy } from "./projects";
-import type { K9Config, RepoPolicy } from "./types";
+import { findProject, findRepo, repoForCwd, repoPolicy } from "./projects";
+import type { CloudTestSlotRunStatus, CloudTestSlotStatus, K9Config, RepoPolicy, TaskRecord } from "./types";
 
 export const DEFAULT_CLOUD_TEST_MODEL = "grok-4.7";
 export const DEFAULT_CLOUD_TEST_TIMEOUT_SEC = 1800;
@@ -51,6 +61,7 @@ export interface CloudTestCliOptions {
 export interface CloudTestOptions {
   repo?: string;
   cmd: string;
+  taskId?: string;
   model?: string;
   dirty?: boolean;
   force?: boolean;
@@ -65,6 +76,20 @@ export interface CloudTestOptions {
   heartbeatMs?: number;
   signal?: AbortSignal;
   onStderr?: (line: string) => void;
+}
+
+export interface CloudTestSlotRecord {
+  slot: number;
+  pid: number;
+  startedAt: string;
+  repo: string;
+  cmd: string;
+  taskId: string | null;
+  projectId: string | null;
+  repoKey: string | null;
+  bcId: string | null;
+  url: string | null;
+  status: CloudTestSlotRunStatus;
 }
 
 export interface CloudTestResult {
@@ -682,6 +707,28 @@ function resolveK9Home(): string {
   return process.env.K9_HOME ? resolve(expandHome(process.env.K9_HOME)) : K9_HOME;
 }
 
+export function cloudTestSlotsDir(k9Home?: string): string {
+  const home = k9Home ? resolve(expandHome(k9Home)) : resolveK9Home();
+  return join(home, "runtime", "cloud-test-slots");
+}
+
+function normalizeRealPath(inputPath: string): string {
+  const resolved = resolve(expandHome(inputPath));
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
 function loadBestEffortConfig(configPath?: string): K9Config | null {
   const path = configPath ?? (process.env.K9_HOME ? join(resolveK9Home(), "config.toml") : CONFIG_PATH);
   if (!existsSync(path)) {
@@ -697,7 +744,7 @@ function loadBestEffortConfig(configPath?: string): K9Config | null {
 function configuredPolicyForRepo(
   config: K9Config | null,
   repoRoot: string
-): { projectId: string; policy: RepoPolicy } | null {
+): { projectId: string; repoKey: string; policy: RepoPolicy } | null {
   if (!config) {
     return null;
   }
@@ -708,6 +755,7 @@ function configuredPolicyForRepo(
   const project = findProject(config, repo.project_id);
   return {
     projectId: repo.project_id,
+    repoKey: repo.key,
     policy: repoPolicy(config, project, repo),
   };
 }
@@ -745,9 +793,201 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+const SLOT_LOCK_FILENAME = /^slot-(\d+)\.lock$/;
+
+export function listActiveCloudTests(k9Home?: string): CloudTestSlotRecord[] {
+  const slotsDir = cloudTestSlotsDir(k9Home);
+  if (!existsSync(slotsDir)) {
+    return [];
+  }
+  let entries: string[];
+  try {
+    entries = readdirSync(slotsDir);
+  } catch {
+    return [];
+  }
+
+  const active: CloudTestSlotRecord[] = [];
+  for (const name of entries) {
+    const match = SLOT_LOCK_FILENAME.exec(name);
+    if (!match) {
+      continue;
+    }
+    const slotFromName = Number(match[1]);
+    if (!Number.isInteger(slotFromName) || slotFromName < 1) {
+      continue;
+    }
+    let raw: string;
+    try {
+      raw = readFileSync(join(slotsDir, name), "utf8");
+    } catch {
+      continue;
+    }
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        parsed = obj as Record<string, unknown>;
+      }
+    } catch {
+      continue;
+    }
+    if (!parsed) {
+      continue;
+    }
+    const pid = parsed.pid;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || !isPidAlive(pid)) {
+      continue;
+    }
+    const slot =
+      typeof parsed.slot === "number" && Number.isInteger(parsed.slot) && parsed.slot >= 1
+        ? parsed.slot
+        : slotFromName;
+    const startedAt = typeof parsed.startedAt === "string" ? parsed.startedAt : "";
+    const repo = typeof parsed.repo === "string" ? parsed.repo : "";
+    const cmd = typeof parsed.cmd === "string" ? parsed.cmd : "";
+    const taskId = nonEmptyString(parsed.taskId);
+    const projectId = nonEmptyString(parsed.projectId);
+    const repoKey = nonEmptyString(parsed.repoKey);
+    const bcId = nonEmptyString(parsed.bcId);
+    const url = nonEmptyString(parsed.url);
+    const status: CloudTestSlotRunStatus =
+      parsed.status === "running" || parsed.status === "starting"
+        ? parsed.status
+        : bcId
+          ? "running"
+          : "starting";
+
+    active.push({
+      slot,
+      pid,
+      startedAt,
+      repo,
+      cmd,
+      taskId,
+      projectId,
+      repoKey,
+      bcId,
+      url,
+      status,
+    });
+  }
+
+  active.sort((a, b) => a.slot - b.slot || a.pid - b.pid);
+  return active;
+}
+
+type SnapshotCloudTask = Pick<TaskRecord, "id" | "status" | "worktree_path" | "repo_key" | "updated_at">;
+
+function matchActiveTaskByWorktree(
+  repoPath: string,
+  activeTasks: ReadonlyArray<SnapshotCloudTask>
+): SnapshotCloudTask | null {
+  if (!repoPath) {
+    return null;
+  }
+  const normalizedRepo = normalizeRealPath(repoPath);
+  const candidates: Array<{ task: SnapshotCloudTask; pathLength: number; isRunning: boolean }> = [];
+  for (const task of activeTasks) {
+    if (!task.worktree_path) {
+      continue;
+    }
+    const normalizedWorktree = normalizeRealPath(task.worktree_path);
+    if (normalizedRepo === normalizedWorktree || normalizedRepo.startsWith(`${normalizedWorktree}${sep}`)) {
+      candidates.push({
+        task,
+        pathLength: normalizedWorktree.length,
+        isRunning: task.status === "running" || task.status === "awaiting_input",
+      });
+    }
+  }
+  if (candidates.length === 0) {
+    return null;
+  }
+  candidates.sort((a, b) => {
+    if (b.pathLength !== a.pathLength) {
+      return b.pathLength - a.pathLength;
+    }
+    if (a.isRunning !== b.isRunning) {
+      return a.isRunning ? -1 : 1;
+    }
+    return b.task.updated_at.localeCompare(a.task.updated_at);
+  });
+  return candidates[0].task;
+}
+
+export function buildCloudTestSnapshot(
+  config: K9Config | null,
+  tasks: ReadonlyArray<SnapshotCloudTask>,
+  k9Home?: string
+): { cloud_tests: CloudTestSlotStatus[]; cloud_test_limit: number } {
+  const activeTasks = tasks.filter((task) => task.status !== "archived");
+  const tasksById = new Map(activeTasks.map((task) => [task.id, task]));
+  const slots = listActiveCloudTests(k9Home);
+  const cloudTests: CloudTestSlotStatus[] = slots.map((record) => {
+    let taskId = record.taskId;
+    let matchedTask: SnapshotCloudTask | null = taskId ? (tasksById.get(taskId) ?? null) : null;
+    if (!taskId) {
+      matchedTask = matchActiveTaskByWorktree(record.repo, activeTasks);
+      if (matchedTask) {
+        taskId = matchedTask.id;
+      }
+    }
+    let repoKey = record.repoKey ?? matchedTask?.repo_key ?? null;
+    let projectId = record.projectId;
+    if (config) {
+      if (repoKey && !projectId) {
+        projectId = findRepo(config, repoKey)?.project_id ?? null;
+      }
+      if ((!repoKey || !projectId) && record.repo) {
+        const matchedRepo = repoForCwd(config, record.repo);
+        if (matchedRepo) {
+          repoKey = repoKey ?? matchedRepo.key;
+          projectId = projectId ?? matchedRepo.project_id;
+        }
+      }
+    }
+    return {
+      slot: record.slot,
+      pid: record.pid,
+      started_at: record.startedAt,
+      repo: record.repo,
+      cmd: record.cmd,
+      task_id: taskId,
+      project_id: projectId,
+      repo_key: repoKey,
+      bc_id: record.bcId,
+      url: record.url,
+      status: record.status,
+    };
+  });
+
+  return {
+    cloud_tests: cloudTests,
+    cloud_test_limit: resolveCloudTestMaxConcurrency(undefined, config),
+  };
+}
+
+export function formatCloudTestsStatusLine(
+  cloudTests: ReadonlyArray<CloudTestSlotStatus>,
+  limit: number
+): string {
+  if (cloudTests.length === 0) {
+    return `Cloud tests: 0/${limit}`;
+  }
+  const items = cloudTests.map((entry) => {
+    const label = entry.task_id || entry.repo_key || basename(entry.repo) || `slot ${entry.slot}`;
+    const compactCmd = entry.cmd.replace(/\s+/g, " ").trim();
+    const cmd = compactCmd.length > 60 ? `${compactCmd.slice(0, 59)}…` : compactCmd;
+    return `${label}: ${cmd}`;
+  });
+  return `Cloud tests: ${cloudTests.length}/${limit} running (${items.join(", ")})`;
+}
+
 interface SlotLockHandle {
   slotPath: string;
   slotIndex: number;
+  update: (patch: { bcId: string | null; url: string | null; status: CloudTestSlotRunStatus }) => void;
   release: () => void;
 }
 
@@ -756,6 +996,9 @@ interface SlotAcquireOptions {
   maxConcurrency: number;
   repoRoot: string;
   cmd: string;
+  taskId: string | null;
+  projectId: string | null;
+  repoKey: string | null;
   startedAt: number;
   deadline: number;
   heartbeatMs: number;
@@ -833,16 +1076,50 @@ async function acquireCloudTestSlot(
 ): Promise<{ ok: true; handle: SlotLockHandle } | { ok: false; reason: "TIMEOUT" | "ABORTED" }> {
   mkdirSync(opts.slotsDir, { recursive: true });
   const token = randomUUID();
-  const payloadJson = JSON.stringify({
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-    repo: opts.repoRoot,
-    cmd: opts.cmd,
-    token,
-  });
 
-  const makeHandle = (slotPath: string, slotIndex: number): SlotLockHandle => {
+  const buildPayload = (
+    slotIndex: number,
+    slotStartedAt: string,
+    state: { bcId: string | null; url: string | null; status: CloudTestSlotRunStatus }
+  ): string =>
+    JSON.stringify({
+      slot: slotIndex,
+      pid: process.pid,
+      startedAt: slotStartedAt,
+      repo: opts.repoRoot,
+      cmd: opts.cmd,
+      ...(opts.taskId ? { taskId: opts.taskId } : {}),
+      ...(opts.projectId ? { projectId: opts.projectId } : {}),
+      ...(opts.repoKey ? { repoKey: opts.repoKey } : {}),
+      ...(state.bcId ? { bcId: state.bcId } : {}),
+      ...(state.url ? { url: state.url } : {}),
+      status: state.status,
+      token,
+    });
+
+  const makeHandle = (slotPath: string, slotIndex: number, slotStartedAt: string): SlotLockHandle => {
     let released = false;
+    const update = (patch: { bcId: string | null; url: string | null; status: CloudTestSlotRunStatus }) => {
+      if (released) {
+        return;
+      }
+      const tmpPath = join(opts.slotsDir, `.slot-${slotIndex}.${token}.tmp`);
+      try {
+        const current = readFileSync(slotPath, "utf8");
+        if (!current.includes(token)) {
+          return;
+        }
+        writeFileSync(tmpPath, buildPayload(slotIndex, slotStartedAt, patch), {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+        renameSync(tmpPath, slotPath);
+      } catch {
+        try {
+          unlinkSync(tmpPath);
+        } catch {}
+      }
+    };
     const release = () => {
       if (released) {
         return;
@@ -858,7 +1135,7 @@ async function acquireCloudTestSlot(
     };
     const onExit = () => release();
     process.on("exit", onExit);
-    return { slotPath, slotIndex, release };
+    return { slotPath, slotIndex, update, release };
   };
 
   let notifiedWaiting = false;
@@ -871,8 +1148,14 @@ async function acquireCloudTestSlot(
 
     for (let slotIndex = 1; slotIndex <= opts.maxConcurrency; slotIndex++) {
       const slotPath = join(opts.slotsDir, `slot-${slotIndex}.lock`);
+      const slotStartedAt = new Date().toISOString();
+      const payloadJson = buildPayload(slotIndex, slotStartedAt, {
+        bcId: null,
+        url: null,
+        status: "starting",
+      });
       if (tryAcquireSingleSlot(slotPath, payloadJson, token)) {
-        return { ok: true, handle: makeHandle(slotPath, slotIndex) };
+        return { ok: true, handle: makeHandle(slotPath, slotIndex, slotStartedAt) };
       }
     }
 
@@ -929,22 +1212,20 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
   }
 
   const config = loadBestEffortConfig(options.configPath);
-  if (!force) {
-    const configured = configuredPolicyForRepo(config, gitState.repoRoot);
-    if (configured && configured.policy.effective_cloud_test !== "cloud") {
-      return {
-        ok: false,
-        exitCode: 2,
-        bcId: null,
-        url: null,
-        status: "DISABLED",
-        durationMs: Date.now() - startedAt,
-        branch: gitState.branch,
-        worktreeBranch: null,
-        output: "",
-        error: `Cloud tests are set to ${configured.policy.effective_cloud_test} for project "${configured.projectId}" (${configured.policy.cloud_test_source}). Run tests locally, enable with "k9 project cloud-test ${configured.projectId} cloud", or pass --force.`,
-      };
-    }
+  const configured = configuredPolicyForRepo(config, gitState.repoRoot);
+  if (!force && configured && configured.policy.effective_cloud_test !== "cloud") {
+    return {
+      ok: false,
+      exitCode: 2,
+      bcId: null,
+      url: null,
+      status: "DISABLED",
+      durationMs: Date.now() - startedAt,
+      branch: gitState.branch,
+      worktreeBranch: null,
+      output: "",
+      error: `Cloud tests are set to ${configured.policy.effective_cloud_test} for project "${configured.projectId}" (${configured.policy.cloud_test_source}). Run tests locally, enable with "k9 project cloud-test ${configured.projectId} cloud", or pass --force.`,
+    };
   }
 
   if ((gitState.dirty || gitState.unpushed) && !dirty) {
@@ -972,7 +1253,8 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
   }
 
   const maxConcurrency = resolveCloudTestMaxConcurrency(options.maxConcurrency, config);
-  const slotsDir = options.slotsDir ?? join(resolveK9Home(), "runtime", "cloud-test-slots");
+  const slotsDir = options.slotsDir ?? cloudTestSlotsDir();
+  const taskId = nonEmptyString(options.taskId ?? process.env.K9_TASK_ID);
   const timeoutMs = timeoutSec * 1000;
   const deadline = startedAt + timeoutMs;
 
@@ -981,6 +1263,9 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     maxConcurrency,
     repoRoot: gitState.repoRoot,
     cmd: options.cmd,
+    taskId,
+    projectId: configured?.projectId ?? null,
+    repoKey: configured?.repoKey ?? null,
     startedAt,
     deadline,
     heartbeatMs,
@@ -1069,6 +1354,8 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     const url = sent.url;
     const branch = sent.branch ?? gitState.branch;
     worktreeBranch = sent.worktreeBranch;
+
+    slotHandle.update({ bcId, url, status: "running" });
 
     emitStderr(`[k9 cloud-test] Started ${bcId}${url ? ` (${url})` : ""}`);
 

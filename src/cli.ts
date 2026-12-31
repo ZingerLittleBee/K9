@@ -12,7 +12,13 @@ import {
   resolveXcodeCasPath,
 } from "./core/config";
 import { ensureBaseApp } from "./core/base-app";
-import { CLOUD_TEST_USAGE, parseCloudTestArgs, runCloudTest } from "./core/cloud-test";
+import {
+  CLOUD_TEST_USAGE,
+  DEFAULT_CLOUD_TEST_MAX_CONCURRENCY,
+  formatCloudTestsStatusLine,
+  parseCloudTestArgs,
+  runCloudTest,
+} from "./core/cloud-test";
 import { credentialStore, credentialSummarySync } from "./core/credentials";
 import { K9Database } from "./core/db";
 import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
@@ -1054,6 +1060,12 @@ async function main(): Promise<void> {
       );
       console.log(`Pending drafts: ${snap.drafts.length}`);
       console.log(`Simulators: ${snap.simulators.map((s) => `${s.name}(${s.task_id || "idle"})`).join(", ") || "none"}`);
+      console.log(
+        formatCloudTestsStatusLine(
+          snap.cloud_tests ?? [],
+          snap.cloud_test_limit ?? DEFAULT_CLOUD_TEST_MAX_CONCURRENCY
+        )
+      );
       console.log(`Last sync: ${snap.last_tick_at || "never"}`);
       return;
     }

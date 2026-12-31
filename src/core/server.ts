@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -12,6 +13,7 @@ import {
 import net from "node:net";
 import { basename, dirname } from "node:path";
 import { agentProviderLabel } from "./agent-model";
+import { buildCloudTestSnapshot, cloudTestSlotsDir } from "./cloud-test";
 import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-activity";
 import { commentLanguage, composeGitHubComment, summarizeComments, translateComments } from "./comment-ai";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
@@ -300,6 +302,9 @@ export async function runServerDaemon(): Promise<void> {
   let configWatcher: FSWatcher | null = null;
   let configWatchDebounce: ReturnType<typeof setTimeout> | null = null;
   let authWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+  let cloudSlotsWatcher: FSWatcher | null = null;
+  let cloudSlotsWatchDebounce: ReturnType<typeof setTimeout> | null = null;
+  let lastCloudTestsSignature = "";
   let cachedRexSessions: RexSessionInfo[] = [];
   const focusRexLocks = new Map<string, Promise<unknown>>();
   const serializeFocusRex = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -584,6 +589,8 @@ export async function runServerDaemon(): Promise<void> {
     syncDecisionBriefsToCommentGate(cfg, db);
     const allTasks = db.listTasks(true);
     const archivedCount = allTasks.filter((t) => t.status === "archived").length;
+    const cloudTestSnapshot = buildCloudTestSnapshot(cfg, allTasks);
+    lastCloudTestsSignature = JSON.stringify(cloudTestSnapshot);
     return {
       pid: process.pid,
       started_at: startedAt,
@@ -614,6 +621,8 @@ export async function runServerDaemon(): Promise<void> {
       drafts: db.listDrafts("pending"),
       simulators: db.listSimulators().map((sim) => ({ ...sim, booted: simulatorBooted(sim.udid) })),
       simulator_limit: cfg.simulators.max_in_use,
+      cloud_tests: cloudTestSnapshot.cloud_tests,
+      cloud_test_limit: cloudTestSnapshot.cloud_test_limit,
       previews: previewSnapshots(db),
       rex_sessions: cachedRexSessions,
       recent_logs: recentLogs.slice(-30),
@@ -807,10 +816,12 @@ export async function runServerDaemon(): Promise<void> {
       }
       const closedTabs = await closeIdleFinishedTabs(cfg, db, log);
       const simulatorsChanged = await watchSimulators(cfg, db, log);
+      const cloudTestsChanged =
+        JSON.stringify(buildCloudTestSnapshot(cfg, db.listTasks(true))) !== lastCloudTestsSignature;
       if (stateChanged || closedTabs) {
         await refreshRexSessions();
         broadcastSnapshot();
-      } else if (simulatorsChanged) {
+      } else if (simulatorsChanged || cloudTestsChanged) {
         broadcastSnapshot();
       } else if (
         reaped.activityChanged &&
@@ -1103,6 +1114,41 @@ export async function runServerDaemon(): Promise<void> {
     }
   };
 
+  const scheduleCloudSlotsWatchCheck = () => {
+    if (shuttingDown) return;
+    if (cloudSlotsWatchDebounce) {
+      clearTimeout(cloudSlotsWatchDebounce);
+    }
+    cloudSlotsWatchDebounce = setTimeout(() => {
+      cloudSlotsWatchDebounce = null;
+      if (shuttingDown) return;
+      const cfg = readConfig() ?? lastValidConfig;
+      const nextSignature = JSON.stringify(buildCloudTestSnapshot(cfg, db.listTasks(true)));
+      if (nextSignature === lastCloudTestsSignature) {
+        return;
+      }
+      broadcastSnapshot();
+    }, 120);
+  };
+
+  const startCloudSlotsWatcher = () => {
+    if (DEMO_MODE || shuttingDown || cloudSlotsWatcher) return;
+    const slotsDir = cloudTestSlotsDir();
+    try {
+      mkdirSync(slotsDir, { recursive: true });
+      const watchDir = existsSync(slotsDir) ? realpathSync(slotsDir) : slotsDir;
+      const watcher = watch(watchDir, () => {
+        scheduleCloudSlotsWatchCheck();
+      });
+      watcher.on("error", (err) => {
+        log(`Cloud slots watcher error: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      cloudSlotsWatcher = watcher;
+    } catch (err) {
+      log(`Could not watch cloud test slots directory: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const projectDraftHost: ProjectDraftHost = {
     log,
     changed: () => {
@@ -1371,6 +1417,7 @@ export async function runServerDaemon(): Promise<void> {
                       )
                     : primaryTabLabel;
                   const launched = await focusRexTaskTab({
+                    taskId: task.id,
                     sessionId: null,
                     windowId: null,
                     tabLabel: targetLabel,
@@ -1498,6 +1545,7 @@ export async function runServerDaemon(): Promise<void> {
                   ? inspected.groups.find((g) => g.item.agent_session_id === latestSession.id) ?? null
                   : null;
                 const opened = await focusRexTaskTab({
+                  taskId: task.id,
                   sessionId: explicitSessionId || task.rex_session_id || null,
                   windowId: explicitWindowId || task.rex_window_id || null,
                   tabLabel: primaryTabLabel,
@@ -2674,6 +2722,16 @@ export async function runServerDaemon(): Promise<void> {
       } catch {}
       configWatcher = null;
     }
+    if (cloudSlotsWatchDebounce) {
+      clearTimeout(cloudSlotsWatchDebounce);
+      cloudSlotsWatchDebounce = null;
+    }
+    if (cloudSlotsWatcher) {
+      try {
+        cloudSlotsWatcher.close();
+      } catch {}
+      cloudSlotsWatcher = null;
+    }
     stopWorkbenchMonitor?.();
     stopWorkbenchMonitor = null;
     stopAllProjectDrafts();
@@ -2814,5 +2872,6 @@ export async function runServerDaemon(): Promise<void> {
     pollIntervalEffectiveSeconds = (currentCfg ?? lastValidConfig).poll_interval_seconds;
     syncPollingLifecycle(currentCfg, { initial: true, triggerTickOnStart: true });
     startConfigWatcher();
+    startCloudSlotsWatcher();
   });
 }

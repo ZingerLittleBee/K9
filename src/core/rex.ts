@@ -31,6 +31,15 @@ const SESSION_FLAGS: Record<AgentSessionKind, string[]> = {
 };
 const TERMINAL_ENV_ARGS = IS_STANDALONE ? ["--env", `K9_HOME=${K9_HOME}`] : [];
 
+export function buildTerminalEnvArgs(taskId?: string | null): string[] {
+  const args = [...TERMINAL_ENV_ARGS];
+  const trimmed = taskId?.trim();
+  if (trimmed) {
+    args.push("--env", `K9_TASK_ID=${trimmed}`);
+  }
+  return args;
+}
+
 export interface RexSessionSummary {
   session_id: string;
   label: string;
@@ -479,6 +488,7 @@ export async function renameRexTaskTab(
 
 export async function launchRexAgent(input: {
   config: K9Config;
+  taskId?: string | null;
   label: string;
   cwd: string;
   promptPath: string;
@@ -531,6 +541,8 @@ export async function launchRexAgent(input: {
       )
     );
 
+    const envArgs = buildTerminalEnvArgs(input.taskId);
+
     if (existingK9) {
       const res = await runCommand(
         [
@@ -545,7 +557,7 @@ export async function launchRexAgent(input: {
           "--keep-open",
           "--focus=false",
           "--json",
-          ...TERMINAL_ENV_ARGS,
+          ...envArgs,
           "--",
           ...agentCmd,
         ],
@@ -600,7 +612,7 @@ export async function launchRexAgent(input: {
         input.cwd,
         "--keep-open",
         "--json",
-        ...TERMINAL_ENV_ARGS,
+        ...envArgs,
         "--",
         ...agentCmd,
       ],
@@ -1036,6 +1048,7 @@ export async function buildAgentResumeCommand(
 }
 
 export async function focusRexTaskTab(input: {
+  taskId?: string | null;
   sessionId: string | null;
   windowId: string | null;
   tabLabel: string;
@@ -1067,6 +1080,7 @@ export async function focusRexTaskTab(input: {
     const agentCommand = resolvedCommand
       ? wrapLowPriorityCommand(withAgySessionTrust(resolvedCommand, input.worktreePath))
       : null;
+    const envArgs = buildTerminalEnvArgs(input.taskId);
     const cmdTail =
       agentCommand && agentCommand.length > 0 ? ["--keep-open", "--json", "--", ...agentCommand] : ["--json"];
     if (k9Session) {
@@ -1080,7 +1094,7 @@ export async function focusRexTaskTab(input: {
           input.tabLabel,
           "--cwd",
           input.worktreePath,
-          ...TERMINAL_ENV_ARGS,
+          ...envArgs,
           ...cmdTail,
         ],
         { timeoutMs: 15000 }
@@ -1114,7 +1128,7 @@ export async function focusRexTaskTab(input: {
       }
     } else {
       const res = await runCommand(
-        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, ...TERMINAL_ENV_ARGS, ...cmdTail],
+        ["rex", "new", K9_REX_SESSION_LABEL, "--cwd", input.worktreePath, ...envArgs, ...cmdTail],
         { timeoutMs: 15000 }
       );
       if (res.exitCode === 0) {

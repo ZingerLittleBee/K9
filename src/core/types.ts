@@ -832,6 +832,22 @@ export interface SimulatorSnapshot extends SimulatorLease {
   booted: boolean | null;
 }
 
+export type CloudTestSlotRunStatus = "starting" | "running";
+
+export interface CloudTestSlotStatus {
+  slot: number;
+  pid: number;
+  started_at: string;
+  repo: string;
+  cmd: string;
+  task_id: string | null;
+  project_id: string | null;
+  repo_key: string | null;
+  bc_id: string | null;
+  url: string | null;
+  status: CloudTestSlotRunStatus;
+}
+
 export type WebPreviewStatus = "stopped" | "starting" | "running" | "failed";
 
 export interface WebPreviewRecord {
@@ -1328,6 +1344,8 @@ export interface ServerSnapshot {
   drafts: DraftRecord[];
   simulators: SimulatorSnapshot[];
   simulator_limit: number;
+  cloud_tests: CloudTestSlotStatus[];
+  cloud_test_limit: number;
   previews: WebPreviewSnapshot[];
   rex_sessions: RexSessionInfo[];
   recent_logs: string[];

@@ -15,6 +15,7 @@ import {
 import { constants as osConstants } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { currentConfig } from "./agent-model";
+import { buildCloudTestSnapshot } from "./cloud-test";
 import { dropCliFooter } from "./cli-screen";
 import {
   DEVICE_DERIVED_PATH_TOKEN,
@@ -309,6 +310,7 @@ import {
 } from "./worktree";
 
 export type LogFn = (message: string) => void;
+export { buildCloudTestSnapshot };
 
 export async function syncSimulatorPool(config: K9Config, db: K9Database): Promise<void> {
   if (!listRepos(config).some((repo) => repo.platform === "ios")) {
@@ -5096,6 +5098,7 @@ async function dispatchQueuedTasksOnce(
       }
       const rex = await launchRexAgent({
         config: launchConfig,
+        taskId: task.id,
         label: tabLabel,
         cwd: agentWorktreePath,
         promptPath,
@@ -5245,6 +5248,7 @@ async function dispatchQueuedTasksOnce(
 
       if (openInRexAfterLaunch) {
         await focusRexTaskTab({
+          taskId: task.id,
           sessionId: rex.sessionId,
           windowId: rex.windowId,
           tabLabel: rex.label,
@@ -18163,6 +18167,7 @@ export async function dispatchAdhocTaskAction(
       const tabLabel = formatRexTabLabel("local", num, false, branchName, rexLabelSuffix(config));
       const rex = await launchRexAgent({
         config: launchConfig,
+        taskId,
         label: tabLabel,
         cwd: wt.worktreePath,
         promptPath,
