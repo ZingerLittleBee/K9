@@ -150,7 +150,7 @@ github_sync = false
     }
   });
 
-  test("runPostRunAutonomy skips verify on low risk and non-app diffs, and restricts interrogate to high risk", async () => {
+  test("runPostRunAutonomy verifies at every risk level, skips non-app diffs, and restricts interrogate to high risk", async () => {
     const dir = mkdtempSync(join(tmpdir(), "k9-autonomy-tiers-"));
     const appRepo = join(dir, "app-repo");
     const scriptsRepo = join(dir, "scripts-repo");
@@ -204,7 +204,7 @@ github_sync = false
 
       const lowTask = makeTask("pr-301", "heeler", appRepo, appCommit.headSha, "low");
       await runPostRunAutonomy(cfg, db, lowTask.id, "default", null, () => {});
-      expect(db.nextPendingRun(lowTask.id)).toBeNull();
+      expect(db.nextPendingRun(lowTask.id)?.kind).toBe("verify");
 
       const nonAppTask = makeTask("pr-302", "heeler-scripts", scriptsRepo, scriptsCommit.headSha, "high");
       await runPostRunAutonomy(cfg, db, nonAppTask.id, "default", null, () => {});

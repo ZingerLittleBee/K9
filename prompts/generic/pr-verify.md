@@ -70,7 +70,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "summary": "Concise 1-2 sentence independent verification verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",
-    "risk_level": "low",
+    "risk_level": "low | medium | high",
     "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "Plain-language user problem in {{REPORT_LANGUAGE}}",
     "solution_summary": "Independently verified outcome in {{REPORT_LANGUAGE}}",

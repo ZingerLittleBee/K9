@@ -1280,19 +1280,19 @@
         }
       }
     },
-    "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped.": {
+    "After QA or a fix finishes, K9 dispatches an independent verification. It skips docs-only changes and, in iOS repositories, changes that touch no app code.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped."
+            "value": "After QA or a fix finishes, K9 dispatches an independent verification. It skips docs-only changes and, in iOS repositories, changes that touch no app code."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "QA 或修复跑完后，再派一次独立验证。纯文档改动会跳过。"
+            "value": "QA 或修复跑完后，再派一次独立验证。纯文档改动会跳过，iOS 仓库里没有改到 App 代码的改动也会跳过。"
           }
         }
       }
@@ -7318,19 +7318,19 @@
         }
       }
     },
-    "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically.": {
+    "When the agent rates a change high risk, K9 dispatches an adversarial review automatically.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically."
+            "value": "When the agent rates a change high risk, K9 dispatches an adversarial review automatically."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 判定改动为中风险或高风险时，自动派一次对抗审查。"
+            "value": "Agent 判定改动为高风险时，自动派一次对抗审查。"
           }
         }
       }
@@ -39123,19 +39123,19 @@
         }
       }
     },
-    "Runs at Medium and High Risk": {
+    "Runs at High Risk": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Runs at Medium and High Risk"
+            "value": "Runs at High Risk"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "中高风险时自动运行"
+            "value": "高风险时自动运行"
           }
         }
       }
@@ -42284,19 +42284,19 @@
         }
       }
     },
-    "Auto-Review Medium and High Risk": {
+    "Auto-Review High Risk": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto-Review Medium and High Risk"
+            "value": "Auto-Review High Risk"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "中高风险自动对抗审查"
+            "value": "高风险自动对抗审查"
           }
         }
       }

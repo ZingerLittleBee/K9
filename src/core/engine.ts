@@ -7913,23 +7913,23 @@ async function shipAfterGates(
     return;
   }
   const verified = findCoveringRun(db, task.id, "verify", change);
-  const riskLabel = resolveEffectiveRiskLevel(task);
-  const lowRiskSkipVerify =
-    riskLabel === "low" &&
-    !(effectiveAutonomyLevel(config, task) === "autopilot" && config.autonomy.require_independent_verifier);
   const skipHeavyGates = await isNonAppOrDocsOnlyWorktreeDiff(
     task.worktree_path,
     resolveBaseRef(task),
     scoped?.platform ?? "ios"
   );
   if (
-    (!skipHeavyGates && !lowRiskSkipVerify && !isPassingVerdict(verified?.verdict)) ||
+    (!skipHeavyGates && !isPassingVerdict(verified?.verdict)) ||
     verified?.verdict === "FAIL" ||
     findCoveringRun(db, task.id, "interrogate", change)?.verdict === "FAIL"
   ) {
     return;
   }
   const head = (change.headSha || "").slice(0, 7);
+  const gateOutcome = verified?.verdict
+    ? "The change passed independent verification"
+    : "The change touches only docs or files outside the app, which K9 does not verify";
+  const gateEvidence = `head=${head} verdict=${verified?.verdict || "none"}`;
   if (task.kind === "pr") {
     try {
       const pushRes = await pushAgentFixes(config, db, task, log);
@@ -7944,18 +7944,18 @@ async function shipAfterGates(
             `Advanced armed auto-merge (${latest.auto_merge_method}) for ${task.id} to pushed fix ${pushRes.pushedSha.slice(0, 7)}`
           );
         }
-        log(`Pushed verified fixes for ${task.id} (${head})`);
+        log(`Pushed fixes for ${task.id} (${gateEvidence})`);
         recordTaskDecision(task.id, {
           phase: "autonomy",
           decision: "auto-ship:push",
-          why: "Quality gates passed, so the local fix commits were pushed to the PR",
-          evidence: `head=${head} verdict=${verified?.verdict || "docs-only"}`,
+          why: `${gateOutcome}, so K9 pushed the local fix commits to the PR`,
+          evidence: gateEvidence,
           result: "pushed",
         });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      log(`Could not push verified fixes for ${task.id}: ${message}`);
+      log(`Could not push fixes for ${task.id}: ${message}`);
       recordTaskDecision(task.id, {
         phase: "autonomy",
         decision: "auto-ship:push-failed",
@@ -7977,12 +7977,12 @@ async function shipAfterGates(
     recordTaskDecision(task.id, {
       phase: "autonomy",
       decision: "auto-ship:create-pr",
-      why: "Quality gates passed on the issue fix, so K9 opened its pull request",
-      evidence: `head=${head} verdict=${verified?.verdict || "docs-only"} title=${title}`,
+      why: `${gateOutcome}, so K9 opened a pull request for the issue fix`,
+      evidence: `${gateEvidence} title=${title}`,
       result: "queued",
     });
     const created = await createPRFromIssueAction(config, db, task.id, { title, body, log });
-    log(`Opened PR #${created.pr_number} for ${task.id} after its quality gates passed`);
+    log(`Opened PR #${created.pr_number} for ${task.id} (${gateEvidence})`);
   } catch (err) {
     log(`Could not open a PR for ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -8143,9 +8143,7 @@ export async function runPostRunAutonomy(
     const wantsAutoVerify =
       config.autonomy.auto_verify_after_qa ||
       (level === "autopilot" && config.autonomy.require_independent_verifier);
-    const skipVerifyForLowRisk =
-      riskLabel === "low" && !(level === "autopilot" && config.autonomy.require_independent_verifier);
-    if (wantsAutoVerify && !skipHeavyGates && !skipVerifyForLowRisk && !verified?.verdict) {
+    if (wantsAutoVerify && !skipHeavyGates && !verified?.verdict) {
       log(`Auto-triggering independent verification for ${taskId} after ${runKind} run`);
       recordTaskDecision(taskId, {
         phase: "autonomy",
@@ -8166,15 +8164,6 @@ export async function runPostRunAutonomy(
         decision: "auto-verify-skipped:docs-only",
         why: "Skipped independent verification for docs-only or non-app diff",
         evidence: `run=${runKind}`,
-        result: "skipped",
-      });
-    } else if (wantsAutoVerify && skipVerifyForLowRisk) {
-      log(`Skipped auto-verify for ${taskId}: low risk change`);
-      recordTaskDecision(taskId, {
-        phase: "autonomy",
-        decision: "auto-verify-skipped:low-risk",
-        why: "Skipped automatic independent verification for low-risk change",
-        evidence: `run=${runKind} risk=${riskLabel}`,
         result: "skipped",
       });
     } else if (wantsAutoVerify) {

@@ -2486,12 +2486,12 @@ struct SettingsView: View {
         )
         add(
             "verifyAfterQA", .gates, String(localized: "Auto-Verify After QA"),
-            String(localized: "After QA or a fix finishes, K9 dispatches an independent verification. Docs-only changes are skipped."),
+            String(localized: "After QA or a fix finishes, K9 dispatches an independent verification. It skips docs-only changes and, in iOS repositories, changes that touch no app code."),
             ["autonomy.auto_verify_after_qa"]
         )
         add(
-            "interrogate", .gates, String(localized: "Auto-Review Medium and High Risk"),
-            String(localized: "When the agent rates a change medium or high risk, K9 dispatches an adversarial review automatically."),
+            "interrogate", .gates, String(localized: "Auto-Review High Risk"),
+            String(localized: "When the agent rates a change high risk, K9 dispatches an adversarial review automatically."),
             ["autonomy.auto_interrogate_high_risk"]
         )
         add(

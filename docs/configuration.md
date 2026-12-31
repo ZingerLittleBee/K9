@@ -28,8 +28,8 @@ Projects and their repositories are tables in the same file, described in [Proje
 | `auto_triage_review_threads` | `true` | Triage review threads while babysitting |
 | `auto_advance_reproduced_issue` | `false` | Start the fix as soon as a bug is reproduced (always on in autopilot) |
 | `auto_followup_new_comments` | `true` | Act on comments that other people add to an issue or PR waiting for you: re-assess an evaluated feature request with them, triage an issue that waits for more information again, or re-check a reviewed PR without changing code. Also re-assess an evaluated feature request when someone else links a new PR to its issue (always on in autopilot) |
-| `auto_verify_after_qa` | `true` | Run the independent verifier after QA (skipped for docs-only diffs, and for a PR that waits for your decision after its run until you approve it) |
-| `auto_interrogate_high_risk` | `true` | Interrogate medium- and high-risk diffs |
+| `auto_verify_after_qa` | `true` | Run the independent verifier after QA, whatever risk the agent rated (skipped for docs-only diffs, for diffs in an iOS repository that touch no app code, and for a PR that waits for your decision after its run until you approve it) |
+| `auto_interrogate_high_risk` | `true` | Interrogate high-risk diffs (skipped for the same diffs as the verifier) |
 | `comment_gate` | `false` | Flag code comments, TODO markers, and lint or type suppressions that a change adds, and tell agents to write none. When off, agents match the comment style of the surrounding code. Suppressions are disallowed either way: K9 holds an automatic push or pull request when its own new commits add one. |
 | `auto_fix_gate_findings` | `true` | Queue fixes for verifier and interrogation findings, and for comment gate findings when `comment_gate` is on |
 | `auto_ship_after_gates` | `true` | Ship once the gates pass. A PR that waits for your decision after its run ships only after you approve it. |

@@ -94,7 +94,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "summary": "Concise 1-2 sentence outcome in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
-    "risk_level": "medium",
+    "risk_level": "low | medium | high",
     "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} describing the user-facing bug or symptom",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} summarizing the reproduction outcome and suspected root cause",

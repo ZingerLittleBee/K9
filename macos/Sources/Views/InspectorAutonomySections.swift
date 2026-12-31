@@ -695,10 +695,6 @@ struct QualityGatesCardView: View {
             .lowercased()
     }
 
-    private var isMediumOrHighRisk: Bool {
-        riskLevelNormalized == "medium" || riskLevelNormalized == "high"
-    }
-
     private var isVerifying: Bool {
         store.verifyingTaskId == task.id
     }
@@ -1042,7 +1038,7 @@ struct QualityGatesCardView: View {
         let interrogateRun = gateRunState("interrogate")
         let isAutoRiskGated = effectiveLevel != .manual
             && store.autonomyConfig.autoInterrogateHighRisk
-            && isMediumOrHighRisk
+            && riskLevelNormalized == "high"
             && (hasOpenAuthoringRun || gateRunState("verify") != nil)
 
         return QualityGateRow(
@@ -1070,7 +1066,7 @@ struct QualityGatesCardView: View {
                     K9HarnessMetaTag(name: engine)
                 }
             } else if isAutoRiskGated {
-                K9MetaTag(text: String(localized: "Runs at Medium and High Risk"))
+                K9MetaTag(text: String(localized: "Runs at High Risk"))
             } else if riskLevelNormalized == "low" {
                 K9MetaTag(text: String(localized: "Low Risk · On Demand"))
             } else {

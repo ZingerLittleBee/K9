@@ -71,7 +71,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "summary": "Concise 1-2 sentence updated evaluation summary in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "needs_review",
-    "risk_level": "low",
+    "risk_level": "low | medium | high",
     "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user gap or need",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} summarizing the refined approach and recommendation",

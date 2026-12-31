@@ -121,7 +121,7 @@ When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT
   "summary": "Concise 1-2 sentence verdict in {{REPORT_LANGUAGE}}",
   "decision_card": {
     "verdict": "merge",
-    "risk_level": "low",
+    "risk_level": "low | medium | high",
     "risk_reason": "One sentence in {{REPORT_LANGUAGE}}: what could go wrong and who it would affect, or why the change is contained",
     "problem_solved": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining the user problem or bug before this PR (never agent chores)",
     "solution_summary": "1-2 plain-language sentences in {{REPORT_LANGUAGE}} explaining what this PR changes and the user-visible result after",
