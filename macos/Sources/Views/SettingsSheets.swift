@@ -1150,6 +1150,10 @@ struct SettingsPolicyPicker: View {
         engines.map { SettingsOption(value: $0, title: K9HarnessMark.displayTitle(for: $0)) }
     }
 
+    static var cloudTestOptions: [SettingsOption] {
+        CloudTestSetting.allCases.map { SettingsOption(value: $0.rawValue, title: $0.displayLabel) }
+    }
+
     var body: some View {
         SettingsSheetField(title: title, hint: hint) {
             K9MenuPicker(
@@ -1178,6 +1182,7 @@ struct ProjectEditorSheet: View {
     @State private var autonomyLevel: String
     @State private var autoShip: String
     @State private var engine: String
+    @State private var cloudTest: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1190,6 +1195,7 @@ struct ProjectEditorSheet: View {
         _autonomyLevel = State(initialValue: project?.autonomyLevel?.rawValue ?? "")
         _autoShip = State(initialValue: project?.autoShipAfterGates.map { String($0) } ?? "")
         _engine = State(initialValue: project?.engine ?? "")
+        _cloudTest = State(initialValue: project?.cloudTest?.rawValue ?? "")
     }
 
     private var fields: [String: JSONValue] {
@@ -1208,6 +1214,9 @@ struct ProjectEditorSheet: View {
         }
         if engine != project?.engine ?? "" {
             changed["engine"] = .string(engine)
+        }
+        if cloudTest != project?.cloudTest?.rawValue ?? "" {
+            changed["cloud_test"] = cloudTest.isEmpty ? .null : .string(cloudTest)
         }
         return changed
     }
@@ -1296,6 +1305,14 @@ struct ProjectEditorSheet: View {
                     inheritTitle: PolicySource.global.label(switchLabel(store.autonomyConfig.autoShipAfterGates)),
                     options: [true, false].map { SettingsOption(value: String($0), title: switchLabel($0)) },
                     selection: $autoShip
+                )
+
+                SettingsPolicyPicker(
+                    title: String(localized: "Cloud Tests"),
+                    hint: String(localized: "Default runs tests in the cloud for iOS repositories and leaves them off for others."),
+                    inheritTitle: String(localized: "Default"),
+                    options: SettingsPolicyPicker.cloudTestOptions,
+                    selection: $cloudTest
                 )
             }
 
@@ -1437,6 +1454,7 @@ struct RepoEditorSheet: View {
     @State private var previewCommand: String
     @State private var autonomyLevel: String
     @State private var engine: String
+    @State private var cloudTest: String
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
 
@@ -1457,6 +1475,7 @@ struct RepoEditorSheet: View {
         _previewCommand = State(initialValue: repo?.previewCommand ?? "")
         _autonomyLevel = State(initialValue: repo?.autonomyLevel?.rawValue ?? "")
         _engine = State(initialValue: repo?.engine ?? "")
+        _cloudTest = State(initialValue: repo?.cloudTest?.rawValue ?? "")
     }
 
     private var inheritedAutonomyTitle: String {
@@ -1471,6 +1490,14 @@ struct RepoEditorSheet: View {
             return PolicySource.global.label(K9HarnessMark.displayTitle(for: store.activeEngine))
         }
         return PolicySource.project.label(K9HarnessMark.displayTitle(for: engine))
+    }
+
+    private var inheritedCloudTestTitle: String {
+        if let setting = project.cloudTest {
+            return PolicySource.project.label(setting.displayLabel)
+        }
+        let effective: EffectiveCloudTest = platform == "ios" ? .cloud : .off
+        return PolicySource.default.label(effective.displayLabel)
     }
 
     private func trimmed(_ value: String) -> String {
@@ -1551,6 +1578,9 @@ struct RepoEditorSheet: View {
             if !engine.isEmpty {
                 created["engine"] = .string(engine)
             }
+            if !cloudTest.isEmpty {
+                created["cloud_test"] = .string(cloudTest)
+            }
             return created
         }
         var changed: [String: JSONValue] = [:]
@@ -1589,6 +1619,9 @@ struct RepoEditorSheet: View {
         }
         if engine != repo.engine ?? "" {
             changed["engine"] = .string(engine)
+        }
+        if cloudTest != repo.cloudTest?.rawValue ?? "" {
+            changed["cloud_test"] = cloudTest.isEmpty ? .null : .string(cloudTest)
         }
         return changed
     }
@@ -1724,6 +1757,12 @@ struct RepoEditorSheet: View {
                     inheritTitle: inheritedEngineTitle,
                     options: SettingsPolicyPicker.engineOptions(store.availableEngines),
                     selection: $engine
+                )
+                SettingsPolicyPicker(
+                    title: String(localized: "Cloud Tests"),
+                    inheritTitle: inheritedCloudTestTitle,
+                    options: SettingsPolicyPicker.cloudTestOptions,
+                    selection: $cloudTest
                 )
 
                 Text(

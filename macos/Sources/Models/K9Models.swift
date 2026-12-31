@@ -153,16 +153,48 @@ public enum AutonomyLevel: String, Codable, CaseIterable, Identifiable, Hashable
     }
 }
 
+public enum CloudTestSetting: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case cloud = "cloud"
+    case local = "local"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .cloud: return String(localized: "Cloud")
+        case .local: return String(localized: "cloud_test.local", defaultValue: "Local")
+        }
+    }
+}
+
+public enum EffectiveCloudTest: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case cloud = "cloud"
+    case local = "local"
+    case off = "off"
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .cloud: return String(localized: "Cloud")
+        case .local: return String(localized: "cloud_test.local", defaultValue: "Local")
+        case .off: return String(localized: "Off")
+        }
+    }
+}
+
 public enum PolicySource: String, Codable, Hashable, Sendable {
     case global
     case project
     case repo
+    case `default`
 
     public func label(_ value: String) -> String {
         switch self {
         case .global: return String(localized: "Global (\(value))")
         case .project: return String(localized: "Project (\(value))")
         case .repo: return String(localized: "Repository (\(value))")
+        case .default: return String(localized: "Default (\(value))")
         }
     }
 
@@ -171,6 +203,7 @@ public enum PolicySource: String, Codable, Hashable, Sendable {
         case .global: return String(localized: "Follow Global (\(value))")
         case .project: return String(localized: "Follow Project (\(value))")
         case .repo: return String(localized: "Follow Repository (\(value))")
+        case .default: return String(localized: "Default (\(value))")
         }
     }
 }
@@ -4202,10 +4235,13 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
     public let repoPathOk: Bool?
     public let autonomyLevel: AutonomyLevel?
     public let engine: String?
+    public let cloudTest: CloudTestSetting?
     public let effectiveAutonomyLevel: AutonomyLevel?
     public let autonomyLevelSource: PolicySource
     public let effectiveEngine: String?
     public let engineSource: PolicySource
+    public let effectiveCloudTest: EffectiveCloudTest
+    public let cloudTestSource: PolicySource
 
     public var id: String { key }
     public var isIOS: Bool { platform == "ios" }
@@ -4231,10 +4267,13 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         case repoPathOk = "repo_path_ok"
         case autonomyLevel = "autonomy_level"
         case engine
+        case cloudTest = "cloud_test"
         case effectiveAutonomyLevel = "effective_autonomy_level"
         case autonomyLevelSource = "autonomy_level_source"
         case effectiveEngine = "effective_engine"
         case engineSource = "engine_source"
+        case effectiveCloudTest = "effective_cloud_test"
+        case cloudTestSource = "cloud_test_source"
     }
 
     public init(from decoder: Decoder) throws {
@@ -4262,10 +4301,14 @@ public struct RepoSummary: Codable, Identifiable, Hashable, Sendable {
         repoPathOk = try? container.decodeIfPresent(Bool.self, forKey: .repoPathOk)
         autonomyLevel = try? container.decodeIfPresent(AutonomyLevel.self, forKey: .autonomyLevel)
         engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+        cloudTest = try? container.decodeIfPresent(CloudTestSetting.self, forKey: .cloudTest)
         effectiveAutonomyLevel = try? container.decodeIfPresent(AutonomyLevel.self, forKey: .effectiveAutonomyLevel)
         autonomyLevelSource = (try? container.decodeIfPresent(PolicySource.self, forKey: .autonomyLevelSource)) ?? .global
         effectiveEngine = try? container.decodeIfPresent(String.self, forKey: .effectiveEngine)
         engineSource = (try? container.decodeIfPresent(PolicySource.self, forKey: .engineSource)) ?? .global
+        let defaultCloudTest: EffectiveCloudTest = platform == "ios" ? .cloud : .off
+        effectiveCloudTest = (try? container.decodeIfPresent(EffectiveCloudTest.self, forKey: .effectiveCloudTest)) ?? defaultCloudTest
+        cloudTestSource = (try? container.decodeIfPresent(PolicySource.self, forKey: .cloudTestSource)) ?? .default
     }
 }
 
@@ -4278,6 +4321,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public let autonomyLevel: AutonomyLevel?
     public let autoShipAfterGates: Bool?
     public let engine: String?
+    public let cloudTest: CloudTestSetting?
     public let instructionsPath: String
     public let repos: [RepoSummary]
     public let instructionsExists: Bool?
@@ -4293,6 +4337,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         case autonomyLevel = "autonomy_level"
         case autoShipAfterGates = "auto_ship_after_gates"
         case engine
+        case cloudTest = "cloud_test"
         case instructionsPath = "instructions_path"
         case repos
         case instructionsExists = "instructions_exists"
@@ -4312,6 +4357,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         autonomyLevel = try? container.decodeIfPresent(AutonomyLevel.self, forKey: .autonomyLevel)
         autoShipAfterGates = try? container.decodeIfPresent(Bool.self, forKey: .autoShipAfterGates)
         engine = try? container.decodeIfPresent(String.self, forKey: .engine)
+        cloudTest = try? container.decodeIfPresent(CloudTestSetting.self, forKey: .cloudTest)
         instructionsPath = (try? container.decodeIfPresent(String.self, forKey: .instructionsPath)) ?? ""
         repos = (try? container.decodeIfPresent(K9LossyArray<RepoSummary>.self, forKey: .repos))?.elements ?? []
         instructionsExists = try? container.decodeIfPresent(Bool.self, forKey: .instructionsExists)

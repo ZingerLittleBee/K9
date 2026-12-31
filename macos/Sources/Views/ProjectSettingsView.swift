@@ -395,7 +395,7 @@ struct ProjectSettingsView: View {
     }
 
     private func policyChips(_ project: ProjectSummary) -> [SettingsChip] {
-        var chips = overrideChips(autonomy: project.autonomyLevel, engine: project.engine)
+        var chips = overrideChips(autonomy: project.autonomyLevel, engine: project.engine, cloudTest: project.cloudTest)
         if let autoShip = project.autoShipAfterGates {
             let state = autoShip ? String(localized: "On") : String(localized: "Off")
             chips.append(SettingsChip(text: String(localized: "Auto-Ship: \(state)")))
@@ -403,7 +403,7 @@ struct ProjectSettingsView: View {
         return chips
     }
 
-    private func overrideChips(autonomy: AutonomyLevel?, engine: String?) -> [SettingsChip] {
+    private func overrideChips(autonomy: AutonomyLevel?, engine: String?, cloudTest: CloudTestSetting?) -> [SettingsChip] {
         var chips: [SettingsChip] = []
         if let autonomy {
             chips.append(SettingsChip(text: String(localized: "Autonomy: \(autonomy.displayLabel)")))
@@ -411,6 +411,9 @@ struct ProjectSettingsView: View {
         if let engine {
             let name = K9HarnessMark.displayTitle(for: engine)
             chips.append(SettingsChip(text: String(localized: "Engine: \(name)")))
+        }
+        if let cloudTest {
+            chips.append(SettingsChip(text: String(localized: "Cloud Tests: \(cloudTest.displayLabel)")))
         }
         return chips
     }
@@ -425,7 +428,7 @@ struct ProjectSettingsView: View {
         if !repo.role.isEmpty {
             chips.append(SettingsChip(text: repo.role))
         }
-        chips += overrideChips(autonomy: repo.autonomyLevel, engine: repo.engine)
+        chips += overrideChips(autonomy: repo.autonomyLevel, engine: repo.engine, cloudTest: repo.cloudTest)
         let openTasks = repo.openTaskCount ?? 0
         if openTasks > 0 {
             chips.append(SettingsChip(text: String(localized: "\(openTasks) open tasks")))
