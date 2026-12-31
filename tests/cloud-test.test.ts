@@ -129,6 +129,27 @@ function terminalToolEntry(value: { exitCode?: number; output?: string; outputRa
   };
 }
 
+function readFileToolEntry(contents: string, targetFile = "/tmp/k9-cloud-test-result.txt") {
+  return {
+    role: "tool",
+    message: {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            tool_name: "read_file",
+            tool_args: { target_file: targetFile },
+            tool_result: {
+              resultType: "readFileResult",
+              value: { contents },
+            },
+          }),
+        },
+      ],
+    },
+  };
+}
+
 describe("cloud-test argument parsing and transcript parsing", () => {
   test("parses flags, defaults, help, and trailing command after --", () => {
     const parsed = parseCloudTestArgs(["--repo", "/tmp/r", "--model", "grok-4.6", "--dirty", "--", "make", "test"]);
@@ -153,14 +174,16 @@ describe("cloud-test argument parsing and transcript parsing", () => {
     expect(() => parseCloudTestArgs([])).toThrow();
   });
 
-  test("builds deterministic runner prompt without using $status", () => {
+  test("builds deterministic two-step runner prompt without using $status", () => {
     const prompt = buildCloudTestPrompt("make test-ci-macos-unit");
     expect(prompt).toContain("Do NOT edit");
     expect(prompt).toContain("Do NOT create git commits");
-    expect(prompt).toContain("/tmp/k9-cloud-test.log");
-    expect(prompt).toContain("rc=${PIPESTATUS[0]}");
+    expect(prompt).toContain("> /tmp/k9-cloud-test.log 2>&1");
+    expect(prompt).toContain("rc=$?");
+    expect(prompt).toContain("/tmp/k9-cloud-test-result.txt");
     expect(prompt).toContain("K9_CLOUD_TEST_EXIT=$rc");
     expect(prompt).toContain("tail -n 120 /tmp/k9-cloud-test.log");
+    expect(prompt).toContain("cat /tmp/k9-cloud-test-result.txt");
     expect(prompt).toContain("make test-ci-macos-unit");
     expect(prompt).not.toContain("$status");
   });
@@ -213,6 +236,54 @@ describe("cloud-test argument parsing and transcript parsing", () => {
     );
     expect(rawSentinel.sentinelExitCode).toBe(7);
     expect(rawSentinel.exitCode).toBe(7);
+
+    const strippedThenCat = parseCloudTranscript(
+      [
+        JSON.stringify(terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" })),
+        JSON.stringify(
+          terminalToolEntry({
+            exitCode: 1,
+            output: "K9_CLOUD_TEST_EXIT=1\n--- K9_CLOUD_TEST_FAILURES ---\nFAIL FooTests\n",
+            outputRaw: "K9_CLOUD_TEST_EXIT=1\n--- K9_CLOUD_TEST_FAILURES ---\nFAIL FooTests\n",
+          })
+        ),
+      ].join("\n")
+    );
+    expect(strippedThenCat.found).toBe(true);
+    expect(strippedThenCat.exitCode).toBe(1);
+    expect(strippedThenCat.output).toContain("FAIL FooTests");
+
+    const catThenStripped = parseCloudTranscript(
+      [
+        JSON.stringify(
+          terminalToolEntry({
+            exitCode: 1,
+            output: "K9_CLOUD_TEST_EXIT=1\nFAIL BarTests\n",
+          })
+        ),
+        JSON.stringify(terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" })),
+      ].join("\n")
+    );
+    expect(catThenStripped.found).toBe(true);
+    expect(catThenStripped.exitCode).toBe(1);
+    expect(catThenStripped.output).toContain("FAIL BarTests");
+
+    const singleStripped = parseCloudTranscript(
+      JSON.stringify(terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" }))
+    );
+    expect(singleStripped.found).toBe(true);
+    expect(singleStripped.outputDropped).toBe(true);
+    expect(singleStripped.exitCode).toBeNull();
+
+    const readFileFallback = parseCloudTranscript(
+      [
+        JSON.stringify(terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" })),
+        JSON.stringify(readFileToolEntry("K9_CLOUD_TEST_EXIT=0\n--- K9_CLOUD_TEST_TAIL ---\n7097 tests passed\n")),
+      ].join("\n")
+    );
+    expect(readFileFallback.found).toBe(true);
+    expect(readFileFallback.exitCode).toBe(0);
+    expect(readFileFallback.output).toContain("7097 tests passed");
   });
 });
 
@@ -503,6 +574,66 @@ describe("runCloudTest end-to-end flows with mock grok", () => {
       expect(missingToolRes.ok).toBe(false);
       expect(missingToolRes.exitCode).toBe(1);
       expect(missingToolRes.error).toContain("run_terminal_cmd");
+
+      const strippedStep1ThenStep2Mock = createMockGrok(dir, {
+        send: { bcId: "bc-twostep-1", url: "https://cursor.com/agents/bc-twostep-1", branch: "main" },
+        statuses: ["FINISHED"],
+        transcriptLines: [
+          terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" }),
+          terminalToolEntry({
+            exitCode: 1,
+            output: "K9_CLOUD_TEST_EXIT=1\n--- K9_CLOUD_TEST_FAILURES ---\nAssertion failed\n",
+          }),
+        ],
+      });
+      const twoStepRes = await runCloudTest({
+        repo: repoDir,
+        cmd: "make test",
+        dirty: true,
+        pollSec: 0.01,
+        grokBin: strippedStep1ThenStep2Mock.binPath,
+        onStderr: () => {},
+      });
+      expect(twoStepRes.ok).toBe(false);
+      expect(twoStepRes.exitCode).toBe(1);
+      expect(twoStepRes.output).toContain("Assertion failed");
+
+      const singleStrippedMock = createMockGrok(dir, {
+        send: { bcId: "bc-stripped-1", url: "https://cursor.com/agents/bc-stripped-1", branch: "main" },
+        statuses: ["FINISHED"],
+        transcriptLines: [terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" })],
+      });
+      const singleStrippedRes = await runCloudTest({
+        repo: repoDir,
+        cmd: "make test",
+        dirty: true,
+        pollSec: 0.01,
+        grokBin: singleStrippedMock.binPath,
+        onStderr: () => {},
+      });
+      expect(singleStrippedRes.ok).toBe(false);
+      expect(singleStrippedRes.exitCode).toBe(1);
+      expect(singleStrippedRes.error).toContain("K9_CLOUD_TEST_EXIT");
+
+      const readFileMock = createMockGrok(dir, {
+        send: { bcId: "bc-readfile-1", url: "https://cursor.com/agents/bc-readfile-1", branch: "main" },
+        statuses: ["FINISHED"],
+        transcriptLines: [
+          terminalToolEntry({ exitCode: 0, output: "", outputRaw: "" }),
+          readFileToolEntry("K9_CLOUD_TEST_EXIT=0\n--- K9_CLOUD_TEST_TAIL ---\nAll tests passed\n"),
+        ],
+      });
+      const readFileRes = await runCloudTest({
+        repo: repoDir,
+        cmd: "make test",
+        dirty: true,
+        pollSec: 0.01,
+        grokBin: readFileMock.binPath,
+        onStderr: () => {},
+      });
+      expect(readFileRes.ok).toBe(true);
+      expect(readFileRes.exitCode).toBe(0);
+      expect(readFileRes.output).toContain("All tests passed");
 
       const heartbeatLines: string[] = [];
       const timeoutBranch = "cursor/cloud-agent-timeout";

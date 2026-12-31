@@ -72,6 +72,7 @@ export interface ParsedCloudTranscript {
   exitCode: number | null;
   output: string;
   outputRaw: string;
+  outputDropped?: boolean;
 }
 
 interface GitRepoState {
@@ -262,34 +263,44 @@ function chooseHeredocDelimiter(command: string): string {
 
 export function buildCloudTestPrompt(command: string): string {
   const delimiter = chooseHeredocDelimiter(command);
-  const script = [
+  const step1 = [
     `bash <<'${delimiter}'`,
-    "rm -f /tmp/k9-cloud-test.log",
+    "rm -f /tmp/k9-cloud-test.log /tmp/k9-cloud-test-result.txt",
     "(",
     command,
-    ") 2>&1 | tee /tmp/k9-cloud-test.log",
-    "rc=${PIPESTATUS[0]}",
-    `echo "${CLOUD_TEST_EXIT_SENTINEL}=$rc"`,
-    'if [ "$rc" -ne 0 ]; then',
-    '  echo "--- K9_CLOUD_TEST_FAILURES ---"',
-    '  grep -nE "(error:|FAIL|failed|Assertion|fatal error|BUILD FAILED|TEST FAILED)" /tmp/k9-cloud-test.log | tail -n 80 || true',
-    "fi",
-    'echo "--- K9_CLOUD_TEST_TAIL ---"',
-    "tail -n 120 /tmp/k9-cloud-test.log || true",
-    'exit "$rc"',
+    ") > /tmp/k9-cloud-test.log 2>&1",
+    "rc=$?",
+    "{",
+    `  echo "${CLOUD_TEST_EXIT_SENTINEL}=$rc"`,
+    '  if [ "$rc" -ne 0 ]; then',
+    '    echo "--- K9_CLOUD_TEST_FAILURES ---"',
+    '    grep -nE "(error:|FAIL|failed|Assertion|fatal error|BUILD FAILED|TEST FAILED)" /tmp/k9-cloud-test.log | tail -n 80 || true',
+    "  fi",
+    '  echo "--- K9_CLOUD_TEST_TAIL ---"',
+    "  tail -n 120 /tmp/k9-cloud-test.log || true",
+    "} > /tmp/k9-cloud-test-result.txt",
+    "exit 0",
     delimiter,
   ].join("\n");
+
+  const step2 = `cat /tmp/k9-cloud-test-result.txt; rc=$(sed -n 's/^${CLOUD_TEST_EXIT_SENTINEL}=//p' /tmp/k9-cloud-test-result.txt | tail -n 1); exit "\${rc:-1}"`;
 
   return [
     "You are a strict non-interactive test runner.",
     "Rules:",
     "- Do NOT edit, create, or delete any repository files.",
     "- Do NOT create git commits, branches, or pull requests.",
-    "- Do NOT inspect files, explore the repository, or run any extra setup, diagnostic, or follow-up commands.",
-    "- Execute ONLY the single bash command below ONCE via run_terminal_cmd, then stop immediately and reply with the exit code.",
+    "- Do NOT inspect files, explore the repository, retry, debug, or run any extra commands.",
+    "- Execute ONLY Step 1 then Step 2 below in order via run_terminal_cmd, then stop immediately and reply with K9_CLOUD_TEST_EXIT=<rc>.",
     "",
+    "Step 1 (run command and capture result):",
     "```bash",
-    script,
+    step1,
+    "```",
+    "",
+    "Step 2 (print captured result and exit with the real exit code):",
+    "```bash",
+    step2,
     "```",
   ].join("\n");
 }
@@ -347,21 +358,38 @@ export function extractSentinelExitCode(text: string): number | null {
   return last;
 }
 
-interface TerminalToolPayload {
+interface ToolResultPayload {
   tool_name?: unknown;
   tool_result?: {
+    resultType?: unknown;
     value?: {
       exitCode?: unknown;
       output?: unknown;
       outputRaw?: unknown;
+      contents?: unknown;
+      content?: unknown;
     };
   };
 }
 
-function extractTerminalPayloads(entry: Record<string, unknown>): TerminalToolPayload[] {
-  const payloads: TerminalToolPayload[] = [];
-  if (entry.tool_name === "run_terminal_cmd") {
-    payloads.push(entry as unknown as TerminalToolPayload);
+function isSupportedToolPayload(record: Record<string, unknown>): boolean {
+  if (record.tool_name === "run_terminal_cmd" || record.tool_name === "read_file") {
+    return true;
+  }
+  const toolResult = record.tool_result;
+  if (toolResult && typeof toolResult === "object" && !Array.isArray(toolResult)) {
+    const resultType = (toolResult as { resultType?: unknown }).resultType;
+    if (resultType === "runTerminalCommandV2Result" || resultType === "readFileResult") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractToolPayloads(entry: Record<string, unknown>): ToolResultPayload[] {
+  const payloads: ToolResultPayload[] = [];
+  if (isSupportedToolPayload(entry)) {
+    payloads.push(entry as unknown as ToolResultPayload);
   }
   const message = entry.message;
   if (message && typeof message === "object" && !Array.isArray(message)) {
@@ -372,20 +400,20 @@ function extractTerminalPayloads(entry: Record<string, unknown>): TerminalToolPa
           continue;
         }
         const record = item as Record<string, unknown>;
-        if (record.tool_name === "run_terminal_cmd") {
-          payloads.push(record as unknown as TerminalToolPayload);
+        if (isSupportedToolPayload(record)) {
+          payloads.push(record as unknown as ToolResultPayload);
           continue;
         }
         const text = record.text;
         if (typeof text === "string") {
           const parsed = parseJsonObject(text);
-          if (parsed && parsed.tool_name === "run_terminal_cmd") {
-            payloads.push(parsed as unknown as TerminalToolPayload);
+          if (parsed && isSupportedToolPayload(parsed)) {
+            payloads.push(parsed as unknown as ToolResultPayload);
           }
         } else if (text && typeof text === "object" && !Array.isArray(text)) {
           const nested = text as Record<string, unknown>;
-          if (nested.tool_name === "run_terminal_cmd") {
-            payloads.push(nested as unknown as TerminalToolPayload);
+          if (isSupportedToolPayload(nested)) {
+            payloads.push(nested as unknown as ToolResultPayload);
           }
         }
       }
@@ -394,8 +422,18 @@ function extractTerminalPayloads(entry: Record<string, unknown>): TerminalToolPa
   return payloads;
 }
 
+interface TranscriptCandidate {
+  sentinelExitCode: number | null;
+  toolExitCode: number | null;
+  output: string;
+  outputRaw: string;
+  outputDropped: boolean;
+}
+
 export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
-  let lastValue: { exitCode?: unknown; output?: unknown; outputRaw?: unknown } | null = null;
+  let lastSentinel: TranscriptCandidate | null = null;
+  let lastTerminal: TranscriptCandidate | null = null;
+
   for (const rawLine of jsonl.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) {
@@ -414,15 +452,58 @@ export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
     if (obj.role !== "tool") {
       continue;
     }
-    for (const payload of extractTerminalPayloads(obj)) {
+    for (const payload of extractToolPayloads(obj)) {
       const value = payload.tool_result?.value;
-      if (value && typeof value === "object") {
-        lastValue = value;
+      if (!value || typeof value !== "object") {
+        continue;
+      }
+      const isReadFile =
+        payload.tool_name === "read_file" || payload.tool_result?.resultType === "readFileResult";
+
+      if (isReadFile) {
+        const contents =
+          typeof value.contents === "string"
+            ? value.contents
+            : typeof value.content === "string"
+              ? value.content
+              : "";
+        const sentinelExitCode = extractSentinelExitCode(contents);
+        if (sentinelExitCode !== null) {
+          lastSentinel = {
+            sentinelExitCode,
+            toolExitCode: null,
+            output: contents,
+            outputRaw: contents,
+            outputDropped: false,
+          };
+        }
+        continue;
+      }
+
+      const output = typeof value.output === "string" ? value.output : "";
+      const outputRaw = typeof value.outputRaw === "string" ? value.outputRaw : "";
+      const sentinelExitCode = extractSentinelExitCode(output) ?? extractSentinelExitCode(outputRaw);
+      const toolExitCode =
+        typeof value.exitCode === "number" && Number.isInteger(value.exitCode)
+          ? value.exitCode
+          : null;
+      const outputDropped = sentinelExitCode === null && output === "" && outputRaw === "";
+      const candidate: TranscriptCandidate = {
+        sentinelExitCode,
+        toolExitCode,
+        output: output || outputRaw,
+        outputRaw,
+        outputDropped,
+      };
+      lastTerminal = candidate;
+      if (sentinelExitCode !== null) {
+        lastSentinel = candidate;
       }
     }
   }
 
-  if (!lastValue) {
+  const chosen = lastSentinel ?? lastTerminal;
+  if (!chosen) {
     return {
       found: false,
       sentinelExitCode: null,
@@ -430,24 +511,19 @@ export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
       exitCode: null,
       output: "",
       outputRaw: "",
+      outputDropped: false,
     };
   }
 
-  const output = typeof lastValue.output === "string" ? lastValue.output : "";
-  const outputRaw = typeof lastValue.outputRaw === "string" ? lastValue.outputRaw : "";
-  const sentinelExitCode = extractSentinelExitCode(output) ?? extractSentinelExitCode(outputRaw);
-  const toolExitCode =
-    typeof lastValue.exitCode === "number" && Number.isInteger(lastValue.exitCode)
-      ? lastValue.exitCode
-      : null;
-
+  const exitCode = chosen.outputDropped ? null : (chosen.sentinelExitCode ?? chosen.toolExitCode);
   return {
     found: true,
-    sentinelExitCode,
-    toolExitCode,
-    exitCode: sentinelExitCode ?? toolExitCode,
-    output: output || outputRaw,
-    outputRaw,
+    sentinelExitCode: chosen.sentinelExitCode,
+    toolExitCode: chosen.toolExitCode,
+    exitCode,
+    output: chosen.output,
+    outputRaw: chosen.outputRaw,
+    outputDropped: chosen.outputDropped,
   };
 }
 
@@ -830,6 +906,9 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     }
 
     if (parsed.exitCode === null) {
+      const reason = parsed.outputDropped
+        ? `Cloud agent ${bcId} terminal output was dropped/empty and ${CLOUD_TEST_EXIT_SENTINEL} sentinel was missing`
+        : `Cloud agent ${bcId} terminal result contained no exit code`;
       return {
         ok: false,
         exitCode: 1,
@@ -840,7 +919,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
         branch,
         worktreeBranch,
         output: parsed.output,
-        error: `Cloud agent ${bcId} terminal result contained no exit code`,
+        error: reason,
       };
     }
 
