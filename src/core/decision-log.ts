@@ -536,12 +536,16 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   const recentAlertDecisions = recentDecisions.filter(
     (entry, index) =>
       /fail|error|block|halt|reject|conflict/i.test(`${entry.result} ${entry.decision}`) &&
+      !/^(left|dispatch):/.test(entry.decision) &&
       !recentDecisions
         .slice(index + 1)
         .some((later) => decisionFamily(later) === decisionFamily(entry))
   );
   for (const entry of recentAlertDecisions.slice(-2)) {
-    attention.push(`[${entry.phase}] ${entry.decision}: ${entry.result || entry.why}`);
+    const reason = entry.why || entry.result;
+    if (!attention.some((line) => line.includes(reason))) {
+      attention.push(reason);
+    }
   }
 
   return {
