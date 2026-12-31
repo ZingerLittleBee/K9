@@ -470,6 +470,10 @@ export class K9Database {
       this.db.exec("UPDATE tasks SET comments_scanned_at = NULL");
       this.setMeta("comment_activity_version", "2");
     }
+    this.db.exec("UPDATE tasks SET progress_step = 'Finished' WHERE progress_step LIKE 'Finished (%'");
+    this.db.exec(
+      "UPDATE tasks SET summary = substr(summary, length('Needs decision: ') + 1) WHERE summary LIKE 'Needs decision: %'"
+    );
     this.assertColumn("workbench_sessions", "project_id");
     this.assertColumn("workbench_sessions", "pending_action_count");
     this.assertColumn("workbench_sessions", "open_question_count");

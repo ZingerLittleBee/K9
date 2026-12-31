@@ -149,6 +149,7 @@ import {
   subscriptionLoginsSnapshot,
   type SubscriptionLoginHost,
 } from "./subscriptions";
+import { taskState } from "./task-state";
 import { getFollowupTranscript } from "./transcript";
 import { bindUsageLedger, buildApiUsageReport, taskApiUsage } from "./usage";
 import { K9_VERSION } from "./version";
@@ -196,6 +197,7 @@ import type {
   RepoConfig,
   RexSessionInfo,
   ServerSnapshot,
+  SnapshotTask,
   TaskRecord,
   WorkbenchStreamEvent,
 } from "./types";
@@ -555,8 +557,9 @@ export async function runServerDaemon(): Promise<void> {
     } catch {}
   };
 
-  const toSnapshotTask = (cfg: K9Config, task: TaskRecord) => ({
+  const toSnapshotTask = (cfg: K9Config, task: TaskRecord): SnapshotTask => ({
     ...task,
+    ...taskState(task),
     comment_activity_json: null,
     screen_json: null,
     comment_slop_json: cfg.autonomy.comment_gate ? task.comment_slop_json : null,

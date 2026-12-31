@@ -926,6 +926,12 @@ a {
   min-width: 0;
 }
 
+.detail-next {
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0 0 12px;
+}
+
 .detail-title {
   font-size: 18px;
   font-weight: 750;

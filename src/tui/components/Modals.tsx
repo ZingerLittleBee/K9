@@ -175,10 +175,10 @@ export function HelpModal(props: { maxWidth: number; maxHeight: number }): React
   const modalWidth = Math.min(props.maxWidth, 94);
   const descWidth = Math.max(24, modalWidth - 28);
   const rows: Array<[string, string]> = [
-    ["1 / 2 / 3 / 4 / Tab", "Switch tabs: PRs, Issues, Decisions & Inbox, Runtime & Logs"],
+    ["1 / 2 / 3 / 4 / Tab", "Switch tabs: PRs, Issues, Your Turn & Drafts, Runtime & Logs"],
     ["↑ / ↓ or j / k", "Move selection (auto-scrolls long lists)"],
     ["/", "Live search filter by ID, title, author, or status (Esc to clear)"],
-    ["f", "Filter: Active, Comments, Needs Decision, Running, Ready, Archived"],
+    ["f", "Filter: Active, Your Turn, K9 Is on It, Waiting on Others, Comments, Archived"],
     ["n", "New task from a PR or issue number (←/→ picks the repository)"],
     ["v or Enter", "Open full-screen reader (details, comments, draft, or Rex output)"],
     ["l", "Toggle live Rex terminal preview inside Inspector"],

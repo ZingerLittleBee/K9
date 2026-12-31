@@ -269,7 +269,7 @@ function seedPr57(ctx: SeedContext): void {
       rex_session_label: label,
       fixes_json: "[]",
       progress_percent: 100,
-      progress_step: "Finished (ready_to_merge)",
+      progress_step: "Finished",
       live_activity: null,
       ci_status: "passing",
       ci_checks_json: ciChecks(WEB, 12_854_377_190, [done("build"), done("lint"), done("e2e (playwright)")]),
@@ -604,7 +604,7 @@ function seedPr129Review(ctx: SeedContext): Pr129State {
       rex_session_label: label,
       fixes_json: "[]",
       progress_percent: 100,
-      progress_step: "Finished (needs_review)",
+      progress_step: "Finished",
       live_activity: null,
       ci_status: "passing",
       ci_checks_json: ciChecks(API, 12_861_904_533, [done("go test"), done("golangci-lint"), done("integration (postgres)")]),
@@ -1108,7 +1108,7 @@ function seedIssue127(ctx: SeedContext): void {
       rex_window_id: rexWindow(id, "default"),
       rex_session_label: label,
       progress_percent: 100,
-      progress_step: "Finished (reproduced)",
+      progress_step: "Finished",
       live_activity: null,
       issue_body: issueBody,
       issue_brief_json: JSON.stringify(brief),
@@ -1862,7 +1862,7 @@ function seedPr131(ctx: SeedContext): void {
       rex_session_label: label,
       fixes_json: "[]",
       progress_percent: 100,
-      progress_step: "Finished (ready_to_merge)",
+      progress_step: "Finished",
       live_activity: null,
       ci_status: "passing",
       ci_checks_json: ciChecks(API, 12_877_160_248, [done("go test"), done("golangci-lint"), done("integration (postgres)")]),
@@ -2030,13 +2030,12 @@ function seedPr56(ctx: SeedContext): void {
   ];
   const reason =
     "The layout-shift fix itself is small, but this first-time contributor also switches components/analytics.tsx to Plausible's outbound-link script and adds a next.config.ts rewrite that proxies /stats/* to plausible.io. That changes what the site tracks and runs at build time, so confirm it is wanted before K9 runs the PR.";
-  const summary = `Needs decision: ${reason}`;
   const screen: Result = {
     task_id: id,
     kind: "pr_qa",
     engine: ENGINE,
     status: "needs_review",
-    summary,
+    summary: reason,
     details_markdown: md([
       "Decision: needs_decision",
       "",
@@ -2062,7 +2061,7 @@ function seedPr56(ctx: SeedContext): void {
     finished: "2h41m",
     fields: {
       head_sha: head,
-      summary,
+      summary: reason,
       head_ref_name: "fix-hero-cls",
       ci_status: "action_required",
       ci_checks_json: JSON.stringify([

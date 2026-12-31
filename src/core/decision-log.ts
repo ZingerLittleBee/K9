@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { hasGitHubItem } from "./projects";
 import { decisionAfterRunReason, isParkedAfterRun, openScopeGaps } from "./requirements";
 import { resolveDisplayScreenshots } from "./screenshots";
 import type {
@@ -46,7 +45,6 @@ export interface DecisionBriefing {
   gaps: string[];
   tradeoffs: string[];
   attention: string[];
-  recommendedAction: string;
   generatedAt: string;
   riskLevel?: DecisionRiskLevel;
   riskReason?: string;
@@ -90,7 +88,6 @@ export interface KetchupBriefingInput {
   decisions?: DecisionEntry[];
   runDir?: string;
   language?: string;
-  requireIndependentVerifier?: boolean;
   commentSlopMustKillCount?: number;
   screen?: PRScreenRecord | null;
   staleHead?: string | null;
@@ -547,68 +544,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     attention.push(`[${entry.phase}] ${entry.decision}: ${entry.result || entry.why}`);
   }
 
-  const isIndependentlyVerified = verifierVerdict === "PASS" || verifierVerdict === "PASS+NOTES";
-  const headAccepted = Boolean(task.accepted_head_sha) && task.accepted_head_sha === task.head_sha;
-  let recommendedAction: string;
-  if (task.status === "on_hold") {
-    recommendedAction = isZh ? "等待" : "Wait";
-  } else if (task.status === "security_blocked") {
-    recommendedAction = isZh ? "安全拦截" : "Blocked";
-  } else if (parkedForDecision || (task.status === "needs_decision" && task.kind === "pr" && !headAccepted)) {
-    recommendedAction = isZh ? "待拍板" : "Needs Decision";
-  } else if (hasUnresolvedConflict) {
-    recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";
-  } else if (unresolvedCount > 0 || task.blocker_tier === "review-threads") {
-    recommendedAction = isZh ? "处理评审" : "Review Threads";
-  } else if (checkSummary.failing.length > 0 || task.ci_status === "failing" || task.blocker_tier === "failing-checks") {
-    recommendedAction = isZh ? "修复 CI" : "Fix CI";
-  } else if (verifierVerdict === "FAIL") {
-    recommendedAction = isZh ? "独立验证" : "Re-Verify";
-  } else if (commentSlopCount > 0) {
-    recommendedAction = isZh ? "清理注释" : "Clean Comments";
-  } else if (task.existing_fix_ref && task.kind !== "pr") {
-    recommendedAction = isZh ? "验证已有修复" : "Verify Fix";
-  } else if (checkSummary.actionRequired.length > 0 || task.ci_status === "action_required") {
-    recommendedAction = isZh ? "批准 CI" : "Approve CI";
-  } else if (reviewDecision === "CHANGES_REQUESTED" || task.blocker_tier === "merge-gate") {
-    recommendedAction = isZh ? "处理门禁" : "Merge Gate";
-  } else if (task.status === "needs_decision") {
-    recommendedAction = isZh ? "待拍板" : "Needs Decision";
-  } else if (
-    input.requireIndependentVerifier &&
-    task.kind === "pr" &&
-    !isIndependentlyVerified
-  ) {
-    recommendedAction = isZh ? "独立验证" : "Run Verify";
-  } else if (needsDevice || card?.verdict === "merge_after_device_check") {
-    recommendedAction = isZh ? "真机验证" : "Device Check";
-  } else if (task.status === "close_recommended" || card?.verdict === "close") {
-    recommendedAction =
-      task.kind === "feature_eval"
-        ? isZh ? "拒绝" : "Reject"
-        : hasGitHubItem(task)
-          ? isZh ? "建议关闭" : "Close Item"
-          : isZh ? "归档" : "Archive";
-  } else if (checkSummary.pending.length > 0 || task.ci_status === "pending") {
-    recommendedAction = isZh ? "等待 CI" : "Wait for CI";
-  } else if (task.status === "needs_review") {
-    recommendedAction = isZh ? "待复核" : "Needs Review";
-  } else if (
-    task.status === "ready_to_merge" ||
-    task.status === "took_over_and_fixed" ||
-    card?.verdict === "merge"
-  ) {
-    recommendedAction = isZh ? "可合并" : "Ready to Merge";
-  } else if (task.status === "fix_ready_for_pr") {
-    recommendedAction = isZh ? "创建 PR" : "Create PR";
-  } else if (task.status === "reproduced") {
-    recommendedAction = isZh ? "继续推进" : "Implement Fix";
-  } else if (task.status === "needs_info") {
-    recommendedAction = isZh ? "补充信息" : "Request Info";
-  } else {
-    recommendedAction = isZh ? "继续推进" : "Next Step";
-  }
-
   return {
     why,
     whatChanged,
@@ -620,7 +555,6 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     gaps,
     tradeoffs,
     attention,
-    recommendedAction,
     generatedAt: new Date().toISOString(),
     riskLevel: card?.risk_level,
     ...(card?.risk_reason?.trim() ? { riskReason: card.risk_reason.trim() } : {}),

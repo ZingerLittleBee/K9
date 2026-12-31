@@ -467,6 +467,51 @@ export type TaskStatus =
   | "on_hold"
   | "archived";
 
+export type TaskOwner = "you" | "k9" | "others";
+
+export type TaskState =
+  | "stuck"
+  | "ready"
+  | "results"
+  | "proposal"
+  | "running"
+  | "queued"
+  | "merging"
+  | "waiting"
+  | "tracking"
+  | "on_hold"
+  | "merged"
+  | "closed"
+  | "archived";
+
+export type TaskStep =
+  | "answer"
+  | "resolve_conflicts"
+  | "handle_failure"
+  | "merge"
+  | "open_pr"
+  | "accept_run"
+  | "test_on_device"
+  | "review_result"
+  | "approve_run"
+  | "choose_direction"
+  | "review_evaluation"
+  | "check_security"
+  | "confirm_close"
+  | "work"
+  | "fix_ci"
+  | "wait_for_slot"
+  | "auto_merge"
+  | "wait_for_info"
+  | "confirm_fix"
+  | "track";
+
+export interface TaskStateInfo {
+  state: TaskState;
+  state_owner: TaskOwner | null;
+  state_step: TaskStep | null;
+}
+
 export type CIStatus = "passing" | "pending" | "failing" | "action_required" | "none";
 export type MergeableStatus = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 
@@ -1240,7 +1285,7 @@ export interface WorkbenchState {
   sessions: WorkbenchSessionSummary[];
 }
 
-export interface SnapshotTask extends TaskRecord {
+export interface SnapshotTask extends TaskRecord, TaskStateInfo {
   run_needs_approval: boolean;
 }
 

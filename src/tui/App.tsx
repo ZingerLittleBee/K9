@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import wrapAnsi from "wrap-ansi";
 import { subscribeToServer, type ServerSubscription } from "../core/ipc";
 import { isParkedAfterRun } from "../core/requirements";
+import { TASK_OWNER_LABELS, TASK_STATES, taskState, taskStateLabel } from "../core/task-state";
 import type {
   CommentActivityEntry,
   DraftRecord,
@@ -28,10 +29,9 @@ import {
   parseFixes,
   readTaskRunResult,
   snapshotRepos,
-  statusColor,
-  statusGlyph,
-  statusLabel,
-  statusShortLabel,
+  stateColor,
+  stateGlyph,
+  stateShortLabel,
   taskBaseId,
   taskRepoEngine,
   truncate,
@@ -40,11 +40,11 @@ import {
 } from "./format";
 
 type TabKey = "prs" | "issues" | "inbox" | "runtime";
-type FilterMode = "active" | "comments" | "needs_decision" | "running" | "ready" | "archived";
+type FilterMode = "active" | "you" | "k9" | "others" | "comments" | "archived";
 
 type InboxRow =
   | { rowType: "draft"; key: string; draft: DraftRecord; task: TaskRecord | null }
-  | { rowType: "decision"; key: string; task: TaskRecord };
+  | { rowType: "task"; key: string; task: TaskRecord };
 
 type ModalState =
   | { type: "none" }
@@ -58,14 +58,14 @@ type ReaderComments =
   | { taskId: string; status: "ready"; data: TaskCommentsResponse }
   | { taskId: string; status: "error"; error: string };
 
-const FILTER_ORDER: FilterMode[] = ["active", "comments", "needs_decision", "running", "ready", "archived"];
+const FILTER_ORDER: FilterMode[] = ["active", "you", "k9", "others", "comments", "archived"];
 
 const FILTER_LABELS: Record<FilterMode, string> = {
   active: "Active",
+  you: TASK_OWNER_LABELS.you,
+  k9: TASK_OWNER_LABELS.k9,
+  others: TASK_OWNER_LABELS.others,
   comments: "Comments",
-  needs_decision: "Needs Decision",
-  running: "Running",
-  ready: "Ready",
   archived: "Archived",
 };
 
@@ -75,16 +75,10 @@ function matchesFilter(task: TaskRecord, filter: FilterMode): boolean {
       return task.status !== "archived" && task.status !== "on_hold";
     case "comments":
       return task.status !== "archived" && Boolean(task.latest_comment_at);
-    case "needs_decision":
-      return task.status === "needs_decision" || task.status === "needs_review";
-    case "running":
-      return task.status === "running" || task.status === "awaiting_input" || task.status === "queued";
-    case "ready":
-      return (
-        task.status === "ready_to_merge" ||
-        task.status === "took_over_and_fixed" ||
-        task.status === "reproduced"
-      );
+    case "you":
+    case "k9":
+    case "others":
+      return taskState(task).state_owner === filter;
     case "archived":
       return task.status === "archived";
   }
@@ -97,6 +91,14 @@ function matchesSearch(haystack: string, query: string): boolean {
 
 function latestCommentTime(task: TaskRecord): number {
   return task.latest_comment_at ? Date.parse(task.latest_comment_at) || 0 : 0;
+}
+
+function tasksWaitingForYou(tasks: TaskRecord[]): TaskRecord[] {
+  return tasks
+    .map((task) => ({ task, info: taskState(task) }))
+    .filter(({ info }) => info.state_owner === "you")
+    .sort((a, b) => TASK_STATES.indexOf(a.info.state) - TASK_STATES.indexOf(b.info.state))
+    .map(({ task }) => task);
 }
 
 function sortForFilter(tasks: TaskRecord[], filter: FilterMode): TaskRecord[] {
@@ -191,7 +193,7 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
   const fixes = parseFixes(task.fixes_json);
   const header = [
     `${task.id.toUpperCase()} · ${task.title}`,
-    `Status: ${statusLabel(task.status)} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
+    `State: ${taskStateLabel(task)} | Engine: ${task.engine || "-"} | Author: ${task.author}`,
     `URL: ${task.url}`,
     `Repository: ${task.repo_key || "-"}`,
     `Worktree: ${task.worktree_path || "-"}`,
@@ -307,7 +309,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             t.kind === "pr" &&
             matchesFilter(t, filterMode) &&
             matchesSearch(
-              `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+              `${t.id} ${t.title} ${t.author} ${taskStateLabel(t)} ${t.summary || ""} ${t.repo_key || ""}`,
               searchQuery
             )
         ),
@@ -324,7 +326,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             t.kind !== "pr" &&
             matchesFilter(t, filterMode) &&
             matchesSearch(
-              `${t.id} ${t.title} ${t.author} ${t.status} ${t.summary || ""} ${t.repo_key || ""}`,
+              `${t.id} ${t.title} ${t.author} ${taskStateLabel(t)} ${t.summary || ""} ${t.repo_key || ""}`,
               searchQuery
             )
         ),
@@ -335,11 +337,11 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
 
   const inboxRows = useMemo<InboxRow[]>(() => {
     const list: InboxRow[] = [];
-    for (const t of snapshot?.tasks || []) {
-      if (t.status === "needs_decision") {
-        if (matchesSearch(`${t.id} ${t.title} ${t.summary || ""} ${t.repo_key || ""}`, searchQuery)) {
-          list.push({ rowType: "decision", key: `dec-${t.id}`, task: t });
-        }
+    for (const t of tasksWaitingForYou(snapshot?.tasks || [])) {
+      if (
+        matchesSearch(`${t.id} ${t.title} ${taskStateLabel(t)} ${t.summary || ""} ${t.repo_key || ""}`, searchQuery)
+      ) {
+        list.push({ rowType: "task", key: `task-${t.id}`, task: t });
       }
     }
     for (const d of snapshot?.drafts || []) {
@@ -821,8 +823,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
 
   const activePRCount = snapshot.tasks.filter((t) => t.kind === "pr" && t.status !== "archived").length;
   const activeIssueCount = snapshot.tasks.filter((t) => t.kind !== "pr" && t.status !== "archived").length;
-  const totalInboxCount =
-    snapshot.tasks.filter((t) => t.status === "needs_decision").length + snapshot.drafts.length;
+  const totalInboxCount = tasksWaitingForYou(snapshot.tasks).length + snapshot.drafts.length;
 
   const fullFooter =
     "[n] New  [/] Search  [f] Filter  [Enter/v] View  [l] Rex  [y] Run  [r] Rerun  [K] Kill  [o/b] Open  [a/d] Draft  [p/e] API/Eng  [t/g] Sync/GC  [?] Help  [q] Quit";
@@ -855,7 +856,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
             [2] Issues ({activeIssueCount})
           </Text>
           <Text bold={tab === "inbox"} color={tab === "inbox" ? "blueBright" : "gray"} underline={tab === "inbox"}>
-            {compactTabs ? `[3] Inbox (${totalInboxCount})` : `[3] Decisions & Inbox (${totalInboxCount})`}
+            {`[3] ${compactTabs ? TASK_OWNER_LABELS.you : `${TASK_OWNER_LABELS.you} & Drafts`} (${totalInboxCount})`}
           </Text>
           <Text bold={tab === "runtime"} color={tab === "runtime" ? "blueBright" : "gray"} underline={tab === "runtime"}>
             {compactTabs ? "[4] Runtime" : "[4] Runtime & Logs"}
@@ -939,7 +940,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                   ? "PR VERIFICATION QUEUE"
                   : tab === "issues"
                     ? "ISSUE TRIAGE & REPRO"
-                    : "NEEDS DECISION & PENDING DRAFTS"}
+                    : "YOUR TURN & PENDING DRAFTS"}
               </Text>
               <Text dimColor wrap="truncate-end">
                 {listLength > 0 ? `${safeIndex + 1}/${listLength}` : "0/0"}
@@ -958,7 +959,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                       searchQuery
                         ? `No matches for "${searchQuery}". Press Esc to clear.`
                         : tab === "inbox"
-                          ? "All clear! No pending decisions or GitHub drafts."
+                          ? "All clear! Nothing waits for you."
                           : `No tasks match the ${FILTER_LABELS[filterMode]} filter. Press [n] to add one, [t] to sync, or [f] to change filter.`,
                       innerLeftWidth
                     )}
@@ -969,8 +970,9 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
               inboxRows.slice(scrollStart, scrollStart + listHeight).map((row, idx) => {
                 const absIdx = scrollStart + idx;
                 const active = absIdx === safeIndex;
-                if (row.rowType === "decision") {
+                if (row.rowType === "task") {
                   const ageText = formatAge(row.task.updated_at);
+                  const stateText = stateShortLabel(row.task);
                   const commentText = unreadCommentMarker(row.task);
                   const idLabel = (
                     multiRepo ? `${taskBaseId(row.task)} ${row.task.repo_key ?? "-"}` : taskBaseId(row.task)
@@ -983,12 +985,14 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                       1 -
                       ageText.length -
                       1 -
+                      stateText.length -
+                      1 -
                       (commentText ? commentText.length + 1 : 0)
                   );
                   return (
                     <Box key={row.key} justifyContent="space-between" width={innerLeftWidth}>
                       <Text color={active ? "yellowBright" : "yellow"} bold={active} wrap="truncate-end">
-                        {active ? "▸ " : "  "}◆ {idLabel} {truncate(row.task.title, titleWidth)}
+                        {active ? "▸ " : "  "}{stateGlyph(row.task)} {idLabel} {truncate(row.task.title, titleWidth)}
                       </Text>
                       <Box gap={1} flexShrink={0}>
                         {commentText && (
@@ -996,6 +1000,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                             {commentText}
                           </Text>
                         )}
+                        <Text color="yellow">{stateText}</Text>
                         <Text dimColor wrap="truncate-end">
                           {ageText}
                         </Text>
@@ -1050,7 +1055,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                   const commentText = unreadCommentMarker(task);
                   const fixesText = fixes.length > 0 ? `+${fixes.length}` : "";
                   const statusText =
-                    task.status === "running" ? `${task.progress_percent || 0}%` : statusShortLabel(task.status);
+                    task.status === "running" ? `${task.progress_percent || 0}%` : stateShortLabel(task);
                   const ageText = formatAge(task.last_activity_at || task.started_at || task.updated_at);
                   const leftFixedLen = 4 + idText.length + repoText.length + kindText.length;
                   const rightFixedLen =
@@ -1067,7 +1072,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                         <Text color={active ? "blueBright" : undefined} bold={active}>
                           {active ? "▸ " : "  "}
                         </Text>
-                        <Text color={statusColor(task.status)}>{statusGlyph(task.status)} </Text>
+                        <Text color={stateColor(task)}>{stateGlyph(task)} </Text>
                         <Text color={active ? "blueBright" : undefined} bold={active}>
                           {idText}
                         </Text>
@@ -1087,7 +1092,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
                         {task.status === "running" ? (
                           <Text color="cyan">{statusText}</Text>
                         ) : (
-                          <Text color={statusColor(task.status)} bold={task.status === "awaiting_input"}>
+                          <Text color={stateColor(task)} bold={task.status === "awaiting_input"}>
                             {statusText}
                           </Text>
                         )}

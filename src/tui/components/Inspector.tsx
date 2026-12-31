@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Text } from "ink";
 import { isParkedAfterRun } from "../../core/requirements";
+import { TASK_STATE_LABELS, TASK_STEP_TEXT, taskState } from "../../core/task-state";
 import type { DraftRecord, TaskRecord } from "../../core/types";
 import {
   COMMENT_GLYPH,
@@ -10,9 +11,8 @@ import {
   parseFixes,
   readTaskRunResult,
   renderProgressBar,
-  statusColor,
-  statusGlyph,
-  statusLabel,
+  stateColor,
+  stateGlyph,
   stripAnsi,
   truncate,
   visibleDecisionAfterRun,
@@ -119,12 +119,13 @@ export function Inspector(props: {
   const result = readTaskRunResult(task.id);
   const fixes = parseFixes(task.fixes_json);
   const checks = result?.checks || [];
+  const { state, state_owner, state_step } = taskState(task);
   const isActive = task.status === "running" || task.status === "awaiting_input";
   const showProgress = isActive || task.progress_percent > 0;
   const showLiveLine = isActive && Boolean(task.live_activity);
 
   const headerRight = `${task.engine || "-"} · ${formatAge(task.started_at || task.updated_at)}`;
-  const headerLeft = `${statusGlyph(task.status)} ${task.id.toUpperCase()} [${kindShortLabel(task.kind)}] · ${statusLabel(task.status)}`;
+  const headerLeft = `${stateGlyph(task)} ${task.id.toUpperCase()} [${kindShortLabel(task.kind)}] · ${TASK_STATE_LABELS[state]}`;
 
   const metaLines: string[] = [];
   metaLines.push(`Author: ${task.author} · ${task.url}`);
@@ -158,8 +159,8 @@ export function Inspector(props: {
         ? { color: "yellow" as const, text: "◆ Decide after the run: [y] approve & continue · [x] skip/archive · [o] report" }
         : task.status === "needs_decision"
           ? { color: "yellow" as const, text: "◆ Decision: [y] approve & run in Rex · [x] skip/archive · [o] report" }
-          : task.needs_device === 1
-            ? { color: "yellow" as const, text: "▲ Device Check: verify on a real device before merging" }
+          : state_owner === "you" && state_step
+            ? { color: "yellow" as const, text: `${stateGlyph(task)} ${TASK_STEP_TEXT[state_step]}` }
             : null;
   const decisionLine = decisionReason
     ? parkedForDecision
@@ -227,7 +228,7 @@ export function Inspector(props: {
   return (
     <Box
       borderStyle="single"
-      borderColor={statusColor(task.status)}
+      borderColor={stateColor(task)}
       paddingX={1}
       flexDirection="column"
       width={width}
@@ -235,7 +236,7 @@ export function Inspector(props: {
       flexShrink={0}
     >
       <Box justifyContent="space-between" width={innerWidth}>
-        <Text bold color={statusColor(task.status)} wrap="truncate-end">
+        <Text bold color={stateColor(task)} wrap="truncate-end">
           {truncate(headerLeft, Math.max(12, innerWidth - headerRight.length - 1))}
         </Text>
         <Text dimColor wrap="truncate-end">

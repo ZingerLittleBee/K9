@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Text } from "ink";
+import { TASK_OWNER_LABELS, TASK_STATE_LABELS, taskState } from "../../core/task-state";
 import type { ServerSnapshot } from "../../core/types";
 import { COMMENT_GLYPH, formatAge, headerScopeLabel, truncate } from "../format";
 
@@ -12,14 +13,10 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
 
   const activeTasks = snapshot.tasks.filter((t) => t.status !== "archived");
   const runningCount = activeTasks.filter((t) => t.status === "running" || t.status === "awaiting_input").length;
-  const inputCount = activeTasks.filter((t) => t.status === "awaiting_input").length;
-  const decisionCount = activeTasks.filter((t) => t.status === "needs_decision").length;
-  const readyCount = activeTasks.filter(
-    (t) => t.status === "ready_to_merge" || t.status === "took_over_and_fixed" || t.status === "reproduced"
-  ).length;
-  const blockedCount = activeTasks.filter(
-    (t) => t.status === "security_blocked" || t.status === "stalled" || t.status === "failed"
-  ).length;
+  const states = activeTasks.map((t) => taskState(t));
+  const yoursCount = states.filter((t) => t.state_owner === "you").length;
+  const stuckCount = states.filter((t) => t.state === "stuck").length;
+  const readyCount = states.filter((t) => t.state === "ready").length;
   const unreadCommentCount = activeTasks.filter((t) => t.unread_comment_count > 0).length;
 
   const providerChain = [
@@ -64,14 +61,14 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
           <Text color="cyan" wrap="truncate-end">
             ● Run {runningCount}/{snapshot.max_concurrency}
           </Text>
-          {inputCount > 0 && (
-            <Text bold color="yellow" wrap="truncate-end">
-              ! Input {inputCount}
+          {(!compact || yoursCount > 0) && (
+            <Text color={yoursCount > 0 ? "yellow" : "gray"} wrap="truncate-end">
+              ◆ {compact ? "You" : TASK_OWNER_LABELS.you} {yoursCount}
             </Text>
           )}
-          {(!compact || decisionCount > 0) && (
-            <Text color={decisionCount > 0 ? "yellow" : "gray"} wrap="truncate-end">
-              ◆ {compact ? "Dec" : "Decision"} {decisionCount}
+          {stuckCount > 0 && (
+            <Text bold color="yellow" wrap="truncate-end">
+              ! {TASK_STATE_LABELS.stuck} {stuckCount}
             </Text>
           )}
           {(!compact || readyCount > 0) && (
@@ -87,11 +84,6 @@ export function Header(props: { snapshot: ServerSnapshot; width: number }): Reac
           {unreadCommentCount > 0 && (
             <Text color="blueBright" wrap="truncate-end">
               {COMMENT_GLYPH} {compact ? "" : "New "}{unreadCommentCount}
-            </Text>
-          )}
-          {blockedCount > 0 && (
-            <Text color="red" wrap="truncate-end">
-              ⊘ Alert {blockedCount}
             </Text>
           )}
         </Box>

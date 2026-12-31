@@ -21,27 +21,6 @@ function imageHref(path: string): string {
   return escapeHtml(path.split("/").map(encodeURIComponent).join("/"));
 }
 
-type BadgeTone = "success" | "warn" | "danger" | "info";
-
-function badgeTone(status: string): BadgeTone {
-  switch (status) {
-    case "ready_to_merge":
-    case "took_over_and_fixed":
-    case "reproduced":
-      return "success";
-    case "needs_device":
-    case "needs_review":
-    case "needs_info":
-      return "warn";
-    case "close_recommended":
-    case "security_blocked":
-    case "failed":
-      return "danger";
-    default:
-      return "info";
-  }
-}
-
 export interface RenderReportOptions extends ResolveDisplayScreenshotsOptions {
   deviceInstallCommand?: string | null;
   decisionAfterRun?: string | null;
@@ -55,7 +34,6 @@ export function renderHtmlReport(
   const { deviceInstallCommand, decisionAfterRun, ...screenshotOptions } = options;
   const runDir = getRunDir(task.id);
   const reportPath = join(runDir, "index.html");
-  const tone = badgeTone(result.status);
   const fixes = result.fixes_applied_by_agent || [];
   const checks = result.checks || [];
 
@@ -252,11 +230,9 @@ export function renderHtmlReport(
       --warn-bg: #fff8e6;
       --warn-fg: #734400;
       --warn-border: #f4d58d;
-      --warn-badge-fg: #9a5b00;
       --info-bg: #eef4ff;
       --info-fg: #1d3a8a;
       --info-border: #c7d7fe;
-      --info-badge-fg: #0f62fe;
       --phase-before-bg: #eef1f5;
       --phase-before-fg: #374151;
       --phase-after-bg: #ecfdf3;
@@ -286,11 +262,9 @@ export function renderHtmlReport(
         --warn-bg: rgba(245, 158, 11, 0.14);
         --warn-fg: #fcd34d;
         --warn-border: rgba(245, 158, 11, 0.34);
-        --warn-badge-fg: #fcd34d;
         --info-bg: rgba(59, 130, 246, 0.15);
         --info-fg: #93c5fd;
         --info-border: rgba(59, 130, 246, 0.34);
-        --info-badge-fg: #93c5fd;
         --phase-before-bg: rgba(156, 163, 175, 0.16);
         --phase-before-fg: #d1d5db;
         --phase-after-bg: rgba(16, 185, 129, 0.16);
@@ -384,18 +358,6 @@ export function renderHtmlReport(
       overflow-wrap: anywhere;
       word-break: break-word;
     }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-    }
-    .badge.success { background: var(--pass-bg); color: var(--pass-fg); }
-    .badge.warn { background: var(--warn-bg); color: var(--warn-badge-fg); }
-    .badge.danger { background: var(--fail-bg); color: var(--fail-fg); }
-    .badge.info { background: var(--info-bg); color: var(--info-badge-fg); }
     .fixes-list {
       margin: 0;
       padding-left: 20px;
@@ -715,7 +677,6 @@ export function renderHtmlReport(
 <body>
   <div class="wrap">
     <header class="card">
-      <span class="badge ${tone}">${escapeHtml(result.status)}</span>
       <h1>${escapeHtml(task.id.toUpperCase())}: ${escapeHtml(task.title)}</h1>
       ${result.summary ? `<p class="summary">${escapeHtml(result.summary)}</p>` : ""}
       <div class="meta">

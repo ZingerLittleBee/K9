@@ -1,23 +1,12 @@
+import { TASK_OWNER_LABELS, TASK_STATE_LABELS, TASK_STEP_TEXT } from "../core/task-state";
+
 export const WEB_CONSOLE_CLIENT_JS = `
 (function () {
   var ACTIVE_STATUSES = { running: true, awaiting_input: true, triaging: true };
-  var ATTENTION_STATUSES = {
-    awaiting_input: true,
-    needs_decision: true,
-    needs_device: true,
-    needs_info: true,
-    needs_review: true,
-    close_recommended: true,
-    security_blocked: true,
-    stalled: true,
-    failed: true
-  };
-  var READY_STATUSES = {
-    ready_to_merge: true,
-    took_over_and_fixed: true,
-    fix_ready_for_pr: true,
-    reproduced: true
-  };
+  var STATE_LABELS = ${JSON.stringify(TASK_STATE_LABELS)};
+  var OWNER_LABELS = ${JSON.stringify(TASK_OWNER_LABELS)};
+  var STEP_TEXT = ${JSON.stringify(TASK_STEP_TEXT)};
+  var OWNER_TONES = { you: "warn", k9: "running", others: "muted" };
 
   var state = {
     snapshot: null,
@@ -86,53 +75,27 @@ export const WEB_CONSOLE_CLIENT_JS = `
     return diffDay + "d ago";
   }
 
-  function statusMeta(status) {
+  function serviceMeta(status) {
     switch (status) {
-      case "running":
-        return { label: "Running", tone: "running", pulse: true };
-      case "triaging":
-        return { label: "Triaging", tone: "running", pulse: true };
-      case "awaiting_input":
-        return { label: "Awaiting Input", tone: "warn", pulse: true };
-      case "needs_decision":
-        return { label: "Needs Decision", tone: "warn", pulse: false };
-      case "needs_review":
-        return { label: "Needs Review", tone: "warn", pulse: false };
-      case "needs_device":
-        return { label: "Needs Device", tone: "warn", pulse: false };
-      case "needs_info":
-        return { label: "Needs Info", tone: "muted", pulse: false };
-      case "ready_to_merge":
-        return { label: "Ready to Merge", tone: "ok", pulse: false };
-      case "took_over_and_fixed":
-        return { label: "Fixed", tone: "ok", pulse: false };
-      case "fix_ready_for_pr":
-        return { label: "Fix Ready", tone: "ok", pulse: false };
-      case "reproduced":
-        return { label: "Reproduced", tone: "ok", pulse: false };
-      case "close_recommended":
-        return { label: "Close Recommended", tone: "danger", pulse: false };
-      case "security_blocked":
-        return { label: "Security Blocked", tone: "danger", pulse: false };
-      case "stalled":
-        return { label: "Stalled", tone: "danger", pulse: false };
-      case "failed":
-        return { label: "Failed", tone: "danger", pulse: false };
-      case "on_hold":
-        return { label: "On Hold", tone: "muted", pulse: false };
       case "server_up":
         return { label: "Running", tone: "ok", pulse: false };
       case "paused":
         return { label: "Paused", tone: "muted", pulse: false };
-      case "queued":
-        return { label: "Queued", tone: "muted", pulse: false };
-      case "tracking":
-        return { label: "Tracking", tone: "muted", pulse: false };
-      case "archived":
-        return { label: "Archived", tone: "muted", pulse: false };
+      case "running":
+        return { label: "Running", tone: "running", pulse: true };
+      case "failed":
+        return { label: "Failed", tone: "danger", pulse: false };
       default:
-        return { label: status || "Unknown", tone: "muted", pulse: false };
+        return { label: "Starting", tone: "muted", pulse: false };
     }
+  }
+
+  function taskMeta(task) {
+    return {
+      label: STATE_LABELS[task.state] || "Unknown",
+      tone: task.state === "queued" ? "muted" : OWNER_TONES[task.state_owner] || "muted",
+      pulse: task.state === "running"
+    };
   }
 
   function taskBadgeLabel(task) {
@@ -145,8 +108,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     return task.id;
   }
 
-  function renderStatusPill(status) {
-    var meta = statusMeta(status);
+  function renderPill(meta) {
     return (
       '<span class="status-pill ' +
       meta.tone +
@@ -452,9 +414,9 @@ export const WEB_CONSOLE_CLIENT_JS = `
         continue;
       }
       nonArchived += 1;
-      if (ACTIVE_STATUSES[t.status]) active += 1;
-      if (ATTENTION_STATUSES[t.status]) attention += 1;
-      if (READY_STATUSES[t.status]) ready += 1;
+      if (t.state_owner === "k9") active += 1;
+      if (t.state_owner === "you") attention += 1;
+      if (t.state === "ready") ready += 1;
       if (t.kind === "pr") prs += 1;
       if (t.kind === "issue_bug" || t.kind === "issue_feature" || t.kind === "issue_question") issues += 1;
       if (draftTaskIds[t.id]) withDrafts += 1;
@@ -503,7 +465,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
       task.repo_key || "",
       task.author || "",
       task.branch_name || "",
-      task.status || "",
+      STATE_LABELS[task.state] || "",
       task.summary || "",
       task.progress_step || ""
     ]
@@ -526,8 +488,8 @@ export const WEB_CONSOLE_CLIENT_JS = `
       } else {
         if (t.status === "archived") return false;
       }
-      if (state.filter === "attention" && !ATTENTION_STATUSES[t.status]) return false;
-      if (state.filter === "ready" && !READY_STATUSES[t.status]) return false;
+      if (state.filter === "attention" && t.state_owner !== "you") return false;
+      if (state.filter === "ready" && t.state !== "ready") return false;
       if (state.filter === "prs" && t.kind !== "pr") return false;
       if (
         state.filter === "issues" &&
@@ -599,7 +561,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
       "</span>" +
       (task.repo_key ? '<span class="repo-pill">' + escapeHtml(task.repo_key) + "</span>" : "") +
       "</div>" +
-      renderStatusPill(task.status) +
+      renderPill(taskMeta(task)) +
       "</div>" +
       '<div class="task-title">' +
       escapeHtml(task.title || task.id) +
@@ -627,12 +589,12 @@ export const WEB_CONSOLE_CLIENT_JS = `
       statsHost.innerHTML =
         '<button type="button" class="stat-card' +
         (state.filter === "attention" ? " selected" : "") +
-        '" data-filter="attention"><span class="stat-label">Needs Attention</span><span class="stat-value warn">' +
+        '" data-filter="attention"><span class="stat-label">' + OWNER_LABELS.you + '</span><span class="stat-value warn">' +
         counts.attention +
         "</span></button>" +
         '<button type="button" class="stat-card' +
         (state.filter === "ready" ? " selected" : "") +
-        '" data-filter="ready"><span class="stat-label">Ready</span><span class="stat-value">' +
+        '" data-filter="ready"><span class="stat-label">' + STATE_LABELS.ready + '</span><span class="stat-value">' +
         counts.ready +
         "</span></button>" +
         '<button type="button" class="stat-card' +
@@ -640,15 +602,15 @@ export const WEB_CONSOLE_CLIENT_JS = `
         '" data-filter="drafts"><span class="stat-label">Pending Drafts</span><span class="stat-value">' +
         counts.draftTotal +
         "</span></button>" +
-        '<button type="button" class="stat-card" data-jump-tab="active"><span class="stat-label">In Progress</span><span class="stat-value">' +
+        '<button type="button" class="stat-card" data-jump-tab="active"><span class="stat-label">' + OWNER_LABELS.k9 + '</span><span class="stat-value">' +
         counts.active +
         "</span></button>";
     }
 
     var filters = [
       { id: "all", label: "All", count: counts.all },
-      { id: "attention", label: "Attention", count: counts.attention },
-      { id: "ready", label: "Ready", count: counts.ready },
+      { id: "attention", label: OWNER_LABELS.you, count: counts.attention },
+      { id: "ready", label: STATE_LABELS.ready, count: counts.ready },
       { id: "prs", label: "PRs", count: counts.prs },
       { id: "issues", label: "Issues", count: counts.issues },
       { id: "drafts", label: "Drafts", count: counts.drafts },
@@ -731,11 +693,14 @@ export const WEB_CONSOLE_CLIENT_JS = `
 
   function renderActiveView(root) {
     var tasks = state.snapshot && Array.isArray(state.snapshot.tasks) ? state.snapshot.tasks : [];
-    var activeTasks = tasks.filter(function (t) {
+    var workers = tasks.filter(function (t) {
       return Boolean(ACTIVE_STATUSES[t.status]);
     });
+    var activeTasks = tasks.filter(function (t) {
+      return t.state_owner === "k9" && t.state !== "queued";
+    });
     var queuedTasks = tasks.filter(function (t) {
-      return t.status === "queued" || t.status === "tracking";
+      return t.state === "queued";
     });
     var openRuns = state.snapshot && Array.isArray(state.snapshot.open_runs) ? state.snapshot.open_runs : [];
     var concurrency = state.snapshot ? state.snapshot.max_concurrency : 0;
@@ -743,7 +708,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     var html =
       '<div class="section-card">' +
       '<div class="section-header"><h2 class="section-title">Active Workers</h2><span class="section-subtitle">' +
-      activeTasks.length +
+      workers.length +
       " / " +
       concurrency +
       " slots</span></div>" +
@@ -770,7 +735,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
       html += '<div class="task-list" style="margin-bottom:16px">' + activeTasks.map(renderTaskCard).join("") + "</div>";
     } else {
       html +=
-        '<div class="empty-state" style="margin-bottom:16px"><div class="empty-state-title">All quiet</div><div>No tasks are currently running or awaiting input.</div></div>';
+        '<div class="empty-state" style="margin-bottom:16px"><div class="empty-state-title">All quiet</div><div>K9 is not working on any task right now.</div></div>';
     }
 
     if (queuedTasks.length > 0) {
@@ -821,7 +786,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     html +=
       '<div class="section-card">' +
       '<div class="section-header"><h2 class="section-title">K9 Server</h2>' +
-      renderStatusPill(snap.paused ? "paused" : "server_up") +
+      renderPill(serviceMeta(snap.paused ? "paused" : "server_up")) +
       "</div>" +
       '<div class="kv-grid" style="margin-bottom:12px">' +
       '<div class="kv-item"><span class="kv-label">PID</span><span class="kv-val mono">' +
@@ -910,7 +875,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
                 '">' +
                 escapeHtml(p.task_id) +
                 "</button>" +
-                renderStatusPill(p.status === "running" ? "running" : p.status === "failed" ? "failed" : "queued") +
+                renderPill(serviceMeta(p.status)) +
                 "</div>" +
                 (safeUrl
                   ? '<a href="' + escapeHtml(safeUrl) + '" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:12px">' + escapeHtml(safeUrl) + "</a>"
@@ -1335,7 +1300,7 @@ export const WEB_CONSOLE_CLIENT_JS = `
     }
 
     if (idEl) idEl.textContent = taskBadgeLabel(task);
-    if (statusEl) statusEl.innerHTML = renderStatusPill(task.status);
+    if (statusEl) statusEl.innerHTML = renderPill(taskMeta(task));
     var extUrl = safeExternalUrl(task.url);
     if (linkEl) {
       if (extUrl) {
@@ -1363,6 +1328,9 @@ export const WEB_CONSOLE_CLIENT_JS = `
     }
 
     html += '<h1 class="detail-title">' + escapeHtml(task.title || task.id) + "</h1>";
+    if (STEP_TEXT[task.state_step]) {
+      html += '<p class="detail-next">' + escapeHtml(STEP_TEXT[task.state_step]) + "</p>";
+    }
     html += '<div class="action-bar">' + buildTaskActionButtons(task, detail) + "</div>";
 
     if (ACTIVE_STATUSES[task.status]) {

@@ -223,6 +223,7 @@ import {
 import { leasePreviewPort, previewPromptVars, releasePreview } from "./preview";
 import { runShell } from "./shell";
 import { discoverSimulators } from "./sim-pool";
+import { taskStateLabel } from "./task-state";
 import { agentSessionExists, resolveRunAgentSessionId, runAgentSession, sameRealPath } from "./transcript";
 import type {
   AgentCli,
@@ -1830,7 +1831,6 @@ function refreshTaskDecisionBrief(
       decisions,
       runDir: stale ? undefined : runDir,
       language: config.report_language,
-      requireIndependentVerifier: config.autonomy.require_independent_verifier,
       commentSlopMustKillCount: slopReport?.mustKillCount ?? 0,
       screen: currentScreen,
       staleHead: staleBase
@@ -1866,7 +1866,7 @@ function parkForScopeGaps(
     db.updateTask(taskId, {
       status: "needs_decision",
       decision_after_run_status: task.status,
-      progress_step: `Finished (${task.status}); waits for your decision`,
+      progress_step: "Finished; waits for your decision",
       ...(acceptsHead ? { accepted_head_sha: task.head_sha } : {}),
     });
     log(`Holding ${taskId} for your decision: ${gaps.length} core requirement(s) of the request are not done`);
@@ -2513,7 +2513,7 @@ async function enqueuePRAtHead(
         mappedStatus === "on_hold"
           ? aiHoldReason
           : mappedStatus === "needs_decision"
-            ? `Needs decision: ${screen.decision_reason || screen.summary}`
+            ? screen.decision_reason || screen.summary
             : screenSummary;
 
       const task = upsertRepoTask(
@@ -2600,7 +2600,7 @@ async function enqueuePRAtHead(
 
       const screenedTask = db.getTask(taskId);
       if (screenedTask) {
-        notifyTaskOutcome(config, screenedTask, `K9 · ${taskId} (${mappedStatus})`, detailText, { subtitle: pr.title });
+        notifyTaskOutcome(config, screenedTask, detailText, { subtitle: pr.title });
       }
       return screenedTask || task;
     }
@@ -3179,7 +3179,7 @@ export async function enqueueIssue(
     await addIssueLabels(config.repo, issue.number, ["needs-info"]);
     const triaged = db.getTask(taskId);
     if (triaged) {
-      notifyTaskOutcome(config, triaged, "K9 · Issue Needs Info", `#${issue.number} ${issue.title}`, {
+      notifyTaskOutcome(config, triaged, `#${issue.number} ${issue.title}`, {
         subtitle: "Draft ready in Inbox",
       });
     }
@@ -3187,7 +3187,7 @@ export async function enqueueIssue(
   }
 
   if (action === "needs_decision") {
-    const detail = decisionReason ? `Needs decision: ${decisionReason}` : summary;
+    const detail = decisionReason || summary;
     const task = upsertRepoTask(config, db, {
       id: taskId,
       kind,
@@ -3220,7 +3220,7 @@ export async function enqueueIssue(
     }
     const triaged = db.getTask(taskId);
     if (triaged) {
-      notifyTaskOutcome(config, triaged, "K9 · Needs Decision", `#${issue.number} ${issue.title}`, {
+      notifyTaskOutcome(config, triaged, `#${issue.number} ${issue.title}`, {
         subtitle: decisionReason || summary,
       });
     }
@@ -3460,7 +3460,7 @@ async function continueAfterDecision(
     status: restored,
     decision_after_run: null,
     decision_after_run_status: null,
-    progress_step: `Finished (${restored})`,
+    progress_step: "Finished",
   });
   if (awaitsDecisionAfterRun(task)) {
     recordTaskDecision(task.id, {
@@ -3831,7 +3831,7 @@ export function runReplyText(result: Partial<RunResult>): string {
 }
 
 function extractFollowupReply(result: RunResult): string {
-  return runReplyText(result) || `Finished (${result.status})`;
+  return runReplyText(result) || "Finished";
 }
 
 function extractFollowupScreenshots(taskId: string, result: RunResult): string[] {
@@ -6960,11 +6960,11 @@ function applyInterrogationOutcome(
       ? {
           status: "needs_decision" as const,
           decision_after_run_status: status,
-          progress_step: `Finished (${status}); waits for your decision`,
+          progress_step: "Finished; waits for your decision",
         }
       : {
           status,
-          progress_step: `Finished (${status})`,
+          progress_step: "Finished",
           decision_after_run_status: null,
         }),
   });
@@ -7753,7 +7753,7 @@ async function deferredIssueHold(
   log(`Parked ${task.id} on hold: the agent recommended deferring it`);
   return {
     status: "on_hold",
-    progress_step: "Finished (on_hold)",
+    progress_step: "Finished",
     hold_by: "ai",
     hold_reason: reason,
     hold_previous_status: result.status,
@@ -8253,7 +8253,6 @@ const notifiedOutcomes = new Map<string, string>();
 function notifyTaskOutcome(
   config: K9Config,
   task: TaskRecord,
-  title: string,
   detail: string,
   options: { requested?: boolean; subtitle?: string } = {}
 ): void {
@@ -8265,7 +8264,7 @@ function notifyTaskOutcome(
     return;
   }
   notifiedOutcomes.set(task.id, key);
-  notifyMacOS(title, detail, options.subtitle ?? task.title);
+  notifyMacOS(`K9 · ${task.id} · ${taskStateLabel(task)}`, detail, options.subtitle ?? task.title);
 }
 
 async function requestFollowOnRun(
@@ -8454,7 +8453,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           rex_session_label: task.rex_session_id ? cleanTabLabel : null,
           simulator_udid: null,
           progress_percent: 100,
-          progress_step: `Finished (${result.status})`,
+          progress_step: "Finished",
           live_activity: null,
           screenshot_count: shotCount,
           last_activity_at: nowIso,
@@ -8503,14 +8502,14 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           const rejected = runVerdict === "FAIL" && ["ready_to_merge", "failed"].includes(result.status);
           if (!runVerdict || rejected) {
             completionPatch.status = "needs_review";
-            completionPatch.progress_step = "Finished (needs_review)";
+            completionPatch.progress_step = "Finished";
           } else if (isPassingVerdict(runVerdict) && isIssueTask(task)) {
             const priorStatus =
               task.decision_after_run_status || parseJsonSafe<RunRequestPayload>(run?.request_json, {}).prior_status;
             const kept: TaskStatus =
               priorStatus && REVIEWABLE_STATUSES.includes(priorStatus) ? priorStatus : "fix_ready_for_pr";
             completionPatch.status = kept;
-            completionPatch.progress_step = `Finished (${kept})`;
+            completionPatch.progress_step = "Finished";
           }
           recordTaskDecision(task.id, {
             phase: "verify",
@@ -8575,7 +8574,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           );
           if (keptStatus) {
             completionPatch.status = keptStatus;
-            completionPatch.progress_step = `Finished (${keptStatus})`;
+            completionPatch.progress_step = "Finished";
             recordTaskDecision(task.id, {
               phase: "complete",
               decision: `followup:kept-${keptStatus}`,
@@ -8599,7 +8598,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           );
           if (failedReview) {
             completionPatch.status = "needs_review";
-            completionPatch.progress_step = "Finished (needs_review)";
+            completionPatch.progress_step = "Finished";
             recordTaskDecision(task.id, {
               phase: "quality-gate",
               decision: `review-hold:${failedReview}`,
@@ -8625,7 +8624,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
                 : null;
             if (result.status !== "failed") {
               completionPatch.status = "needs_review";
-              completionPatch.progress_step = "Finished (needs_review)";
+              completionPatch.progress_step = "Finished";
             }
           } else if (runKind === "eval_test") {
             completionPatch.eval_stage = "reviewed";
@@ -8641,7 +8640,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             }
             if (result.status !== "failed") {
               completionPatch.status = "needs_review";
-              completionPatch.progress_step = "Finished (needs_review)";
+              completionPatch.progress_step = "Finished";
             }
           } else if (runKind === "followup" && isEvalReadOnlyPhase(db, task)) {
             completionPatch.eval_stage = "reviewed";
@@ -8656,7 +8655,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             }
             if (result.status !== "failed") {
               completionPatch.status = "needs_review";
-              completionPatch.progress_step = "Finished (needs_review)";
+              completionPatch.progress_step = "Finished";
             }
           }
         }
@@ -8715,7 +8714,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
               : null;
           if (parkedStatus) {
             completionPatch.status = "needs_decision";
-            completionPatch.progress_step = `Finished (${parkedStatus}); waits for your decision`;
+            completionPatch.progress_step = "Finished; waits for your decision";
           }
         }
         if (runKind !== "interrogate") {
@@ -8941,9 +8940,8 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           notifyTaskOutcome(
             config,
             settled,
-            `K9 · ${task.id} (${settled.status})`,
             isParkedAfterRun(settled) && runKind !== "followup"
-              ? `Needs decision: ${pendingDecisionText(settled)}`
+              ? pendingDecisionText(settled)
               : result.summary,
             {
               requested: run?.requested_by === "operator" || run?.requested_by === "k9_agent",
@@ -10706,7 +10704,6 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
           notifyTaskOutcome(
             config,
             woken,
-            "K9 · Resumed from On Hold",
             `PR #${pr.number} received a new comment; resumed from On Hold`,
             { requested: true, subtitle: pr.title }
           );
@@ -10760,7 +10757,6 @@ async function pollRepoGitHubItems(config: RepoScopedConfig, db: K9Database, log
           notifyTaskOutcome(
             config,
             woken,
-            "K9 · Resumed from On Hold",
             `Issue #${issue.number} received a new reply; resumed from On Hold`,
             { requested: true, subtitle: issue.title }
           );
@@ -11583,7 +11579,7 @@ export async function createPRFromIssueAction(
     comment_slop_json: task.comment_slop_json,
     followup_messages_json: task.followup_messages_json,
     progress_percent: 100,
-    progress_step: `Finished (${handoffStatus})`,
+    progress_step: "Finished",
     live_activity: null,
     report_path: prReportPath,
     last_activity_at: nowIso,

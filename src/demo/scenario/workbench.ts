@@ -12,6 +12,7 @@ import type {
   WorkbenchImage,
 } from "../../core/types";
 import { usageCost } from "../../core/usage";
+import { groupByOwner, taskState, taskStateFields, taskStateLabel } from "../../core/task-state";
 import { TOOL_OUTPUT_LIMIT, describeInput, describeOutdatedReview } from "../../core/workbench";
 import { hashHex, sha, type SeedContext, type WorkbenchMessageSeed } from "../context";
 import { PROJECTS, SIMULATORS, projectOfRepo, providerByName, repoByKey } from "../world";
@@ -264,7 +265,7 @@ function compactTask(task: TaskRecord): Json {
     kind: task.kind,
     number: hasGitHubItem(task) ? task.number : undefined,
     title: task.title,
-    status: task.status,
+    ...taskStateFields(task),
     author: task.author,
     progress: active ? `${task.progress_percent}%` : undefined,
     step: active ? clip(task.progress_step, 160) : undefined,
@@ -305,7 +306,7 @@ function briefTask(task: TaskRecord): Json {
     repo: task.repo_key ?? undefined,
     ref: labelSuffix(task) ? taskLabel(task) : undefined,
     title: task.title,
-    status: task.status,
+    ...taskStateFields(task),
     summary: clip(task.summary, 160),
     last_error: BROKEN_STATUSES.has(task.status) ? clip(task.last_error, 200) : undefined,
   });
@@ -541,7 +542,8 @@ function overviewAt(ctx: SeedContext, atMs: number, tasks: TaskRecord[]): Json {
   const counts: Record<string, Record<string, number>> = {};
   for (const task of tasks) {
     const group = (counts[kindGroup(task)] ??= {});
-    group[task.status] = (group[task.status] ?? 0) + 1;
+    const { state } = taskState(task);
+    group[state] = (group[state] ?? 0) + 1;
   }
   const openRuns = (task: TaskRecord) =>
     runsBefore(ctx, task.id, atMs)
@@ -570,11 +572,9 @@ function overviewAt(ctx: SeedContext, atMs: number, tasks: TaskRecord[]): Json {
     coding_engine: "claude",
     task_counts: counts,
     in_progress: tasks
-      .filter((task) => ACTIVE_STATUSES.has(task.status))
+      .filter((task) => taskState(task).state_owner === "k9")
       .map((task) => ({ ...compactTask(task), open_runs: openRuns(task) })),
-    waiting_on_maintainer: tasks.filter((task) => WAITING_STATUSES.has(task.status)).map(briefTask),
-    ready_to_merge: tasks.filter((task) => READY_STATUSES.has(task.status)).map(briefTask),
-    failed_or_stalled: tasks.filter((task) => BROKEN_STATUSES.has(task.status)).map(briefTask),
+    ...groupByOwner(tasks, briefTask),
     on_hold_count: tasks.filter((task) => task.status === "on_hold").length,
     pending_drafts: ctx.db
       .listDrafts("pending")
@@ -687,7 +687,7 @@ class SessionScript {
   }
 
   event(atMs: number, task: TaskRecord, code: WorkbenchEventCode, status: TaskStatus): string {
-    const text = `${taskLabel(task)} ${EVENT_TEXT[code]}${code !== "closed" ? ` · ${status}` : ""}`;
+    const text = `${taskLabel(task)} ${EVENT_TEXT[code]}${code !== "closed" ? ` · ${taskStateLabel({ ...task, status })}` : ""}`;
     this.push(atMs, { role: "event", text, code, task_id: task.id, task_status: status });
     this.pending += 260 + tokens(JSON.stringify(compactTask({ ...task, status })));
     return text;
@@ -1016,7 +1016,7 @@ function ciFixSession(ctx: SeedContext, calls: UsageCall[]): CiFixTimeline {
   const priorView: Partial<TaskRecord> = {
     status: priorStatus,
     progress_percent: 100,
-    progress_step: `Finished (${priorStatus})`,
+    progress_step: "Finished",
     live_activity: null,
     summary: priorSummary,
     ci_status: "failing",
@@ -1347,7 +1347,7 @@ function ciFixSession(ctx: SeedContext, calls: UsageCall[]): CiFixTimeline {
         return viewAt(ctx, pr470, atMs, {
           status: roundOneStatus,
           progress_percent: 100,
-          progress_step: `Finished (${roundOneStatus})`,
+          progress_step: "Finished",
           live_activity: null,
           ci_status: "pending",
           ci_fix_attempt: 1,

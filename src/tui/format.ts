@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { parseTaskId } from "../core/projects";
 import { getResultPath } from "../core/prompts";
 import { decisionAfterRunReason, isParkedAfterRun, openScopeGaps } from "../core/requirements";
-import type { RepoSummary, RunResult, ServerSnapshot, TaskRecord } from "../core/types";
+import { TASK_STATE_LABELS, taskState } from "../core/task-state";
+import type { RepoSummary, RunResult, ServerSnapshot, TaskRecord, TaskState } from "../core/types";
 
 export function snapshotRepos(snapshot: ServerSnapshot): RepoSummary[] {
   return (snapshot.projects ?? []).flatMap((project) => project.repos);
@@ -64,72 +65,39 @@ export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r/g, "");
 }
 
-export function statusColor(status: string): string {
-  switch (status) {
-    case "ready_to_merge":
-    case "took_over_and_fixed":
-    case "fix_ready_for_pr":
-    case "reproduced":
-      return "green";
-    case "running":
-    case "triaging":
-      return "cyan";
-    case "needs_decision":
-    case "awaiting_input":
-    case "needs_device":
-    case "needs_review":
-      return "yellow";
-    case "close_recommended":
-    case "security_blocked":
-    case "stalled":
-    case "failed":
-      return "red";
-    case "queued":
-    case "needs_info":
-    case "tracking":
-    case "on_hold":
-    case "archived":
-      return "gray";
-    default:
-      return "white";
-  }
+const STATE_GLYPHS: Record<TaskState, string> = {
+  stuck: "!",
+  ready: "✓",
+  results: "▲",
+  proposal: "◆",
+  running: "●",
+  queued: "◐",
+  merging: "◐",
+  waiting: "◎",
+  tracking: "◎",
+  on_hold: "○",
+  merged: "✓",
+  closed: "✗",
+  archived: "○",
+};
+
+const STATE_SHORT_LABELS: Partial<Record<TaskState, string>> = {
+  ready: "Ready",
+  results: "Results",
+  proposal: "Go-Ahead",
+  waiting: "Reply",
+  tracking: "Tracking",
+};
+
+export function stateColor(task: TaskRecord): string {
+  const { state, state_owner } = taskState(task);
+  if (state === "merged") return "magenta";
+  if (state === "queued") return "gray";
+  return state_owner === "you" ? "yellow" : state_owner === "k9" ? "cyan" : "gray";
 }
 
-export function statusGlyph(status: string): string {
-  switch (status) {
-    case "running":
-      return "●";
-    case "awaiting_input":
-      return "!";
-    case "queued":
-    case "triaging":
-      return "◐";
-    case "ready_to_merge":
-    case "fix_ready_for_pr":
-    case "reproduced":
-      return "✓";
-    case "took_over_and_fixed":
-      return "✦";
-    case "needs_decision":
-      return "◆";
-    case "needs_device":
-    case "needs_info":
-    case "needs_review":
-      return "▲";
-    case "security_blocked":
-      return "⊘";
-    case "close_recommended":
-    case "stalled":
-    case "failed":
-      return "✗";
-    case "tracking":
-      return "◎";
-    case "on_hold":
-    case "archived":
-      return "○";
-    default:
-      return "·";
-  }
+export function stateGlyph(task: TaskRecord): string {
+  return STATE_GLYPHS[taskState(task).state];
 }
 
 export function wrapLines(text: string, width: number, maxLines: number): string[] {
@@ -159,50 +127,9 @@ export function wrapLines(text: string, width: number, maxLines: number): string
   return lines;
 }
 
-export function statusShortLabel(status: string): string {
-  switch (status) {
-    case "awaiting_input":
-      return "Input";
-    case "ready_to_merge":
-      return "Ready";
-    case "took_over_and_fixed":
-      return "Fixed";
-    case "fix_ready_for_pr":
-      return "PR Ready";
-    case "needs_decision":
-      return "Decision";
-    case "needs_device":
-      return "Device";
-    case "needs_info":
-      return "Info";
-    case "needs_review":
-      return "Review";
-    case "close_recommended":
-      return "Close";
-    case "security_blocked":
-      return "Security";
-    case "on_hold":
-      return "On Hold";
-    default:
-      return status.charAt(0).toUpperCase() + status.slice(1);
-  }
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  awaiting_input: "Awaiting Input",
-  ready_to_merge: "Ready to Merge",
-  took_over_and_fixed: "Fixed",
-  fix_ready_for_pr: "Fix Ready",
-  needs_decision: "Needs Decision",
-  needs_device: "Needs Device",
-  needs_info: "Needs Info",
-  needs_review: "Needs Review",
-  close_recommended: "Close Recommended",
-  security_blocked: "Security Blocked",
-};
-
-export function statusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? statusShortLabel(status);
+export function stateShortLabel(task: TaskRecord): string {
+  const { state } = taskState(task);
+  return STATE_SHORT_LABELS[state] ?? TASK_STATE_LABELS[state];
 }
 
 export function kindShortLabel(kind: TaskRecord["kind"]): string {

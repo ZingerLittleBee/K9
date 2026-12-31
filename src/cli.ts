@@ -50,6 +50,7 @@ import {
   summarizeProjects,
 } from "./core/projects";
 import { runServerDaemon } from "./core/server";
+import { taskState } from "./core/task-state";
 import { ensureSubscriptionChannel, type SettingsPayload, type SettingsProject } from "./core/settings";
 import {
   abortablePrompt,
@@ -954,6 +955,7 @@ async function main(): Promise<void> {
         (t) => t.status === "running" || t.status === "awaiting_input"
       ).length;
       const awaitingInput = activeTasks.filter((t) => t.status === "awaiting_input").length;
+      const yours = activeTasks.filter((t) => taskState(t).state_owner === "you").length;
       console.log(`K9 server: RUNNING (pid=${snap.pid})`);
       const projects = snap.projects ?? [];
       if (projects.length === 0) {
@@ -970,7 +972,7 @@ async function main(): Promise<void> {
       console.log(`API provider: ${snap.active_provider} (${snap.available_providers.join(", ")})`);
       console.log(`Rex engine: ${snap.active_engine} (${snap.available_engines.join(", ")})`);
       console.log(
-        `Tasks: ${activeTasks.length} active (${running}/${snap.max_concurrency} running${awaitingInput > 0 ? `, ${awaitingInput} awaiting input` : ""})`
+        `Tasks: ${activeTasks.length} active (${yours} waiting on you, ${running}/${snap.max_concurrency} running${awaitingInput > 0 ? `, ${awaitingInput} awaiting input` : ""})`
       );
       console.log(`Pending drafts: ${snap.drafts.length}`);
       console.log(`Simulators: ${snap.simulators.map((s) => `${s.name}(${s.task_id || "idle"})`).join(", ") || "none"}`);

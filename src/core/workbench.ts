@@ -149,6 +149,15 @@ import {
   refuseHiddenFile,
   visiblePaths,
 } from "./secret-guard";
+import {
+  groupByOwner,
+  TASK_STATES,
+  TASK_STATE_LABELS,
+  TASK_STATE_LABELS_ZH,
+  taskState,
+  taskStateFields,
+  taskStateLabel,
+} from "./task-state";
 import { getFollowupTranscript } from "./transcript";
 import type {
   AgentCli,
@@ -163,6 +172,7 @@ import type {
   RepoScopedConfig,
   RunRecord,
   TaskRecord,
+  TaskState,
   TaskStatus,
   WebPreviewRecord,
   WorkbenchAction,
@@ -354,7 +364,7 @@ interface WorkbenchWatch {
   after_run_id: number;
   asked?: boolean;
   rest?: { key: string; at: string };
-  reported?: { status: TaskStatus; run_id: number; at: string };
+  reported?: { status: TaskStatus; state?: TaskState; run_id: number; at: string };
 }
 
 interface LiveRun {
@@ -513,38 +523,8 @@ const ACTION_ALREADY: Record<Exclude<WorkbenchActionState, "pending">, string> =
   failed: "This action did not complete. Check its card, then ask the agent again if you still want it",
 };
 
-const ALL_STATUSES: TaskStatus[] = [
-  "queued",
-  "triaging",
-  "tracking",
-  "running",
-  "awaiting_input",
-  "needs_decision",
-  "ready_to_merge",
-  "took_over_and_fixed",
-  "needs_device",
-  "reproduced",
-  "fix_ready_for_pr",
-  "needs_info",
-  "needs_review",
-  "close_recommended",
-  "security_blocked",
-  "stalled",
-  "failed",
-  "on_hold",
-  "archived",
-];
 const ACTIVE_STATUSES = new Set<TaskStatus>(["queued", "triaging", "running", "awaiting_input"]);
-const WAITING_STATUSES = new Set<TaskStatus>([
-  "needs_decision",
-  "needs_review",
-  "needs_info",
-  "needs_device",
-  "fix_ready_for_pr",
-  "reproduced",
-  "close_recommended",
-]);
-const READY_STATUSES = new Set<TaskStatus>(["ready_to_merge", "took_over_and_fixed"]);
+const CLOSED_STATES = new Set<string>(["merged", "closed", "archived"]);
 const MERGE_CI_WAIT_TEXT: Record<MergeCIWait, string> = {
   required: "required checks",
   all: "all checks",
@@ -967,7 +947,10 @@ function decisionAfterRunFields(task: TaskRecord, max: number): Record<string, u
     decision_after_run: clip(decisionAfterRunReason(task), max) || undefined,
     requirements_not_done: gaps.length > 0 ? gaps.map((gap) => clip(gap.text, max)) : undefined,
     parked_after_run: parked || undefined,
-    run_finished_as: parked ? task.decision_after_run_status : undefined,
+    run_finished_as:
+      parked && task.decision_after_run_status
+        ? taskState({ kind: task.kind, status: task.decision_after_run_status }).state
+        : undefined,
   };
 }
 
@@ -982,7 +965,7 @@ function compactTask(config: K9Config, task: TaskRecord): Record<string, unknown
     kind: task.kind,
     number: hasGitHubItem(task) ? task.number : undefined,
     title: task.title,
-    status: task.status,
+    ...taskStateFields(task),
     ...decisionAfterRunFields(task, 240),
     author: task.author,
     progress: active ? `${task.progress_percent}%` : undefined,
@@ -1025,7 +1008,7 @@ function briefTask(task: TaskRecord): Record<string, unknown> {
     repo: task.repo_key ?? undefined,
     ref: labelSuffix(task) ? taskLabel(task) : undefined,
     title: task.title,
-    status: task.status,
+    ...taskStateFields(task),
     ...decisionAfterRunFields(task, 160),
     summary: clip(task.summary, 160),
     last_error: BROKEN_STATUSES.has(task.status) ? clip(task.last_error, 200) : undefined,
@@ -1160,7 +1143,8 @@ async function overview(ctx: ToolContext): Promise<unknown> {
   const counts: Record<string, Record<string, number>> = {};
   for (const task of tasks) {
     const group = (counts[kindGroup(task)] ??= {});
-    group[task.status] = (group[task.status] ?? 0) + 1;
+    const { state } = taskState(task);
+    group[state] = (group[state] ?? 0) + 1;
   }
   const recentErrors = (await tailLog(400))
     .filter((line) => /error|fail/i.test(line) && !line.includes("Workbench agent"))
@@ -1190,14 +1174,12 @@ async function overview(ctx: ToolContext): Promise<unknown> {
     coding_engine: config.executor.active_engine,
     task_counts: counts,
     in_progress: tasks
-      .filter((task) => ACTIVE_STATUSES.has(task.status))
+      .filter((task) => taskState(task).state_owner === "k9")
       .map((task) => ({
         ...compactTask(config, task),
         open_runs: openRuns.filter((run) => run.task_id === task.id).map((run) => `${run.kind}:${run.status}`),
       })),
-    waiting_on_maintainer: tasks.filter((task) => WAITING_STATUSES.has(task.status)).map(briefTask),
-    ready_to_merge: tasks.filter((task) => READY_STATUSES.has(task.status)).map(briefTask),
-    failed_or_stalled: tasks.filter((task) => BROKEN_STATUSES.has(task.status)).map(briefTask),
+    ...groupByOwner(tasks, briefTask),
     on_hold_count: tasks.filter((task) => task.status === "on_hold").length,
     pending_drafts: host.db
       .listDrafts("pending")
@@ -1209,17 +1191,17 @@ async function overview(ctx: ToolContext): Promise<unknown> {
 
 function listTasks({ host, config }: ToolContext, input: Record<string, unknown>): unknown {
   const kind = optionalString(input, "kind");
-  const statuses = Array.isArray(input.status) ? input.status.map(String) : [];
+  const states = Array.isArray(input.state) ? input.state.map(String) : [];
   const query = optionalString(input, "query")?.toLowerCase();
   const repo = optionalString(input, "repo");
-  const includeArchived = input.include_archived === true || statuses.includes("archived");
+  const includeArchived = input.include_archived === true || states.some((state) => CLOSED_STATES.has(state));
   const limit = Math.min(100, Math.max(1, Number(input.limit) || 40));
   const tasks = repo
     ? host.db.listTasksForRepo(resolveRepoSelector(config, repo).repo_key, includeArchived)
     : host.db.listTasks(includeArchived);
   const matches = tasks.filter((task) => {
     if (kind && kindGroup(task) !== kind) return false;
-    if (statuses.length > 0 && !statuses.includes(task.status)) return false;
+    if (states.length > 0 && !states.includes(taskState(task).state)) return false;
     if (query) {
       const haystack =
         `${task.id} ${hasGitHubItem(task) ? `#${task.number}` : ""} ${task.repo_key ?? ""} ${task.title} ${task.author} ${task.summary ?? ""}`.toLowerCase();
@@ -2110,7 +2092,7 @@ async function captureRexTail({ host }: ToolContext, input: Record<string, unkno
   );
   return prune({
     task_id: task.id,
-    status: task.status,
+    state: taskState(task).state,
     rex_session_id: task.rex_session_id,
     rex_window_id: task.rex_window_id,
     rex_label: task.rex_session_label,
@@ -2172,7 +2154,7 @@ function followTask(db: K9Database, sessionId: string, task: TaskRecord): void {
     tool: ASK_TOOL,
     since: at,
     after_run_id: runId,
-    reported: { status: task.status, run_id: runId, at },
+    reported: { status: task.status, state: taskState(task).state, run_id: runId, at },
   });
   saveWatches(db, watches);
 }
@@ -2354,7 +2336,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "get_overview",
     description:
-      "System overview: repositories, polling state, providers, task counts per queue and status, tasks in progress with their current step and open runs, items waiting on the maintainer, PRs ready to merge, failed or stalled tasks, pending drafts, simulators and recent errors. Covers every project; each task row carries its repository. Start here for broad questions.",
+      "System overview: repositories, polling state, providers, task counts per queue and state, tasks K9 is on with their current step and open runs, tasks waiting on the maintainer grouped by state (stuck, ready, results, proposal), tasks waiting on others, pending drafts, simulators and recent errors. Covers every project; each task row carries its repository. Start here for broad questions.",
     parameters: EMPTY_SCHEMA,
     effect: "read",
     run: (_input, ctx) => overview(ctx),
@@ -2362,12 +2344,12 @@ const TOOLS: ToolHandler[] = [
   {
     name: "list_tasks",
     description:
-      "List tasks with optional filters. Pass repo to see one repository. Archived tasks are left out unless include_archived is true.",
+      "List tasks with optional filters. Pass repo to see one repository. Merged, closed and archived tasks are left out unless include_archived is true or state asks for them.",
     parameters: {
       type: "object",
       properties: {
         kind: { type: "string", enum: ["pr", "issue", "feature_eval", "local"] },
-        status: { type: "array", items: { type: "string", enum: ALL_STATUSES }, description: "Only these statuses" },
+        state: { type: "array", items: { type: "string", enum: TASK_STATES }, description: "Only tasks in these states" },
         query: {
           type: "string",
           description: "Case-insensitive match on id, number, repository, title, author or summary",
@@ -2384,7 +2366,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "get_task",
     description:
-      "Everything K9 knows about one task: status and step, summary, the maintainer's decision after the run (decision_after_run, requirements_not_done, parked_after_run, run_finished_as), head commit, related PRs, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state with unresolved review threads, stack, autonomy level, web preview, recent runs, follow-ups, decision log and pending drafts.",
+      "Everything K9 knows about one task: state and step, summary, the maintainer's decision after the run (decision_after_run, requirements_not_done, parked_after_run, run_finished_as), head commit, related PRs, decision brief, issue brief, verifier verdict, comment scan, adversarial review, CI checks, review state with unresolved review threads, stack, autonomy level, web preview, recent runs, follow-ups, decision log and pending drafts.",
     parameters: taskSchema(),
     effect: "read",
     run: async (input, ctx) => taskDetail(ctx, input),
@@ -2998,7 +2980,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "start_task",
     description:
-      "Approve a task that waits on the maintainer (needs_decision, needs_review, needs_info, failed, stalled and similar) and queue its default agent run: local QA for a PR, reproduction or evaluation for an issue. A PR with parked_after_run already ran and waits for the maintainer's decision after that run: approving it starts no new QA run, accepts the PR in K9 and lets K9 continue from that run (gate fixes, the verifier, pushing K9's fixes to the PR) as the PR's autonomy allows. Approving a PR in needs_decision, security_blocked, close_recommended or on_hold, or one whose current head commit K9 has not accepted, waits for the maintainer's confirmation in the app.",
+      "Approve a task that waits on the maintainer or on others and queue its default agent run: local QA for a PR, reproduction or evaluation for an issue. A PR with parked_after_run already ran and waits for the maintainer's decision after that run: approving it starts no new QA run, accepts the PR in K9 and lets K9 continue from that run (gate fixes, the verifier, pushing K9's fixes to the PR) as the PR's autonomy allows. Approving a PR that waits for the maintainer's decision, was stopped for security, is recommended for closing or is on hold, or one whose current head commit K9 has not accepted, waits for the maintainer's confirmation in the app.",
     parameters: taskSchema({ agent_cli: ENGINE_PROPERTY }),
     effect: "start",
     dispatches: true,
@@ -5188,7 +5170,8 @@ function buildSystemPrompt(config: K9Config, project: ProjectConfig | null, note
     `- When a reply needs something from the maintainer (a decision, a choice, a missing fact, whether deviations are fine), put it in ${ASK_TOOL} instead of ending the text with a question or with what they could tell you to do. Ask one thing they can answer now, name the consequence, list separate points as items, recommend one option with the reason, and name options after what happens next. Do not use it for a next step they already asked for, for an offer they may ignore, or for an action that shows its own confirmation card.`,
     `- [Open questions] lists questions of yours without an answer yet. When the maintainer's message answers one, act on it and call ${CLOSE_QUESTION_TOOL}; call it too when a question no longer matters. An [Answer] block comes from the card and has already closed its question.`,
     `- Once the maintainer's goal takes more than one step or task, keep it in ${PLAN_TOOL}: short titles for what each step delivers, in order, with the task that carries it. Update it in the same turn in which a step starts, finishes, is added or dropped, before you write the reply. [Plan] shows the current one.`,
-    '- Mention a task as PR #1185 or Issue #989, or by its task id for local tasks, together with its status in plain words, in the language of the reply, such as "waits for your review", never the raw value such as needs_review. When a task row has "ref", write that exact text instead (for example PR #12 @api): the part after @ is the repository.',
+    '- Mention a task as PR #1185 or Issue #989, or by its task id for local tasks, together with its state as the app words it. When a task row has "ref", write that exact text instead (for example PR #12 @api): the part after @ is the repository.',
+    `- "state" is the one state a task is in, "waiting_on" is whose turn it is, and "next" is what has to happen. The app words the states like this: ${TASK_STATES.map((state) => `${state} = ${TASK_STATE_LABELS[state]} (${TASK_STATE_LABELS_ZH[state]})`).join(", ")}. Use these words, the English ones or the Chinese ones by the language of the reply, never the raw value and never a state name of your own.`,
     "- After an action, say in one line what changed. When a tool fails, say so with its exact error.",
     "- Keep replies short: the answer first, then concise bullets. Give exact file paths, run ids or timings when the maintainer asked about them or needs them to act. Use plain Markdown without tables.",
     `- Reply in the same language as the maintainer's latest message (for example, Simplified Chinese when they write in Chinese, English when they write in English). Only for autonomous [K9 event] updates without a maintainer message, write in ${describeReportLanguage(config.report_language)}. Keep ids, paths, branch names, commands and code verbatim.`,
@@ -6338,7 +6321,7 @@ function buildEvent(
   const afterRunId = reported?.run_id ?? watch.after_run_id;
   const runs = task ? db.listRuns(task.id).filter((run) => run.id > afterRunId).reverse() : [];
   const label = task ? taskLabel(task) : watch.task_id;
-  const summary = `${label} ${EVENT_TEXT[code]}${task && code !== "closed" ? ` · ${task.status}` : ""}`;
+  const summary = `${label} ${EVENT_TEXT[code]}${task && code !== "closed" ? ` · ${taskStateLabel(task)}` : ""}`;
   const latest = runs[runs.length - 1];
   const instruction =
     code === "needs_input"
@@ -6351,7 +6334,7 @@ function buildEvent(
   const lines = [
     `[K9 event] ${summary}.`,
     reported
-      ? `You last reported on ${watch.task_id} at ${reported.at}, when it was ${reported.status}. K9 went on by itself and the task has come to rest again. Event time: ${new Date().toISOString()}.`
+      ? `You last reported on ${watch.task_id} at ${reported.at}${reported.state ? `, when its state was ${reported.state}` : ""}. K9 went on by itself and the task has come to rest again. Event time: ${new Date().toISOString()}.`
       : `You have been watching ${watch.task_id} since ${watch.since}, after ${watch.tool}. Event time: ${new Date().toISOString()}.`,
     task ? `Task: ${JSON.stringify(compactTask(loadConfig(), task))}` : "The task was removed from K9.",
     code === "needs_input" && task?.live_activity ? `Live activity: ${clip(task.live_activity, 600)}` : "",
@@ -6745,7 +6728,12 @@ export function checkWorkbenchWatches(host: WorkbenchHost): void {
       ...watch,
       asked: false,
       rest: undefined,
-      reported: { status: task.status, run_id: lastSettledRunId(host.db, task.id), at: new Date(now).toISOString() },
+      reported: {
+        status: task.status,
+        state: taskState(task).state,
+        run_id: lastSettledRunId(host.db, task.id),
+        at: new Date(now).toISOString(),
+      },
     });
   }
   if (JSON.stringify(kept) !== JSON.stringify(watches)) {
