@@ -1,14 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCloudTestArgs, runCloudTest } from "../src/core/cloud-test";
-import { loadConfig, parseConfig } from "../src/core/config";
-import { K9Database } from "../src/core/db";
+import { parseConfig } from "../src/core/config";
 import { runCommand } from "../src/core/exec";
-import { CONFIG_PATH, K9_HOME } from "../src/core/paths";
 import { renderProjectContext, repoPolicy, scopeConfig, summarizeProjects } from "../src/core/projects";
-import { applySettingsMutation } from "../src/core/settings";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 
@@ -216,6 +213,10 @@ repo_path = "${join(dir, "local-app")}"
 platform = "ios"
 `);
 
+      for (const project of cfg.projects) {
+        project.instructions_path = join(dir, `${project.id}-PROJECT.md`);
+      }
+
       const offContext = renderProjectContext(scopeConfig(cfg, "site"));
       expect(offContext).toBe("");
 
@@ -230,17 +231,12 @@ platform = "ios"
       expect(localContext).toContain("PROJECT.md");
 
       const docPath = cfg.projects.find((p) => p.id === "ios-local")!.instructions_path;
-      mkdirSync(join(docPath, ".."), { recursive: true });
       writeFileSync(docPath, "Use k9 cloud-test for slow tests.\n", "utf8");
-      try {
-        const localWithDoc = renderProjectContext(scopeConfig(cfg, "local-app"));
-        const docIdx = localWithDoc.indexOf("</project_document>");
-        const overrideIdx = localWithDoc.indexOf("cloud_test = local");
-        expect(docIdx).toBeGreaterThan(0);
-        expect(overrideIdx).toBeGreaterThan(docIdx);
-      } finally {
-        rmSync(docPath, { force: true });
-      }
+      const localWithDoc = renderProjectContext(scopeConfig(cfg, "local-app"));
+      const docIdx = localWithDoc.indexOf("</project_document>");
+      const overrideIdx = localWithDoc.indexOf("cloud_test = local");
+      expect(docIdx).toBeGreaterThan(0);
+      expect(overrideIdx).toBeGreaterThan(docIdx);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -421,14 +417,13 @@ platform = "ios"
 describe("settings.ts cloud_test TOML persistence round-trip", () => {
   test("persists and clears cloud_test on project and repository via applySettingsMutation", async () => {
     const dir = mkdtempSync(join(tmpdir(), "k9-settings-cloud-test-"));
-    const hadConfig = existsSync(CONFIG_PATH);
-    const prevConfig = hadConfig ? readFileSync(CONFIG_PATH, "utf8") : null;
-    const db = new K9Database(join(dir, "state.db"));
     try {
       const { repoDir } = await createRepoWithOrigin(dir, "heeler");
-      mkdirSync(K9_HOME, { recursive: true });
+      const isolatedHome = join(dir, "k9-home");
+      mkdirSync(isolatedHome, { recursive: true });
+      const isolatedConfigPath = join(isolatedHome, "config.toml");
       writeFileSync(
-        CONFIG_PATH,
+        isolatedConfigPath,
         `max_concurrency = 2
 
 [projects.heeler]
@@ -443,63 +438,112 @@ github_sync = false
         "utf8"
       );
 
-      await applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: "local" }, () => {}, db);
-      let cfg = loadConfig();
-      expect(cfg.projects[0].cloud_test).toBe("local");
-      expect(repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0])).toMatchObject({
+      const script = `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { loadConfig } from ${JSON.stringify(join(REPO_ROOT, "src", "core", "config.ts"))};
+import { K9Database } from ${JSON.stringify(join(REPO_ROOT, "src", "core", "db.ts"))};
+import { CONFIG_PATH } from ${JSON.stringify(join(REPO_ROOT, "src", "core", "paths.ts"))};
+import { repoPolicy } from ${JSON.stringify(join(REPO_ROOT, "src", "core", "projects.ts"))};
+import { applySettingsMutation } from ${JSON.stringify(join(REPO_ROOT, "src", "core", "settings.ts"))};
+
+const db = new K9Database(join(process.env.K9_HOME, "state.db"));
+const out = {};
+try {
+  await applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: "local" }, () => {}, db);
+  let cfg = loadConfig();
+  out.afterProjectLocal = {
+    project: cfg.projects[0].cloud_test ?? null,
+    policy: repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0]),
+    rawHasLocal: readFileSync(CONFIG_PATH, "utf8").includes('cloud_test = "local"'),
+  };
+
+  await applySettingsMutation(
+    "settings_upsert_repo",
+    { project_id: "heeler", key: "app", cloud_test: "cloud" },
+    () => {},
+    db
+  );
+  cfg = loadConfig();
+  out.afterRepoCloud = {
+    repo: cfg.projects[0].repos[0].cloud_test ?? null,
+    policy: repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0]),
+  };
+
+  await applySettingsMutation(
+    "settings_upsert_repo",
+    { project_id: "heeler", key: "app", cloud_test: null },
+    () => {},
+    db
+  );
+  cfg = loadConfig();
+  out.afterRepoClear = {
+    repo: cfg.projects[0].repos[0].cloud_test ?? null,
+    policy: repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0]),
+  };
+
+  await applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: null }, () => {}, db);
+  cfg = loadConfig();
+  out.afterProjectClear = {
+    project: cfg.projects[0].cloud_test ?? null,
+    policy: repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0]),
+    rawHasCloudTest: readFileSync(CONFIG_PATH, "utf8").includes("cloud_test"),
+  };
+
+  let projectInvalidThrew = false;
+  try {
+    await applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: "bogus" }, () => {}, db);
+  } catch {
+    projectInvalidThrew = true;
+  }
+  let repoInvalidThrew = false;
+  try {
+    await applySettingsMutation("settings_upsert_repo", { project_id: "heeler", key: "app", cloud_test: "bogus" }, () => {}, db);
+  } catch {
+    repoInvalidThrew = true;
+  }
+  out.invalid = { projectInvalidThrew, repoInvalidThrew };
+  console.log(JSON.stringify(out));
+} finally {
+  db.close();
+}
+`;
+
+      const res = await runCommand([process.execPath, "-e", script], {
+        env: { ...process.env, K9_HOME: isolatedHome },
+        timeoutMs: 20_000,
+      });
+      expect(res.exitCode).toBe(0);
+      const out = JSON.parse(res.stdout.trim());
+
+      expect(out.afterProjectLocal.project).toBe("local");
+      expect(out.afterProjectLocal.policy).toMatchObject({
         effective_cloud_test: "local",
         cloud_test_source: "project",
       });
-      expect(readFileSync(CONFIG_PATH, "utf8")).toContain('cloud_test = "local"');
+      expect(out.afterProjectLocal.rawHasLocal).toBe(true);
 
-      await applySettingsMutation(
-        "settings_upsert_repo",
-        { project_id: "heeler", key: "app", cloud_test: "cloud" },
-        () => {},
-        db
-      );
-      cfg = loadConfig();
-      expect(cfg.projects[0].repos[0].cloud_test).toBe("cloud");
-      expect(repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0])).toMatchObject({
+      expect(out.afterRepoCloud.repo).toBe("cloud");
+      expect(out.afterRepoCloud.policy).toMatchObject({
         effective_cloud_test: "cloud",
         cloud_test_source: "repo",
       });
 
-      await applySettingsMutation(
-        "settings_upsert_repo",
-        { project_id: "heeler", key: "app", cloud_test: null },
-        () => {},
-        db
-      );
-      cfg = loadConfig();
-      expect(cfg.projects[0].repos[0].cloud_test).toBeUndefined();
-      expect(repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0])).toMatchObject({
+      expect(out.afterRepoClear.repo).toBeNull();
+      expect(out.afterRepoClear.policy).toMatchObject({
         effective_cloud_test: "local",
         cloud_test_source: "project",
       });
 
-      await applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: null }, () => {}, db);
-      cfg = loadConfig();
-      expect(cfg.projects[0].cloud_test).toBeUndefined();
-      expect(repoPolicy(cfg, cfg.projects[0], cfg.projects[0].repos[0])).toMatchObject({
+      expect(out.afterProjectClear.project).toBeNull();
+      expect(out.afterProjectClear.policy).toMatchObject({
         effective_cloud_test: "cloud",
         cloud_test_source: "default",
       });
-      expect(readFileSync(CONFIG_PATH, "utf8")).not.toContain("cloud_test");
+      expect(out.afterProjectClear.rawHasCloudTest).toBe(false);
 
-      await expect(
-        applySettingsMutation("settings_upsert_project", { id: "heeler", cloud_test: "bogus" }, () => {}, db)
-      ).rejects.toThrow();
-      await expect(
-        applySettingsMutation("settings_upsert_repo", { project_id: "heeler", key: "app", cloud_test: "bogus" }, () => {}, db)
-      ).rejects.toThrow();
+      expect(out.invalid).toEqual({ projectInvalidThrew: true, repoInvalidThrew: true });
     } finally {
-      db.close();
-      if (hadConfig && prevConfig !== null) {
-        writeFileSync(CONFIG_PATH, prevConfig, "utf8");
-      } else if (existsSync(CONFIG_PATH)) {
-        unlinkSync(CONFIG_PATH);
-      }
       rmSync(dir, { recursive: true, force: true });
     }
   });
