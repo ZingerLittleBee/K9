@@ -679,6 +679,15 @@ export function parseConfig(raw: string): K9Config {
   }
 
   const maxConcurrency = Math.max(1, Number(parsed.max_concurrency || 2));
+  let cloudTestMaxConcurrency: number | undefined;
+  if (root.cloud_test_max_concurrency !== undefined) {
+    const rawCloudMax = Number(root.cloud_test_max_concurrency);
+    if (Number.isInteger(rawCloudMax) && rawCloudMax >= 1) {
+      cloudTestMaxConcurrency = rawCloudMax;
+    } else {
+      problems.push("cloud_test_max_concurrency must be a positive integer; ignored");
+    }
+  }
 
   return guardInstanceConfig({
     ...(rest as unknown as K9Config),
@@ -686,6 +695,7 @@ export function parseConfig(raw: string): K9Config {
     config_layout: layout,
     config_problems: problems,
     max_concurrency: maxConcurrency,
+    ...(cloudTestMaxConcurrency !== undefined ? { cloud_test_max_concurrency: cloudTestMaxConcurrency } : {}),
     poll_interval_seconds: Math.max(15, Number(parsed.poll_interval_seconds || 120)),
     stall_timeout_minutes: Math.max(5, Number(parsed.stall_timeout_minutes || 30)),
     finished_tab_close_minutes: Math.min(1440, Math.max(5, Number(parsed.finished_tab_close_minutes || 30))),

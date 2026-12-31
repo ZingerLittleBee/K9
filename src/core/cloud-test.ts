@@ -1,16 +1,19 @@
-import { existsSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseConfig } from "./config";
 import { runCommand } from "./exec";
-import { CONFIG_PATH, expandHome } from "./paths";
+import { CONFIG_PATH, K9_HOME, expandHome } from "./paths";
 import { findProject, repoForCwd, repoPolicy } from "./projects";
-import type { RepoPolicy } from "./types";
+import type { K9Config, RepoPolicy } from "./types";
 
 export const DEFAULT_CLOUD_TEST_MODEL = "grok-4.7";
 export const DEFAULT_CLOUD_TEST_TIMEOUT_SEC = 1800;
 export const DEFAULT_CLOUD_TEST_POLL_SEC = 10;
 export const DEFAULT_CLOUD_TEST_HEARTBEAT_MS = 60_000;
+export const DEFAULT_CLOUD_TEST_MAX_CONCURRENCY = 2;
+export const DEFAULT_CLOUD_TEST_SLOT_POLL_MS = 250;
 export const WORKTREE_BRANCH_PREFIX = "cursor/cloud-agent-";
 export const CLOUD_TEST_EXIT_SENTINEL = "K9_CLOUD_TEST_EXIT";
 
@@ -19,16 +22,17 @@ export const CLOUD_TEST_USAGE = `Usage: k9 cloud-test [options] [-- <shell-cmd..
 Run a shell command in a Grok cloud agent and return its real exit code and output.
 
 Options:
-  --repo <dir>         Repository directory (default: current directory)
-  --cmd <shell-cmd>    Shell command to execute remotely
-  --model <name>       Cloud agent model (default: ${DEFAULT_CLOUD_TEST_MODEL})
-  --dirty              Allow uncommitted changes or unpushed commits (pushes temp branch)
-  --force              Run even if cloud tests are disabled for this project
-  --timeout <sec>      Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC})
-  --poll <sec>         Status polling interval in seconds (default: ${DEFAULT_CLOUD_TEST_POLL_SEC})
-  --keep-branch        Keep temporary cursor/cloud-agent-* branch on origin after run
-  --json               Print structured JSON result to stdout
-  -h, --help           Show this help message`;
+  --repo <dir>           Repository directory (default: current directory)
+  --cmd <shell-cmd>      Shell command to execute remotely
+  --model <name>         Cloud agent model (default: ${DEFAULT_CLOUD_TEST_MODEL})
+  --dirty                Allow uncommitted changes or unpushed commits (pushes temp branch)
+  --force                Run even if cloud tests are disabled for this project
+  --max-concurrency <n>  Max concurrent cloud test instances (default: ${DEFAULT_CLOUD_TEST_MAX_CONCURRENCY})
+  --timeout <sec>        Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC})
+  --poll <sec>           Status polling interval in seconds (default: ${DEFAULT_CLOUD_TEST_POLL_SEC})
+  --keep-branch          Keep temporary cursor/cloud-agent-* branch on origin after run
+  --json                 Print structured JSON result to stdout
+  -h, --help             Show this help message`;
 
 export interface CloudTestCliOptions {
   help: boolean;
@@ -37,6 +41,7 @@ export interface CloudTestCliOptions {
   model: string;
   dirty: boolean;
   force: boolean;
+  maxConcurrency?: number;
   timeoutSec: number;
   pollSec: number;
   keepBranch: boolean;
@@ -49,7 +54,10 @@ export interface CloudTestOptions {
   model?: string;
   dirty?: boolean;
   force?: boolean;
+  maxConcurrency?: number;
   configPath?: string;
+  slotsDir?: string;
+  slotPollMs?: number;
   timeoutSec?: number;
   pollSec?: number;
   keepBranch?: boolean;
@@ -135,12 +143,21 @@ function parsePositiveNumber(raw: string, flag: string): number {
   return num;
 }
 
+function parsePositiveInteger(raw: string, flag: string): number {
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1) {
+    throw new Error(`${flag} must be a positive integer, got "${raw}"`);
+  }
+  return num;
+}
+
 export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
   let repo = process.cwd();
   let cmdFromFlag: string | null = null;
   let model = DEFAULT_CLOUD_TEST_MODEL;
   let dirty = false;
   let force = false;
+  let maxConcurrency: number | undefined;
   let timeoutSec = DEFAULT_CLOUD_TEST_TIMEOUT_SEC;
   let pollSec = DEFAULT_CLOUD_TEST_POLL_SEC;
   let keepBranch = false;
@@ -179,7 +196,14 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
       json = true;
       continue;
     }
-    if (token === "--repo" || token === "--model" || token === "--timeout" || token === "--poll" || token === "--cmd") {
+    if (
+      token === "--repo" ||
+      token === "--model" ||
+      token === "--max-concurrency" ||
+      token === "--timeout" ||
+      token === "--poll" ||
+      token === "--cmd"
+    ) {
       const next = args[i + 1];
       if (next === undefined || (token !== "--cmd" && (!next || next.startsWith("--")))) {
         throw new Error(`${token} needs a value`);
@@ -192,6 +216,8 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
         if (!model) {
           throw new Error("--model cannot be empty");
         }
+      } else if (token === "--max-concurrency") {
+        maxConcurrency = parsePositiveInteger(next, "--max-concurrency");
       } else if (token === "--timeout") {
         timeoutSec = parsePositiveNumber(next, "--timeout");
       } else if (token === "--poll") {
@@ -215,6 +241,7 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
       model,
       dirty,
       force,
+      ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
       timeoutSec,
       pollSec,
       keepBranch,
@@ -240,6 +267,7 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
     model,
     dirty,
     force,
+    ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
     timeoutSec,
     pollSec,
     keepBranch,
@@ -650,29 +678,224 @@ async function deleteTempBranch(
   }
 }
 
-function loadConfiguredCloudTestPolicy(
-  repoRoot: string,
-  configPath?: string
-): { projectId: string; policy: RepoPolicy } | null {
-  const path =
-    configPath ??
-    (process.env.K9_HOME ? join(resolve(expandHome(process.env.K9_HOME)), "config.toml") : CONFIG_PATH);
+function resolveK9Home(): string {
+  return process.env.K9_HOME ? resolve(expandHome(process.env.K9_HOME)) : K9_HOME;
+}
+
+function loadBestEffortConfig(configPath?: string): K9Config | null {
+  const path = configPath ?? (process.env.K9_HOME ? join(resolveK9Home(), "config.toml") : CONFIG_PATH);
   if (!existsSync(path)) {
     return null;
   }
   try {
-    const config = parseConfig(readFileSync(path, "utf8"));
-    const repo = repoForCwd(config, repoRoot);
-    if (!repo) {
-      return null;
-    }
-    const project = findProject(config, repo.project_id);
-    return {
-      projectId: repo.project_id,
-      policy: repoPolicy(config, project, repo),
-    };
+    return parseConfig(readFileSync(path, "utf8"));
   } catch {
     return null;
+  }
+}
+
+function configuredPolicyForRepo(
+  config: K9Config | null,
+  repoRoot: string
+): { projectId: string; policy: RepoPolicy } | null {
+  if (!config) {
+    return null;
+  }
+  const repo = repoForCwd(config, repoRoot);
+  if (!repo) {
+    return null;
+  }
+  const project = findProject(config, repo.project_id);
+  return {
+    projectId: repo.project_id,
+    policy: repoPolicy(config, project, repo),
+  };
+}
+
+export function resolveCloudTestMaxConcurrency(
+  optionValue: number | undefined,
+  config: K9Config | null
+): number {
+  if (optionValue !== undefined && Number.isInteger(optionValue) && optionValue >= 1) {
+    return optionValue;
+  }
+  const envRaw = process.env.K9_CLOUD_TEST_MAX_CONCURRENCY?.trim();
+  if (envRaw) {
+    const parsed = Number(envRaw);
+    if (Number.isInteger(parsed) && parsed >= 1) {
+      return parsed;
+    }
+  }
+  if (config?.cloud_test_max_concurrency !== undefined && config.cloud_test_max_concurrency >= 1) {
+    return config.cloud_test_max_concurrency;
+  }
+  return DEFAULT_CLOUD_TEST_MAX_CONCURRENCY;
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "EPERM";
+  }
+}
+
+interface SlotLockHandle {
+  slotPath: string;
+  slotIndex: number;
+  release: () => void;
+}
+
+interface SlotAcquireOptions {
+  slotsDir: string;
+  maxConcurrency: number;
+  repoRoot: string;
+  cmd: string;
+  startedAt: number;
+  deadline: number;
+  heartbeatMs: number;
+  slotPollMs: number;
+  signal?: AbortSignal;
+  emitStderr: (line: string) => void;
+}
+
+function tryAcquireSingleSlot(slotPath: string, payloadJson: string, token: string): boolean {
+  const attemptWrite = (): boolean => {
+    try {
+      writeFileSync(slotPath, payloadJson, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        return false;
+      }
+      throw err;
+    }
+  };
+
+  if (attemptWrite()) {
+    return true;
+  }
+
+  let raw: string;
+  let ageMs = 0;
+  try {
+    const stat = statSync(slotPath);
+    ageMs = Date.now() - stat.mtimeMs;
+    raw = readFileSync(slotPath, "utf8");
+  } catch {
+    return attemptWrite();
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const obj = JSON.parse(raw);
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      parsed = obj as Record<string, unknown>;
+    }
+  } catch {}
+
+  const staleByPid =
+    parsed !== null && typeof parsed.pid === "number" && Number.isInteger(parsed.pid) && !isPidAlive(parsed.pid);
+  const staleCorrupt = parsed === null && ageMs > 5_000;
+  if (!staleByPid && !staleCorrupt) {
+    return false;
+  }
+
+  try {
+    const currentRaw = readFileSync(slotPath, "utf8");
+    if (currentRaw !== raw) {
+      return false;
+    }
+    unlinkSync(slotPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      return false;
+    }
+  }
+  const acquired = attemptWrite();
+  if (!acquired) {
+    return false;
+  }
+  try {
+    return readFileSync(slotPath, "utf8").includes(token);
+  } catch {
+    return false;
+  }
+}
+
+async function acquireCloudTestSlot(
+  opts: SlotAcquireOptions
+): Promise<{ ok: true; handle: SlotLockHandle } | { ok: false; reason: "TIMEOUT" | "ABORTED" }> {
+  mkdirSync(opts.slotsDir, { recursive: true });
+  const token = randomUUID();
+  const payloadJson = JSON.stringify({
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    repo: opts.repoRoot,
+    cmd: opts.cmd,
+    token,
+  });
+
+  const makeHandle = (slotPath: string, slotIndex: number): SlotLockHandle => {
+    let released = false;
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      process.off("exit", onExit);
+      try {
+        const current = readFileSync(slotPath, "utf8");
+        if (current.includes(token)) {
+          unlinkSync(slotPath);
+        }
+      } catch {}
+    };
+    const onExit = () => release();
+    process.on("exit", onExit);
+    return { slotPath, slotIndex, release };
+  };
+
+  let notifiedWaiting = false;
+  let lastHeartbeatAt = opts.startedAt;
+
+  while (true) {
+    if (opts.signal?.aborted) {
+      return { ok: false, reason: "ABORTED" };
+    }
+
+    for (let slotIndex = 1; slotIndex <= opts.maxConcurrency; slotIndex++) {
+      const slotPath = join(opts.slotsDir, `slot-${slotIndex}.lock`);
+      if (tryAcquireSingleSlot(slotPath, payloadJson, token)) {
+        return { ok: true, handle: makeHandle(slotPath, slotIndex) };
+      }
+    }
+
+    const now = Date.now();
+    if (now >= opts.deadline) {
+      return { ok: false, reason: "TIMEOUT" };
+    }
+
+    if (!notifiedWaiting) {
+      opts.emitStderr(`k9 cloud-test: all ${opts.maxConcurrency} cloud slot(s) busy; waiting...`);
+      notifiedWaiting = true;
+      lastHeartbeatAt = now;
+    } else if (now - lastHeartbeatAt >= opts.heartbeatMs) {
+      const elapsedSec = Math.floor((now - opts.startedAt) / 1000);
+      opts.emitStderr(
+        `k9 cloud-test: waiting for cloud slot (${opts.maxConcurrency}/${opts.maxConcurrency} busy, elapsed=${elapsedSec}s)...`
+      );
+      lastHeartbeatAt = now;
+    }
+
+    const nextHeartbeatAt = lastHeartbeatAt + opts.heartbeatMs;
+    const sleepUntil = Math.min(now + opts.slotPollMs, nextHeartbeatAt, opts.deadline);
+    await sleepAbortable(Math.max(1, sleepUntil - Date.now()), opts.signal);
   }
 }
 
@@ -686,6 +909,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
   const pollSec = options.pollSec ?? DEFAULT_CLOUD_TEST_POLL_SEC;
   const keepBranch = Boolean(options.keepBranch);
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_CLOUD_TEST_HEARTBEAT_MS;
+  const slotPollMs = options.slotPollMs ?? DEFAULT_CLOUD_TEST_SLOT_POLL_MS;
   const emitStderr = options.onStderr ?? ((line: string) => process.stderr.write(`${line}\n`));
 
   const gitState = await inspectGitRepo(repoDir);
@@ -704,8 +928,9 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     };
   }
 
+  const config = loadBestEffortConfig(options.configPath);
   if (!force) {
-    const configured = loadConfiguredCloudTestPolicy(gitState.repoRoot, options.configPath);
+    const configured = configuredPolicyForRepo(config, gitState.repoRoot);
     if (configured && configured.policy.effective_cloud_test !== "cloud") {
       return {
         ok: false,
@@ -746,65 +971,112 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     };
   }
 
-  const grokBin = resolveGrokBin(options.grokBin);
-  const prompt = buildCloudTestPrompt(options.cmd);
-  const shouldPush = dirty && gitState.unpushed;
-  const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
-  if (shouldPush) {
-    sendArgs.push("--push");
-  }
-  sendArgs.push("-m", prompt);
-
-  const sendRes = await runCommand([grokBin, ...sendArgs], {
-    cwd: gitState.repoRoot,
-    timeoutMs: 120_000,
-  });
-  if (sendRes.exitCode !== 0) {
-    return {
-      ok: false,
-      exitCode: 1,
-      bcId: null,
-      url: null,
-      status: "SEND_FAILED",
-      durationMs: Date.now() - startedAt,
-      branch: gitState.branch,
-      worktreeBranch: null,
-      output: "",
-      error: `grok cloud send failed (exit ${sendRes.exitCode}): ${sendRes.stderr.trim() || sendRes.stdout.trim() || "unknown error"}`,
-    };
-  }
-
-  const sent = parseSendResponse(sendRes.stdout);
-  if (!sent) {
-    return {
-      ok: false,
-      exitCode: 1,
-      bcId: null,
-      url: null,
-      status: "SEND_FAILED",
-      durationMs: Date.now() - startedAt,
-      branch: gitState.branch,
-      worktreeBranch: null,
-      output: "",
-      error: `Failed to parse grok cloud send JSON output: ${sendRes.stdout.trim().slice(0, 400)}`,
-    };
-  }
-
-  const bcId = sent.bcId;
-  const url = sent.url;
-  const branch = sent.branch ?? gitState.branch;
-  const worktreeBranch = sent.worktreeBranch;
-
-  emitStderr(`[k9 cloud-test] Started ${bcId}${url ? ` (${url})` : ""}`);
-
+  const maxConcurrency = resolveCloudTestMaxConcurrency(options.maxConcurrency, config);
+  const slotsDir = options.slotsDir ?? join(resolveK9Home(), "runtime", "cloud-test-slots");
   const timeoutMs = timeoutSec * 1000;
-  const pollMs = pollSec * 1000;
   const deadline = startedAt + timeoutMs;
-  let lastHeartbeatAt = startedAt;
-  let currentStatus = "RUNNING";
-  let consecutivePollErrors = 0;
+
+  const slotResult = await acquireCloudTestSlot({
+    slotsDir,
+    maxConcurrency,
+    repoRoot: gitState.repoRoot,
+    cmd: options.cmd,
+    startedAt,
+    deadline,
+    heartbeatMs,
+    slotPollMs,
+    signal: options.signal,
+    emitStderr,
+  });
+  if (!slotResult.ok) {
+    if (slotResult.reason === "ABORTED") {
+      return {
+        ok: false,
+        exitCode: 130,
+        bcId: null,
+        url: null,
+        status: "ABORTED",
+        durationMs: Date.now() - startedAt,
+        branch: gitState.branch,
+        worktreeBranch: null,
+        output: "",
+        error: "Cloud test interrupted while waiting for a free cloud slot",
+      };
+    }
+    return {
+      ok: false,
+      exitCode: 124,
+      bcId: null,
+      url: null,
+      status: "TIMEOUT",
+      durationMs: Date.now() - startedAt,
+      branch: gitState.branch,
+      worktreeBranch: null,
+      output: "",
+      error: `Timed out after ${timeoutSec}s waiting for a free cloud test slot (max concurrency: ${maxConcurrency})`,
+    };
+  }
+
+  const slotHandle = slotResult.handle;
+  let worktreeBranch: string | null = null;
 
   try {
+    const grokBin = resolveGrokBin(options.grokBin);
+    const prompt = buildCloudTestPrompt(options.cmd);
+    const shouldPush = dirty && gitState.unpushed;
+    const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
+    if (shouldPush) {
+      sendArgs.push("--push");
+    }
+    sendArgs.push("-m", prompt);
+
+    const sendRes = await runCommand([grokBin, ...sendArgs], {
+      cwd: gitState.repoRoot,
+      timeoutMs: 120_000,
+    });
+    if (sendRes.exitCode !== 0) {
+      return {
+        ok: false,
+        exitCode: 1,
+        bcId: null,
+        url: null,
+        status: "SEND_FAILED",
+        durationMs: Date.now() - startedAt,
+        branch: gitState.branch,
+        worktreeBranch: null,
+        output: "",
+        error: `grok cloud send failed (exit ${sendRes.exitCode}): ${sendRes.stderr.trim() || sendRes.stdout.trim() || "unknown error"}`,
+      };
+    }
+
+    const sent = parseSendResponse(sendRes.stdout);
+    if (!sent) {
+      return {
+        ok: false,
+        exitCode: 1,
+        bcId: null,
+        url: null,
+        status: "SEND_FAILED",
+        durationMs: Date.now() - startedAt,
+        branch: gitState.branch,
+        worktreeBranch: null,
+        output: "",
+        error: `Failed to parse grok cloud send JSON output: ${sendRes.stdout.trim().slice(0, 400)}`,
+      };
+    }
+
+    const bcId = sent.bcId;
+    const url = sent.url;
+    const branch = sent.branch ?? gitState.branch;
+    worktreeBranch = sent.worktreeBranch;
+
+    emitStderr(`[k9 cloud-test] Started ${bcId}${url ? ` (${url})` : ""}`);
+
+    const pollMs = pollSec * 1000;
+    let lastHeartbeatAt = startedAt;
+    let currentStatus = "RUNNING";
+    let consecutivePollErrors = 0;
+
     while (true) {
       if (options.signal?.aborted) {
         return {
@@ -994,8 +1266,12 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
       output: parsed.output,
     };
   } finally {
-    if (!keepBranch && worktreeBranch && worktreeBranch.startsWith(WORKTREE_BRANCH_PREFIX)) {
-      await deleteTempBranch(gitState.repoRoot, worktreeBranch, emitStderr);
+    try {
+      if (!keepBranch && worktreeBranch && worktreeBranch.startsWith(WORKTREE_BRANCH_PREFIX)) {
+        await deleteTempBranch(gitState.repoRoot, worktreeBranch, emitStderr);
+      }
+    } finally {
+      slotHandle.release();
     }
   }
 }

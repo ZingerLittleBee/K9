@@ -122,7 +122,7 @@ Usage:
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
   k9 cache base-app --repo PATH --base REF [--sim-destination DEST | --udid UDID] [--scheme NAME]
                                   Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
-  k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--force] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
+  k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--force] [--max-concurrency N] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
                                   Run a shell command in a Grok cloud agent and return its exit code and output
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
@@ -931,6 +931,7 @@ async function main(): Promise<void> {
         model: parsed.model,
         dirty: parsed.dirty,
         force: parsed.force,
+        maxConcurrency: parsed.maxConcurrency,
         timeoutSec: parsed.timeoutSec,
         pollSec: parsed.pollSec,
         keepBranch: parsed.keepBranch,

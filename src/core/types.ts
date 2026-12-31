@@ -308,6 +308,7 @@ export interface K9Config {
   config_layout: ConfigLayout;
   config_problems: string[];
   max_concurrency: number;
+  cloud_test_max_concurrency?: number;
   poll_interval_seconds: number;
   stall_timeout_minutes: number;
   finished_tab_close_minutes: number;

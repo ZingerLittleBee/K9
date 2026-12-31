@@ -1,8 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCloudTestArgs, runCloudTest } from "../src/core/cloud-test";
+import {
+  DEFAULT_CLOUD_TEST_MAX_CONCURRENCY,
+  parseCloudTestArgs,
+  resolveCloudTestMaxConcurrency,
+  runCloudTest,
+} from "../src/core/cloud-test";
 import { parseConfig } from "../src/core/config";
 import { runCommand } from "../src/core/exec";
 import { renderProjectContext, repoPolicy, scopeConfig, summarizeProjects } from "../src/core/projects";
@@ -543,6 +548,209 @@ try {
       expect(out.afterProjectClear.rawHasCloudTest).toBe(false);
 
       expect(out.invalid).toEqual({ projectInvalidThrew: true, repoInvalidThrew: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function createConcurrencyTrackingMockGrok(
+  baseDir: string,
+  holdMs: number
+): { binPath: string; activeDir: string; peakPath: string } {
+  const activeDir = join(baseDir, "active");
+  const peakPath = join(baseDir, "peak.txt");
+  const binPath = join(baseDir, "mock-grok-concurrency");
+  mkdirSync(activeDir, { recursive: true });
+  writeFileSync(peakPath, "0", "utf8");
+
+  const script = `#!${process.execPath}
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const activeDir = ${JSON.stringify(activeDir)};
+const peakPath = ${JSON.stringify(peakPath)};
+const holdMs = ${holdMs};
+const args = process.argv.slice(2);
+
+if (args[0] === "--trust" && args[1] === "cloud" && args[2] === "send") {
+  const bcId = "bc-" + process.pid + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  writeFileSync(join(activeDir, bcId), String(Date.now()), "utf8");
+  const activeCount = readdirSync(activeDir).length;
+  const prevPeak = Number(readFileSync(peakPath, "utf8").trim()) || 0;
+  if (activeCount > prevPeak) {
+    writeFileSync(peakPath, String(activeCount), "utf8");
+  }
+  console.log(JSON.stringify({ bcId, url: "https://cursor.com/agents/" + bcId, branch: "main", worktreeBranch: null }));
+  process.exit(0);
+}
+
+if (args[0] === "cloud" && args[1] === "get") {
+  const bcId = args[2];
+  const marker = join(activeDir, bcId);
+  const started = existsSync(marker) ? Number(readFileSync(marker, "utf8").trim()) || 0 : 0;
+  const status = Date.now() - started >= holdMs ? "FINISHED" : "RUNNING";
+  console.log(JSON.stringify({ bcId, status }));
+  process.exit(0);
+}
+
+if (args[0] === "cloud" && args[1] === "transcript") {
+  const bcId = args[2];
+  try {
+    unlinkSync(join(activeDir, bcId));
+  } catch {}
+  console.log(JSON.stringify({
+    role: "tool",
+    message: {
+      content: [{
+        type: "text",
+        text: JSON.stringify({
+          tool_name: "run_terminal_cmd",
+          tool_result: {
+            resultType: "runTerminalCommandV2Result",
+            value: { exitCode: 0, output: "ok\\nK9_CLOUD_TEST_EXIT=0\\n" }
+          }
+        })
+      }]
+    }
+  }));
+  process.exit(0);
+}
+process.exit(1);
+`;
+  writeFileSync(binPath, script, "utf8");
+  chmodSync(binPath, 0o755);
+  return { binPath, activeDir, peakPath };
+}
+
+describe("k9 cloud-test concurrency slot gate", () => {
+  test("resolves maxConcurrency precedence (CLI > env > config > default 2)", () => {
+    const prevEnv = process.env.K9_CLOUD_TEST_MAX_CONCURRENCY;
+    try {
+      delete process.env.K9_CLOUD_TEST_MAX_CONCURRENCY;
+      const cfg = parseConfig("cloud_test_max_concurrency = 4\n");
+      expect(DEFAULT_CLOUD_TEST_MAX_CONCURRENCY).toBe(2);
+      expect(resolveCloudTestMaxConcurrency(undefined, null)).toBe(2);
+      expect(resolveCloudTestMaxConcurrency(undefined, cfg)).toBe(4);
+      process.env.K9_CLOUD_TEST_MAX_CONCURRENCY = "3";
+      expect(resolveCloudTestMaxConcurrency(undefined, cfg)).toBe(3);
+      expect(resolveCloudTestMaxConcurrency(5, cfg)).toBe(5);
+      expect(parseCloudTestArgs(["--max-concurrency", "3", "--cmd", "echo ok"]).maxConcurrency).toBe(3);
+      expect(() => parseCloudTestArgs(["--max-concurrency", "0", "--cmd", "echo ok"])).toThrow();
+      expect(() => parseCloudTestArgs(["--max-concurrency", "1.5", "--cmd", "echo ok"])).toThrow();
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.K9_CLOUD_TEST_MAX_CONCURRENCY;
+      } else {
+        process.env.K9_CLOUD_TEST_MAX_CONCURRENCY = prevEnv;
+      }
+    }
+  });
+
+  test("caps 3 concurrent cloud runs at 2 slots, emits wait notice, and cleans up lockfiles", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "k9-cloud-slots-"));
+    try {
+      const { repoDir } = await createRepoWithOrigin(dir, "slots-repo");
+      const { binPath, peakPath } = createConcurrencyTrackingMockGrok(dir, 180);
+      const slotsDir = join(dir, "runtime", "cloud-test-slots");
+      const missingCfg = join(dir, "no-config.toml");
+      const allStderr: string[] = [];
+
+      const runs = [1, 2, 3].map((idx) =>
+        runCloudTest({
+          repo: repoDir,
+          cmd: `echo run-${idx}`,
+          maxConcurrency: 2,
+          configPath: missingCfg,
+          slotsDir,
+          slotPollMs: 15,
+          pollSec: 0.02,
+          timeoutSec: 15,
+          grokBin: binPath,
+          onStderr: (line) => allStderr.push(line),
+        })
+      );
+
+      const results = await Promise.all(runs);
+      for (const res of results) {
+        expect(res.ok).toBe(true);
+        expect(res.exitCode).toBe(0);
+      }
+
+      const peak = Number(readFileSync(peakPath, "utf8").trim());
+      expect(peak).toBe(2);
+      expect(allStderr.some((line) => line.includes("k9 cloud-test: all 2 cloud slot(s) busy; waiting..."))).toBe(true);
+      expect(readdirSync(slotsDir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reclaims stale lockfiles with dead PIDs immediately and times out with heartbeat when live slots stay busy", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "k9-cloud-stale-"));
+    try {
+      const { repoDir } = await createRepoWithOrigin(dir, "stale-repo");
+      const { binPath } = createPassingMockGrok(dir);
+      const slotsDir = join(dir, "runtime", "cloud-test-slots");
+      const missingCfg = join(dir, "no-config.toml");
+      mkdirSync(slotsDir, { recursive: true });
+
+      const deadProc = Bun.spawn([process.execPath, "-e", "process.exit(0)"], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      await deadProc.exited;
+      const deadPid = deadProc.pid;
+
+      for (const slot of [1, 2]) {
+        writeFileSync(
+          join(slotsDir, `slot-${slot}.lock`),
+          JSON.stringify({ pid: deadPid, startedAt: new Date().toISOString(), repo: repoDir, cmd: "stale" }),
+          "utf8"
+        );
+      }
+
+      const reclaimedRes = await runCloudTest({
+        repo: repoDir,
+        cmd: "echo after-stale",
+        maxConcurrency: 2,
+        configPath: missingCfg,
+        slotsDir,
+        slotPollMs: 15,
+        pollSec: 0.01,
+        timeoutSec: 10,
+        grokBin: binPath,
+        onStderr: () => {},
+      });
+      expect(reclaimedRes.ok).toBe(true);
+      expect(reclaimedRes.exitCode).toBe(0);
+
+      for (const slot of [1, 2]) {
+        writeFileSync(
+          join(slotsDir, `slot-${slot}.lock`),
+          JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), repo: repoDir, cmd: "busy" }),
+          "utf8"
+        );
+      }
+
+      const waitStderr: string[] = [];
+      const timeoutRes = await runCloudTest({
+        repo: repoDir,
+        cmd: "echo blocked",
+        maxConcurrency: 2,
+        configPath: missingCfg,
+        slotsDir,
+        slotPollMs: 15,
+        heartbeatMs: 30,
+        timeoutSec: 0.1,
+        grokBin: binPath,
+        onStderr: (line) => waitStderr.push(line),
+      });
+      expect(timeoutRes.ok).toBe(false);
+      expect(timeoutRes.exitCode).toBe(124);
+      expect(timeoutRes.status).toBe("TIMEOUT");
+      expect(waitStderr.some((line) => line.includes("k9 cloud-test: all 2 cloud slot(s) busy; waiting..."))).toBe(true);
+      expect(waitStderr.some((line) => line.includes("waiting for cloud slot (2/2 busy"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
