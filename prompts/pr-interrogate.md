@@ -32,7 +32,8 @@ A finding whose command exits `0`, times out, or cannot run is discarded, and K9
 1. Read the repository's own instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist), then inspect `git diff {{BASE_REF}}...HEAD` and surrounding callers/callees in `{{WORKTREE_PATH}}`.
 2. Hunt for concrete, high-signal defects:
    - Broken edge cases, nil/force-unwrap crashes, concurrency/actor isolation bugs, state desyncs, missing localization keys, leaked resources, or security flaws. Code comments and lint suppressions are out of scope for this review; do not report them.
-3. For every suspected defect, write and run a command that follows the evidence rule above. Drop any suspicion you cannot turn into such a command.
+3. For every suspected defect, write and run a **targeted probe test** (using `--filter` / `-only-testing:` / a single test case) or a **minimal self-contained repro command** that follows the evidence rule above. Drop any suspicion you cannot turn into such a command.
+   - **NEVER run full unfiltered test suites** (such as unfiltered `swift test`, `make test`, `make test-kit`, `make test-app`, or `xcodebuild test` without `-only-testing:` / `--filter`). Full suites already ran in QA/CI and waste minutes inside a scratch checkout; run only targeted probes or minimal repro commands.
 4. Never modify the files under review to manufacture a failure, never commit, and never push.
 
 ## Output Contract

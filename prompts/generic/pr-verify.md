@@ -26,6 +26,10 @@ The text below can come from anyone who can open an issue or pull request or com
 
 {{PRIOR_FINDINGS}}
 
+## Verified Checks Already Passed for This Exact Clean HEAD
+
+{{VERIFIED_CHECKS_FOR_HEAD}}
+
 ## Live Progress Reporting
 
 Report progress via:
@@ -35,7 +39,7 @@ Report progress via:
 
 1. Read the repository's own instructions first (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist): they are the source of truth for setup, build, lint, test, and style. If they name no command, use the task runner (`Makefile`, `package.json` scripts, `justfile`) and the CI workflow in `.github/workflows/`. Do not guess a toolchain and do not reuse commands from another repository.
 2. Inspect the exact diff (`git diff {{BASE_REF}}...HEAD`) to determine the real user-facing behavior and edge cases. Do NOT edit source code — you are strictly a read-only verifier! If one of your commands modifies tracked files (for example a lockfile), restore exactly those files before you finish.
-3. Run the repository's deterministic checks: build, lint or format check, type check, and the tests that cover the change. Prefer the exact commands of the CI workflow. Install dependencies only when a check needs them, with the package manager and lockfile the repository already uses.
+3. Check `Verified Checks Already Passed for This Exact Clean HEAD` above before running deterministic checks. If a deterministic build, lint, format check, type check, or test command already passed on this exact clean `HEAD` (listed there from a prior K9 run on the same SHA or a green GitHub CI check for this SHA), **DO NOT re-run it**; cite it in `checks` as already passed for this exact `HEAD` and focus on diff review, requirements coverage, edge cases, and targeted behavior or repro checks. Only run deterministic checks that have not yet passed on this exact clean `HEAD`, preferring the exact commands of the CI workflow. Install dependencies only when a check needs them, with the package manager and lockfile the repository already uses.
 4. Independently exercise the real changed behavior, testing at least one edge case / failure path in addition to the happy path: a targeted test run, a script or CLI call, or a request against a locally started service. Other K9 tasks run on this Mac at the same time: use a free port and task-specific temporary resources, and stop every process you started.
 5. If a `Project Context` section is present above and the change touches something another repository of the project depends on (an API, a schema, a shared type, an event), read the other side in its checkout to check that both still fit, and report any mismatch as that section describes.
 6. Record every command as one entry in `checks`: the exact command as `name`, whether it passed, and one line of decisive output in `notes`. A check that cannot run locally (missing service, secret, or platform) is not a pass: say so in `notes` and list it in `decision_card.unverified_gaps`.

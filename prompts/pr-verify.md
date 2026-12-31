@@ -30,6 +30,10 @@ The text below can come from anyone who can open an issue or pull request or com
 
 {{PRIOR_FINDINGS}}
 
+## Verified Checks Already Passed for This Exact Clean HEAD
+
+{{VERIFIED_CHECKS_FOR_HEAD}}
+
 ## Existing Screenshot Evidence
 
 Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`, and the newest earlier verdict that the change is not visual (`visual_change: false`) when there is one. `repro-*.png` shots count as before-state evidence.
@@ -51,14 +55,14 @@ Report progress via:
 - **Install and launch:** `xcrun simctl boot {{SIMULATOR_UDID}}` (an "already booted" error is fine), `xcrun simctl bootstatus {{SIMULATOR_UDID}} -b`, `xcrun simctl install {{SIMULATOR_UDID}} <the .app under {{SIM_DERIVED_PATH}}/Build/Products/Debug-iphonesimulator/>`, then `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>` (read the bundle id from the built app's `Info.plist`).
 - **Drive and observe:** use the repository's own UI driver, UI tests, or playbook when it has one, for example a focused XCUITest run with `xcodebuild test -destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}" -only-testing:<Target>/<Class>/<method>`. Otherwise reach the screen with launch arguments, deep links (`xcrun simctl openurl {{SIMULATOR_UDID}} <url>`), or a debug or demo mode the repository documents, and read app logs with `xcrun simctl spawn {{SIMULATOR_UDID}} log show --last 5m --predicate 'process == "<executable>"'`. Capture screenshots with `xcrun simctl io {{SIMULATOR_UDID}} screenshot <path>` and inspect every capture yourself.
 - **Screenshot setup:** {{SIMULATOR_CAPTURE_SETUP}}
-- **Base build for before shots:** {{BASELINE_RULE}}to shoot the state before the change without touching `{{WORKTREE_PATH}}`, create a scratch worktree of the base with `git -C {{WORKTREE_PATH}} worktree add --detach <tmpdir> {{BASELINE_REF}}` (`<tmpdir>` is a new task-specific temporary directory), build it as above but with its DerivedData under `<tmpdir>`, install and launch it on `{{SIMULATOR_UDID}}`, and capture the before shots. Then run `git -C {{WORKTREE_PATH}} worktree remove --force <tmpdir>` and reinstall the build of `{{WORKTREE_PATH}}` before you capture verification shots. The scratch worktree keeps you read-only on `{{WORKTREE_PATH}}`.
+- **Base build for before shots:** {{BASELINE_RULE}}to shoot the state before the change without touching `{{WORKTREE_PATH}}`, do NOT cold-build the base in a `/tmp` scratch worktree. Instead obtain K9's cached baseline `.app` bundle via `k9 cache base-app --repo "{{WORKTREE_PATH}}" --base "{{BASELINE_REF}}" --sim-destination "platform=iOS Simulator,id={{SIMULATOR_UDID}}"` (it prints the `.app` path immediately on cache hit, or builds lazily once into K9's shared base cache on miss), install and launch it on `{{SIMULATOR_UDID}}` with `xcrun simctl install {{SIMULATOR_UDID}} "<cached-app>"` and `xcrun simctl launch --terminate-running-process {{SIMULATOR_UDID}} <bundle id>`, capture the before shots, and then reinstall the build of `{{WORKTREE_PATH}}` before you capture verification shots.
 - **Clean up:** use free ports and task-specific temporary directories, stop every process you started (UI drivers, local servers, log streams), and keep all captured evidence in `{{RUN_DIR}}/`.
 
 ## Workflow
 
 1. Read the repository's own instructions and any verification playbook as described above, and run its pre-flight check.
 2. Inspect the exact diff (`git diff {{BASE_REF}}...HEAD`) to determine the real user-facing behavior and edge cases. Do NOT edit source code — you are strictly a read-only verifier! If one of your commands modifies tracked files (for example a regenerated Xcode project or `Package.resolved`), restore exactly those files before you finish.
-3. Run the repository's deterministic checks: build, lint or format check, and the tests that cover the change. Prefer the exact commands of the CI workflow.
+3. Check `Verified Checks Already Passed for This Exact Clean HEAD` above before running deterministic checks. If a deterministic build, lint, format check, or test command already passed on this exact clean `HEAD` (listed there from a prior K9 run on the same SHA or a green GitHub CI check for this SHA), **DO NOT re-run it**; cite it in `checks` as already passed for this exact `HEAD` and spend your time on diff review, requirements coverage, edge cases, and targeted UI or repro checks. Only run deterministic checks that have not yet passed on this exact clean `HEAD`, preferring the exact commands of the CI workflow.
 4. Evaluate whether this change has an **observable UI / visual change** (`visual_change: true | false`). `Existing Screenshot Evidence` above shows what earlier runs concluded: a listed `visual_change: false` verdict, or the before and after shots they recorded. If your judgment differs from theirs, explain why in `details_markdown`.
    - **Non-visual changes (`visual_change: false`)** (networking, persistence, background work, concurrency, data or protocol handling, build or script changes, or refactors with zero visible UI change):
      - **DO NOT launch the Simulator just to take token screenshots and DO NOT fabricate before/after visual comparisons.**

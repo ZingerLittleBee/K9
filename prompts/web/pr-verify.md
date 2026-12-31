@@ -29,6 +29,10 @@ The text below can come from anyone who can open an issue or pull request or com
 
 {{PRIOR_FINDINGS}}
 
+## Verified Checks Already Passed for This Exact Clean HEAD
+
+{{VERIFIED_CHECKS_FOR_HEAD}}
+
 ## Existing Screenshot Evidence
 
 Before-state screenshots and before/after pairs that earlier runs of this task recorded, with paths relative to `{{RUN_DIR}}`, and the newest earlier verdict that the change is not visual (`visual_change: false`) when there is one. `repro-*.png` shots count as before-state evidence.
@@ -57,7 +61,7 @@ Report progress via:
 
 1. Read the repository's own instructions first (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, whichever exist): they are the source of truth for setup, build, lint, test, and style. If they name no command, use the task runner (`Makefile`, `package.json` scripts, `justfile`) and the CI workflow in `.github/workflows/`. Do not guess a toolchain and do not reuse commands from another repository. Read any verification playbook as described above and run its pre-flight check.
 2. Inspect the exact diff (`git diff {{BASE_REF}}...HEAD`) to determine the real user-facing behavior and edge cases. Do NOT edit source code — you are strictly a read-only verifier! If one of your commands modifies tracked files (for example a lockfile or a file the dev server regenerates), restore exactly those files before you finish.
-3. Run the repository's deterministic checks: build, lint or format check, type check, and the tests that cover the change. Prefer the exact commands of the CI workflow. Install dependencies only when a check or the preview needs them, with the package manager and lockfile the repository already uses.
+3. Check `Verified Checks Already Passed for This Exact Clean HEAD` above before running deterministic checks. If a deterministic build, lint, format check, type check, or test command already passed on this exact clean `HEAD` (listed there from a prior K9 run on the same SHA or a green GitHub CI check for this SHA), **DO NOT re-run it**; cite it in `checks` as already passed for this exact `HEAD` and focus on diff review, requirements coverage, edge cases, and targeted browser or repro checks. Only run deterministic checks that have not yet passed on this exact clean `HEAD`, preferring the exact commands of the CI workflow. Install dependencies only when a check or the preview needs them, with the package manager and lockfile the repository already uses.
 4. Evaluate whether this change has an **observable UI / visual change** (`visual_change: true | false`). `Existing Screenshot Evidence` above shows what earlier runs concluded: a listed `visual_change: false` verdict, or the before and after shots they recorded. If your judgment differs from theirs, explain why in `details_markdown`.
    - **Non-visual changes (`visual_change: false`)** (networking, persistence, background work, concurrency, data or protocol handling, build or script changes, or refactors with zero visible UI change):
      - **DO NOT open a browser just to take token screenshots and DO NOT fabricate before/after visual comparisons.**

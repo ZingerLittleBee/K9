@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   utimesSync,
@@ -245,6 +246,7 @@ import type {
   PRScreenRecord,
   ProjectConfig,
   RelatedPRRecord,
+  RepoPlatform,
   RepoScopedConfig,
   RequirementCheck,
   RunKind,
@@ -1305,9 +1307,80 @@ function hasCompetingPR(task: TaskRecord): boolean {
   return isIssueTask(task) && task.status !== "archived" && task.linked_pr_number !== null;
 }
 
-async function isDocsOnlyWorktreeDiff(
+const NON_APP_IOS_PREFIXES = [
+  "docs/",
+  "docs-site/",
+  "landing/",
+  "scripts/",
+  "plugin/",
+  "relay/",
+  "adhoc-host/",
+];
+
+const APP_OR_XCODE_EXTENSIONS = [
+  ".swift",
+  ".m",
+  ".mm",
+  ".h",
+  ".c",
+  ".cpp",
+  ".storyboard",
+  ".xib",
+  ".xcstrings",
+  ".strings",
+  ".plist",
+  ".entitlements",
+];
+
+const APP_OR_XCODE_BASENAMES = new Set(["project.yml", "package.swift", "package.resolved"]);
+
+function isAppOrXcodePath(filePath: string): boolean {
+  const normalized = filePath.replace(/^\.?\//, "");
+  const lower = normalized.toLowerCase();
+  if (lower.startsWith("heeler/") || lower.startsWith("packages/")) {
+    return true;
+  }
+  if (
+    lower.includes(".xcodeproj/") ||
+    lower.includes(".xcworkspace/") ||
+    lower.includes(".xcassets/")
+  ) {
+    return true;
+  }
+  const base = posix.basename(lower);
+  if (APP_OR_XCODE_BASENAMES.has(base)) {
+    return true;
+  }
+  return APP_OR_XCODE_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+export function isNonAppOrDocsOnlyFiles(files: string[], platform: RepoPlatform = "ios"): boolean {
+  if (files.length === 0) {
+    return false;
+  }
+  const normalized = files.map((file) => file.trim().replace(/^\.?\//, "")).filter(Boolean);
+  if (normalized.length === 0) {
+    return false;
+  }
+  if (normalized.every((file) => file.toLowerCase().endsWith(".md") || file.toLowerCase().startsWith("docs/"))) {
+    return true;
+  }
+  if (platform !== "ios") {
+    return false;
+  }
+  return normalized.every((file) => {
+    if (isAppOrXcodePath(file)) {
+      return false;
+    }
+    const lower = file.toLowerCase();
+    return lower.endsWith(".md") || NON_APP_IOS_PREFIXES.some((prefix) => lower.startsWith(prefix));
+  });
+}
+
+async function isNonAppOrDocsOnlyWorktreeDiff(
   worktreePath: string | null,
-  baseRef: string
+  baseRef: string,
+  platform: RepoPlatform = "ios"
 ): Promise<boolean> {
   if (!worktreePath || !existsSync(worktreePath)) {
     return false;
@@ -1323,10 +1396,75 @@ async function isDocsOnlyWorktreeDiff(
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  if (files.length === 0) {
-    return false;
+  return isNonAppOrDocsOnlyFiles(files, platform);
+}
+
+export async function collectVerifiedChecksForHead(
+  db: K9Database,
+  task: TaskRecord,
+  worktreePath: string | null
+): Promise<string> {
+  if (!worktreePath || !existsSync(worktreePath)) {
+    return "(none)";
   }
-  return files.every((file) => file.toLowerCase().endsWith(".md"));
+  const [shaRes, statusRes] = await Promise.all([
+    runCommand(["git", "-C", worktreePath, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+      timeoutMs: 10000,
+    }),
+    runCommand(["git", "-C", worktreePath, "status", "--porcelain"], {
+      timeoutMs: 10000,
+    }),
+  ]);
+  const headSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : "";
+  const isClean = statusRes.exitCode === 0 && statusRes.stdout.trim().length === 0;
+  if (!headSha || !isClean) {
+    return "(none)";
+  }
+
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  const addLine = (key: string, line: string) => {
+    const norm = key.trim().toLowerCase();
+    if (!norm || seen.has(norm)) {
+      return;
+    }
+    seen.add(norm);
+    lines.push(line);
+  };
+
+  for (const run of db.listRuns(task.id, { status: "done" })) {
+    if (run.head_sha !== headSha || !run.result_json) {
+      continue;
+    }
+    const parsed = parseJsonSafe<RunResult | null>(run.result_json, null);
+    const checks = Array.isArray(parsed?.checks) ? parsed.checks : [];
+    for (const check of checks) {
+      if (check?.passed !== true || typeof check.name !== "string" || !check.name.trim()) {
+        continue;
+      }
+      const name = check.name.trim();
+      const notes = typeof check.notes === "string" && check.notes.trim() ? ` — ${check.notes.trim().slice(0, 160)}` : "";
+      addLine(`run:${name}`, `- [K9 run #${run.id} (${run.kind})] \`${name}\`${notes}`);
+    }
+  }
+
+  if (task.head_sha === headSha && task.ci_checks_json) {
+    const ciChecks = parseJsonSafe<CICheckItem[]>(task.ci_checks_json, []);
+    for (const item of Array.isArray(ciChecks) ? ciChecks : []) {
+      const name = typeof item?.name === "string" ? item.name.trim() : "";
+      const conclusion = (item?.conclusion || "").trim().toLowerCase();
+      const status = (item?.status || "").trim().toLowerCase();
+      if (!name || conclusion !== "success" || (status && status !== "completed")) {
+        continue;
+      }
+      addLine(`ci:${name}`, `- [GitHub CI] \`${name}\` (success)`);
+    }
+  }
+
+  if (lines.length === 0) {
+    return "(none)";
+  }
+  return [`Exact clean HEAD: \`${headSha}\``, ...lines.slice(0, 40)].join("\n").slice(0, 4000);
 }
 
 function resolveEffectiveRiskLevel(
@@ -4750,6 +4888,9 @@ async function dispatchQueuedTasksOnce(
           ? `Feature Evaluation: ${task.title}`
           : rawTargetLabel;
       const reviewed = isVerifyMode ? await requestUnderReview(config, db, task, log) : null;
+      const verifiedChecksForHead = isVerifyMode
+        ? await collectVerifiedChecksForHead(db, db.getTask(task.id) || task, agentWorktreePath)
+        : "(none)";
       const memory = prepareRunMemory(config, db, task.id, isAdhocMode && adhocSpec ? "adhoc-task.md" : templateName, log);
       const promptOptions = { ...templateFallbackReporter(task.id, run, log), memory: memory.block };
       const promptPath =
@@ -4823,6 +4964,7 @@ async function dispatchQueuedTasksOnce(
                 DECISION_AFTER_RUN_NOTE: decisionAfterRunNote(task, config.platform),
                 ORIGINAL_REQUEST: reviewed?.originalRequest ?? "(none)",
                 SCOPE_DECISIONS: reviewed?.scopeDecisions ?? "(none)",
+                VERIFIED_CHECKS_FOR_HEAD: verifiedChecksForHead,
               },
               promptOptions
             );
@@ -6585,6 +6727,10 @@ export function reportTaskProgress(
 const REPRO_TIMEOUT_SECONDS = 5 * 60;
 const REPRO_MAX_FINDINGS = 12;
 const BLOCKING_SEVERITIES = new Set(["high", "critical"]);
+
+function isBlockingInterrogateFinding(finding: InterrogateFinding): boolean {
+  return BLOCKING_SEVERITIES.has((finding.severity || "").toLowerCase());
+}
 const scratchWorktreesInUse = new Set<string>();
 const restackingTaskIds = new Set<string>();
 
@@ -6670,7 +6816,7 @@ function applyInterrogationOutcome(
   const engine = result.engine || run?.engine || config.autonomy.verifier_harness;
   const claimedCount = outcome.reproduced.length + outcome.dropped.length;
   const blocking = outcome.rerun
-    ? outcome.reproduced.some((f) => BLOCKING_SEVERITIES.has((f.severity || "").toLowerCase()))
+    ? outcome.reproduced.some(isBlockingInterrogateFinding)
     : outcome.reproduced.length > 0;
   const agentStopped =
     result.status === "failed" ||
@@ -6992,7 +7138,7 @@ function openInterrogation(db: K9Database, task: TaskRecord): RunRecord | null {
 
 function unansweredInterrogation(db: K9Database, task: TaskRecord): RunRecord | null {
   const run = openInterrogation(db, task);
-  return reproducedFindings(run).length > 0 ? run : null;
+  return reproducedFindings(run).some(isBlockingInterrogateFinding) ? run : null;
 }
 
 function collectGateFixFindings(
@@ -7019,7 +7165,7 @@ function collectGateFixFindings(
       : null;
   const interrogate = reproducedFindings(
     unansweredInterrogation(db, task) ?? findCoveringRun(db, task.id, "interrogate", change)
-  );
+  ).filter(isBlockingInterrogateFinding);
   return { slop, verifierSummary, interrogate };
 }
 
@@ -7657,9 +7803,18 @@ async function shipAfterGates(
     return;
   }
   const verified = findCoveringRun(db, task.id, "verify", change);
-  const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
+  const riskLabel = resolveEffectiveRiskLevel(task);
+  const lowRiskSkipVerify =
+    riskLabel === "low" &&
+    !(effectiveAutonomyLevel(config, task) === "autopilot" && config.autonomy.require_independent_verifier);
+  const skipHeavyGates = await isNonAppOrDocsOnlyWorktreeDiff(
+    task.worktree_path,
+    resolveBaseRef(task),
+    scoped?.platform ?? "ios"
+  );
   if (
-    (!docsOnly && !isPassingVerdict(verified?.verdict)) ||
+    (!skipHeavyGates && !lowRiskSkipVerify && !isPassingVerdict(verified?.verdict)) ||
+    verified?.verdict === "FAIL" ||
     findCoveringRun(db, task.id, "interrogate", change)?.verdict === "FAIL"
   ) {
     return;
@@ -7748,7 +7903,7 @@ function deferWhilePaused(
   return true;
 }
 
-async function continueAfterInterrogation(
+export async function continueAfterInterrogation(
   config: K9Config,
   db: K9Database,
   taskId: string,
@@ -7760,7 +7915,7 @@ async function continueAfterInterrogation(
     return;
   }
   const change = await resolveTaskChange(task);
-  if (outcome.rerun && outcome.reproduced.length > 0) {
+  if (outcome.rerun && outcome.reproduced.some(isBlockingInterrogateFinding)) {
     await queueGateFix(config, db, task.id, change, "findings", log);
     return;
   }
@@ -7779,7 +7934,7 @@ function unlaunchedImplementRequest(
   return request.agent_session ? null : { guidance: request.guidance ?? null, engine: latest.engine };
 }
 
-async function runPostRunAutonomy(
+export async function runPostRunAutonomy(
   config: K9Config,
   db: K9Database,
   taskId: string,
@@ -7846,7 +8001,13 @@ async function runPostRunAutonomy(
 
   const change = await resolveTaskChange(task);
   const verified = findCoveringRun(db, taskId, "verify", change);
-  const docsOnly = await isDocsOnlyWorktreeDiff(task.worktree_path, resolveBaseRef(task));
+  const riskLabel = resolveEffectiveRiskLevel(task, result);
+  const scopedForDiff = tryScopeConfigForTask(config, task);
+  const skipHeavyGates = await isNonAppOrDocsOnlyWorktreeDiff(
+    task.worktree_path,
+    resolveBaseRef(task),
+    scopedForDiff?.platform ?? "ios"
+  );
   const hasUnansweredFindings = unansweredInterrogation(db, task) !== null;
 
   if (runKind === "verify") {
@@ -7872,13 +8033,15 @@ async function runPostRunAutonomy(
     const wantsAutoVerify =
       config.autonomy.auto_verify_after_qa ||
       (level === "autopilot" && config.autonomy.require_independent_verifier);
-    if (wantsAutoVerify && !docsOnly && !verified?.verdict) {
+    const skipVerifyForLowRisk =
+      riskLabel === "low" && !(level === "autopilot" && config.autonomy.require_independent_verifier);
+    if (wantsAutoVerify && !skipHeavyGates && !skipVerifyForLowRisk && !verified?.verdict) {
       log(`Auto-triggering independent verification for ${taskId} after ${runKind} run`);
       recordTaskDecision(taskId, {
         phase: "autonomy",
         decision: "auto-verify-after-qa",
         why: `Triggered independent verification after ${runKind} run`,
-        evidence: `autonomy=${level} head=${(change.headSha || "").slice(0, 7)}`,
+        evidence: `autonomy=${level} risk=${riskLabel || "unknown"} head=${(change.headSha || "").slice(0, 7)}`,
         result: "queued",
       });
       await requestFollowOnRun(taskId, log, () =>
@@ -7886,13 +8049,22 @@ async function runPostRunAutonomy(
       );
       return;
     }
-    if (wantsAutoVerify && docsOnly) {
-      log(`Skipped auto-verify for ${taskId}: docs-only Markdown diff`);
+    if (wantsAutoVerify && skipHeavyGates) {
+      log(`Skipped auto-verify for ${taskId}: non-app/docs-only diff`);
       recordTaskDecision(taskId, {
         phase: "autonomy",
         decision: "auto-verify-skipped:docs-only",
-        why: "Skipped independent verification for Markdown docs-only diff",
+        why: "Skipped independent verification for docs-only or non-app diff",
         evidence: `run=${runKind}`,
+        result: "skipped",
+      });
+    } else if (wantsAutoVerify && skipVerifyForLowRisk) {
+      log(`Skipped auto-verify for ${taskId}: low risk change`);
+      recordTaskDecision(taskId, {
+        phase: "autonomy",
+        decision: "auto-verify-skipped:low-risk",
+        why: "Skipped automatic independent verification for low-risk change",
+        evidence: `run=${runKind} risk=${riskLabel}`,
         result: "skipped",
       });
     } else if (wantsAutoVerify) {
@@ -7902,12 +8074,11 @@ async function runPostRunAutonomy(
     }
   }
 
-  const riskLabel = resolveEffectiveRiskLevel(task, result);
   const cycleStartRunId = readGateFixCycle(db, taskId).startRunId;
   if (
     config.autonomy.auto_interrogate_high_risk &&
-    !docsOnly &&
-    (riskLabel === "medium" || riskLabel === "high") &&
+    !skipHeavyGates &&
+    riskLabel === "high" &&
     !findCoveringRun(db, taskId, "interrogate", change) &&
     !db.listRuns(taskId, { kind: "interrogate", status: "done" }).some((run) => run.id > cycleStartRunId)
   ) {
@@ -9772,7 +9943,8 @@ export async function refreshTaskFromGitHub(
 export async function runGC(
   cfg: K9Config,
   db: K9Database,
-  log: LogFn = () => {}
+  log: LogFn = () => {},
+  options: { cleanStaleBuilds?: boolean } = {}
 ): Promise<string[]> {
   const cleaned: string[] = [];
   const handedIssues = handedIssuesByPR(db.listTasks(true));
@@ -9851,7 +10023,132 @@ export async function runGC(
     }
   }
 
+  if (options.cleanStaleBuilds !== false) {
+    cleanupStaleWorktreeBuilds(cfg, db, { log });
+  }
   return cleaned;
+}
+
+const HEELERKIT_BUILD_REL = join("Packages", "HeelerKit", ".build");
+const STALE_BUILD_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const DEFAULT_STALE_BUILD_DAYS = 3;
+let lastStaleBuildSweepAt = 0;
+
+function removeWorktreeSwiftBuildDir(repoPath: string, worktreePath: string | null): boolean {
+  if (!worktreePath || resolve(worktreePath) === resolve(repoPath)) {
+    return false;
+  }
+  const buildDir = join(worktreePath, HEELERKIT_BUILD_REL);
+  if (!existsSync(buildDir)) {
+    return false;
+  }
+  try {
+    rmSync(buildDir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isTaskActivelyRunning(db: K9Database, task: TaskRecord): boolean {
+  if (task.status === "running" || task.status === "awaiting_input") {
+    return true;
+  }
+  return (
+    db.listRuns(task.id, { status: "running" }).length > 0 ||
+    db.listRuns(task.id, { status: "pending" }).length > 0
+  );
+}
+
+function parseIsoMs(iso: string | null | undefined): number {
+  if (!iso) {
+    return 0;
+  }
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function cleanupStaleWorktreeBuilds(
+  cfg: K9Config,
+  db: K9Database,
+  options: { staleDays?: number; nowMs?: number; log?: LogFn } = {}
+): string[] {
+  const staleDays = options.staleDays ?? DEFAULT_STALE_BUILD_DAYS;
+  const staleMs = staleDays * 24 * 60 * 60 * 1000;
+  const nowMs = options.nowMs ?? Date.now();
+  const log = options.log ?? (() => {});
+  const tasks = db.listTasks(true);
+  const removed: string[] = [];
+
+  for (const repo of listRepos(cfg)) {
+    if (!existsSync(repo.worktree_root)) {
+      continue;
+    }
+    let entries: string[];
+    try {
+      entries = readdirSync(repo.worktree_root);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const wtPath = join(repo.worktree_root, entry);
+      if (resolve(wtPath) === resolve(repo.repo_path)) {
+        continue;
+      }
+      const buildDir = join(wtPath, HEELERKIT_BUILD_REL);
+      if (!existsSync(buildDir)) {
+        continue;
+      }
+      if (scratchWorktreesInUse.has(wtPath)) {
+        continue;
+      }
+      const matchingTasks = tasks.filter(
+        (task) => Boolean(task.worktree_path) && sameRealPath(task.worktree_path!, wtPath)
+      );
+      if (matchingTasks.some((task) => isTaskActivelyRunning(db, task))) {
+        continue;
+      }
+      const hasNonArchivedTask = matchingTasks.some((task) => task.status !== "archived");
+      const allArchived = matchingTasks.length > 0 && !hasNonArchivedTask;
+      let shouldRemove = allArchived;
+      if (!shouldRemove) {
+        let lastActiveMs = 0;
+        try {
+          lastActiveMs = Math.max(lastActiveMs, statSync(buildDir).mtimeMs);
+        } catch {}
+        for (const task of matchingTasks) {
+          lastActiveMs = Math.max(
+            lastActiveMs,
+            parseIsoMs(task.last_activity_at),
+            parseIsoMs(task.updated_at),
+            parseIsoMs(task.finished_at)
+          );
+          const latestRun = db.listRuns(task.id)[0];
+          if (latestRun) {
+            lastActiveMs = Math.max(
+              lastActiveMs,
+              parseIsoMs(latestRun.finished_at),
+              parseIsoMs(latestRun.started_at),
+              parseIsoMs(latestRun.created_at)
+            );
+          }
+        }
+        if (lastActiveMs > 0 && nowMs - lastActiveMs > staleMs) {
+          shouldRemove = true;
+        }
+      }
+      if (!shouldRemove) {
+        continue;
+      }
+      try {
+        rmSync(buildDir, { recursive: true, force: true });
+        removed.push(buildDir);
+        log(`Cleaned stale SwiftPM build directory: ${buildDir}`);
+      } catch {}
+    }
+  }
+
+  return removed;
 }
 
 async function adoptSelfPRHead(
@@ -10551,7 +10848,12 @@ export async function runTick(
   await sweepScratchWorktrees(config, db, log);
   await checkActiveCIFixLoops(config, db, log);
   await checkArmedAutoMerges(config, db, log);
-  await runGC(config, db, log);
+  await runGC(config, db, log, { cleanStaleBuilds: false });
+  const nowMs = Date.now();
+  if (nowMs - lastStaleBuildSweepAt >= STALE_BUILD_SWEEP_INTERVAL_MS) {
+    lastStaleBuildSweepAt = nowMs;
+    cleanupStaleWorktreeBuilds(config, db, { nowMs, log });
+  }
   await pollGitHubNewItems(config, db, log);
   await catchUpResumedProjects(config, db, log);
   await refreshRelatedPRs(config, db, log);
@@ -12359,11 +12661,13 @@ async function cleanupAndArchiveTask(
       }
     } else if (
       current.worktree_path &&
-      resolve(current.worktree_path) !== resolve(config.repo_path) &&
-      isPathInsideWorktreeRoot(config.worktree_root, current.worktree_path)
+      resolve(current.worktree_path) !== resolve(config.repo_path)
     ) {
-      await removeWorktree(config.repo_path, current.worktree_path, current.branch_name);
-      removedWorktree = true;
+      removeWorktreeSwiftBuildDir(config.repo_path, current.worktree_path);
+      if (isPathInsideWorktreeRoot(config.worktree_root, current.worktree_path)) {
+        await removeWorktree(config.repo_path, current.worktree_path, current.branch_name);
+        removedWorktree = true;
+      }
     }
 
     const nowIso = new Date().toISOString();

@@ -386,6 +386,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN eval_auto_pr INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE simulator_leases ADD COLUMN family TEXT",
       "ALTER TABLE simulator_leases ADD COLUMN released_at TEXT",
+      "ALTER TABLE simulator_leases ADD COLUMN last_task_id TEXT",
       "ALTER TABLE tasks ADD COLUMN repo_key TEXT",
       "ALTER TABLE tasks ADD COLUMN related_prs_json TEXT",
       "ALTER TABLE tasks ADD COLUMN accepted_head_sha TEXT",
@@ -479,6 +480,7 @@ export class K9Database {
       }
     }
     this.assertColumn("simulator_leases", "released_at");
+    this.assertColumn("simulator_leases", "last_task_id");
 
     this.db.exec(`
       UPDATE tasks
@@ -1765,6 +1767,46 @@ export class K9Database {
     return row.count;
   }
 
+  private preferredSimulatorUdidsForTask(taskId: string): string[] {
+    const preferred: string[] = [];
+    const seen = new Set<string>();
+    const add = (udid: unknown) => {
+      if (typeof udid !== "string") {
+        return;
+      }
+      const trimmed = udid.trim();
+      if (trimmed && trimmed !== "NONE" && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        preferred.push(trimmed);
+      }
+    };
+
+    const taskRow = this.db
+      .query("SELECT simulator_udid FROM tasks WHERE id = ?")
+      .get(taskId) as { simulator_udid: string | null } | null;
+    add(taskRow?.simulator_udid);
+
+    const lastLease = this.db
+      .query("SELECT udid FROM simulator_leases WHERE last_task_id = ? ORDER BY released_at DESC LIMIT 1")
+      .get(taskId) as { udid: string } | null;
+    add(lastLease?.udid);
+
+    const recentRuns = this.db
+      .query("SELECT result_json FROM runs WHERE task_id = ? AND result_json IS NOT NULL ORDER BY id DESC LIMIT 10")
+      .all(taskId) as Array<{ result_json: string | null }>;
+    for (const row of recentRuns) {
+      if (!row.result_json) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(row.result_json) as { simulator_udid?: unknown };
+        add(parsed.simulator_udid);
+      } catch {}
+    }
+
+    return preferred;
+  }
+
   acquireSimulator(taskId: string, family: SimulatorFamily, maxInUse = Infinity): SimulatorLease | null {
     const existing = this.db
       .query("SELECT * FROM simulator_leases WHERE task_id = ?")
@@ -1775,19 +1817,31 @@ export class K9Database {
     if (this.countLeasedSimulators() >= maxInUse) {
       return null;
     }
-    const free = this.db
-      .query("SELECT * FROM simulator_leases WHERE task_id IS NULL AND family = ? ORDER BY name ASC LIMIT 1")
-      .get(family) as SimulatorLease | null;
-    if (!free) {
+    let chosen: SimulatorLease | null = null;
+    for (const preferredUdid of this.preferredSimulatorUdidsForTask(taskId)) {
+      const candidate = this.db
+        .query("SELECT * FROM simulator_leases WHERE udid = ? AND task_id IS NULL AND family = ? LIMIT 1")
+        .get(preferredUdid, family) as SimulatorLease | null;
+      if (candidate) {
+        chosen = candidate;
+        break;
+      }
+    }
+    if (!chosen) {
+      chosen = this.db
+        .query("SELECT * FROM simulator_leases WHERE task_id IS NULL AND family = ? ORDER BY name ASC LIMIT 1")
+        .get(family) as SimulatorLease | null;
+    }
+    if (!chosen) {
       return null;
     }
     const now = new Date().toISOString();
     this.db
-      .query("UPDATE simulator_leases SET task_id = ?, leased_at = ? WHERE udid = ? AND task_id IS NULL")
-      .run(taskId, now, free.udid);
+      .query("UPDATE simulator_leases SET task_id = ?, last_task_id = ?, leased_at = ? WHERE udid = ? AND task_id IS NULL")
+      .run(taskId, taskId, now, chosen.udid);
     return this.db
       .query("SELECT * FROM simulator_leases WHERE udid = ?")
-      .get(free.udid) as SimulatorLease | null;
+      .get(chosen.udid) as SimulatorLease | null;
   }
 
   releaseSimulator(taskId: string): void {
