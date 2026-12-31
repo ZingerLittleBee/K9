@@ -171,4 +171,121 @@ platform = "ios"
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("cleanupStaleWorktreeBuilds cleans stale open PR builds despite recent updated_at or finished_at", () => {
+    const dir = mkdtempSync(join(tmpdir(), "k9-stale-build-poll-"));
+    const repoDir = join(dir, "repo");
+    const wtRoot = join(dir, "worktrees");
+    const db = new K9Database(join(dir, "state.db"));
+    try {
+      mkdirSync(repoDir, { recursive: true });
+      mkdirSync(wtRoot, { recursive: true });
+      const makeBuild = (root: string, ageDays: number): string => {
+        const buildDir = join(root, "Packages", "HeelerKit", ".build");
+        mkdirSync(buildDir, { recursive: true });
+        writeFileSync(join(buildDir, "marker"), "x", "utf8");
+        const ts = new Date(Date.now() - ageDays * 24 * 60 * 60 * 1000);
+        utimesSync(buildDir, ts, ts);
+        return buildDir;
+      };
+
+      const oldIso = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+      const recentIso = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const rawDb = db as unknown as { db: { query: (sql: string) => { run: (...args: unknown[]) => void } } };
+
+      const polledWt = join(wtRoot, "pr-10");
+      const polledBuild = makeBuild(polledWt, 5);
+      const polledTask = db.upsertTask({
+        id: "pr-10",
+        repo_key: "heeler",
+        base_branch: "main",
+        kind: "pr",
+        number: 10,
+        title: "Polled idle PR",
+        url: "https://github.com/org/heeler/pull/10",
+        author: "a",
+        status: "needs_decision",
+      });
+      db.updateTask(polledTask.id, {
+        worktree_path: polledWt,
+        last_activity_at: oldIso,
+        finished_at: recentIso,
+      });
+      const oldRun = db.createRun({
+        task_id: polledTask.id,
+        kind: "default",
+        requested_by: "system",
+        engine: "claude",
+      });
+      rawDb.db
+        .query("UPDATE runs SET status = 'done', created_at = ?, started_at = ?, finished_at = ? WHERE id = ?")
+        .run(oldIso, oldIso, oldIso, oldRun.id);
+      rawDb.db.query("UPDATE tasks SET updated_at = ? WHERE id = ?").run(recentIso, polledTask.id);
+
+      const recentRunWt = join(wtRoot, "pr-11");
+      const recentRunBuild = makeBuild(recentRunWt, 5);
+      const recentRunTask = db.upsertTask({
+        id: "pr-11",
+        repo_key: "heeler",
+        base_branch: "main",
+        kind: "pr",
+        number: 11,
+        title: "Recently run PR",
+        url: "https://github.com/org/heeler/pull/11",
+        author: "a",
+        status: "ready_to_merge",
+      });
+      db.updateTask(recentRunTask.id, {
+        worktree_path: recentRunWt,
+        last_activity_at: oldIso,
+      });
+      const recentRun = db.createRun({
+        task_id: recentRunTask.id,
+        kind: "verify",
+        requested_by: "system",
+        engine: "claude",
+      });
+      rawDb.db
+        .query("UPDATE runs SET status = 'done', created_at = ?, started_at = ?, finished_at = ? WHERE id = ?")
+        .run(recentIso, recentIso, recentIso, recentRun.id);
+
+      const activeWt = join(wtRoot, "pr-12");
+      const activeBuild = makeBuild(activeWt, 10);
+      const activeTask = db.upsertTask({
+        id: "pr-12",
+        repo_key: "heeler",
+        base_branch: "main",
+        kind: "pr",
+        number: 12,
+        title: "Active PR",
+        url: "https://github.com/org/heeler/pull/12",
+        author: "a",
+        status: "running",
+      });
+      db.updateTask(activeTask.id, {
+        worktree_path: activeWt,
+        last_activity_at: oldIso,
+      });
+
+      const cfg = parseConfig(`
+[projects.demo]
+name = "Demo"
+
+[projects.demo.repos.heeler]
+repo = "org/heeler"
+repo_path = "${repoDir}"
+worktree_root = "${wtRoot}"
+platform = "ios"
+`);
+
+      const removed = cleanupStaleWorktreeBuilds(cfg, db);
+      expect(removed).toEqual([polledBuild]);
+      expect(existsSync(polledBuild)).toBe(false);
+      expect(existsSync(recentRunBuild)).toBe(true);
+      expect(existsSync(activeBuild)).toBe(true);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

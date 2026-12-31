@@ -10117,12 +10117,7 @@ export function cleanupStaleWorktreeBuilds(
           lastActiveMs = Math.max(lastActiveMs, statSync(buildDir).mtimeMs);
         } catch {}
         for (const task of matchingTasks) {
-          lastActiveMs = Math.max(
-            lastActiveMs,
-            parseIsoMs(task.last_activity_at),
-            parseIsoMs(task.updated_at),
-            parseIsoMs(task.finished_at)
-          );
+          lastActiveMs = Math.max(lastActiveMs, parseIsoMs(task.last_activity_at));
           const latestRun = db.listRuns(task.id)[0];
           if (latestRun) {
             lastActiveMs = Math.max(
