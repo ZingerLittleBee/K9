@@ -44,8 +44,14 @@ struct InspectorLiveRexPane: View {
         K9DemoMode.isEnabled ? nil : store.offlineReason
     }
 
-    private var activeStatus: TaskStatus {
-        task.status == .awaitingInput ? .awaitingInput : .running
+    private var activeLabel: String {
+        task.status == .awaitingInput
+            ? K9TerminalPaneState.awaitingInput.displayLabel
+            : K9TaskState.running.title
+    }
+
+    private var activeTone: K9StatusTone {
+        task.status == .awaitingInput ? K9TerminalPaneState.awaitingInput.tone : K9TaskState.running.tone
     }
 
     private var activeConversation: TaskRexConversation? {
@@ -196,7 +202,7 @@ struct InspectorLiveRexPane: View {
                 .help(K9TerminalPaneState.connecting.displayLabel)
                 .accessibilityLabel(K9TerminalPaneState.connecting.displayLabel)
         } else if task.status == .awaitingInput || task.isRunningInRex {
-            InspectorLiveRexStatusDot(tone: activeStatus.tone, label: activeStatus.displayLabel)
+            InspectorLiveRexStatusDot(tone: activeTone, label: activeLabel)
         } else {
             InspectorLiveRexStatusDot(tone: .gray, label: String(localized: "Terminal Not Attached"))
         }
@@ -251,7 +257,7 @@ struct InspectorLiveRexPane: View {
                 conversationTitle(single)
                 let facts = [
                     single.engine.isEmpty ? nil : K9HarnessMark.displayTitle(for: single.engine),
-                    single.isActive ? activeStatus.displayLabel : nil
+                    single.isActive ? activeLabel : nil
                 ].compactMap { $0 }
                 if !facts.isEmpty {
                     K9MetaTag(text: facts.joined(separator: " · "))
@@ -319,7 +325,7 @@ struct InspectorLiveRexPane: View {
     private func conversationSubtitle(_ conversation: TaskRexConversation) -> String? {
         var parts: [String] = []
         if conversation.isActive {
-            parts.append(activeStatus.displayLabel)
+            parts.append(activeLabel)
         } else if !conversation.resumable {
             parts.append(String(localized: "Not resumable"))
         } else if let status = FollowupMessageStatus(rawValue: conversation.status),

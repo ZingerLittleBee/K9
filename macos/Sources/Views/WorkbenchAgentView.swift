@@ -2197,8 +2197,8 @@ struct WorkbenchTranscriptView: View, Equatable {
            let reported = event.taskStatus,
            task.status.rawValue != reported {
             K9StatusBadge(
-                text: String(localized: "Now: \(task.workbenchStatusText)"),
-                tone: task.workbenchStatusTone,
+                text: String(localized: "Now: \(task.stateText)"),
+                tone: task.state.tone,
                 style: .subtleDot,
                 textStyle: .caption
             )
@@ -3483,9 +3483,9 @@ private struct WorkbenchMonitorRowView: View {
                     if isWorking {
                         K9Spinner()
                     } else {
-                        Image(systemName: task.workbenchStatusSymbolName)
+                        Image(systemName: task.state.symbolName)
                             .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                            .foregroundStyle(task.workbenchStatusTone.symbolColor)
+                            .foregroundStyle(task.state.tone.symbolColor)
                     }
                 }
                 .k9IconSlot(16, height: 16)
@@ -3509,10 +3509,10 @@ private struct WorkbenchMonitorRowView: View {
                         .frame(maxWidth: 280, alignment: .trailing)
                         .help(step)
                 }
-                Text(task.workbenchStatusText)
+                Text(task.stateText)
                     .font(.k9(.meta))
                     .monospacedDigit()
-                    .foregroundStyle(task.workbenchStatusTone == .red ? K9Hue.red.textColor : K9TextColor.secondary)
+                    .foregroundStyle(K9TextColor.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 Image(systemName: "chevron.right")

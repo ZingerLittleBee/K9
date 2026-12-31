@@ -712,7 +712,7 @@ struct MergePRSheet: View {
     }
 
     private var conflictState: MergeConflictState {
-        context.task.mergeConflictState(diffSummary: context.diffSummary)
+        context.task.mergeConflictState
     }
 
     private var hasConflictNews: Bool {
@@ -770,7 +770,7 @@ struct MergePRSheet: View {
                     if needsDevice {
                         K9Callout(
                             hue: .amber,
-                            symbolName: TaskStatus.needsDevice.symbolName,
+                            symbolName: "iphone",
                             message: String(localized: "This PR recommends physical iPhone verification. Confirm device behavior before merging.")
                         )
                     }
@@ -1100,9 +1100,9 @@ struct MergeStackSheet: View {
         } trailing: {
             if task.status == .archived {
                 K9StatusBadge(
-                    text: task.effectiveStatusDisplayLabel,
-                    tone: task.effectiveStatusTone,
-                    symbolName: task.effectiveStatusSymbolName
+                    text: task.state.title,
+                    tone: task.state.tone,
+                    symbolName: task.state.symbolName
                 )
             } else if let tier = task.blockerTierEnum {
                 K9StatusBadge(

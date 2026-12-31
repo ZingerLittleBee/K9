@@ -143,7 +143,6 @@ struct DecisionSaidTexts {
 struct DecisionBriefingCardView<Facts: View>: View {
     let briefing: DecisionBriefing
     let saidAbove: DecisionSaidTexts
-    let showsAction: Bool
     let isExpanded: Bool
     let reduceMotion: Bool
     let onToggle: () -> Void
@@ -175,9 +174,6 @@ struct DecisionBriefingCardView<Facts: View>: View {
                 K9StatusBadge(text: risk.displayLabel, tone: risk.tone, style: .subtleDot)
                     .fixedSize()
                     .k9Help(briefing.riskReason)
-            }
-            if showsAction, !briefing.recommendedAction.isEmpty {
-                K9MetaTag(text: briefing.recommendedAction)
             }
             facts()
         } content: {

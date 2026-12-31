@@ -51,7 +51,7 @@ struct TaskListView: View {
             if store.selectedTab == .overview {
                 let counts = overviewOwnerCounts(overviewItems)
                 pillStrip {
-                    ForEach(K9TurnOwner.allCases, id: \.self) { owner in
+                    ForEach(K9TaskOwner.allCases, id: \.self) { owner in
                         FilterPillView(
                             title: owner.title,
                             isActive: store.overviewOwner == owner,
@@ -168,9 +168,9 @@ struct TaskListView: View {
         scheme: ColorScheme
     ) -> some View {
         let owner = store.overviewOwner
-        let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.group.owner == owner ? $0 : nil }
+        let handledRow = store.turnHandoff.flatMap { $0.showsHandledRow && $0.handled.state.owner == owner ? $0 : nil }
         let handledId = handledRow?.handled.id
-        let items = Self.inserting(handledRow, into: overviewItems.filter { $0.group.owner == owner })
+        let items = Self.inserting(handledRow, into: overviewItems.filter { $0.state.owner == owner })
         if items.isEmpty {
             if store.snapshot == nil {
                 notLoadedView
@@ -199,14 +199,14 @@ struct TaskListView: View {
                 }
             }
         } else {
-            let sections = overviewSections(items)
-            let collapsed = store.collapsedOverviewSections
+            let groups = overviewGroups(items, owner: owner)
+            let collapsed = store.collapsedOverviewStates
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections, id: \.section) { section, items in
+                        ForEach(groups, id: \.state) { state, items in
                             Section {
-                                if !collapsed.contains(section) {
+                                if state.map(collapsed.contains) != true {
                                     ForEach(items, id: \.listId) { item in
                                         overviewRow(
                                             item,
@@ -217,21 +217,21 @@ struct TaskListView: View {
                                     }
                                 }
                             } header: {
-                                if owner == .you {
-                                    OverviewSectionHeader(
-                                        section: section,
+                                if let state {
+                                    OverviewGroupHeader(
+                                        title: state.title,
                                         count: items.filter { $0.id != handledId }.count,
-                                        isCollapsed: collapsed.contains(section),
+                                        isCollapsed: collapsed.contains(state),
                                         colorScheme: scheme,
                                         onToggle: { togglesAll in
                                             withAnimation(K9Motion.revealSpring(reduceMotion: reduceMotion)) {
                                                 if togglesAll {
-                                                    store.setOverviewSections(
-                                                        sections.map(\.section),
-                                                        collapsed: !collapsed.contains(section)
+                                                    store.setOverviewGroups(
+                                                        groups.compactMap(\.state),
+                                                        collapsed: !collapsed.contains(state)
                                                     )
                                                 } else {
-                                                    store.toggleOverviewSection(section)
+                                                    store.toggleOverviewGroup(state)
                                                 }
                                             }
                                         }
@@ -264,10 +264,11 @@ struct TaskListView: View {
         }
     }
 
-    private func overviewOwnerCounts(_ items: [K9OverviewItem]) -> [K9TurnOwner: Int] {
-        var counts: [K9TurnOwner: Int] = [:]
+    private func overviewOwnerCounts(_ items: [K9OverviewItem]) -> [K9TaskOwner: Int] {
+        var counts: [K9TaskOwner: Int] = [:]
         for item in items {
-            counts[item.group.owner, default: 0] += 1
+            guard let owner = item.state.owner else { continue }
+            counts[owner, default: 0] += 1
         }
         return counts
     }
@@ -277,11 +278,11 @@ struct TaskListView: View {
         let handled = handoff.handled
         var result = items
         if let precedingId = handoff.precedingItemId,
-           let index = result.firstIndex(where: { $0.id == precedingId && $0.section == handled.section }) {
+           let index = result.firstIndex(where: { $0.id == precedingId && $0.state == handled.state }) {
             result.insert(handled, at: index + 1)
-        } else if let index = result.firstIndex(where: { $0.section == handled.section }) {
+        } else if let index = result.firstIndex(where: { $0.state == handled.state }) {
             result.insert(handled, at: index)
-        } else if let index = result.firstIndex(where: { $0.section.rawValue > handled.section.rawValue }) {
+        } else if let index = result.firstIndex(where: { $0.state.rank > handled.state.rank }) {
             result.insert(handled, at: index)
         } else {
             result.append(handled)
@@ -289,18 +290,20 @@ struct TaskListView: View {
         return result
     }
 
-    private func overviewSections(_ items: [K9OverviewItem]) -> [(section: K9TurnSection, items: [K9OverviewItem])] {
-        var result: [(section: K9TurnSection, items: [K9OverviewItem])] = []
-        var indexBySection: [K9TurnSection: Int] = [:]
+    private func overviewGroups(
+        _ items: [K9OverviewItem],
+        owner: K9TaskOwner
+    ) -> [(state: K9TaskState?, items: [K9OverviewItem])] {
+        guard owner == .you else { return [(nil, items)] }
+        var groups: [(state: K9TaskState?, items: [K9OverviewItem])] = []
         for item in items {
-            if let index = indexBySection[item.section] {
-                result[index].items.append(item)
+            if groups.last?.state == item.state {
+                groups[groups.count - 1].items.append(item)
             } else {
-                indexBySection[item.section] = result.count
-                result.append((item.section, [item]))
+                groups.append((item.state, [item]))
             }
         }
-        return result
+        return groups
     }
 
     private func overviewRow(
@@ -569,8 +572,8 @@ struct FilterPillView: View {
     }
 }
 
-private struct OverviewSectionHeader: View {
-    let section: K9TurnSection
+private struct OverviewGroupHeader: View {
+    let title: String
     let count: Int
     let isCollapsed: Bool
     let colorScheme: ColorScheme
@@ -583,7 +586,7 @@ private struct OverviewSectionHeader: View {
             onToggle(NSEvent.modifierFlags.contains(.option))
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(section.title)
+                Text(title)
                     .font(.k9(.caption, weight: .semibold))
                     .foregroundStyle(K9TextColor.primary)
                     .lineLimit(1)
@@ -605,7 +608,7 @@ private struct OverviewSectionHeader: View {
             }
         }
         .help(String(localized: "Option-click to collapse or expand every group."))
-        .accessibilityLabel(Text(verbatim: "\(section.title), \(String(count))"))
+        .accessibilityLabel(Text(verbatim: "\(title), \(String(count))"))
         .accessibilityValue(isCollapsed ? String(localized: "Collapsed") : String(localized: "Expanded"))
         .accessibilityAddTraits(.isHeader)
     }
@@ -634,7 +637,6 @@ private struct TaskRowContainer: View, Equatable {
             isSelected: isSelected,
             pendingDraftCount: store.pendingDraftCount(for: task.id),
             linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
-            hasAheadCommits: store.artifactsByTaskId[task.id]?.diffSummary?.hasAheadCommits == true,
             hasActiveConflictRun: store.activeResolveConflictsRun(for: task.id) != nil,
             repoTag: store.repoTag(for: task),
             colorScheme: colorScheme,
@@ -652,7 +654,6 @@ private struct TaskRowView: View, Equatable {
     let isSelected: Bool
     let pendingDraftCount: Int
     let linkedIssues: [TaskRecord]
-    let hasAheadCommits: Bool
     let hasActiveConflictRun: Bool
     let repoTag: String?
     let colorScheme: ColorScheme
@@ -668,7 +669,6 @@ private struct TaskRowView: View, Equatable {
             && lhs.isSelected == rhs.isSelected
             && lhs.pendingDraftCount == rhs.pendingDraftCount
             && lhs.linkedIssues == rhs.linkedIssues
-            && lhs.hasAheadCommits == rhs.hasAheadCommits
             && lhs.hasActiveConflictRun == rhs.hasActiveConflictRun
             && lhs.repoTag == rhs.repoTag
             && lhs.colorScheme == rhs.colorScheme
@@ -715,18 +715,18 @@ private struct TaskRowView: View, Equatable {
             if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
                 return step
             }
-            if task.mergeConflictState() == .conflicting {
+            if task.mergeConflictState == .conflicting {
                 return String(localized: "Prioritizing merge conflicts")
             }
             return String(localized: "Monitoring GitHub CI")
         }
         if task.isWaitingForAutoMerge {
-            if task.mergeConflictState() == .conflicting {
+            if task.mergeConflictState == .conflicting {
                 return String(localized: "Merge conflicts block auto-merge")
             }
             if let step = task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines),
                !step.isEmpty,
-               !step.hasPrefix("Finished (") {
+               !step.hasPrefix("Finished") {
                 return step
             }
             let ciWait = task.autoMergeCIWait ?? .all
@@ -744,13 +744,11 @@ private struct TaskRowView: View, Equatable {
                     : String(localized: "Waiting for CI to auto-merge")
             }
         }
-        return nil
+        return task.step == .resolveConflicts ? nil : task.stateReason
     }
 
     var body: some View {
-        let conflictState = task.isPR ? task.mergeConflictState() : .unknown
-        let effectiveTone = task.effectiveStatusTone(hasAheadCommits: hasAheadCommits)
-        let effectiveSymbol = task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits)
+        let conflictState = task.isPR ? task.mergeConflictState : .unknown
 
         let showsBlockerTier: Bool = {
             guard let tier = task.blockerTierEnum, tier.isBlocked else { return false }
@@ -823,11 +821,9 @@ private struct TaskRowView: View, Equatable {
                     Spacer(minLength: 10)
 
                     K9StatusBadge(
-                        text: task.status == .onHold
-                            ? (task.isAIHeld ? String(localized: "On Hold by K9") : String(localized: "On Hold by You"))
-                            : task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
-                        tone: effectiveTone,
-                        symbolName: effectiveSymbol
+                        text: task.state.title,
+                        tone: task.state.tone,
+                        symbolName: task.state.symbolName
                     )
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
@@ -1204,7 +1200,7 @@ private struct TaskRowContextMenuContent: View {
     }
 
     var body: some View {
-        let isConflicting = task.mergeConflictState() == .conflicting
+        let isConflicting = task.mergeConflictState == .conflicting
         if task.isPR
             && (isConflicting || task.ciStatus == .failing)
             && !task.isRunningInRex
@@ -1362,7 +1358,7 @@ private func repliesToSendText(_ count: Int) -> String {
 
 private extension K9OverviewItem {
     var listId: String {
-        "\(section.rawValue)/\(id)"
+        "\(state.owner == .you ? state.rawValue : state.owner?.rawValue ?? "")/\(id)"
     }
 }
 
@@ -1520,28 +1516,24 @@ private struct OverviewRowView: View, Equatable {
         if let repoTag {
             parts.append(repoTag)
         }
-        switch item.group {
-        case .working:
+        let reason = task.stateReason
+        switch task.state {
+        case .running where task.step == .work:
             if task.progressPercent > 0 {
                 parts.append("\(String(task.progressPercent))%")
             }
-            parts.append(Self.firstLine(task.progressStep) ?? item.group.title)
+            parts.append(TaskRecord.firstLine(task.progressStep) ?? task.state.title)
         case .queued:
-            parts.append(task.pausedProjectNotice ?? item.group.title)
-        case .autoMerge, .ciFix:
-            parts.append(item.group.title)
+            parts.append(task.pausedProjectNotice ?? task.state.title)
+        case .running, .merging:
+            parts.append(reason ?? task.state.title)
             if let ci = task.ciStatus, ci != .none {
                 parts.append(ci.displayLabel)
             }
-        case .failed:
-            parts.append(Self.firstLine(task.lastError) ?? item.group.title)
-        case .answer, .resolveConflicts, .device, .fixMerged, .waitingForInfo, .tracking:
-            parts.append(item.group.title)
-            if !task.isLocal, !task.author.isEmpty {
-                parts.append(task.author)
-            }
         default:
-            if let scope {
+            if let reason = reason ?? (task.state.owner == .you ? nil : task.state.title) {
+                parts.append(reason)
+            } else if let scope {
                 parts.insert(scope, at: parts.count - 1)
             }
             if !task.isLocal, !task.author.isEmpty {
@@ -1585,12 +1577,6 @@ private struct OverviewRowView: View, Equatable {
         let scopeRange = Range(match.range(at: 2), in: title) ?? Range(match.range(at: 1), in: title)
         let scope = scopeRange.map { String(title[$0]) }
         return (scope, String(title[textRange]))
-    }
-
-    private static func firstLine(_ text: String?) -> String? {
-        guard let text else { return nil }
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-        return line.isEmpty ? nil : line
     }
 }
 

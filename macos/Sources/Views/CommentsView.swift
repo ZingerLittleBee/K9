@@ -329,9 +329,9 @@ private struct CommentFeedColumn: View {
             title: task.title,
             archived: task.status == .archived
                 ? CommentArchivedTag(
-                    label: task.effectiveStatusDisplayLabel,
-                    symbolName: task.effectiveStatusSymbolName,
-                    tone: task.effectiveStatusTone
+                    label: task.state.title,
+                    symbolName: task.state.symbolName,
+                    tone: task.state.tone
                 )
                 : nil
         )
@@ -823,18 +823,8 @@ private struct CommentThreadView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 6) {
-                if let turn = store.turnGroup(for: task) {
-                    K9StatusBadge(text: turn.title, tone: turn.tone)
-                        .fixedSize()
-                }
-                if task.status == .archived {
-                    K9StatusBadge(
-                        text: task.effectiveStatusDisplayLabel,
-                        tone: task.effectiveStatusTone,
-                        symbolName: task.effectiveStatusSymbolName
-                    )
+                K9StatusBadge(text: task.state.title, tone: task.state.tone, symbolName: task.state.symbolName)
                     .fixedSize()
-                }
                 if !task.author.isEmpty, !task.isLocal {
                     HStack(alignment: .center, spacing: 6) {
                         K9AvatarView(login: task.author, size: 18)

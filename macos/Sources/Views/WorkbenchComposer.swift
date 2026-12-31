@@ -798,10 +798,10 @@ struct WorkbenchComposer: View {
             }
             ForEach(attachedTasks) { task in
                 K9ContextChip(
-                    symbolName: task.status.symbolName,
-                    symbolColor: task.status.tone.symbolColor,
+                    symbolName: task.state.symbolName,
+                    symbolColor: task.state.tone.symbolColor,
                     title: task.displayTag,
-                    detail: task.status.displayLabel,
+                    detail: task.stateText,
                     removeLabel: String(localized: "Remove Task"),
                     onRemove: {
                         updateDraft { $0.taskIds.removeAll { $0 == task.id } }
@@ -1113,9 +1113,9 @@ struct WorkbenchComposer: View {
         HStack(alignment: .center, spacing: K9Layout.rowIconGap) {
             switch item {
             case .task(let task):
-                Image(systemName: task.status.symbolName)
+                Image(systemName: task.state.symbolName)
                     .font(.k9Icon(K9IconSize.standard, weight: .medium))
-                    .foregroundStyle(task.status.tone.symbolColor)
+                    .foregroundStyle(task.state.tone.symbolColor)
                     .k9IconSlot(18)
                     .accessibilityHidden(true)
                 Text(task.displayTag)
@@ -1128,7 +1128,7 @@ struct WorkbenchComposer: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
-                Text(task.status.displayLabel)
+                Text(task.stateText)
                     .font(.k9(.meta))
                     .foregroundStyle(K9TextColor.secondary)
                     .fixedSize()
@@ -1215,7 +1215,7 @@ struct WorkbenchComposer: View {
     private func mentionCandidates(_ query: String) -> [TaskRecord] {
         let needle = query.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let attached = Set(draft.taskIds)
-        let inProgress = Set(store.tasks.filter { K9FilterMode.running.matches($0) }.map(\.id))
+        let inProgress = Set(store.tasks.filter { $0.state.owner == .k9 }.map(\.id))
         let sessionProjectId = sessionId.flatMap { id in
             store.workbench.sessions.first(where: { $0.id == id })?.projectId
         } ?? store.selectedWorkbenchSession?.projectId

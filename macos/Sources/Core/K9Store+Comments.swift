@@ -113,7 +113,7 @@ extension K9Store {
         guard let task = task(for: item.taskId) else { return }
         inspectorTab = .overview
         performNavigationTransaction {
-            if turnGroup(for: task) != nil {
+            if task.state.owner != nil {
                 selectTab(.overview)
                 selectTask(task.id)
             } else {

@@ -76,9 +76,9 @@ struct WorkbenchTaskPane: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     K9StatusBadge(
-                        text: task.workbenchStatusText,
-                        tone: task.workbenchStatusTone,
-                        symbolName: task.workbenchStatusSymbolName,
+                        text: task.stateText,
+                        tone: task.state.tone,
+                        symbolName: task.state.symbolName,
                         style: .subtleDot
                     )
                     .fixedSize()
@@ -323,7 +323,7 @@ private extension K9Store {
     }
 
     func openWorkbenchTaskPage(_ task: TaskRecord) {
-        if turnGroup(for: task) != nil {
+        if task.state.owner != nil {
             selectTab(.overview)
             selectTask(task.id)
         } else {

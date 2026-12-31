@@ -210,11 +210,11 @@ public final class K9Store {
             }
         }
     }
-    public private(set) var overviewOwner: K9TurnOwner = .you
-    public private(set) var collapsedOverviewSections: Set<K9TurnSection> = [] {
+    public private(set) var overviewOwner: K9TaskOwner = .you
+    public private(set) var collapsedOverviewStates: Set<K9TaskState> = [] {
         didSet {
-            guard oldValue != collapsedOverviewSections, !K9DemoMode.isEnabled else { return }
-            UserDefaults.standard.set(collapsedOverviewSections.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewSectionsDefaultsKey)
+            guard oldValue != collapsedOverviewStates, !K9DemoMode.isEnabled else { return }
+            UserDefaults.standard.set(collapsedOverviewStates.map(\.rawValue).sorted(), forKey: Self.collapsedOverviewStatesDefaultsKey)
         }
     }
     @ObservationIgnored private var turnAdvanceTaskId: String?
@@ -599,7 +599,7 @@ public final class K9Store {
     private static let sideChatDockVerticalOffsetDefaultsKey = "k9.sideChat.dockVerticalOffset"
     private static let sideChatFloatingWidthDefaultsKey = "k9.sideChat.floatingWidth"
     private static let sideChatFloatingHeightDefaultsKey = "k9.sideChat.floatingHeight"
-    private static let collapsedOverviewSectionsDefaultsKey = "k9.collapsedOverviewSections"
+    private static let collapsedOverviewStatesDefaultsKey = "k9.collapsedOverviewStates"
     private static let commentFilterDefaultsKey = "k9.comments.filter"
     static let liveRexMutedTabIdsDefaultsKey = "k9.liveRex.mutedTabIds"
     static let liveRexManualUnreadTabIdsDefaultsKey = "k9.liveRex.manualUnreadTabIds"
@@ -632,8 +632,8 @@ public final class K9Store {
         if let savedFilter = UserDefaults.standard.string(forKey: Self.commentFilterDefaultsKey).flatMap(K9CommentFilter.init(rawValue:)) {
             self.commentFilter = savedFilter
         }
-        if let savedSections = UserDefaults.standard.array(forKey: Self.collapsedOverviewSectionsDefaultsKey) as? [Int] {
-            self.collapsedOverviewSections = Set(savedSections.compactMap(K9TurnSection.init(rawValue:)))
+        if let savedStates = UserDefaults.standard.array(forKey: Self.collapsedOverviewStatesDefaultsKey) as? [String] {
+            self.collapsedOverviewStates = Set(savedStates.compactMap(K9TaskState.init(rawValue:)))
         }
         if let savedTexts = UserDefaults.standard.dictionary(forKey: Self.followupDraftTextsDefaultsKey) as? [String: String] {
             self.followupDraftTexts = savedTexts.filter { !$0.value.isEmpty }
@@ -1137,11 +1137,11 @@ public final class K9Store {
             if let task = activeInspectorTask ?? selectedTask {
                 let ref = task.workbenchReferenceLabel
                 let label = "\(ref) · \(task.title)"
-                let detail = task.status.displayLabel
+                let detail = task.stateText
                 return K9SideChatContext(
                     id: "task:\(task.id)",
                     kind: .task,
-                    symbolName: task.status.symbolName,
+                    symbolName: task.state.symbolName,
                     label: label,
                     detail: detail,
                     taskId: task.id,
@@ -1266,25 +1266,6 @@ public final class K9Store {
         }
     }
 
-    private static func statusSortBucket(_ status: TaskStatus) -> Int {
-        switch status {
-        case .awaitingInput:
-            return 0
-        case .running, .triaging:
-            return 1
-        case .needsDecision, .queued:
-            return 2
-        case .readyToMerge, .tookOverAndFixed, .fixReadyForPr, .reproduced, .needsDevice, .needsReview, .needsInfo, .tracking, .closeRecommended:
-            return 3
-        case .failed, .stalled, .securityBlocked:
-            return 4
-        case .onHold:
-            return 5
-        case .archived:
-            return 6
-        }
-    }
-
     private static func newestFirstOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
         if lhs.createdAt != rhs.createdAt {
             return lhs.createdAt > rhs.createdAt
@@ -1296,10 +1277,8 @@ public final class K9Store {
     }
 
     private static func stableTaskOrder(_ lhs: TaskRecord, _ rhs: TaskRecord) -> Bool {
-        let leftBucket = statusSortBucket(lhs.status)
-        let rightBucket = statusSortBucket(rhs.status)
-        if leftBucket != rightBucket {
-            return leftBucket < rightBucket
+        if lhs.state != rhs.state {
+            return lhs.state.rank < rhs.state.rank
         }
         if lhs.number != rhs.number {
             return lhs.number > rhs.number
@@ -1322,17 +1301,13 @@ public final class K9Store {
         return lhs.id < rhs.id
     }
 
-    public func turnGroup(for task: TaskRecord) -> K9TurnGroup? {
-        K9TurnGroup.of(task)
-    }
-
     public func visibleOverviewItems(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        items.filter { $0.section.owner == overviewOwner && !collapsedOverviewSections.contains($0.section) }
+        items.filter { $0.state.owner == overviewOwner && !collapsedOverviewStates.contains($0.state) }
     }
 
     private func waitingItemsInOrder(_ items: [K9OverviewItem]) -> [K9OverviewItem] {
-        let waiting = items.filter { $0.group.owner == .you }
-        let open = waiting.filter { !collapsedOverviewSections.contains($0.section) }
+        let waiting = items.filter { $0.state.owner == .you }
+        let open = waiting.filter { !collapsedOverviewStates.contains($0.state) }
         return open.isEmpty ? waiting : open
     }
 
@@ -1350,20 +1325,16 @@ public final class K9Store {
 
     private func buildOverviewItems(applyingSearch: Bool) -> [K9OverviewItem] {
         var items: [K9OverviewItem] = []
-        for task in tasks {
-            guard let group = K9TurnGroup.of(task) else { continue }
+        for task in tasks where task.state.owner != nil {
             if applyingSearch {
                 let haystack = "\(task.id) \(githubNumberSearchTerm(task)) \(task.title) \(task.author) \(task.summary ?? "")\(repoSearchTerm(task))"
                 guard matchesSearch(haystack) else { continue }
             }
-            items.append(K9OverviewItem(task: task, group: group, draftCount: pendingDraftCount(for: task.id)))
+            items.append(K9OverviewItem(task: task, draftCount: pendingDraftCount(for: task.id)))
         }
         items.sort { lhs, rhs in
-            if lhs.section != rhs.section {
-                return lhs.section.rawValue < rhs.section.rawValue
-            }
-            if lhs.section.owner != .you, lhs.group != rhs.group {
-                return lhs.group.rawValue < rhs.group.rawValue
+            if lhs.state != rhs.state {
+                return lhs.state.rank < rhs.state.rank
             }
             if lhs.task.number != rhs.task.number {
                 return lhs.task.number > rhs.task.number
@@ -1379,7 +1350,7 @@ public final class K9Store {
     private func armTurnAdvance() {
         guard selectedTab == .overview,
               let task = selectedTask,
-              turnGroup(for: task)?.owner == .you
+              task.state.owner == .you
         else {
             resetTurnAdvance()
             return
@@ -1390,7 +1361,7 @@ public final class K9Store {
         if let index = items.firstIndex(where: { $0.task.id == task.id }) {
             let item = items[index]
             turnAdvanceItem = item
-            turnAdvancePrecedingId = index > 0 && items[index - 1].section == item.section ? items[index - 1].id : nil
+            turnAdvancePrecedingId = index > 0 && items[index - 1].state == item.state ? items[index - 1].id : nil
         } else {
             turnAdvanceItem = nil
             turnAdvancePrecedingId = nil
@@ -1406,7 +1377,7 @@ public final class K9Store {
 
     private func advanceTurnIfHandled(_ items: [K9OverviewItem]) -> Bool {
         guard let taskId = turnAdvanceTaskId, selectedTaskId == taskId else { return false }
-        let stillYours = items.contains { $0.task.id == taskId && $0.group.owner == .you }
+        let stillYours = items.contains { $0.task.id == taskId && $0.state.owner == .you }
         guard !stillYours else { return false }
         let order = turnAdvanceOrder
         let handled = turnAdvanceItem
@@ -1420,12 +1391,11 @@ public final class K9Store {
         guard let target = next ?? waiting.first else { return false }
         applyOverviewSelection(target)
         if let handled {
-            let newGroup = items.first { $0.task.id == taskId }?.group
             showTurnHandoff(
                 K9TurnHandoff(
                     handled: handled,
                     precedingItemId: precedingId,
-                    outcome: K9TurnOutcome.after(handled.group, task: task(for: taskId), newGroup: newGroup),
+                    outcome: K9TurnOutcome.after(handled.task.step, task: task(for: taskId)),
                     nextItemId: target.id,
                     showsHandledRow: true
                 )
@@ -1833,11 +1803,11 @@ public final class K9Store {
         }
     }
 
-    public func selectOverviewOwner(_ owner: K9TurnOwner) {
+    public func selectOverviewOwner(_ owner: K9TaskOwner) {
         guard owner != overviewOwner else { return }
         performNavigationTransaction {
             overviewOwner = owner
-            let items = overviewItems.filter { $0.group.owner == owner }
+            let items = overviewItems.filter { $0.state.owner == owner }
             if let first = visibleOverviewItems(items).first {
                 applyOverviewSelection(first)
             } else {
@@ -1846,37 +1816,38 @@ public final class K9Store {
         }
     }
 
-    public func toggleOverviewSection(_ section: K9TurnSection) {
-        if collapsedOverviewSections.contains(section) {
-            collapsedOverviewSections.remove(section)
+    public func toggleOverviewGroup(_ state: K9TaskState) {
+        if collapsedOverviewStates.contains(state) {
+            collapsedOverviewStates.remove(state)
         } else {
-            collapsedOverviewSections.insert(section)
+            collapsedOverviewStates.insert(state)
         }
     }
 
-    public func setOverviewSections(_ sections: [K9TurnSection], collapsed: Bool) {
+    public func setOverviewGroups(_ states: [K9TaskState], collapsed: Bool) {
         if collapsed {
-            collapsedOverviewSections.formUnion(sections)
+            collapsedOverviewStates.formUnion(states)
         } else {
-            collapsedOverviewSections.subtract(sections)
+            collapsedOverviewStates.subtract(states)
         }
     }
 
     private func revealSelectedOverviewTask() {
         guard selectedTab == .overview,
               let task = selectedTask,
-              let group = turnGroup(for: task)
+              task.state.owner != nil
         else { return }
-        reveal(group.section)
+        reveal(task.state)
     }
 
-    private func reveal(_ section: K9TurnSection) {
-        collapsedOverviewSections.remove(section)
-        overviewOwner = section.owner
+    private func reveal(_ state: K9TaskState) {
+        guard let owner = state.owner else { return }
+        collapsedOverviewStates.remove(state)
+        overviewOwner = owner
     }
 
     private func applyOverviewSelection(_ item: K9OverviewItem) {
-        reveal(item.section)
+        reveal(item.state)
         selectedTaskId = item.task.id
     }
 
@@ -3145,7 +3116,7 @@ public final class K9Store {
             payload["attempt"] = .int(attempt)
         }
 
-        let isConflict = task.mergeConflictState() == .conflicting
+        let isConflict = task.mergeConflictState == .conflicting
 
         let failure = isConflict
             ? String(localized: "Couldn't start conflict resolution for \(task.displayNumber).")
@@ -6769,7 +6740,7 @@ public final class K9Store {
                 return
             }
             if let current = all.first(where: { isSelected($0) }) {
-                overviewOwner = current.group.owner
+                overviewOwner = current.state.owner ?? overviewOwner
                 return
             }
             if let first = visibleOverviewItems(all).first {
@@ -7487,7 +7458,7 @@ public final class K9Store {
         var openIssue = false
 
         for task in newTasks {
-            if let group = K9TurnGroup.of(task), group.owner == .you {
+            if task.state.owner == .you {
                 waiting += 1
             }
             if task.status == .awaitingInput {

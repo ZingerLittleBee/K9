@@ -100,11 +100,10 @@ struct InspectorView: View {
     private func taskInspector(task: TaskRecord) -> some View {
         let artifacts = store.artifacts(for: task.id)
         let hasWorktree = worktreeExists(for: task)
-        let conflictState = task.isPR ? task.mergeConflictState(diffSummary: artifacts.diffSummary) : .unknown
+        let conflictState = task.isPR ? task.mergeConflictState : .unknown
         let showsAgentTab = allowsAgentChat(task)
         let showsLiveRexTab = task.canOpenInRex || task.status != .archived
         let showsTabBar = showsAgentTab || showsLiveRexTab || store.isSecondarySidebarCollapsed || onBackToList != nil
-        let turn = K9TurnGroup.of(task, diffSummary: artifacts.diffSummary)
         let tab: InspectorTab = {
             switch store.inspectorTab {
             case .overview:
@@ -129,7 +128,6 @@ struct InspectorView: View {
             case .overview:
                 overviewContent(
                     task: task,
-                    turn: turn,
                     artifacts: artifacts,
                     conflictState: conflictState,
                     hasWorktree: hasWorktree
@@ -158,7 +156,7 @@ struct InspectorView: View {
                 artifacts: artifacts,
                 hasWorktree: hasWorktree,
                 conflictState: conflictState,
-                includesPrimary: !(tab == .overview && turn != nil)
+                includesPrimary: !(tab == .overview && task.step != nil)
             )
             .overlay(alignment: .top) {
                 if tab == .overview {
@@ -282,7 +280,7 @@ struct InspectorView: View {
             }
             return followupCount > 0 ? .count(followupCount) : nil
         case .liveRex:
-            return task.isRunningInRex ? .dot(task.status.tone, label: task.status.displayLabel) : nil
+            return task.isRunningInRex ? .dot(task.state.tone, label: task.state.title) : nil
         }
     }
 
@@ -304,7 +302,6 @@ struct InspectorView: View {
 
     private func overviewContent(
         task: TaskRecord,
-        turn: K9TurnGroup?,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
         hasWorktree: Bool
@@ -329,11 +326,11 @@ struct InspectorView: View {
         let issueBrief = task.issueBrief
         let showDecisionCard = (task.isFinishedForDecisionCard || task.isFeatureEval) && artifacts.decisionCard != nil && !isUnprocessed
         let cardCoversDecision = task.status == .needsDecision
-            && turn.map { [.decideAfterRun, .approveRun, .issueDirection].contains($0) } == true
-        let nextStepDetail = turn.flatMap {
+            && task.step.map { [.acceptRun, .approveRun, .chooseDirection].contains($0) } == true
+        let nextStepDetail = task.step.flatMap {
             nextStepDetail(
                 task: task,
-                group: $0,
+                step: $0,
                 artifacts: artifacts,
                 conflictState: conflictState,
                 summary: effectiveSummary
@@ -376,20 +373,18 @@ struct InspectorView: View {
                 LazyVStack(alignment: .leading, spacing: K9Layout.sectionGap) {
                     heroSection(
                         task: task,
-                        turn: turn,
                         simulator: simulator,
                         conflictState: conflictState,
-                        hasAheadCommits: artifacts.diffSummary?.hasAheadCommits == true,
                         headline: nonEmpty(issueBrief?.headline),
                         summary: heroSummary
                     )
                     .padding(.top, 20)
                     .id(Self.overviewTopAnchorId)
 
-                    if let turn {
+                    if let step = task.step {
                         nextStepCard(
                             task: task,
-                            group: turn,
+                            step: step,
                             artifacts: artifacts,
                             conflictState: conflictState,
                             detail: nextStepDetail,
@@ -418,7 +413,7 @@ struct InspectorView: View {
                         }
 
                         if task.isPR && conflictState == .conflicting && task.status != .closeRecommended && task.status != .securityBlocked {
-                            mergeConflictBanner(task: task, group: turn)
+                            mergeConflictBanner(task: task)
                         }
 
                         if task.isPR && task.isAutoMergeArmed {
@@ -440,11 +435,11 @@ struct InspectorView: View {
                         }
 
                         if task.isPR, task.status == .tracking,
-                           turn != .tracking || nextStepOmitsRun(task, conflictState: conflictState) {
+                           task.step != .track || nextStepOmitsRun(task, conflictState: conflictState) {
                             trackingPRCallout(task: task, conflictState: conflictState)
                         }
 
-                        if needsDevice && task.isIOSRepo && turn != .device {
+                        if needsDevice && task.isIOSRepo && task.step != .testOnDevice {
                             physicalDeviceBanner(task: task, hasWorktree: hasWorktree)
                         }
 
@@ -452,7 +447,7 @@ struct InspectorView: View {
                             || (!task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts))
                             || (task.isLocal && canMergeLocally(task: task, artifacts: artifacts))
                         {
-                            readyForPRBanner(task: task, group: turn, artifacts: artifacts)
+                            readyForPRBanner(task: task, artifacts: artifacts)
                         }
                     }
                     .padding(.bottom, Self.calloutBottomInset)
@@ -503,7 +498,6 @@ struct InspectorView: View {
                         DecisionBriefingCardView(
                             briefing: briefing,
                             saidAbove: saidAbove,
-                            showsAction: !briefingHoldsDecision,
                             isExpanded: isDecisionBriefingExpanded,
                             reduceMotion: reduceMotion,
                             onToggle: { isDecisionBriefingExpanded.toggle() }
@@ -511,7 +505,6 @@ struct InspectorView: View {
                             if let decisionCard, briefingHoldsDecision {
                                 decisionCardFacts(
                                     task: task,
-                                    turn: turn,
                                     card: decisionCard,
                                     diffSummary: artifacts.diffSummary,
                                     conflictState: conflictState
@@ -523,7 +516,6 @@ struct InspectorView: View {
                     if let decisionCard, let decisionCardContent, !briefingHoldsDecision {
                         decisionCardView(
                             task: task,
-                            turn: turn,
                             card: decisionCard,
                             content: decisionCardContent,
                             diffSummary: artifacts.diffSummary,
@@ -669,10 +661,8 @@ struct InspectorView: View {
 
     private func heroSection(
         task: TaskRecord,
-        turn: K9TurnGroup?,
         simulator: SimulatorLease?,
         conflictState: MergeConflictState,
-        hasAheadCommits: Bool,
         headline: String?,
         summary: String?
     ) -> some View {
@@ -736,7 +726,7 @@ struct InspectorView: View {
                 verticalSpacing: 4,
                 stackedTrailingInset: -K9QuietButtonStyle.inset
             ) {
-                heroState(task: task, turn: turn, conflictState: conflictState, hasAheadCommits: hasAheadCommits)
+                heroState(task: task, conflictState: conflictState)
             } trailing: {
                 if task.status != .archived {
                     InspectorAutonomyMenu(store: store, task: task)
@@ -771,20 +761,17 @@ struct InspectorView: View {
         return task.author.isEmpty ? line : "\(line) ·"
     }
 
-    private func heroState(
-        task: TaskRecord,
-        turn: K9TurnGroup?,
-        conflictState: MergeConflictState,
-        hasAheadCommits: Bool
-    ) -> some View {
+    private func heroState(task: TaskRecord, conflictState: MergeConflictState) -> some View {
         K9FlowLayout(spacing: 16, lineSpacing: 6) {
-            K9StatusBadge(
-                text: task.effectiveStatusDisplayLabel(hasAheadCommits: hasAheadCommits),
-                tone: task.effectiveStatusTone(hasAheadCommits: hasAheadCommits),
-                symbolName: task.effectiveStatusSymbolName(hasAheadCommits: hasAheadCommits),
-                textStyle: .caption,
-                isLeading: true
-            )
+            if task.step == nil {
+                K9StatusBadge(
+                    text: task.state.title,
+                    tone: task.state.tone,
+                    symbolName: task.state.symbolName,
+                    textStyle: .caption,
+                    isLeading: true
+                )
+            }
             if task.isPR && task.isAutoMergeArmed && !task.isWaitingForAutoMerge {
                 K9StatusBadge(
                     text: String(localized: "Auto-Merge"),
@@ -811,7 +798,7 @@ struct InspectorView: View {
                 )
                 .fixedSize(horizontal: true, vertical: false)
             }
-            if task.isPR, turn != .resolveConflicts, conflictState == .conflicting || conflictState == .resolvedLocally {
+            if task.isPR, task.step != .resolveConflicts, conflictState == .conflicting || conflictState == .resolvedLocally {
                 K9StatusBadge(
                     text: conflictState.displayLabel,
                     tone: conflictState.tone,
@@ -1016,8 +1003,8 @@ struct InspectorView: View {
         let wakeNote = String(localized: "K9 takes it up again when a GitHub comment or a commit arrives, or when a draft PR becomes ready for review.")
 
         return K9Callout(
-            hue: task.status.tone.hue,
-            symbolName: task.status.symbolName,
+            hue: task.state.tone.hue,
+            symbolName: task.state.symbolName,
             title: isAI ? String(localized: "On Hold by K9") : String(localized: "On Hold by You"),
             message: task.hasGitHubItem ? "\(reason)\n\(wakeNote)" : reason,
             isAgentText: isAI
@@ -1173,7 +1160,7 @@ struct InspectorView: View {
         )
     }
 
-    private func mergeConflictBanner(task: TaskRecord, group: K9TurnGroup?) -> some View {
+    private func mergeConflictBanner(task: TaskRecord) -> some View {
         let files = task.conflictFiles
         let state = MergeConflictState.conflicting
         let hasActiveCI = task.ciStatus == .pending || task.ciStatus == .failing || task.ciStatus == .actionRequired
@@ -1182,7 +1169,7 @@ struct InspectorView: View {
             && [.onHold, .needsDecision, .archived].contains(task.status)
 
         let title = String(localized: "Merge Conflict with \(task.baseRef)")
-        let isSaidByNextStep = group == .resolveConflicts && !task.awaitsHeadApproval && !hasActiveCI
+        let isSaidByNextStep = task.step == .resolveConflicts && !task.awaitsHeadApproval && !hasActiveCI
 
         return K9Callout(
             hue: state.tone.hue,
@@ -1232,7 +1219,6 @@ struct InspectorView: View {
 
     private func decisionCardView(
         task: TaskRecord,
-        turn: K9TurnGroup?,
         card: DecisionCard,
         content: DecisionCardContent,
         diffSummary: WorktreeDiffSummary?,
@@ -1244,7 +1230,6 @@ struct InspectorView: View {
             : (staleDecisionCardExpandedByTaskId[task.id] ?? false)
         let facts = decisionCardFacts(
             task: task,
-            turn: turn,
             card: card,
             diffSummary: diffSummary,
             conflictState: conflictState
@@ -1282,18 +1267,17 @@ struct InspectorView: View {
 
     private func decisionCardFacts(
         task: TaskRecord,
-        turn: K9TurnGroup?,
         card: DecisionCard,
         diffSummary: WorktreeDiffSummary?,
         conflictState: MergeConflictState
     ) -> some View {
         let staleHead = task.decisionBriefing?.staleHead
         let verdict = task.effectiveVerdict(for: card, conflictState: conflictState)
-        let isSaidByNextStep = staleHead == nil && turn.map {
-            ($0 == .merge && verdict == EffectiveVerdict(.merge))
-                || ($0 == .resolveConflicts && conflictState == .conflicting)
-                || ($0.owner == .you && verdict == EffectiveVerdict(.needsReview))
-        } == true
+        let isSaidByNextStep = staleHead == nil
+            && ((task.step == .merge && verdict == EffectiveVerdict(.merge))
+                || (task.step == .confirmClose && verdict == EffectiveVerdict(.close))
+                || (task.step == .resolveConflicts && conflictState == .conflicting)
+                || (task.state.owner == .you && verdict == EffectiveVerdict(.needsReview)))
         let isDiffSaidAbove = task.isPR && task.additions != nil && task.deletions != nil
         return K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
             if let staleHead {
@@ -1313,7 +1297,6 @@ struct InspectorView: View {
                     tone: staleHead == nil ? verdict.tone : .gray,
                     symbolName: verdict.symbolName
                 )
-                .k9Help(nonEmpty(task.decisionBriefing?.recommendedAction))
             }
             if let diffSummary, !isDiffSaidAbove {
                 K9DiffStat(
@@ -1627,8 +1610,8 @@ struct InspectorView: View {
             : (task.status == .failed ? String(localized: "Run Failed") : String(localized: "Run Stalled"))
 
         return K9Callout(
-            hue: task.status.tone.hue,
-            symbolName: task.status.symbolName,
+            hue: .red,
+            symbolName: "xmark.circle.fill",
             title: titleText,
             message: interruptionReason(task) ?? String(localized: "The agent stopped unexpectedly."),
             actions: {
@@ -1702,7 +1685,7 @@ struct InspectorView: View {
 
     private func nextStepDetail(
         task: TaskRecord,
-        group: K9TurnGroup,
+        step: K9TaskStep,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
         summary: String?
@@ -1716,22 +1699,28 @@ struct InspectorView: View {
                 ? String(localized: "The agent waits for you to confirm something or to trust its folder.")
                 : facts.joined(separator: "\n")
         }
-        switch group {
-        case .tracking where !nextStepOmitsRun(task, conflictState: conflictState):
+        switch step {
+        case .track where !nextStepOmitsRun(task, conflictState: conflictState):
             return trackingExplanation
-        case .decideAfterRun where !task.openRequirements.isEmpty:
+        case .acceptRun where !task.openRequirements.isEmpty:
             return task.pendingDecisionAfterRun
-        case .decideAfterRun, .approveRun, .issueDirection, .fixMerged:
+        case .acceptRun, .approveRun, .chooseDirection, .confirmFix:
             return nonEmpty(task.decisionReason)
-        case .queued where task.isFeatureEval && task.pausedProjectNotice == nil:
+        case .waitForSlot where task.isFeatureEval && task.pausedProjectNotice == nil:
             return nonEmpty(task.progressStep)
         case .openPR:
             return committedChangesText(task: task, artifacts: artifacts)
-        case .device where task.isIOSRepo:
+        case .merge where hasUnpushedFixes(task: task, artifacts: artifacts):
+            return String(localized: "K9's fixes are only on this Mac so far. K9 pushes them before it merges.")
+        case .testOnDevice where task.isIOSRepo:
             return deviceTestAdvice(for: task)
         default:
             return nil
         }
+    }
+
+    private func hasUnpushedFixes(task: TaskRecord, artifacts: TaskArtifacts) -> Bool {
+        artifacts.diffSummary?.hasAheadCommits == true || task.mergeConflictState == .resolvedLocally
     }
 
     private var trackingExplanation: String {
@@ -1762,20 +1751,20 @@ struct InspectorView: View {
 
     private func nextStepCard(
         task: TaskRecord,
-        group: K9TurnGroup,
+        step: K9TaskStep,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState,
         detail: String?,
         replies: [DraftRecord],
         openQuestions: [String]?
     ) -> some View {
-        let isYours = group.owner == .you
-        let pausedNotice = group == .queued ? task.pausedProjectNotice : nil
+        let isYours = task.state.owner == .you
+        let pausedNotice = step == .waitForSlot ? task.pausedProjectNotice : nil
         let headline = pausedNotice
             ?? (task.openRequirements.isEmpty
-                ? group.headline
+                ? step.headline
                 : String(localized: "Part of the request is not done. Have the agent finish it, or approve the change as it is."))
-        let detailColor = [.answer, .decideAfterRun, .approveRun, .issueDirection, .fixMerged].contains(group)
+        let detailColor = [.answer, .acceptRun, .approveRun, .chooseDirection, .confirmFix].contains(step)
             ? K9TextColor.primary
             : K9TextColor.secondary
         let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
@@ -1786,7 +1775,7 @@ struct InspectorView: View {
             && !task.isParkedForDecisionAfterRun
             && !isReadyForPR(task: task, artifacts: artifacts)
             && !isEvaluationRunPending(task)
-        let sendsReplies = group == .merge && !replies.isEmpty
+        let sendsReplies = step == .merge && !replies.isEmpty
         let hasContent = openQuestions != nil || startsAgent || task.isFeatureEval || sendsReplies
 
         return K9Card(padding: K9Layout.raisedInset) {
@@ -1796,14 +1785,12 @@ struct InspectorView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        K9StatusBadge(text: group.owner.title, tone: group.tone, tintsText: isYours)
-                            .fixedSize()
-                        if pausedNotice != nil {
-                            Text(group.title)
-                                .font(.k9(.meta))
-                                .foregroundStyle(K9TextColor.secondary)
-                                .lineLimit(1)
-                        }
+                        K9StatusBadge(
+                            text: [task.state.owner?.title, task.state.title].compactMap { $0 }.joined(separator: " · "),
+                            tone: task.state.tone,
+                            tintsText: isYours
+                        )
+                        .fixedSize()
                         Spacer(minLength: 8)
                         if let nextTask {
                             Text(String(localized: "Then opens \(nextTask.displayNumber)"))
@@ -1820,7 +1807,7 @@ struct InspectorView: View {
                         K9AdaptiveRow(alignment: .bottom, horizontalSpacing: 20, verticalSpacing: 14) {
                             nextStepText(headline: headline, detail: detail, detailColor: detailColor)
                         } trailing: {
-                            nextStepActions(task: task, group: group, artifacts: artifacts, conflictState: conflictState)
+                            nextStepActions(task: task, step: step, artifacts: artifacts, conflictState: conflictState)
                         }
                     }
                 }
@@ -1862,7 +1849,7 @@ struct InspectorView: View {
                 if hasContent {
                     nextStepActions(
                         task: task,
-                        group: group,
+                        step: step,
                         artifacts: artifacts,
                         conflictState: conflictState
                     )
@@ -1897,12 +1884,12 @@ struct InspectorView: View {
 
     private func nextStepActions(
         task: TaskRecord,
-        group: K9TurnGroup,
+        step: K9TaskStep,
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState
     ) -> some View {
         K9FlowLayout(spacing: 8, lineSpacing: 8, lineAlignment: .trailing) {
-            if group == .device, task.isIOSRepo {
+            if step == .testOnDevice, task.isIOSRepo {
                 installOnDeviceButton(task, hasWorktree: worktreeExists(for: task))
             }
             bottomPrimaryActions(
@@ -1989,7 +1976,7 @@ struct InspectorView: View {
     private func relatedPRsCard(task: TaskRecord) -> some View {
         let hasBlocking = !task.blockingRelatedPRs.isEmpty
         let relatedPRs = task.sortedRelatedPRs
-        let waitsForYou = hasBlocking && K9TurnGroup.of(task)?.owner == .you
+        let waitsForYou = hasBlocking && task.state.owner == .you
         let canArchiveAsDuplicate = task.isFeatureEval
             && hasBlocking
             && task.status != .archived
@@ -2072,7 +2059,7 @@ struct InspectorView: View {
         let expansion = cardExpansion(
             "evaluation",
             taskId: task.id,
-            opensByItself: task.status == .onHold || (recommendsTest && K9TurnGroup.of(task)?.owner == .you),
+            opensByItself: task.status == .onHold || (recommendsTest && task.state.owner == .you),
             stored: Binding(get: { isEvaluationExpanded }, set: { isEvaluationExpanded = $0 })
         )
 
@@ -2181,7 +2168,7 @@ struct InspectorView: View {
 
         return K9LabeledRow(
             title: title,
-            color: isRecommended && K9TurnGroup.of(task)?.owner == .you ? K9Hue.amber.textColor : K9TextColor.secondary
+            color: isRecommended && task.state.owner == .you ? K9Hue.amber.textColor : K9TextColor.secondary
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 K9MarkdownBody(markdown: message)
@@ -2208,7 +2195,7 @@ struct InspectorView: View {
     }
 
     @ViewBuilder
-    private func readyForPRBanner(task: TaskRecord, group: K9TurnGroup?, artifacts: TaskArtifacts) -> some View {
+    private func readyForPRBanner(task: TaskRecord, artifacts: TaskArtifacts) -> some View {
         let isReady = isReadyForPR(task: task, artifacts: artifacts)
         let offersMerge = ([.onHold, .needsDecision].contains(task.status) || (task.isFeatureEval && !isReady))
             && canMergeLocally(task: task, artifacts: artifacts)
@@ -2220,7 +2207,7 @@ struct InspectorView: View {
                 message: K9Failure.message(String(localized: "Couldn't create the PR."), reason: createPRError)
             )
         }
-        if group != .openPR || offersMerge {
+        if task.step != .openPR || offersMerge {
             K9Callout(
                 hue: .green,
                 symbolName: "checkmark.circle.fill",
@@ -2357,7 +2344,7 @@ struct InspectorView: View {
 
     private func physicalDeviceBanner(task: TaskRecord, hasWorktree: Bool) -> some View {
         K9Callout(
-            hue: K9TurnGroup.of(task)?.owner == .you ? .amber : nil,
+            hue: task.state.owner == .you ? .amber : nil,
             symbolName: "iphone",
             title: String(localized: "Physical Device Verification Recommended"),
             message: deviceTestAdvice(for: task),
@@ -3014,9 +3001,8 @@ struct InspectorView: View {
         artifacts: TaskArtifacts,
         conflictState: MergeConflictState
     ) -> some View {
-        let group = K9TurnGroup.of(task, diffSummary: artifacts.diffSummary)
-        let isYours = group?.owner == .you
-        let hasFailed = group == .failed
+        let isYours = task.state.owner == .you
+        let hasFailed = task.step == .handleFailure
         let isCIFailing = task.ciStatus == .failing
         if task.status == .archived {
             taskActionButton(
@@ -3079,6 +3065,9 @@ struct InspectorView: View {
                 holdButton(task)
                 runButton(task, title: String(localized: "Approve & Run"), isFilled: true)
             }
+        } else if task.step == .confirmClose && task.hasGitHubItem {
+            rerunButton(task)
+            closeOnGitHubButton(makeCloseTaskContext(task: task, artifacts: artifacts))
         } else if !task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts) {
             if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {
                 implementButton(task) {
@@ -3153,7 +3142,7 @@ struct InspectorView: View {
                 fixCIButton(task, isFilled: true)
             }
         } else if task.isPR && (task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .needsDevice) {
-            let pushesFixes = artifacts.diffSummary?.hasAheadCommits == true || conflictState == .resolvedLocally
+            let pushesFixes = hasUnpushedFixes(task: task, artifacts: artifacts)
             rerunButton(task)
             mergePRButton(
                 task,

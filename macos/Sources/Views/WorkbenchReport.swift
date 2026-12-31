@@ -118,11 +118,11 @@ struct WorkbenchTaskPill: View {
                     .foregroundStyle(K9TextColor.tertiary)
                     .accessibilityHidden(true)
                 if showsStatus {
-                    Image(systemName: task.workbenchStatusSymbolName)
+                    Image(systemName: task.state.symbolName)
                         .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-                        .foregroundStyle(task.workbenchStatusTone.symbolColor)
+                        .foregroundStyle(task.state.tone.symbolColor)
                         .padding(.leading, 4)
-                    Text(task.workbenchStatusText)
+                    Text(task.stateText)
                         .font(.k9(.meta))
                         .monospacedDigit()
                         .foregroundStyle(K9TextColor.secondary)
@@ -158,7 +158,7 @@ struct WorkbenchTaskPill: View {
     }
 
     private var accessibilityText: String {
-        [task.workbenchReferenceLabel, showsStatus ? task.workbenchStatusText : nil, task.title]
+        [task.workbenchReferenceLabel, showsStatus ? task.stateText : nil, task.title]
             .compactMap { $0 }
             .joined(separator: ", ")
     }

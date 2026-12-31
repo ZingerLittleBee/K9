@@ -124,19 +124,19 @@ extension K9Store {
             return step(.next, nil)
         }
         if asked.contains(task.id) {
-            return step(.waiting, String(localized: "Waiting for You"), task.workbenchStatusText)
+            return step(.waiting, String(localized: "Waiting for You"), task.stateText)
         }
         if pending.contains(task.id) {
-            return step(.waiting, WorkbenchActionState.pending.displayLabel, task.workbenchStatusText)
+            return step(.waiting, WorkbenchActionState.pending.displayLabel, task.stateText)
         }
         if task.status.isRunningLike {
             let live = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" : ""
-            return step(.running, task.workbenchStatusText, live.isEmpty ? nil : live)
+            return step(.running, task.stateText, live.isEmpty ? nil : live)
         }
         if planned == nil, task.status == .archived {
-            return step(.done, task.workbenchStatusText)
+            return step(.done, task.stateText)
         }
-        return step(.current, task.workbenchStatusText)
+        return step(.current, task.stateText)
     }
 
     private static func trackedWorkbenchTaskIds(

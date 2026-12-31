@@ -81,31 +81,6 @@ public enum FeatureEvalStage: String, Codable, CaseIterable, Hashable, Sendable 
     case reviewed = "reviewed"
     case testing = "testing"
     case implementing = "implementing"
-
-    public var displayLabel: String {
-        switch self {
-        case .evaluating: return String(localized: "Evaluating")
-        case .reviewed: return String(localized: "Evaluated")
-        case .testing: return String(localized: "Hands-on Testing")
-        case .implementing: return String(localized: "Implementing")
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .evaluating: return "sparkle.magnifyingglass"
-        case .reviewed: return "lightbulb.max.fill"
-        case .testing: return "hand.tap"
-        case .implementing: return "hammer.fill"
-        }
-    }
-
-    public var tone: K9StatusTone {
-        switch self {
-        case .evaluating, .testing, .implementing: return .blue
-        case .reviewed: return .amber
-        }
-    }
 }
 
 public enum FeatureEvalRecommendation: String, Codable, CaseIterable, Hashable, Sendable {
@@ -694,7 +669,6 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
     public let gaps: [String]
     public let tradeoffs: [String]
     public let attention: [String]
-    public let recommendedAction: String
     public let generatedAt: String?
     public let riskLevel: String?
     public let riskReason: String?
@@ -711,7 +685,6 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         case gaps
         case tradeoffs
         case attention
-        case recommendedAction
         case generatedAt
         case riskLevel
         case riskReason
@@ -730,7 +703,6 @@ public struct DecisionBriefing: Codable, Hashable, Sendable {
         gaps = (try? container.decodeIfPresent([String].self, forKey: .gaps)) ?? []
         tradeoffs = (try? container.decodeIfPresent([String].self, forKey: .tradeoffs)) ?? []
         attention = (try? container.decodeIfPresent([String].self, forKey: .attention)) ?? []
-        recommendedAction = (try? container.decodeIfPresent(String.self, forKey: .recommendedAction)) ?? ""
         generatedAt = try? container.decodeIfPresent(String.self, forKey: .generatedAt)
         riskLevel = try? container.decodeIfPresent(String.self, forKey: .riskLevel)
         riskReason = try? container.decodeIfPresent(String.self, forKey: .riskReason)
@@ -1201,69 +1173,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    public var displayLabel: String {
-        switch self {
-        case .queued: return String(localized: "Queued")
-        case .triaging: return String(localized: "Triaging")
-        case .tracking: return String(localized: "Tracking Only")
-        case .running: return String(localized: "Running")
-        case .awaitingInput: return String(localized: "Awaiting Input")
-        case .needsDecision: return String(localized: "Needs Decision")
-        case .readyToMerge: return String(localized: "Ready to Review")
-        case .tookOverAndFixed: return String(localized: "Fixed & Ready")
-        case .needsDevice: return String(localized: "Needs Device")
-        case .reproduced: return String(localized: "Reproduced")
-        case .fixReadyForPr: return String(localized: "Ready for PR")
-        case .needsInfo: return String(localized: "Needs Info")
-        case .needsReview: return String(localized: "Needs Review")
-        case .closeRecommended: return String(localized: "Close Recommended")
-        case .securityBlocked: return String(localized: "Security Blocked")
-        case .stalled: return String(localized: "Stalled")
-        case .failed: return String(localized: "Failed")
-        case .onHold: return String(localized: "On Hold")
-        case .archived: return String(localized: "Archived")
-        }
-    }
-
-    public var symbolName: String {
-        switch self {
-        case .running: return "play.circle.fill"
-        case .awaitingInput: return "exclamationmark.triangle.fill"
-        case .queued: return "clock"
-        case .triaging: return "sparkle.magnifyingglass"
-        case .tracking: return "eye.fill"
-        case .readyToMerge: return "checkmark.circle.fill"
-        case .reproduced: return "checkmark.seal.fill"
-        case .fixReadyForPr: return "arrow.up.doc.fill"
-        case .tookOverAndFixed: return "wand.and.stars"
-        case .needsDecision: return "diamond.fill"
-        case .needsDevice: return "iphone"
-        case .needsInfo: return "questionmark.circle.fill"
-        case .needsReview: return "eye.circle.fill"
-        case .securityBlocked: return "shield.slash.fill"
-        case .closeRecommended: return "xmark.octagon.fill"
-        case .stalled: return "hourglass.bottomhalf.filled"
-        case .failed: return "xmark.circle.fill"
-        case .onHold: return "pause.circle.fill"
-        case .archived: return "archivebox"
-        }
-    }
-
-    public var tone: K9StatusTone {
-        switch self {
-        case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
-            return .green
-        case .running, .triaging:
-            return .blue
-        case .needsDecision, .awaitingInput, .needsDevice, .needsReview:
-            return .amber
-        case .closeRecommended, .securityBlocked, .stalled, .failed:
-            return .red
-        case .needsInfo, .queued, .tracking, .onHold, .archived:
-            return .gray
-        }
-    }
-
     public var isRunningLike: Bool {
         switch self {
         case .running, .awaitingInput, .queued, .triaging:
@@ -1271,19 +1180,6 @@ public enum TaskStatus: String, Codable, CaseIterable, Hashable, Sendable {
         default:
             return false
         }
-    }
-
-    public var isReadyLike: Bool {
-        switch self {
-        case .readyToMerge, .tookOverAndFixed, .reproduced, .fixReadyForPr:
-            return true
-        default:
-            return false
-        }
-    }
-
-    public var isDecisionLike: Bool {
-        self == .needsDecision || self == .needsReview
     }
 }
 
@@ -1682,7 +1578,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let holdPreviousStatus: String?
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
-    public let fixedByPr: Int?
     public let linkedPrUrl: String?
     public let relatedPrsJson: String?
     public let commentsReadAt: String?
@@ -1756,6 +1651,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let latestCommentAtDate: Date?
     public let githubSyncedAtDate: Date?
     public let runNeedsApproval: Bool
+    public let state: K9TaskState
+    public let step: K9TaskStep?
     public var repoLabelSuffix: String = ""
     public var repoPlatform: String = "ios"
     public var repoBaseBranch: String = "main"
@@ -1788,6 +1685,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case fixesJson = "fixes_json"
         case needsDeviceRaw = "needs_device"
         case runNeedsApproval = "run_needs_approval"
+        case state
+        case step = "state_step"
         case progressPercent = "progress_percent"
         case progressStep = "progress_step"
         case liveActivity = "live_activity"
@@ -1811,7 +1710,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case holdPreviousStatus = "hold_previous_status"
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
-        case fixedByPr = "fixed_by_pr"
         case linkedPrUrl = "linked_pr_url"
         case relatedPrsJson = "related_prs_json"
         case commentsReadAt = "comments_read_at"
@@ -1931,7 +1829,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
-        fixedByPr = try? container.decodeIfPresent(Int.self, forKey: .fixedByPr)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
         relatedPrsJson = try? container.decodeIfPresent(String.self, forKey: .relatedPrsJson)
         commentsReadAt = try? container.decodeIfPresent(String.self, forKey: .commentsReadAt)
@@ -1991,6 +1888,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         issueBody = try? container.decodeIfPresent(String.self, forKey: .issueBody)
         issueBriefJson = try? container.decodeIfPresent(String.self, forKey: .issueBriefJson)
         runNeedsApproval = (try? container.decodeIfPresent(Bool.self, forKey: .runNeedsApproval)) ?? false
+        state = (try? container.decodeIfPresent(K9TaskState.self, forKey: .state)) ?? K9TaskState(fallbackFor: status)
+        step = try? container.decodeIfPresent(K9TaskStep.self, forKey: .step)
         retryCount = (try? container.decodeIfPresent(Int.self, forKey: .retryCount)) ?? 0
         maxRetries = (try? container.decodeIfPresent(Int.self, forKey: .maxRetries)) ?? 3
         lastRetryAt = try container.decodeIfPresent(String.self, forKey: .lastRetryAt)
@@ -2285,10 +2184,6 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return openRequirements.map(\.text) + [pendingDecisionAfterRun].compactMap { $0 }
     }
 
-    public var isFixedByMergedPR: Bool {
-        status == .needsInfo && fixedByPr != nil
-    }
-
     public var decisionReason: String? {
         let reasons = parkedReasons
         if !reasons.isEmpty {
@@ -2297,8 +2192,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         guard let text = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
         }
-        let prefix = "Needs decision: "
-        return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+        return text
     }
 
     public var showsQualityGates: Bool {
@@ -2482,140 +2376,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             && status != .stalled
     }
 
-    public var effectiveStatusDisplayLabel: String {
-        effectiveStatusDisplayLabel(hasAheadCommits: false)
-    }
-
-    public func effectiveStatusDisplayLabel(hasAheadCommits: Bool) -> String {
-        if isRejected {
-            return String(localized: "Rejected")
-        }
-        if isMerged {
-            return isMergedLocally ? String(localized: "Merged Locally") : String(localized: "Merged")
-        }
-        if isFeatureEval, let stage = evalStageEnum {
-            if status == .running {
-                return stage.displayLabel
-            }
-            if status == .needsReview && stage == .reviewed {
-                return stage.displayLabel
-            }
-        }
-        if status.isRunningLike {
-            return status.displayLabel
-        }
-        if isWaitingForAutoMerge {
-            return String(localized: "Auto-Merge")
-        }
-        if isWaitingOnCIFixLoopChecks {
-            return mergeConflictState() == .conflicting
-                ? String(localized: "Conflict Fix")
-                : String(localized: "CI Auto-Fix")
-        }
-        if isPR && status == .tookOverAndFixed {
-            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
-                return String(localized: "Fixed (Unpushed)")
-            }
-            return TaskStatus.readyToMerge.displayLabel
-        }
-        if isFixedByMergedPR {
-            return String(localized: "Fix Merged")
-        }
-        return status.displayLabel
-    }
-
-    public var effectiveStatusSymbolName: String {
-        effectiveStatusSymbolName(hasAheadCommits: false)
-    }
-
-    public func effectiveStatusSymbolName(hasAheadCommits: Bool) -> String {
-        if isRejected {
-            return "xmark.circle"
-        }
-        if isMerged {
-            return "arrow.triangle.merge"
-        }
-        if isFeatureEval, let stage = evalStageEnum {
-            if status == .running {
-                return stage.symbolName
-            }
-            if status == .needsReview && stage == .reviewed {
-                return stage.symbolName
-            }
-        }
-        if status.isRunningLike {
-            return status.symbolName
-        }
-        if isWaitingForAutoMerge {
-            return "clock.badge.checkmark"
-        }
-        if isWaitingOnCIFixLoopChecks {
-            return "wrench.and.screwdriver.fill"
-        }
-        if isPR && status == .tookOverAndFixed {
-            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
-                return "arrow.up.circle.fill"
-            }
-            return TaskStatus.readyToMerge.symbolName
-        }
-        if isFixedByMergedPR {
-            return "arrow.triangle.merge"
-        }
-        return status.symbolName
-    }
-
-    public var effectiveStatusTone: K9StatusTone {
-        effectiveStatusTone(hasAheadCommits: false)
-    }
-
-    public func effectiveStatusTone(hasAheadCommits: Bool) -> K9StatusTone {
-        if isRejected {
-            return .red
-        }
-        if isMerged {
-            return .purple
-        }
-        if isFeatureEval, let stage = evalStageEnum {
-            if status == .running {
-                return stage.tone
-            }
-            if status == .needsReview && stage == .reviewed {
-                return stage.tone
-            }
-        }
-        if status.isRunningLike {
-            return status.tone
-        }
-        if isWaitingForAutoMerge {
-            return .blue
-        }
-        if isWaitingOnCIFixLoopChecks {
-            return .blue
-        }
-        if isPR && status == .tookOverAndFixed {
-            if hasAheadCommits || mergeConflictState() == .resolvedLocally {
-                return .green
-            }
-            return TaskStatus.readyToMerge.tone
-        }
-        return status.tone
-    }
-
-    public func mergeConflictState(diffSummary: WorktreeDiffSummary? = nil) -> MergeConflictState {
-        let remoteConflicting = mergeable == "CONFLICTING" || mergeStateStatus == "DIRTY"
-        let hasLocalResolution =
-            status == .tookOverAndFixed
-            || !fixes.isEmpty
-            || (diffSummary?.hasAheadCommits == true)
-
+    public var mergeConflictState: MergeConflictState {
         if localMergeClean == false {
             return .conflicting
         }
-        if remoteConflicting {
-            if hasLocalResolution && localMergeClean == true {
-                return .resolvedLocally
-            }
-            return .conflicting
+        if mergeable == "CONFLICTING" || mergeStateStatus == "DIRTY" {
+            return localMergeClean == true ? .resolvedLocally : .conflicting
         }
         if localMergeClean == true || mergeable == "MERGEABLE" {
             return .clean
@@ -2623,8 +2389,8 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return .unknown
     }
 
-    public func isResolvingConflicts(openRuns: [OpenRun] = [], diffSummary: WorktreeDiffSummary? = nil) -> Bool {
-        isPR && (openRuns.contains(where: \.isResolveConflicts) || mergeConflictState(diffSummary: diffSummary) == .conflicting)
+    public func isResolvingConflicts(openRuns: [OpenRun] = []) -> Bool {
+        isPR && (openRuns.contains(where: \.isResolveConflicts) || mergeConflictState == .conflicting)
     }
 
     public var canApproveToRex: Bool {
@@ -2693,25 +2459,17 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         min(100, max(0, progressPercent))
     }
 
-    public var workbenchStatusText: String {
-        if isMerged {
-            return String(localized: "Merged")
-        }
-        if status == .running, clampedProgress > 0 {
-            return "\(status.displayLabel) \(clampedProgress)%"
-        }
-        if isFixedByMergedPR {
-            return String(localized: "Fix Merged")
-        }
-        return status.displayLabel
+    public var stateText: String {
+        status == .running && clampedProgress > 0 ? "\(state.title) \(clampedProgress)%" : state.title
     }
 
-    public var workbenchStatusTone: K9StatusTone {
-        isMerged ? .purple : status.tone
+    public var stateReason: String? {
+        step == .handleFailure ? Self.firstLine(lastError) ?? step?.reason : step?.reason
     }
 
-    public var workbenchStatusSymbolName: String {
-        isMerged ? "arrow.triangle.merge" : status.symbolName
+    static func firstLine(_ text: String?) -> String? {
+        let line = text?.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return line.isEmpty ? nil : line
     }
 
     public var relativeUpdatedAge: String {
@@ -3167,7 +2925,7 @@ public enum DecisionVerdict: String, Codable, CaseIterable, Hashable, Sendable {
         switch self {
         case .merge: return String(localized: "Recommended to Merge")
         case .mergeAfterDeviceCheck: return String(localized: "Verify on Device First")
-        case .needsReview: return String(localized: "Needs Decision")
+        case .needsReview: return String(localized: "Your Call")
         case .close: return String(localized: "Close Recommended")
         }
     }
@@ -3686,8 +3444,8 @@ public enum WorkbenchEventCode: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .finished: return String(localized: "Finished")
         case .failed: return String(localized: "Failed")
-        case .stalled: return TaskStatus.stalled.displayLabel
-        case .needsInput: return TaskStatus.awaitingInput.displayLabel
+        case .stalled: return String(localized: "Run Stopped")
+        case .needsInput: return String(localized: "Waiting for You")
         case .actionDone: return String(localized: "Action Done")
         case .actionFailed: return String(localized: "Action Failed")
         case .closed: return String(localized: "No Longer Tracked")
@@ -3697,9 +3455,8 @@ public enum WorkbenchEventCode: String, CaseIterable, Hashable, Sendable {
     public var tone: K9StatusTone {
         switch self {
         case .finished, .actionDone: return .green
-        case .failed, .actionFailed: return .red
-        case .stalled: return TaskStatus.stalled.tone
-        case .needsInput: return TaskStatus.awaitingInput.tone
+        case .failed, .stalled, .actionFailed: return .red
+        case .needsInput: return .amber
         case .closed: return .gray
         }
     }
@@ -3707,8 +3464,7 @@ public enum WorkbenchEventCode: String, CaseIterable, Hashable, Sendable {
     public var symbolName: String? {
         switch self {
         case .finished, .actionDone: return "checkmark.circle.fill"
-        case .failed, .actionFailed: return "xmark.circle.fill"
-        case .stalled: return TaskStatus.stalled.symbolName
+        case .failed, .stalled, .actionFailed: return "xmark.circle.fill"
         case .needsInput: return nil
         case .closed: return "minus.circle"
         }
@@ -6557,10 +6313,10 @@ public enum InspectorTab: Hashable, Sendable {
 
 public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case active = "active"
+    case you = "you"
+    case k9 = "k9"
+    case others = "others"
     case comments = "comments"
-    case needsDecision = "needs_decision"
-    case running = "running"
-    case ready = "ready"
     case onHold = "on_hold"
     case archived = "archived"
 
@@ -6569,31 +6325,24 @@ public enum K9FilterMode: String, CaseIterable, Identifiable, Hashable, Sendable
     public var title: String {
         switch self {
         case .active: return String(localized: "Active")
+        case .you: return K9TaskOwner.you.title
+        case .k9: return K9TaskOwner.k9.title
+        case .others: return K9TaskOwner.others.title
         case .comments: return String(localized: "Comments")
-        case .needsDecision: return String(localized: "Decision")
-        case .running: return String(localized: "Running")
-        case .ready: return String(localized: "Ready")
-        case .onHold: return String(localized: "On Hold")
-        case .archived: return String(localized: "Archived")
+        case .onHold: return K9TaskState.onHold.title
+        case .archived: return K9TaskState.archived.title
         }
     }
 
     public func matches(_ task: TaskRecord) -> Bool {
         switch self {
-        case .active:
-            return task.status != .archived && task.status != .onHold
-        case .comments:
-            return task.status != .archived && task.latestCommentAt != nil
-        case .needsDecision:
-            return task.status == .needsDecision || task.status == .needsReview
-        case .running:
-            return task.status == .running || task.status == .awaitingInput || task.status == .queued || task.status == .triaging
-        case .ready:
-            return task.status == .readyToMerge || task.status == .tookOverAndFixed || task.status == .reproduced || task.status == .fixReadyForPr
-        case .onHold:
-            return task.status == .onHold
-        case .archived:
-            return task.status == .archived
+        case .active: return task.status != .archived && task.status != .onHold
+        case .you: return task.state.owner == .you
+        case .k9: return task.state.owner == .k9
+        case .others: return task.state.owner == .others
+        case .comments: return task.status != .archived && task.latestCommentAt != nil
+        case .onHold: return task.status == .onHold
+        case .archived: return task.status == .archived
         }
     }
 }
@@ -6651,7 +6400,7 @@ public enum K9TerminalPaneState: Hashable, Sendable {
     public var displayLabel: String {
         switch self {
         case .failed: return String(localized: "Connection Failed")
-        case .awaitingInput: return TaskStatus.awaitingInput.displayLabel
+        case .awaitingInput: return String(localized: "Waiting for You")
         case .exited: return String(localized: "Process Exited")
         case .controlledElsewhere: return String(localized: "Size Controlled Elsewhere")
         case .connected: return String(localized: "Connected")
@@ -6672,7 +6421,7 @@ public enum K9TerminalPaneState: Hashable, Sendable {
     public var symbolName: String {
         switch self {
         case .failed: return "exclamationmark.triangle.fill"
-        case .awaitingInput: return TaskStatus.awaitingInput.symbolName
+        case .awaitingInput: return "exclamationmark.triangle.fill"
         case .exited: return "stop.fill"
         case .controlledElsewhere: return "info.circle"
         case .connected: return "terminal"
@@ -6681,7 +6430,7 @@ public enum K9TerminalPaneState: Hashable, Sendable {
     }
 }
 
-public enum K9TurnOwner: Int, CaseIterable, Hashable, Sendable {
+public enum K9TaskOwner: String, CaseIterable, Hashable, Sendable {
     case you
     case k9
     case others
@@ -6693,21 +6442,37 @@ public enum K9TurnOwner: Int, CaseIterable, Hashable, Sendable {
         case .others: return String(localized: "Waiting on Others")
         }
     }
+
+    public var tone: K9StatusTone {
+        switch self {
+        case .you: return .amber
+        case .k9: return .blue
+        case .others: return .gray
+        }
+    }
 }
 
-public enum K9TurnSection: Int, CaseIterable, Hashable, Sendable {
+public enum K9TaskState: String, Codable, CaseIterable, Hashable, Sendable {
     case stuck
     case ready
     case results
-    case proposals
-    case k9
-    case others
+    case proposal
+    case running
+    case queued
+    case merging
+    case waiting
+    case tracking
+    case onHold = "on_hold"
+    case merged
+    case closed
+    case archived
 
-    public var owner: K9TurnOwner {
+    public var owner: K9TaskOwner? {
         switch self {
-        case .stuck, .ready, .results, .proposals: return .you
-        case .k9: return .k9
-        case .others: return .others
+        case .stuck, .ready, .results, .proposal: return .you
+        case .running, .queued, .merging: return .k9
+        case .waiting, .tracking: return .others
+        case .onHold, .merged, .closed, .archived: return nil
         }
     }
 
@@ -6716,145 +6481,123 @@ public enum K9TurnSection: Int, CaseIterable, Hashable, Sendable {
         case .stuck: return String(localized: "Stuck")
         case .ready: return String(localized: "Ready to Merge")
         case .results: return String(localized: "Check the Results")
-        case .proposals: return String(localized: "Decide Whether to Start")
-        case .k9, .others: return owner.title
+        case .proposal: return String(localized: "Needs a Go-Ahead")
+        case .running: return String(localized: "Running")
+        case .queued: return String(localized: "Queued")
+        case .merging: return String(localized: "Auto-Merge")
+        case .waiting: return String(localized: "Waiting for a Reply")
+        case .tracking: return String(localized: "Tracking Only")
+        case .onHold: return String(localized: "On Hold")
+        case .merged: return String(localized: "Merged")
+        case .closed: return String(localized: "Closed")
+        case .archived: return String(localized: "Archived")
         }
     }
-}
 
-public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
-    case answer
-    case device
-    case decideAfterRun
-    case approveRun
-    case issueDirection
-    case resolveConflicts
-    case merge
-    case openPR
-    case review
-    case evaluation
-    case failed
-    case working
-    case queued
-    case autoMerge
-    case ciFix
-    case fixMerged
-    case waitingForInfo
-    case tracking
-
-    public var section: K9TurnSection {
+    public var symbolName: String {
         switch self {
-        case .answer, .resolveConflicts, .failed:
-            return .stuck
-        case .merge, .openPR:
-            return .ready
-        case .device, .decideAfterRun, .review:
-            return .results
-        case .approveRun, .issueDirection, .evaluation:
-            return .proposals
-        case .working, .queued, .autoMerge, .ciFix:
-            return .k9
-        case .fixMerged, .waitingForInfo, .tracking:
-            return .others
+        case .stuck: return "exclamationmark.triangle.fill"
+        case .ready: return "checkmark.circle.fill"
+        case .results: return "doc.text.magnifyingglass"
+        case .proposal: return "questionmark.circle.fill"
+        case .running: return "play.circle.fill"
+        case .queued: return "clock"
+        case .merging: return "clock.badge.checkmark"
+        case .waiting: return "hourglass"
+        case .tracking: return "eye"
+        case .onHold: return "pause.circle.fill"
+        case .merged: return "arrow.triangle.merge"
+        case .closed: return "xmark.circle"
+        case .archived: return "archivebox"
         }
-    }
-
-    public var owner: K9TurnOwner {
-        section.owner
     }
 
     public var tone: K9StatusTone {
         switch self {
-        case .working, .autoMerge, .ciFix: return .blue
-        default: return owner == .you ? .amber : .gray
+        case .queued: return .gray
+        case .merged: return .purple
+        default: return owner?.tone ?? .gray
         }
     }
 
-    public var title: String {
-        switch self {
-        case .answer: return String(localized: "Answer the Agent")
-        case .device: return String(localized: "Test on a Device")
-        case .decideAfterRun: return String(localized: "Decide After the Run")
-        case .approveRun: return String(localized: "Approve Before the Run")
-        case .issueDirection: return String(localized: "Issue Direction")
-        case .resolveConflicts: return String(localized: "Resolve Conflicts")
-        case .merge: return String(localized: "turn.merge", defaultValue: "Merge")
-        case .openPR: return String(localized: "Create PR")
-        case .review: return String(localized: "Review Results")
-        case .evaluation: return String(localized: "Evaluation")
-        case .failed: return String(localized: "Handle Failures")
-        case .working: return String(localized: "Running")
-        case .queued: return String(localized: "Queued")
-        case .autoMerge: return String(localized: "Auto-Merge")
-        case .ciFix: return String(localized: "CI Auto-Fix")
-        case .fixMerged: return String(localized: "Fix Merged")
-        case .waitingForInfo: return String(localized: "Needs Info")
-        case .tracking: return String(localized: "Tracking Only")
+    public var rank: Int {
+        Self.ranks[self] ?? 0
+    }
+
+    private static let ranks = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { ($1, $0) })
+
+    init(fallbackFor status: TaskStatus) {
+        switch status {
+        case .archived: self = .archived
+        case .onHold: self = .onHold
+        case .queued: self = .queued
+        case .running, .triaging: self = .running
+        default: self = .results
         }
     }
+}
+
+public enum K9TaskStep: String, Codable, CaseIterable, Hashable, Sendable {
+    case answer
+    case resolveConflicts = "resolve_conflicts"
+    case handleFailure = "handle_failure"
+    case merge
+    case openPR = "open_pr"
+    case acceptRun = "accept_run"
+    case testOnDevice = "test_on_device"
+    case reviewResult = "review_result"
+    case approveRun = "approve_run"
+    case chooseDirection = "choose_direction"
+    case reviewEvaluation = "review_evaluation"
+    case checkSecurity = "check_security"
+    case confirmClose = "confirm_close"
+    case work
+    case fixCI = "fix_ci"
+    case waitForSlot = "wait_for_slot"
+    case autoMerge = "auto_merge"
+    case waitForInfo = "wait_for_info"
+    case confirmFix = "confirm_fix"
+    case track
 
     public var headline: String {
         switch self {
         case .answer: return String(localized: "The agent is waiting for your answer.")
-        case .device: return String(localized: "Check this on a physical device.")
-        case .decideAfterRun: return String(localized: "K9 finished the run. Decide whether to accept it.")
-        case .approveRun: return String(localized: "Approve before K9 runs it.")
-        case .issueDirection: return String(localized: "Choose a direction for this issue.")
         case .resolveConflicts: return String(localized: "Merge conflicts block this PR. Resolve them before merging.")
+        case .handleFailure: return String(localized: "The run stopped. Rerun it or close it.")
         case .merge: return String(localized: "Ready to merge.")
         case .openPR: return String(localized: "The change is ready. Create a PR or merge it locally.")
-        case .review: return String(localized: "Review the result.")
-        case .evaluation: return String(localized: "Review the evaluation.")
-        case .failed: return String(localized: "The run stopped. Rerun it or close it.")
-        case .working: return String(localized: "K9 is working on it. Nothing for you to do.")
-        case .queued: return String(localized: "Queued. K9 starts it when a slot frees up.")
+        case .acceptRun: return String(localized: "K9 finished the run. Decide whether to accept it.")
+        case .testOnDevice: return String(localized: "Check this on a physical device.")
+        case .reviewResult: return String(localized: "Review the result.")
+        case .approveRun: return String(localized: "Approve before K9 runs it.")
+        case .chooseDirection: return String(localized: "Choose a direction for this issue.")
+        case .reviewEvaluation: return String(localized: "Review the evaluation.")
+        case .checkSecurity: return String(localized: "K9 found a security risk. Check the change before you let K9 run it.")
+        case .confirmClose: return String(localized: "K9 recommends closing this.")
+        case .work: return String(localized: "K9 is working on it. Nothing for you to do.")
+        case .fixCI: return String(localized: "K9 is fixing CI and waiting for the new checks.")
+        case .waitForSlot: return String(localized: "Queued. K9 starts it when a slot frees up.")
         case .autoMerge: return String(localized: "K9 merges it as soon as GitHub allows.")
-        case .ciFix: return String(localized: "K9 is fixing CI and waiting for the new checks.")
-        case .fixMerged: return String(localized: "The fix is merged. Waiting for the author to confirm it.")
-        case .waitingForInfo: return String(localized: "Waiting for the author to reply.")
-        case .tracking: return String(localized: "Tracking only. K9 does not run it.")
+        case .waitForInfo: return String(localized: "Waiting for the author to reply.")
+        case .confirmFix: return String(localized: "The fix is merged. Waiting for the author to confirm it.")
+        case .track: return String(localized: "Tracking only. K9 does not run it.")
         }
     }
 
-    public static func of(_ task: TaskRecord, diffSummary: WorktreeDiffSummary? = nil) -> K9TurnGroup? {
-        guard task.status != .archived, task.status != .onHold else { return nil }
-        if task.isWaitingForAutoMerge {
-            return .autoMerge
-        }
-        if task.isWaitingOnCIFixLoopChecks {
-            return .ciFix
-        }
-        let mergeGroup: K9TurnGroup = task.mergeConflictState(diffSummary: diffSummary) == .conflicting ? .resolveConflicts : .merge
-        switch task.status {
-        case .awaitingInput:
-            return .answer
-        case .needsDevice:
-            return .device
-        case .needsDecision:
-            if task.isParkedForDecisionAfterRun {
-                return .decideAfterRun
-            }
-            return task.isIssue ? .issueDirection : .approveRun
-        case .closeRecommended:
-            return .decideAfterRun
-        case .readyToMerge, .tookOverAndFixed:
-            return task.isPR ? mergeGroup : .openPR
-        case .fixReadyForPr:
-            return .openPR
-        case .reproduced:
-            return task.isPR ? mergeGroup : .review
-        case .needsReview:
-            return task.isFeatureEval ? .evaluation : .review
-        case .failed, .stalled, .securityBlocked:
-            return .failed
-        case .running, .triaging:
-            return .working
-        case .queued:
-            return .queued
-        case .needsInfo:
-            return task.isFixedByMergedPR ? .fixMerged : .waitingForInfo
-        case .tracking, .onHold, .archived:
-            return .tracking
+    public var reason: String? {
+        switch self {
+        case .answer: return String(localized: "Answer the Agent")
+        case .resolveConflicts: return String(localized: "Resolve Conflicts")
+        case .handleFailure: return String(localized: "Run Stopped")
+        case .openPR: return String(localized: "No PR Yet")
+        case .testOnDevice: return String(localized: "Test on a Device")
+        case .checkSecurity: return String(localized: "Security Risk")
+        case .confirmClose: return String(localized: "Close Recommended")
+        case .fixCI: return String(localized: "CI Auto-Fix")
+        case .confirmFix: return String(localized: "Fix Merged")
+        case .merge, .acceptRun, .reviewResult, .approveRun, .chooseDirection, .reviewEvaluation,
+             .work, .waitForSlot, .autoMerge, .waitForInfo, .track:
+            return nil
         }
     }
 }
@@ -6888,30 +6631,25 @@ public enum K9TurnOutcome: Hashable, Sendable {
         }
     }
 
-    public static func after(_ previous: K9TurnGroup, task: TaskRecord?, newGroup: K9TurnGroup?) -> K9TurnOutcome {
-        guard let task, task.status != .archived else {
-            switch task?.archiveReason {
-            case "merged_k9", "auto_merged_k9", "external_merged", "merged_local", "linked_pr_merged":
-                return .merged
-            case "closed_k9", "external_closed", "rejected":
-                return .closed
-            case nil:
-                return previous == .merge ? .merged : .archived
-            default:
-                return .archived
-            }
+    public static func after(_ previous: K9TaskStep?, task: TaskRecord?) -> K9TurnOutcome {
+        guard let task else {
+            return previous == .merge ? .merged : .archived
         }
-        if task.status == .onHold {
-            return .held
+        switch task.state {
+        case .merged: return .merged
+        case .closed: return .closed
+        case .archived: return .archived
+        case .onHold: return .held
+        default: break
         }
-        switch newGroup?.owner {
+        switch task.state.owner {
         case .k9:
             switch previous {
-            case .decideAfterRun, .approveRun, .issueDirection, .evaluation:
+            case .acceptRun, .approveRun, .chooseDirection, .reviewEvaluation:
                 return .approved
             case .merge:
                 return .mergeStarted
-            case .failed:
+            case .handleFailure:
                 return .rerunStarted
             case .answer:
                 return .answered
@@ -6940,15 +6678,14 @@ public struct K9TurnHandoff: Equatable, Sendable {
 
 public struct K9OverviewItem: Identifiable, Hashable, Sendable {
     public let task: TaskRecord
-    public let group: K9TurnGroup
     public let draftCount: Int
 
     public var id: String {
         task.id
     }
 
-    public var section: K9TurnSection {
-        group.section
+    public var state: K9TaskState {
+        task.state
     }
 }
 

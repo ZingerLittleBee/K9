@@ -771,7 +771,7 @@ struct LiveRexView: View {
             title: linkedTask?.status == .awaitingInput && title.hasPrefix("⚠ ") ? String(title.dropFirst(2)) : title,
             subtitle: subtitle.isEmpty ? nil : subtitle,
             sessionLabel: sessionLabel,
-            taskStatus: linkedTask?.status,
+            taskState: linkedTask?.state,
             agentStatus: agentStatus,
             unreadHelp: unreadHelp,
             paneProgramKeys: paneProgramKeys,
@@ -1180,7 +1180,7 @@ private struct LiveRexRailRowView: View, Equatable {
     let title: String
     let subtitle: String?
     let sessionLabel: String?
-    let taskStatus: TaskStatus?
+    let taskState: K9TaskState?
     let agentStatus: LiveRexTrailingStatus?
     let unreadHelp: String?
     let paneProgramKeys: [String?]
@@ -1209,7 +1209,7 @@ private struct LiveRexRailRowView: View, Equatable {
             && lhs.title == rhs.title
             && lhs.subtitle == rhs.subtitle
             && lhs.sessionLabel == rhs.sessionLabel
-            && lhs.taskStatus == rhs.taskStatus
+            && lhs.taskState == rhs.taskState
             && lhs.agentStatus == rhs.agentStatus
             && lhs.unreadHelp == rhs.unreadHelp
             && lhs.paneProgramKeys == rhs.paneProgramKeys
@@ -1274,19 +1274,19 @@ private struct LiveRexRailRowView: View, Equatable {
 
     @ViewBuilder
     private var lines: some View {
-        if let taskStatus {
+        if let taskState {
             ViewThatFits(in: .horizontal) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         titleLine
-                        statusTag(taskStatus)
+                        stateTag(taskState)
                     }
                     subtitleLine
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     titleLine
                     subtitleLine
-                    statusTag(taskStatus)
+                    stateTag(taskState)
                 }
             }
         } else {
@@ -1382,11 +1382,11 @@ private struct LiveRexRailRowView: View, Equatable {
         }
     }
 
-    private func statusTag(_ status: TaskStatus) -> some View {
+    private func stateTag(_ state: K9TaskState) -> some View {
         K9MiniTag(
-            text: status.displayLabel,
-            symbolName: status.symbolName,
-            hue: status.tone.hue
+            text: state.title,
+            symbolName: state.symbolName,
+            hue: state.tone.hue
         )
     }
 
@@ -1403,7 +1403,7 @@ private struct LiveRexRailRowView: View, Equatable {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        if taskStatus != nil {
+        if taskState != nil {
             Button("Open Task", action: onOpenTask)
 
             Divider()

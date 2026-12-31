@@ -85,7 +85,7 @@ struct IssueOverviewCardView: View {
                 IssueBulletList(items: brief.keyPoints)
             }
         }
-        if !brief.openQuestions.isEmpty && task.status != .needsDecision && !task.isFixedByMergedPR {
+        if !brief.openQuestions.isEmpty && task.status != .needsDecision && task.step != .confirmFix {
             K9LabeledRow(title: String(localized: "Open Questions")) {
                 IssueBulletList(items: brief.openQuestions)
             }

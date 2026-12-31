@@ -492,7 +492,7 @@ private struct WorkbenchProgressStepRow: View {
         case .running:
             dot(K9Hue.blue.symbolColor)
         case .current:
-            dot(step.task?.workbenchStatusTone.symbolColor ?? K9TextColor.secondary)
+            dot(step.task?.state.tone.symbolColor ?? K9TextColor.secondary)
         case .next:
             Circle()
                 .strokeBorder(K9TextColor.secondary, lineWidth: 1)
@@ -549,9 +549,9 @@ private struct WorkbenchOutputRow: View {
             case .pullRequest(let task):
                 row(title: task.workbenchReferenceLabel) {
                     K9MiniTag(
-                        text: task.workbenchStatusText,
-                        symbolName: task.workbenchStatusSymbolName,
-                        hue: task.workbenchStatusTone.hue
+                        text: task.stateText,
+                        symbolName: task.state.symbolName,
+                        hue: task.state.tone.hue
                     )
                 }
             }
@@ -652,13 +652,13 @@ private struct WorkbenchInvolvedTaskRowView: View {
         } else {
             let step = task.status == .running ? task.progressStep?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: task.workbenchStatusSymbolName)
+                Image(systemName: task.state.symbolName)
                     .font(.k9Icon(K9IconSize.mini, weight: .semibold))
-                    .foregroundStyle(task.workbenchStatusTone.symbolColor)
+                    .foregroundStyle(task.state.tone.symbolColor)
                 Text(
                     [
                         task.workbenchReferenceLabel,
-                        task.workbenchStatusText,
+                        task.stateText,
                         task.status == .running ? task.engine.map { K9HarnessMark.displayTitle(for: $0) } : nil,
                         item.isWatched ? String(localized: "Monitoring") : nil
                     ]
