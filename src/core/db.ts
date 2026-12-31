@@ -405,6 +405,7 @@ export class K9Database {
       "ALTER TABLE tasks ADD COLUMN decision_after_run TEXT",
       "ALTER TABLE tasks ADD COLUMN decision_after_run_status TEXT",
       "ALTER TABLE tasks ADD COLUMN requirements_json TEXT",
+      "ALTER TABLE tasks ADD COLUMN merged_fix_checked TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN project_id TEXT",
       "ALTER TABLE workbench_sessions ADD COLUMN pending_action_count INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE workbench_sessions ADD COLUMN open_question_count INTEGER NOT NULL DEFAULT 0",
@@ -451,6 +452,7 @@ export class K9Database {
       "decision_after_run",
       "decision_after_run_status",
       "requirements_json",
+      "merged_fix_checked",
       "additions",
       "deletions",
       "changed_files",
@@ -1442,6 +1444,10 @@ export class K9Database {
 
   setIssueBrief(id: string, briefJson: string): void {
     this.db.query("UPDATE tasks SET issue_brief_json = ? WHERE id = ?").run(briefJson, id);
+  }
+
+  setMergedFixChecked(id: string, key: string): void {
+    this.db.query("UPDATE tasks SET merged_fix_checked = ? WHERE id = ?").run(key, id);
   }
 
   setRelatedPRs(id: string, prs: RelatedPRRecord[]): boolean {

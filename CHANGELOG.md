@@ -100,6 +100,7 @@ All notable changes to K9 are documented in this file. The format follows [Keep 
 - A verification that rejects a change no longer shows up as a failed run when its agent also reported the status `failed`. The task now needs review, as with any other rejection, and K9 goes on with its automatic fix rounds, which such a result used to stop.
 - The card of a failed run shows why the run failed. It used to show the problem the change solves.
 - Auto-merge no longer waits forever on a PR that has no CI checks. K9 merges it once none have shown up for five minutes and GitHub allows the merge. When earlier commits of the PR had checks and the latest has none, K9 cancels the auto-merge and notifies you instead.
+- An issue you already fixed no longer stays under Your Turn when the merged PR only mentions it, for example with `Refs #12`, and the issue stays open until the fix ships. K9 now reads the issue, its comments and the merged PR, and when the PR resolves the issue, the task moves to Waiting on Others and names the PR. A reply from the reporter brings it back for triage.
 
 ## [0.2.0] - 2026-12-21
 

@@ -40,6 +40,8 @@ import {
 import {
   isChineseReportLanguage,
   ISSUE_BRIEF_PROMPT_VERSION,
+  judgeMergedFix,
+  MERGED_FIX_PROMPT_VERSION,
   regenerateDraftComment,
   screenPRDiff,
   sensitiveBuildFiles,
@@ -107,6 +109,7 @@ import {
   handedIssuesByPR,
   recountUnreadComments,
   refreshCommentActivity,
+  storedCommentActivity,
 } from "./comment-activity";
 import {
   commentAuthor,
@@ -2875,6 +2878,101 @@ export async function refreshRelatedPRs(
       }
     }
   }
+}
+
+const MERGED_FIX_PR_LIMIT = 5;
+const MERGED_FIX_RETRY_MS = 30 * 60 * 1000;
+const mergedFixRetryAt = new Map<string, number>();
+
+function mergedFixKey(task: TaskRecord): string | null {
+  if (!task.kind.startsWith("issue_") || task.status !== "needs_decision" || task.decision_after_run_status) {
+    return null;
+  }
+  const merged = parseRelatedPRs(task.related_prs_json)
+    .filter((pr) => pr.state === "MERGED")
+    .map((pr) => pr.number)
+    .sort((a, b) => a - b);
+  if (merged.length === 0) {
+    return null;
+  }
+  const lastReply = storedCommentActivity(task)
+    .filter((entry) => entry.mine)
+    .reduce((latest, entry) => (entry.created_at > latest ? entry.created_at : latest), "");
+  return `${MERGED_FIX_PROMPT_VERSION}|${merged.join(",")}|${lastReply}`;
+}
+
+export async function settleIssuesFixedByMergedPRs(
+  cfg: K9Config,
+  db: K9Database,
+  log: LogFn = () => {}
+): Promise<void> {
+  for (const { id } of db.listTasks(false)) {
+    const task = db.getTask(id);
+    const key = task ? mergedFixKey(task) : null;
+    if (!task || !key || task.merged_fix_checked === key || (mergedFixRetryAt.get(id) || 0) > Date.now()) {
+      continue;
+    }
+    const config = scopeTaskOrSkip(cfg, task, log);
+    if (!config || !isGitHubSyncEnabled(config) || isRepoPaused(config, db, config.repo_key)) {
+      continue;
+    }
+    try {
+      await settleIssueFixedByMergedPR(config, db, task, key, log);
+      mergedFixRetryAt.delete(id);
+    } catch (err) {
+      mergedFixRetryAt.set(id, Date.now() + MERGED_FIX_RETRY_MS);
+      log(`Could not check whether a merged PR fixed ${id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+}
+
+async function settleIssueFixedByMergedPR(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  key: string,
+  log: LogFn
+): Promise<void> {
+  const merged = parseRelatedPRs(task.related_prs_json)
+    .filter((pr) => pr.state === "MERGED")
+    .sort((a, b) => (b.merged_at || "").localeCompare(a.merged_at || ""))
+    .slice(0, MERGED_FIX_PR_LIMIT);
+  const [issue, ...prs] = await Promise.all([
+    getIssue(config.repo, task.number),
+    ...merged.map(async (pr) => ({ ...(await getPR(config.repo, pr.number)), mergedAt: pr.merged_at })),
+  ]);
+  const { result, provider } = await judgeMergedFix(config, task.id, issue, prs);
+  const fix = result.fixed === true ? merged.find((pr) => pr.number === result.pr_number) : undefined;
+  const reason = typeof result.reason === "string" ? result.reason.trim() : "";
+  const latest = db.getTask(task.id);
+  if (!latest || mergedFixKey(latest) !== key || db.nextPendingRun(task.id)) {
+    return;
+  }
+  db.setMergedFixChecked(task.id, key);
+  recordTaskDecision(task.id, {
+    phase: "triage",
+    decision: fix ? "fixed-by-merged-pr" : "merged-pr-checked",
+    why: reason || (fix ? `PR #${fix.number} resolved this issue` : "The merged PRs do not resolve this issue"),
+    evidence: `prs=${merged.map((pr) => pr.number).join(",")} provider=${provider}`,
+    result: fix ? "needs_info" : latest.status,
+  });
+  if (!fix) {
+    log(`${task.id} still waits for a decision: ${merged.map((pr) => `#${pr.number}`).join(", ")} did not resolve it`);
+    return;
+  }
+  const lead = isChineseReportLanguage(config.report_language)
+    ? `PR #${fix.number} 已修复并合并${reason ? `：${reason}` : "。"}`
+    : `Fixed by merged PR #${fix.number}${reason ? `: ${reason}` : "."}`;
+  db.updateTask(task.id, {
+    status: "needs_info",
+    summary: lead,
+    existing_fix_ref: deriveExistingFixRefFromRelatedPRs([fix]),
+  });
+  const readUntil = latestCommentAt(visibleComments(issue));
+  if (readUntil) {
+    db.markCommentsSeen(task.id, readUntil);
+  }
+  log(`${task.id} is fixed by merged PR #${fix.number}; waiting for the reporter`);
 }
 
 function isEvaluationPending(db: K9Database, task: TaskRecord): boolean {
@@ -10852,6 +10950,7 @@ export async function runTick(
   await pollGitHubNewItems(config, db, log);
   await catchUpResumedProjects(config, db, log);
   await refreshRelatedPRs(config, db, log);
+  await settleIssuesFixedByMergedPRs(config, db, log);
   refreshDecisionBriefs(config, db);
   await dispatchQueuedTasks(config, db, log);
   db.setMeta("last_tick_at", new Date().toISOString());
