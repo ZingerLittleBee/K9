@@ -1273,11 +1273,11 @@ struct InspectorView: View {
     ) -> some View {
         let staleHead = task.decisionBriefing?.staleHead
         let verdict = task.effectiveVerdict(for: card, conflictState: conflictState)
-        let isSaidByNextStep = staleHead == nil
-            && ((task.step == .merge && verdict == EffectiveVerdict(.merge))
-                || (task.step == .confirmClose && verdict == EffectiveVerdict(.close))
-                || (task.step == .resolveConflicts && conflictState == .conflicting)
-                || (task.state.owner == .you && verdict == EffectiveVerdict(.needsReview)))
+        let isSaidByState = verdict == EffectiveVerdict(.needsReview)
+            || (staleHead == nil
+                && ((task.step == .merge && verdict == EffectiveVerdict(.merge))
+                    || (task.step == .confirmClose && verdict == EffectiveVerdict(.close))
+                    || (task.step == .resolveConflicts && conflictState == .conflicting)))
         let isDiffSaidAbove = task.isPR && task.additions != nil && task.deletions != nil
         return K9FlowLayout(spacing: K9Layout.factGap, lineSpacing: 4) {
             if let staleHead {
@@ -1291,7 +1291,7 @@ struct InspectorView: View {
                 )
                 .k9Help(nonEmpty(card.riskReason))
             }
-            if !isSaidByNextStep {
+            if !isSaidByState {
                 K9StatusBadge(
                     text: verdict.displayLabel,
                     tone: staleHead == nil ? verdict.tone : .gray,
