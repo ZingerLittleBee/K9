@@ -1,6 +1,6 @@
 # The terminal board
 
-`k9` opens an Ink board with four tabs: PRs, Issues (every other task kind), Decisions & Inbox, and Runtime & Logs. A side inspector shows the selected task or draft. For side-by-side list and inspector, use a terminal at least 108 columns wide.
+`k9` opens an Ink board with four tabs: PRs, Issues (every other task kind), Your Turn & Drafts (everything that waits for you, stuck tasks first, and the drafts for GitHub), and Runtime & Logs. A side inspector shows the selected task or draft. For side-by-side list and inspector, use a terminal at least 108 columns wide.
 
 When no channel in the provider order is ready and within its monthly budget, the header shows `API not connected (run k9 login or k9 doctor)` in place of the provider order, and with no repositories configured, the empty list points to `k9 doctor` and to Settings > Projects in K9.app.
 
@@ -10,7 +10,7 @@ A task with comments from other people that you have not read shows `✎` and th
 |---|---|
 | `1`–`4`, Tab | Switch tab |
 | `j`/`k`, ↑/↓ | Move the selection |
-| `f` | Cycle the filter: active, comments (tasks with comment activity, the most recently commented first), needs decision, running, ready, archived |
+| `f` | Cycle the filter: active, your turn, K9 is on it, waiting on others, comments (tasks with comment activity, the most recently commented first), archived |
 | `/` | Search by id, title, author, status, summary, or repository |
 | `v`, Enter | Full-screen reader: comments, summary, fixes, checks, details, draft comment |
 | `l` | Live preview of the task's Rex tab |

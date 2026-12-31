@@ -177,6 +177,7 @@ Glyph tiles and device frames scale their radius with their size.
 | Grey | Everything else: queued, waiting for others, on hold, paused, off, archived, an outdated result |
 
 - **The model decides.** Views read the tone, symbol and label from the type in `Models/K9Models.swift` (`.tone`, `.symbolName`, `.displayLabel`). A new state gets all three there. When a tone there contradicts the table, fix it there and say which screens change.
+- **A task has one state.** The server works it out in `src/core/task-state.ts` and sends it with every task: `task.state` (`K9TaskState`) in K9.app, `taskState(task)` on the boards. Its color follows whose turn it is: amber for you, blue for K9, grey for others, with queued grey and merged purple. `task.step` is the next thing to do and gives the sentence and the buttons of the next step. No view reads `TaskStatus` to choose a word, a color or a group.
 - A summary takes the worst state it contains, in the order red, amber, blue, grey, green. An entry about the past keeps the color of its outcome, and is amber only while it still waits.
 - Categories, projects, authors, platforms, engines and their marks, counts, money, blind spots, caveats and AI-made content are grey. The count of tasks in Your Turn is the one amber count.
 - Yellow marks a search match in text. The series of a chart take the order in `ApiUsageViews.swift`.

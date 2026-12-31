@@ -6,7 +6,8 @@ The words in K9.app, the web board and the terminal board. How things look is in
 
 - Every visible string in K9.app is a literal key in `macos/Sources/Resources/Localizable.xcstrings`, with its `zh-Hans` value added in the same commit. That includes tooltips and accessibility labels.
 - Read the `zh-Hans` value of a key before you reuse it: "Overview" is 概览, a tab of the task, and the page is `tab.overview`, 总览. When the same English needs other Chinese, use a dotted key with `defaultValue`.
-- A state is always written with `displayLabel` from its model type. Raw values, slugs and server error codes stay out of the interface.
+- A state is always written with the label from its model type (`displayLabel`, or `title` of `K9TaskState`). Raw values, slugs and server error codes stay out of the interface.
+- The state of a task has the same name everywhere: lists, task page, Workbench, boards, notifications, reports and what the K9 Agent says. The labels are in `K9TaskState` and `src/core/task-state.ts`; change both together.
 - A key that no code uses any more leaves the catalog in the same commit.
 
 ## Style
@@ -42,6 +43,15 @@ One idea has one name in each language.
 | Your Turn | 等你 | Waits for the person at this Mac |
 | K9 Is on It | K9 在做 | |
 | Waiting on Others | 在等别人 | |
+| Stuck | 卡住了 | Your turn: an agent waits for your answer, a run stopped, or conflicts block a merge |
+| Ready to Merge | 可以合并 | Your turn: merge the PR, or open one for a local change |
+| Check the Results | 看结果 | Your turn: K9 finished a run and you judge it |
+| Needs a Go-Ahead | 要不要做 | Your turn: K9 waits for your yes before it goes on |
+| Running, Queued | 运行中、排队中 | K9 is on it |
+| Auto-Merge | 已开启自动合并 | K9 is on it: it merges as soon as GitHub allows |
+| Waiting for a Reply | 等回复 | Waits for the author on GitHub |
+| Tracking Only | 仅跟踪 | K9 watches it and does not run it |
+| On Hold, Merged, Closed, Archived | 已搁置、已合并、已关闭、已归档 | Nobody's turn |
 | Project | 项目 | A group of repositories |
 | Repository | 仓库 | Its name alone in rows, `owner/name` where it is chosen |
 | Pull Request, PR | PR | The page is Pull Requests in both languages |
