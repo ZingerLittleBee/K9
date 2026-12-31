@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { DEMO_MODE } from "./demo";
-import { runCommand } from "./exec";
+import { runCommand, wrapLowPriorityCommand } from "./exec";
 import { IS_STANDALONE, K9_HOME, RUNTIME_DIR } from "./paths";
 import type {
   AgentSessionKind,
@@ -518,15 +518,17 @@ export async function launchRexAgent(input: {
     }
 
     const plan = await planAgentSession(engineName, engine, input.resume || null, input.promptPath);
-    const agentCmd = withAgySessionTrust(
-      buildEngineCommand(
-        engine,
-        input.config.executor.effort,
-        plan.launch?.mode === "resume" ? `${resumeLead}${instruction}` : instruction,
-        plan.launch,
-        engineName === input.preferredEngine ? input.model || null : null
-      ),
-      input.cwd
+    const agentCmd = wrapLowPriorityCommand(
+      withAgySessionTrust(
+        buildEngineCommand(
+          engine,
+          input.config.executor.effort,
+          plan.launch?.mode === "resume" ? `${resumeLead}${instruction}` : instruction,
+          plan.launch,
+          engineName === input.preferredEngine ? input.model || null : null
+        ),
+        input.cwd
+      )
     );
 
     if (existingK9) {
@@ -1062,7 +1064,9 @@ export async function focusRexTaskTab(input: {
   if (!matchedSessionId && input.worktreePath && existsSync(input.worktreePath)) {
     const k9Session = await findK9Session();
     const resolvedCommand = input.agentCommand ? await input.agentCommand() : null;
-    const agentCommand = resolvedCommand ? withAgySessionTrust(resolvedCommand, input.worktreePath) : null;
+    const agentCommand = resolvedCommand
+      ? wrapLowPriorityCommand(withAgySessionTrust(resolvedCommand, input.worktreePath))
+      : null;
     const cmdTail =
       agentCommand && agentCommand.length > 0 ? ["--keep-open", "--json", "--", ...agentCommand] : ["--json"];
     if (k9Session) {

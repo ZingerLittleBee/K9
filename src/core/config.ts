@@ -537,7 +537,7 @@ export function defaultConfig(): K9Config {
   return parseConfig(DEFAULT_CONFIG_TOML);
 }
 
-function parseConfig(raw: string): K9Config {
+export function parseConfig(raw: string): K9Config {
   const parsed = Bun.TOML.parse(raw) as unknown as K9Config;
   const root = parsed as unknown as RawTable;
   const { projects, layout, problems } = normalizeProjects(root);
@@ -552,6 +552,11 @@ function parseConfig(raw: string): K9Config {
       ? parsed.build_cache.device_derived_path.trim()
       : "";
   const deviceDerivedPath = rawDeviceDerived ? expandHome(rawDeviceDerived) : "";
+  const rawCasPath =
+    typeof parsed.build_cache?.cas_path === "string"
+      ? parsed.build_cache.cas_path.trim()
+      : "";
+  const casPath = rawCasPath ? expandHome(rawCasPath) : "";
 
   const repoOwners: string[] = [];
   for (const repo of projects.flatMap((project) => project.repos)) {
@@ -720,6 +725,7 @@ function parseConfig(raw: string): K9Config {
       root: cacheRoot,
       device_derived_path: deviceDerivedPath,
       enable_cas: parsed.build_cache?.enable_cas !== false,
+      ...(casPath ? { cas_path: casPath } : {}),
     },
     web: {
       enabled: parsed.web?.enabled === true,
@@ -747,19 +753,34 @@ export function resolveSimDerivedPath(config: K9Config, udid: string): string {
 }
 
 export function resolveXcodeCasPath(config: K9Config): string {
-  const dir = join(config.build_cache.root, "xcode-cas");
+  const raw = typeof config.build_cache.cas_path === "string" ? config.build_cache.cas_path.trim() : "";
+  if (!raw) {
+    return "";
+  }
+  const dir = expandHome(raw);
   if (config.build_cache.enabled && config.build_cache.enable_cas) {
     mkdirSync(dir, { recursive: true });
   }
   return dir;
 }
 
+const FAST_SIM_BUILD_FLAGS = [
+  "SWIFT_EMIT_LOC_STRINGS=NO",
+  "ENABLE_PREVIEWS=NO",
+  "ENABLE_DEBUG_DYLIB=NO",
+];
+
 export function resolveSimBuildFlags(config: K9Config): string {
-  if (!config.build_cache.enabled || !config.build_cache.enable_cas) {
-    return "";
+  const flags: string[] = [];
+  if (config.build_cache.enabled && config.build_cache.enable_cas) {
+    flags.push("COMPILATION_CACHE_ENABLE_CACHING=YES");
+    const casPath = resolveXcodeCasPath(config);
+    if (casPath) {
+      flags.push(`COMPILATION_CACHE_CAS_PATH=${casPath}`);
+    }
   }
-  const casPath = resolveXcodeCasPath(config);
-  return `COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH=${casPath}`;
+  flags.push(...FAST_SIM_BUILD_FLAGS);
+  return flags.join(" ");
 }
 
 export type TomlScalar = string | number | boolean;

@@ -1,10 +1,28 @@
+import { existsSync } from "node:fs";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
 import type { K9Config } from "./types";
+
+const TASKPOLICY_PATH = "/usr/sbin/taskpolicy";
+const NICE_PATH = "/usr/bin/nice";
 
 export interface ExecResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+}
+
+export function wrapLowPriorityCommand(cmd: string[]): string[] {
+  if (cmd.length === 0) {
+    return cmd;
+  }
+  const prefix: string[] = [];
+  if (process.platform === "darwin" && existsSync(TASKPOLICY_PATH)) {
+    prefix.push(TASKPOLICY_PATH, "-c", "utility");
+  }
+  if (existsSync(NICE_PATH)) {
+    prefix.push(NICE_PATH, "-n", "10");
+  }
+  return prefix.length > 0 ? [...prefix, ...cmd] : cmd;
 }
 
 export function untrustedCodeEnv(config: K9Config): Record<string, string | undefined> {
@@ -21,12 +39,13 @@ export function untrustedCodeEnv(config: K9Config): Record<string, string | unde
 
 export async function runCommand(
   cmd: string[],
-  options: { cwd?: string; timeoutMs?: number; env?: Record<string, string | undefined> } = {}
+  options: { cwd?: string; timeoutMs?: number; env?: Record<string, string | undefined>; lowPriority?: boolean } = {}
 ): Promise<ExecResult> {
   if (DEMO_MODE) {
     return { exitCode: 127, stdout: "", stderr: demoUnavailableMessage("external commands") };
   }
-  const proc = Bun.spawn(cmd, {
+  const effectiveCmd = options.lowPriority ? wrapLowPriorityCommand(cmd) : cmd;
+  const proc = Bun.spawn(effectiveCmd, {
     cwd: options.cwd,
     env: options.env ?? process.env,
     stdin: "ignore",

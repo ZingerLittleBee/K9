@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
+import { wrapLowPriorityCommand } from "./exec";
 
 export const SHELL_DEFAULT_TIMEOUT_SECONDS = 120;
 export const SHELL_MAX_TIMEOUT_SECONDS = 600;
@@ -101,7 +102,8 @@ export async function runShell(request: ShellRequest, abort?: AbortSignal): Prom
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const window = new OutputWindow();
-    const child = spawn(request.shell ?? "/bin/bash", ["-c", command], {
+    const [spawnFile, ...spawnArgs] = wrapLowPriorityCommand([request.shell ?? "/bin/bash", "-c", command]);
+    const child = spawn(spawnFile, spawnArgs, {
       cwd,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],

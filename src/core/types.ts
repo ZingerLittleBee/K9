@@ -209,6 +209,7 @@ export interface BuildCacheConfig {
   root: string;
   device_derived_path: string;
   enable_cas: boolean;
+  cas_path?: string;
 }
 
 export interface WebConsoleConfig {
@@ -766,6 +767,7 @@ export interface SimulatorLease {
   name: string;
   family: SimulatorFamily | null;
   task_id: string | null;
+  last_task_id?: string | null;
   leased_at: string | null;
   released_at: string | null;
 }

@@ -122,6 +122,7 @@ export interface SettingsValues {
   build_cache_root: string;
   device_derived_path: string;
   enable_cas: boolean;
+  cas_path: string;
 }
 
 export interface SettingsProvider {
@@ -714,6 +715,7 @@ function settingsValues(config: K9Config): SettingsValues {
     build_cache_root: collapseHome(config.build_cache.root),
     device_derived_path: collapseHome(config.build_cache.device_derived_path),
     enable_cas: config.build_cache.enable_cas,
+    cas_path: collapseHome(config.build_cache.cas_path || ""),
   };
 }
 
@@ -1057,6 +1059,7 @@ const SETTING_RULES: Record<string, SettingRule> = {
   "simulators.max_in_use": rule(wholeNumber(1, 32)),
   "build_cache.enabled": rule(flag),
   "build_cache.enable_cas": rule(flag),
+  "build_cache.cas_path": rule(directoryPath(true)),
   "build_cache.root": rule(directoryPath(false)),
   "build_cache.device_derived_path": rule(directoryPath(true)),
 };
