@@ -994,6 +994,7 @@ function kindLabel(kind: "provider" | "engine"): string {
 }
 
 const autonomyLevel = oneOf(["manual", "babysit", "autopilot"]);
+const cloudTestSetting = oneOf(["cloud", "local"]);
 
 function memberName(kind: "provider" | "engine"): SettingParser {
   return (value, config) => {
@@ -1654,10 +1655,12 @@ const PROJECT_POLICY_FIELDS: Record<string, SettingParser> = {
   autonomy_level: autonomyLevel,
   auto_ship_after_gates: flag,
   engine: memberName("engine"),
+  cloud_test: cloudTestSetting,
 };
 const REPO_POLICY_FIELDS: Record<string, SettingParser> = {
   autonomy_level: autonomyLevel,
   engine: memberName("engine"),
+  cloud_test: cloudTestSetting,
 };
 
 function policyEdits(

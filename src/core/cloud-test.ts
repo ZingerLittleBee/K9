@@ -1,8 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseConfig } from "./config";
 import { runCommand } from "./exec";
-import { expandHome } from "./paths";
+import { CONFIG_PATH, expandHome } from "./paths";
+import { findProject, repoForCwd, repoPolicy } from "./projects";
+import type { RepoPolicy } from "./types";
 
 export const DEFAULT_CLOUD_TEST_MODEL = "grok-4.7";
 export const DEFAULT_CLOUD_TEST_TIMEOUT_SEC = 1800;
@@ -20,6 +23,7 @@ Options:
   --cmd <shell-cmd>    Shell command to execute remotely
   --model <name>       Cloud agent model (default: ${DEFAULT_CLOUD_TEST_MODEL})
   --dirty              Allow uncommitted changes or unpushed commits (pushes temp branch)
+  --force              Run even if cloud tests are disabled for this project
   --timeout <sec>      Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC})
   --poll <sec>         Status polling interval in seconds (default: ${DEFAULT_CLOUD_TEST_POLL_SEC})
   --keep-branch        Keep temporary cursor/cloud-agent-* branch on origin after run
@@ -32,6 +36,7 @@ export interface CloudTestCliOptions {
   cmd: string;
   model: string;
   dirty: boolean;
+  force: boolean;
   timeoutSec: number;
   pollSec: number;
   keepBranch: boolean;
@@ -43,6 +48,8 @@ export interface CloudTestOptions {
   cmd: string;
   model?: string;
   dirty?: boolean;
+  force?: boolean;
+  configPath?: string;
   timeoutSec?: number;
   pollSec?: number;
   keepBranch?: boolean;
@@ -133,6 +140,7 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
   let cmdFromFlag: string | null = null;
   let model = DEFAULT_CLOUD_TEST_MODEL;
   let dirty = false;
+  let force = false;
   let timeoutSec = DEFAULT_CLOUD_TEST_TIMEOUT_SEC;
   let pollSec = DEFAULT_CLOUD_TEST_POLL_SEC;
   let keepBranch = false;
@@ -157,6 +165,10 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
     }
     if (token === "--dirty") {
       dirty = true;
+      continue;
+    }
+    if (token === "--force") {
+      force = true;
       continue;
     }
     if (token === "--keep-branch") {
@@ -202,6 +214,7 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
       cmd: "",
       model,
       dirty,
+      force,
       timeoutSec,
       pollSec,
       keepBranch,
@@ -226,6 +239,7 @@ export function parseCloudTestArgs(args: string[]): CloudTestCliOptions {
     cmd,
     model,
     dirty,
+    force,
     timeoutSec,
     pollSec,
     keepBranch,
@@ -636,11 +650,38 @@ async function deleteTempBranch(
   }
 }
 
+function loadConfiguredCloudTestPolicy(
+  repoRoot: string,
+  configPath?: string
+): { projectId: string; policy: RepoPolicy } | null {
+  const path =
+    configPath ??
+    (process.env.K9_HOME ? join(resolve(expandHome(process.env.K9_HOME)), "config.toml") : CONFIG_PATH);
+  if (!existsSync(path)) {
+    return null;
+  }
+  try {
+    const config = parseConfig(readFileSync(path, "utf8"));
+    const repo = repoForCwd(config, repoRoot);
+    if (!repo) {
+      return null;
+    }
+    const project = findProject(config, repo.project_id);
+    return {
+      projectId: repo.project_id,
+      policy: repoPolicy(config, project, repo),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function runCloudTest(options: CloudTestOptions): Promise<CloudTestResult> {
   const startedAt = Date.now();
   const repoDir = resolve(expandHome(options.repo ?? process.cwd()));
   const model = options.model ?? DEFAULT_CLOUD_TEST_MODEL;
   const dirty = Boolean(options.dirty);
+  const force = Boolean(options.force);
   const timeoutSec = options.timeoutSec ?? DEFAULT_CLOUD_TEST_TIMEOUT_SEC;
   const pollSec = options.pollSec ?? DEFAULT_CLOUD_TEST_POLL_SEC;
   const keepBranch = Boolean(options.keepBranch);
@@ -661,6 +702,24 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
       output: "",
       error: gitState.error,
     };
+  }
+
+  if (!force) {
+    const configured = loadConfiguredCloudTestPolicy(gitState.repoRoot, options.configPath);
+    if (configured && configured.policy.effective_cloud_test !== "cloud") {
+      return {
+        ok: false,
+        exitCode: 2,
+        bcId: null,
+        url: null,
+        status: "DISABLED",
+        durationMs: Date.now() - startedAt,
+        branch: gitState.branch,
+        worktreeBranch: null,
+        output: "",
+        error: `Cloud tests are set to ${configured.policy.effective_cloud_test} for project "${configured.projectId}" (${configured.policy.cloud_test_source}). Run tests locally, enable with "k9 project cloud-test ${configured.projectId} cloud", or pass --force.`,
+      };
+    }
   }
 
   if ((gitState.dirty || gitState.unpushed) && !dirty) {

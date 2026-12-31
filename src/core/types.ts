@@ -267,6 +267,8 @@ export interface PRPolicyConfig {
 }
 
 export type RepoPlatform = "ios" | "generic" | "web";
+export type CloudTestSetting = "cloud" | "local";
+export type EffectiveCloudTest = "cloud" | "local" | "off";
 export type ConfigLayout = "legacy" | "projects" | "empty";
 
 export interface RepoConfig {
@@ -285,6 +287,7 @@ export interface RepoConfig {
   preview_command: string;
   autonomy_level?: AutonomyLevel;
   engine?: string;
+  cloud_test?: CloudTestSetting;
 }
 
 export interface ProjectConfig {
@@ -295,6 +298,7 @@ export interface ProjectConfig {
   autonomy_level?: AutonomyLevel;
   auto_ship_after_gates?: boolean;
   engine?: string;
+  cloud_test?: CloudTestSetting;
   instructions_path: string;
   repos: RepoConfig[];
 }
@@ -351,7 +355,7 @@ export interface RepoScopedConfig extends K9Config {
   platform: RepoPlatform;
 }
 
-export type PolicySource = "global" | "project" | "repo";
+export type PolicySource = "global" | "project" | "repo" | "default";
 
 export interface RepoPolicy {
   effective_autonomy_level: AutonomyLevel;
@@ -360,6 +364,8 @@ export interface RepoPolicy {
   auto_ship_after_gates_source: PolicySource;
   effective_engine: string;
   engine_source: PolicySource;
+  effective_cloud_test: EffectiveCloudTest;
+  cloud_test_source: PolicySource;
 }
 
 export interface RepoSummary extends RepoPolicy {
@@ -378,6 +384,7 @@ export interface RepoSummary extends RepoPolicy {
   preview_command: string;
   autonomy_level: AutonomyLevel | null;
   engine: string | null;
+  cloud_test: CloudTestSetting | null;
   label_suffix: string;
 }
 
@@ -390,6 +397,7 @@ export interface ProjectSummary {
   autonomy_level: AutonomyLevel | null;
   auto_ship_after_gates: boolean | null;
   engine: string | null;
+  cloud_test: CloudTestSetting | null;
   instructions_path: string;
   repos: RepoSummary[];
 }

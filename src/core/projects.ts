@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { collapseHome } from "./paths";
 import type {
+  EffectiveCloudTest,
   K9Config,
   PolicySource,
   ProjectConfig,
@@ -127,8 +128,8 @@ export function unscopeConfig(config: K9Config): K9Config {
   return (config as { [INSTANCE_CONFIG]?: K9Config })[INSTANCE_CONFIG] ?? config;
 }
 
-export type ProjectOverrides = Pick<ProjectConfig, "autonomy_level" | "auto_ship_after_gates" | "engine">;
-export type RepoOverrides = Pick<RepoConfig, "autonomy_level" | "engine">;
+export type ProjectOverrides = Pick<ProjectConfig, "autonomy_level" | "auto_ship_after_gates" | "engine" | "cloud_test">;
+export type RepoOverrides = Pick<RepoConfig, "autonomy_level" | "engine" | "cloud_test"> & Partial<Pick<RepoConfig, "platform">>;
 
 export function repoPolicy(
   config: K9Config,
@@ -145,6 +146,18 @@ export function repoPolicy(
   const [level, levelSource] = pick(repo?.autonomy_level, project?.autonomy_level, base.autonomy.default_level);
   const [ship, shipSource] = pick(undefined, project?.auto_ship_after_gates, base.autonomy.auto_ship_after_gates);
   const [engine, engineSource] = pick(repo?.engine, project?.engine, base.executor.active_engine);
+  let cloudTest: EffectiveCloudTest;
+  let cloudTestSource: PolicySource;
+  if (repo?.cloud_test !== undefined) {
+    cloudTest = repo.cloud_test;
+    cloudTestSource = "repo";
+  } else if (project?.cloud_test !== undefined) {
+    cloudTest = project.cloud_test;
+    cloudTestSource = "project";
+  } else {
+    cloudTest = repo?.platform === "ios" ? "cloud" : "off";
+    cloudTestSource = "default";
+  }
   return {
     effective_autonomy_level: level,
     autonomy_level_source: levelSource,
@@ -152,6 +165,8 @@ export function repoPolicy(
     auto_ship_after_gates_source: shipSource,
     effective_engine: engine,
     engine_source: engineSource,
+    effective_cloud_test: cloudTest,
+    cloud_test_source: cloudTestSource,
   };
 }
 
@@ -404,6 +419,7 @@ export function summarizeProjects(
     autonomy_level: project.autonomy_level ?? null,
     auto_ship_after_gates: project.auto_ship_after_gates ?? null,
     engine: project.engine ?? null,
+    cloud_test: project.cloud_test ?? null,
     instructions_path: collapseHome(project.instructions_path),
     repos: project.repos.map((repo) => ({
       key: repo.key,
@@ -421,6 +437,7 @@ export function summarizeProjects(
       preview_command: repo.preview_command,
       autonomy_level: repo.autonomy_level ?? null,
       engine: repo.engine ?? null,
+      cloud_test: repo.cloud_test ?? null,
       ...repoPolicy(config, project, repo),
       label_suffix: rexLabelSuffix(repo),
     })),
@@ -581,11 +598,23 @@ function cell(value: string): string {
   return value.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim() || "-";
 }
 
+function cloudTestContextLine(effective: EffectiveCloudTest): string {
+  if (effective === "cloud") {
+    return "Runtime test execution policy (`cloud_test = cloud`): prefer `k9 cloud-test --cmd \"<cmd>\"` on a clean pushed branch for heavy or full test suites and CI builds; do not use `--dirty` by default.";
+  }
+  if (effective === "local") {
+    return "Runtime test execution override (`cloud_test = local`): cloud test offload is set to local for this project. Run tests locally and do NOT call `k9 cloud-test` (overrides any cloud-offload guidance in `PROJECT.md`).";
+  }
+  return "";
+}
+
 export function renderProjectContext(config: RepoScopedConfig): string {
   const project = config.project;
   const doc = readProjectInstructions(project);
+  const policy = repoPolicy(config, project, config.current_repo);
+  const cloudTestLine = cloudTestContextLine(policy.effective_cloud_test);
   if (project.repos.length <= 1 && !doc.text) {
-    return "";
+    return cloudTestLine ? ["## Project Context", "", cloudTestLine].join("\n") : "";
   }
   const lines = [
     "## Project Context",
@@ -626,6 +655,9 @@ export function renderProjectContext(config: RepoScopedConfig): string {
         `K9 cut the document above at ${PROJECT_DOCUMENT_INLINE_LIMIT} of ${doc.total_chars} characters. The full text is in \`${doc.path}\`; read that file if you need the rest.`
       );
     }
+  }
+  if (cloudTestLine) {
+    lines.push("", cloudTestLine);
   }
   return lines.join("\n");
 }

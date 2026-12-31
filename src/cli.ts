@@ -111,6 +111,8 @@ Usage:
   k9 project pause <id>           Pause a project; only runs you start yourself still run there
   k9 project resume <id> [--skip-backlog]
                                   Resume it; --skip-backlog leaves alone what came in during the pause
+  k9 project cloud-test <id> <cloud|local|default>
+                                  Set cloud test offload for a project (default uses cloud for iOS, off for others)
   k9 babysit <task_id>            Run tier-major babysit step on a PR task
   k9 run <task_id> [--engine N]   Approve a needs_decision/on_hold task to run in Rex
   k9 progress <id> <pct> <step>   Report live progress for an active task
@@ -120,7 +122,7 @@ Usage:
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
   k9 cache base-app --repo PATH --base REF [--sim-destination DEST | --udid UDID] [--scheme NAME]
                                   Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
-  k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
+  k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--force] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
                                   Run a shell command in a Grok cloud agent and return its exit code and output
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
@@ -437,7 +439,8 @@ function printProjects(cfg: K9Config): void {
 const PROJECT_USAGE = `Usage: k9 project list [--json]
        k9 project show <id> [--json]
        k9 project pause <id>
-       k9 project resume <id> [--skip-backlog]`;
+       k9 project resume <id> [--skip-backlog]
+       k9 project cloud-test <id> <cloud|local|default>`;
 
 function onOff(value: boolean): string {
   return value ? "on" : "off";
@@ -454,6 +457,7 @@ function repoPolicyText(repo: RepoPolicy): string {
     `autonomy ${repo.effective_autonomy_level} (${repo.autonomy_level_source})`,
     `auto-ship ${onOff(repo.effective_auto_ship_after_gates)} (${repo.auto_ship_after_gates_source})`,
     `engine ${repo.effective_engine} (${repo.engine_source})`,
+    `cloud-test ${repo.effective_cloud_test} (${repo.cloud_test_source})`,
   ].join(", ");
 }
 
@@ -477,6 +481,7 @@ function printProject(project: SettingsProject): void {
     project.autonomy_level ? `autonomy ${project.autonomy_level}` : "",
     project.auto_ship_after_gates === null ? "" : `auto-ship ${onOff(project.auto_ship_after_gates)}`,
     project.engine ? `engine ${project.engine}` : "",
+    project.cloud_test ? `cloud-test ${project.cloud_test}` : "",
   ].filter(Boolean);
   console.log(`${project.name} (${project.id})`);
   console.log(`  state:       ${pauseText(project)}`);
@@ -507,7 +512,8 @@ async function runProjectCommand(args: string[]): Promise<void> {
     return fail(`${err instanceof Error ? err.message : String(err)}\n${PROJECT_USAGE}`);
   }
   const { positionals, flags } = parsed;
-  if (!["list", "show", "pause", "resume"].includes(sub) || positionals.length !== (sub === "list" ? 0 : 1)) {
+  const expectedArgs = sub === "list" ? 0 : sub === "cloud-test" ? 2 : 1;
+  if (!["list", "show", "pause", "resume", "cloud-test"].includes(sub) || positionals.length !== expectedArgs) {
     return fail(PROJECT_USAGE);
   }
   const request = async (action: "settings_get" | "settings_upsert_project", payload: Record<string, unknown>) => {
@@ -533,6 +539,28 @@ async function runProjectCommand(args: string[]): Promise<void> {
       console.log(JSON.stringify(project, null, 2));
     } else {
       printProject(project);
+    }
+    return;
+  }
+  if (sub === "cloud-test") {
+    const mode = positionals[1];
+    if (mode !== "cloud" && mode !== "local" && mode !== "default") {
+      return fail(`Invalid cloud-test mode "${mode}". Use cloud, local, or default.\n${PROJECT_USAGE}`);
+    }
+    const updated = await request("settings_upsert_project", {
+      id,
+      cloud_test: mode === "default" ? null : mode,
+    });
+    const updatedProject = updated.projects.find((entry) => entry.id === id);
+    console.log(
+      mode === "default"
+        ? `Reset cloud-test for ${project.name} (${id}) to default.`
+        : `Set cloud-test for ${project.name} (${id}) to ${mode}.`
+    );
+    if (updatedProject) {
+      for (const repo of updatedProject.repos) {
+        console.log(`  ${repo.key}: cloud-test ${repo.effective_cloud_test} (${repo.cloud_test_source})`);
+      }
     }
     return;
   }
@@ -902,6 +930,7 @@ async function main(): Promise<void> {
         cmd: parsed.cmd,
         model: parsed.model,
         dirty: parsed.dirty,
+        force: parsed.force,
         timeoutSec: parsed.timeoutSec,
         pollSec: parsed.pollSec,
         keepBranch: parsed.keepBranch,

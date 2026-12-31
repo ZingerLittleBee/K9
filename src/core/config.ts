@@ -37,6 +37,7 @@ import {
 import type {
   AutonomyConfig,
   AutonomyLevel,
+  CloudTestSetting,
   ConfigLayout,
   K9Config,
   ProjectConfig,
@@ -245,6 +246,14 @@ function strictAutonomyLevel(value: unknown, where: string, problems: string[]):
   return "manual";
 }
 
+function strictCloudTest(value: unknown, where: string, problems: string[]): CloudTestSetting | undefined {
+  if (value === undefined || value === "cloud" || value === "local") {
+    return value;
+  }
+  problems.push(`${where}: cloud_test must be "cloud" or "local"; ignored`);
+  return undefined;
+}
+
 function strictFlag(
   value: unknown,
   strict: boolean,
@@ -364,6 +373,7 @@ function normalizeRepo(
     preview_command: previewCommand,
     autonomy_level: strictAutonomyLevel(raw.autonomy_level, where, problems),
     engine: configuredEngine(raw.engine, engines, where, problems),
+    cloud_test: strictCloudTest(raw.cloud_test, where, problems),
   };
 }
 
@@ -475,6 +485,7 @@ function normalizeProjects(root: RawTable): {
           problems
         ),
         engine: configuredEngine(rawProject.engine, engines, where, problems),
+        cloud_test: strictCloudTest(rawProject.cloud_test, where, problems),
         instructions_path: projectDocumentPath(id),
         repos: [],
       };

@@ -1076,15 +1076,17 @@ async function tailLog(lines: number): Promise<string[]> {
     .slice(-lines);
 }
 
-const PROJECT_POLICY_FIELDS = ["autonomy_level", "auto_ship_after_gates", "engine"];
-const REPO_POLICY_FIELDS = ["autonomy_level", "engine"];
+const PROJECT_POLICY_FIELDS = ["autonomy_level", "auto_ship_after_gates", "engine", "cloud_test"];
+const REPO_POLICY_FIELDS = ["autonomy_level", "engine", "cloud_test"];
 const POLICY_LEVEL_SCHEMA = { anyOf: [{ type: "string", enum: ["manual", "babysit", "autopilot"] }, { type: "null" }] };
+const CLOUD_TEST_SCHEMA = { anyOf: [{ type: "string", enum: ["cloud", "local"] }, { type: "null" }] };
 
 function policyLines(policy: RepoPolicy): Record<string, string> {
   return {
     autonomy_level: `${policy.effective_autonomy_level} (${policy.autonomy_level_source})`,
     auto_ship_after_gates: `${policy.effective_auto_ship_after_gates} (${policy.auto_ship_after_gates_source})`,
     engine: `${policy.effective_engine} (${policy.engine_source})`,
+    cloud_test: `${policy.effective_cloud_test} (${policy.cloud_test_source})`,
   };
 }
 
@@ -1125,11 +1127,17 @@ function policyEffect(config: K9Config, tool: string, input: Record<string, unkn
       : [{ name: optionalString(input, "id") ?? "project", repo: null }]
     : [{ name: optionalString(input, "key") ?? "new repository", repo }];
   const nextProject = forProject ? withOverrides<ProjectOverrides>(project, input, fields) : project;
+  const newRepoPlatform = optionalString(input, "platform");
   const lines = targets.flatMap((target) => {
     const before = policyLines(repoPolicy(config, project, target.repo));
-    const after = policyLines(
-      repoPolicy(config, nextProject, forProject ? target.repo : withOverrides<RepoOverrides>(target.repo, input, fields))
-    );
+    const afterRepo = forProject
+      ? target.repo
+      : withOverrides<RepoOverrides>(
+          target.repo ?? (newRepoPlatform ? ({ platform: newRepoPlatform } as RepoOverrides) : null),
+          input,
+          fields
+        );
+    const after = policyLines(repoPolicy(config, nextProject, afterRepo));
     return touched.map((field) => `${target.name} · ${field}: ${before[field]} → ${after[field]}`);
   });
   const pause = resumes ? [`project ${project?.id} · paused: true → false`] : [];
@@ -3781,7 +3789,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_project",
     description:
-      "Create a project (create: true) or change an existing project's name, description, policy or pause (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. autonomy_level, auto_ship_after_gates and engine apply to every repository of the project instead of the K9-wide settings; null removes one, so the K9-wide value applies again. paused: true pauses the project: K9 stops polling it, learning from it, merging its armed PRs and starting anything there by itself, and runs you queue there wait too; only what the maintainer starts in the app or the k9 CLI runs. paused: false resumes it and continues what was held back. Passing any of the three policy values, also on create or as null, resuming a paused project, or changing the name or description of an existing project, waits for the maintainer's confirmation in the app.",
+      "Create a project (create: true) or change an existing project's name, description, policy or pause (Settings > Projects). A new project gets a shared document at ~/.k9/projects/<id>/PROJECT.md. Add repositories with upsert_repository. autonomy_level, auto_ship_after_gates, engine and cloud_test apply to every repository of the project instead of the K9-wide or platform defaults; null removes one, so the default applies again. paused: true pauses the project: K9 stops polling it, learning from it, merging its armed PRs and starting anything there by itself, and runs you queue there wait too; only what the maintainer starts in the app or the k9 CLI runs. paused: false resumes it and continues what was held back. Passing any of the four policy values, also on create or as null, resuming a paused project, or changing the name or description of an existing project, waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
@@ -3797,6 +3805,10 @@ const TOOLS: ToolHandler[] = [
           description: "Whether K9 pushes fixes and opens PRs by itself once the quality gates pass; null inherits",
         },
         engine: { type: ["string", "null"], description: "Coding engine name from get_settings; null inherits" },
+        cloud_test: {
+          ...CLOUD_TEST_SCHEMA,
+          description: "Cloud test offload policy (cloud or local) for the project's repositories; null uses platform default",
+        },
         paused: { type: "boolean", description: "true pauses the project, false resumes it" },
         skip_backlog: {
           type: "boolean",
@@ -3847,7 +3859,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "upsert_repository",
     description:
-      "Add a Git repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the repository; key (derived from folder name), platform (auto-detected ios/web/generic), repo (owner/name) and base_branch are auto-detected when left out on create. On an existing repository pass key and only the fields to change. Setting device_install_command or preview_command, changing repo, repo_path, platform, role or description of an existing repository, or turning on github_sync for an existing repository that has it off, waits for the maintainer's confirmation in the app. So does passing autonomy_level or engine, also on create or as null; they apply to this repository instead of the project's or the K9-wide value.",
+      "Add a Git repository to a project (create: true) or change one (Settings > Projects). K9 works in a local clone: repo_path is the absolute path, or ~/…, of a git checkout whose origin is the repository; key (derived from folder name), platform (auto-detected ios/web/generic), repo (owner/name) and base_branch are auto-detected when left out on create. On an existing repository pass key and only the fields to change. Setting device_install_command or preview_command, changing repo, repo_path, platform, role or description of an existing repository, or turning on github_sync for an existing repository that has it off, waits for the maintainer's confirmation in the app. So does passing autonomy_level, engine or cloud_test, also on create or as null; they apply to this repository instead of the project's or default value.",
     parameters: {
       type: "object",
       properties: {
@@ -3891,6 +3903,10 @@ const TOOLS: ToolHandler[] = [
         },
         autonomy_level: { ...POLICY_LEVEL_SCHEMA, description: "Default autonomy of the repository's tasks; null inherits" },
         engine: { type: ["string", "null"], description: "Coding engine name from get_settings; null inherits" },
+        cloud_test: {
+          ...CLOUD_TEST_SCHEMA,
+          description: "Cloud test offload policy (cloud or local) for this repository; null inherits project or platform default",
+        },
       },
       additionalProperties: false,
     },
@@ -3948,7 +3964,7 @@ const TOOLS: ToolHandler[] = [
   {
     name: "add_repositories",
     description:
-      "Add multiple Git repositories to a project in one atomic update. Pass parent_path to discover and add all addable Git repositories under that folder, or pass repositories with each repo_path (or path); key, platform, repo and base_branch are auto-detected when omitted. Returns added, skipped and errors per repository without failing the whole batch. It sets no commands and no policy: set device_install_command, preview_command, autonomy_level or engine afterwards with upsert_repository, which waits for the maintainer's confirmation in the app.",
+      "Add multiple Git repositories to a project in one atomic update. Pass parent_path to discover and add all addable Git repositories under that folder, or pass repositories with each repo_path (or path); key, platform, repo and base_branch are auto-detected when omitted. Returns added, skipped and errors per repository without failing the whole batch. It sets no commands and no policy: set device_install_command, preview_command, autonomy_level, engine or cloud_test afterwards with upsert_repository, which waits for the maintainer's confirmation in the app.",
     parameters: {
       type: "object",
       properties: {
