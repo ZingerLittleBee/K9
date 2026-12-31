@@ -1535,7 +1535,7 @@ private struct OverviewRowView: View, Equatable {
             }
         case .failed:
             parts.append(Self.firstLine(task.lastError) ?? item.group.title)
-        case .answer, .resolveConflicts, .device, .waitingForInfo, .tracking:
+        case .answer, .resolveConflicts, .device, .fixMerged, .waitingForInfo, .tracking:
             parts.append(item.group.title)
             if !task.isLocal, !task.author.isEmpty {
                 parts.append(task.author)

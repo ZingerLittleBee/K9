@@ -7267,6 +7267,23 @@
         }
       }
     },
+    "The fix is merged. Waiting for the author to confirm it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The fix is merged. Waiting for the author to confirm it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复已合并，在等作者确认。"
+          }
+        }
+      }
+    },
     "Waiting for the author to reply.": {
       "extractionState": "manual",
       "localizations": {
@@ -38359,6 +38376,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法创建 PR。"
+          }
+        }
+      }
+    },
+    "Fix Merged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix Merged"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修复已合并"
           }
         }
       }

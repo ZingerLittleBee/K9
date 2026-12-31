@@ -1682,6 +1682,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let holdPreviousStatus: String?
     public let holdCommentCount: Int?
     public let linkedPrNumber: Int?
+    public let fixedByPr: Int?
     public let linkedPrUrl: String?
     public let relatedPrsJson: String?
     public let commentsReadAt: String?
@@ -1810,6 +1811,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case holdPreviousStatus = "hold_previous_status"
         case holdCommentCount = "hold_comment_count"
         case linkedPrNumber = "linked_pr_number"
+        case fixedByPr = "fixed_by_pr"
         case linkedPrUrl = "linked_pr_url"
         case relatedPrsJson = "related_prs_json"
         case commentsReadAt = "comments_read_at"
@@ -1929,6 +1931,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         holdPreviousStatus = try container.decodeIfPresent(String.self, forKey: .holdPreviousStatus)
         holdCommentCount = try? container.decodeIfPresent(Int.self, forKey: .holdCommentCount)
         linkedPrNumber = try? container.decodeIfPresent(Int.self, forKey: .linkedPrNumber)
+        fixedByPr = try? container.decodeIfPresent(Int.self, forKey: .fixedByPr)
         linkedPrUrl = try container.decodeIfPresent(String.self, forKey: .linkedPrUrl)
         relatedPrsJson = try? container.decodeIfPresent(String.self, forKey: .relatedPrsJson)
         commentsReadAt = try? container.decodeIfPresent(String.self, forKey: .commentsReadAt)
@@ -2282,6 +2285,10 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         return openRequirements.map(\.text) + [pendingDecisionAfterRun].compactMap { $0 }
     }
 
+    public var isFixedByMergedPR: Bool {
+        status == .needsInfo && fixedByPr != nil
+    }
+
     public var decisionReason: String? {
         let reasons = parkedReasons
         if !reasons.isEmpty {
@@ -2511,6 +2518,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             }
             return TaskStatus.readyToMerge.displayLabel
         }
+        if isFixedByMergedPR {
+            return String(localized: "Fix Merged")
+        }
         return status.displayLabel
     }
 
@@ -2547,6 +2557,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
                 return "arrow.up.circle.fill"
             }
             return TaskStatus.readyToMerge.symbolName
+        }
+        if isFixedByMergedPR {
+            return "arrow.triangle.merge"
         }
         return status.symbolName
     }
@@ -2686,6 +2699,9 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         }
         if status == .running, clampedProgress > 0 {
             return "\(status.displayLabel) \(clampedProgress)%"
+        }
+        if isFixedByMergedPR {
+            return String(localized: "Fix Merged")
         }
         return status.displayLabel
     }
@@ -6722,6 +6738,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
     case queued
     case autoMerge
     case ciFix
+    case fixMerged
     case waitingForInfo
     case tracking
 
@@ -6737,7 +6754,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
             return .proposals
         case .working, .queued, .autoMerge, .ciFix:
             return .k9
-        case .waitingForInfo, .tracking:
+        case .fixMerged, .waitingForInfo, .tracking:
             return .others
         }
     }
@@ -6770,6 +6787,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .queued: return String(localized: "Queued")
         case .autoMerge: return String(localized: "Auto-Merge")
         case .ciFix: return String(localized: "CI Auto-Fix")
+        case .fixMerged: return String(localized: "Fix Merged")
         case .waitingForInfo: return String(localized: "Needs Info")
         case .tracking: return String(localized: "Tracking Only")
         }
@@ -6792,6 +6810,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .queued: return String(localized: "Queued. K9 starts it when a slot frees up.")
         case .autoMerge: return String(localized: "K9 merges it as soon as GitHub allows.")
         case .ciFix: return String(localized: "K9 is fixing CI and waiting for the new checks.")
+        case .fixMerged: return String(localized: "The fix is merged. Waiting for the author to confirm it.")
         case .waitingForInfo: return String(localized: "Waiting for the author to reply.")
         case .tracking: return String(localized: "Tracking only. K9 does not run it.")
         }
@@ -6833,7 +6852,7 @@ public enum K9TurnGroup: Int, CaseIterable, Hashable, Sendable {
         case .queued:
             return .queued
         case .needsInfo:
-            return .waitingForInfo
+            return task.isFixedByMergedPR ? .fixMerged : .waitingForInfo
         case .tracking, .onHold, .archived:
             return .tracking
         }

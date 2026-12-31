@@ -2967,6 +2967,7 @@ async function settleIssueFixedByMergedPR(
     status: "needs_info",
     summary: lead,
     existing_fix_ref: deriveExistingFixRefFromRelatedPRs([fix]),
+    fixed_by_pr: fix.number,
   });
   const readUntil = latestCommentAt(visibleComments(issue));
   if (readUntil) {
@@ -3144,7 +3145,7 @@ export async function enqueueIssue(
   }
 
   const persistRelatedMetadata = () => {
-    db.updateTask(taskId, { decision_after_run_status: null });
+    db.updateTask(taskId, { decision_after_run_status: null, fixed_by_pr: null });
     db.markCommentsSeen(taskId, latestCommentAt(visibleComments(issue)) || new Date().toISOString());
     if (relatedPRs !== null) {
       db.setRelatedPRs(taskId, relatedPRs);
@@ -3277,7 +3278,7 @@ export async function enqueueIssue(
   if (relatedPRs !== null) {
     db.setRelatedPRs(taskId, relatedPRs);
   }
-  const extraPatch: Partial<TaskRecord> = { decision_after_run_status: null };
+  const extraPatch: Partial<TaskRecord> = { decision_after_run_status: null, fixed_by_pr: null };
   if (existingFixRef) {
     extraPatch.existing_fix_ref = existingFixRef;
   }
@@ -6315,7 +6316,14 @@ async function requestRun(
     spec.log(`Queued ${spec.kind} run for ${task.id} behind the active run`);
     return db.getTask(task.id) || task;
   }
-  await queueTaskForNextRun(config, db, task, spec.queuedStep, spec.taskPatch || {}, spec.log);
+  await queueTaskForNextRun(
+    config,
+    db,
+    task,
+    spec.queuedStep,
+    { fixed_by_pr: null, ...spec.taskPatch },
+    spec.log
+  );
   return db.getTask(task.id) || task;
 }
 

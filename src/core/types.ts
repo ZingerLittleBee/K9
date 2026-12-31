@@ -648,6 +648,7 @@ export interface TaskRecord {
   verifier_summary: string | null;
   requirements_json: string | null;
   merged_fix_checked: string | null;
+  fixed_by_pr: number | null;
   interrogate_report_json: string | null;
   decision_brief_json: string | null;
   comment_slop_json: string | null;

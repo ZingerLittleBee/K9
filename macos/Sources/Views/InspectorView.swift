@@ -1721,7 +1721,7 @@ struct InspectorView: View {
             return trackingExplanation
         case .decideAfterRun where !task.openRequirements.isEmpty:
             return task.pendingDecisionAfterRun
-        case .decideAfterRun, .approveRun, .issueDirection:
+        case .decideAfterRun, .approveRun, .issueDirection, .fixMerged:
             return nonEmpty(task.decisionReason)
         case .queued where task.isFeatureEval && task.pausedProjectNotice == nil:
             return nonEmpty(task.progressStep)
@@ -1775,7 +1775,7 @@ struct InspectorView: View {
             ?? (task.openRequirements.isEmpty
                 ? group.headline
                 : String(localized: "Part of the request is not done. Have the agent finish it, or approve the change as it is."))
-        let detailColor = [.answer, .decideAfterRun, .approveRun, .issueDirection].contains(group)
+        let detailColor = [.answer, .decideAfterRun, .approveRun, .issueDirection, .fixMerged].contains(group)
             ? K9TextColor.primary
             : K9TextColor.secondary
         let nextTask = isYours ? store.nextWaitingItem(after: task.id)?.task : nil
