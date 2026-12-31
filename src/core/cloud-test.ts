@@ -614,7 +614,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
   const grokBin = resolveGrokBin(options.grokBin);
   const prompt = buildCloudTestPrompt(options.cmd);
   const shouldPush = dirty && gitState.unpushed;
-  const sendArgs = ["cloud", "send", "--model", model, "--format", "json"];
+  const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
   if (shouldPush) {
     sendArgs.push("--push");
   }

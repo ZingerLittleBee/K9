@@ -74,7 +74,7 @@ const args = process.argv.slice(2);
 calls.push(args);
 writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(calls), "utf8");
 
-if (args[0] === "cloud" && args[1] === "send") {
+if (args[0] === "--trust" && args[1] === "cloud" && args[2] === "send") {
   if (cfg.createOriginBranch && cfg.originDir) {
     const head = Bun.spawnSync(["git", "-C", process.cwd(), "rev-parse", "HEAD"], { stdout: "pipe" });
     const sha = head.stdout.toString().trim();
@@ -255,6 +255,7 @@ describe("runCloudTest end-to-end flows with mock grok", () => {
       expect(stderrLines.some((l) => l.includes("bc-clean-1") && l.includes("https://cursor.com/agents/bc-clean-1"))).toBe(true);
 
       const calls = JSON.parse(readFileSync(logPath, "utf8")) as string[][];
+      expect(calls[0].slice(0, 3)).toEqual(["--trust", "cloud", "send"]);
       expect(calls[0]).toContain("--model");
       expect(calls[0]).toContain("grok-4.7");
       expect(calls[0]).not.toContain("--push");
