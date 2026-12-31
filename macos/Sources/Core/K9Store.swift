@@ -106,6 +106,9 @@ public final class K9Store {
     public private(set) var bootedSimulatorCount: Int = 0
     public private(set) var previews: [WebPreview] = []
     public private(set) var scopedPreviews: [WebPreview] = []
+    public private(set) var cloudTests: [CloudTestSlotStatus] = []
+    public private(set) var cloudTestLimit: Int = 2
+    private var cloudTestsByTaskId: [String: [CloudTestSlotStatus]] = [:]
     public private(set) var rexSessions: [RexSessionInfo] = []
     public private(set) var openRunsByTaskId: [String: [OpenRun]] = [:]
     public private(set) var autonomyConfig: AutonomyConfig = .default
@@ -838,6 +841,14 @@ public final class K9Store {
 
     public func preview(forTaskId taskId: String) -> WebPreview? {
         previews.first { $0.taskId == taskId }
+    }
+
+    public func cloudTests(forTaskId taskId: String) -> [CloudTestSlotStatus] {
+        cloudTestsByTaskId[taskId] ?? []
+    }
+
+    public func primaryCloudTest(forTaskId taskId: String) -> CloudTestSlotStatus? {
+        cloudTestsByTaskId[taskId]?.first
     }
 
     public var isSidePanelOpen: Bool { activeSimulatorUdid != nil || activePreviewTaskId != nil }
@@ -6179,6 +6190,19 @@ public final class K9Store {
         }
         if previews != incoming.previews {
             previews = incoming.previews
+        }
+        if cloudTests != incoming.cloudTests {
+            cloudTests = incoming.cloudTests
+            var groupedCloudTests: [String: [CloudTestSlotStatus]] = [:]
+            for slot in incoming.cloudTests {
+                if let taskId = slot.taskId, !taskId.isEmpty {
+                    groupedCloudTests[taskId, default: []].append(slot)
+                }
+            }
+            cloudTestsByTaskId = groupedCloudTests
+        }
+        if cloudTestLimit != incoming.cloudTestLimit {
+            cloudTestLimit = incoming.cloudTestLimit
         }
         snapshotRexSessions = incoming.rexSessions
         let snapshotTabIds = Set(incoming.rexSessions.flatMap(\.tabIds))

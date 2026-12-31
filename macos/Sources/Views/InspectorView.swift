@@ -308,6 +308,7 @@ struct InspectorView: View {
     ) -> some View {
         let runResult = artifacts.runResult
         let simulator = store.simulator(for: task.simulatorUdid)
+        let cloudTests = store.cloudTests(forTaskId: task.id)
         let fixes = mergedFixes(task: task, runResult: runResult)
         let checks = runResult?.checks ?? []
         let taskDrafts = store.drafts(for: task.id)
@@ -374,6 +375,7 @@ struct InspectorView: View {
                     heroSection(
                         task: task,
                         simulator: simulator,
+                        cloudTests: cloudTests,
                         conflictState: conflictState,
                         headline: nonEmpty(issueBrief?.headline),
                         summary: heroSummary
@@ -662,6 +664,7 @@ struct InspectorView: View {
     private func heroSection(
         task: TaskRecord,
         simulator: SimulatorLease?,
+        cloudTests: [CloudTestSlotStatus],
         conflictState: MergeConflictState,
         headline: String?,
         summary: String?
@@ -741,7 +744,7 @@ struct InspectorView: View {
                     .transition(.opacity)
             }
 
-            heroLiveFacts(task: task, simulator: simulator)
+            heroLiveFacts(task: task, simulator: simulator, cloudTests: cloudTests)
 
             if let summary {
                 K9MarkdownBody(markdown: summary)
@@ -894,15 +897,29 @@ struct InspectorView: View {
     }
 
     @ViewBuilder
-    private func heroLiveFacts(task: TaskRecord, simulator: SimulatorLease?) -> some View {
-        if task.isWebRepo || (task.isIOSRepo && (simulator != nil || nonEmpty(task.simulatorUdid) != nil)) {
-            heroLiveTags(task: task, simulator: simulator)
+    private func heroLiveFacts(
+        task: TaskRecord,
+        simulator: SimulatorLease?,
+        cloudTests: [CloudTestSlotStatus]
+    ) -> some View {
+        if task.isWebRepo
+            || (task.isIOSRepo && (simulator != nil || nonEmpty(task.simulatorUdid) != nil))
+            || !cloudTests.isEmpty
+        {
+            heroLiveTags(task: task, simulator: simulator, cloudTests: cloudTests)
                 .padding(.top, 4)
         }
     }
 
-    private func heroLiveTags(task: TaskRecord, simulator: SimulatorLease?) -> some View {
+    private func heroLiveTags(
+        task: TaskRecord,
+        simulator: SimulatorLease?,
+        cloudTests: [CloudTestSlotStatus]
+    ) -> some View {
         K9FlowLayout(spacing: 16, lineSpacing: 4) {
+            ForEach(cloudTests) { cloudTest in
+                heroCloudTestTag(cloudTest)
+            }
             if task.isIOSRepo, let sim = simulator {
                 Button {
                     withAnimation(K9Motion.sidebarSpring(reduceMotion: reduceMotion)) {
@@ -951,6 +968,52 @@ struct InspectorView: View {
                 .buttonStyle(K9TagButtonStyle())
                 .help(String(localized: "Open this task's live preview inside K9"))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func heroCloudTestTag(_ cloudTest: CloudTestSlotStatus) -> some View {
+        let label = HStack(alignment: .center, spacing: 5) {
+            K9StatusBadge(
+                text: cloudTest.detailLabel,
+                tone: cloudTest.tone,
+                symbolName: cloudTest.symbolName
+            )
+            .fixedSize()
+            if !cloudTest.conciseCommand.isEmpty {
+                Text(verbatim: "·")
+                    .font(.k9(.meta))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .fixedSize()
+                Text(verbatim: cloudTest.conciseCommand)
+                    .font(.k9(.meta, design: .monospaced))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            if cloudTest.sessionURL != nil {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.k9Icon(K9IconSize.mini, weight: .semibold))
+                    .foregroundStyle(K9TextColor.tertiary)
+                    .k9IconSlot(12, height: 12)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 16)
+
+        if let url = cloudTest.sessionURL {
+            Button {
+                NSWorkspace.shared.open(url)
+            } label: {
+                label
+            }
+            .buttonStyle(K9TagButtonStyle())
+            .help("\(cloudTest.tooltipText)\n\(String(localized: "Click to open the cloud test in your browser."))")
+            .accessibilityLabel("\(cloudTest.tooltipText), \(String(localized: "Open in Browser"))")
+        } else {
+            label
+                .help(cloudTest.tooltipText)
+                .accessibilityElement(children: .combine)
         }
     }
 

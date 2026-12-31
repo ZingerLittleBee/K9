@@ -130,6 +130,7 @@ struct TaskListView: View {
                                     store: store,
                                     task: task,
                                     agentIndicator: store.agentIndicator(for: task.id),
+                                    cloudTest: store.primaryCloudTest(forTaskId: task.id),
                                     isSelected: selectedTaskId == task.id,
                                     colorScheme: scheme,
                                     onRequestForceApproveEvaluation: onRequestForceApproveEvaluation,
@@ -316,6 +317,7 @@ struct TaskListView: View {
             item: item,
             handledOutcome: handledOutcome,
             agentIndicator: store.agentIndicator(for: item.task.id),
+            cloudTest: store.primaryCloudTest(forTaskId: item.task.id),
             isSelected: selectedTaskId == item.task.id,
             repoTag: store.repoTag(for: item.task),
             colorScheme: scheme,
@@ -618,6 +620,7 @@ private struct TaskRowContainer: View, Equatable {
     let store: K9Store
     let task: TaskRecord
     let agentIndicator: K9AgentIndicator?
+    let cloudTest: CloudTestSlotStatus?
     let isSelected: Bool
     let colorScheme: ColorScheme
     let onRequestForceApproveEvaluation: (ForceApproveEvaluationContext) -> Void
@@ -626,6 +629,7 @@ private struct TaskRowContainer: View, Equatable {
     static func == (lhs: TaskRowContainer, rhs: TaskRowContainer) -> Bool {
         lhs.task == rhs.task
             && lhs.agentIndicator == rhs.agentIndicator
+            && lhs.cloudTest == rhs.cloudTest
             && lhs.isSelected == rhs.isSelected
             && lhs.colorScheme == rhs.colorScheme
     }
@@ -634,6 +638,7 @@ private struct TaskRowContainer: View, Equatable {
         TaskRowView(
             task: task,
             agentIndicator: agentIndicator,
+            cloudTest: cloudTest,
             isSelected: isSelected,
             pendingDraftCount: store.pendingDraftCount(for: task.id),
             linkedIssues: task.isPR ? store.linkedIssues(for: task) : [],
@@ -651,6 +656,7 @@ private struct TaskRowContainer: View, Equatable {
 private struct TaskRowView: View, Equatable {
     let task: TaskRecord
     let agentIndicator: K9AgentIndicator?
+    let cloudTest: CloudTestSlotStatus?
     let isSelected: Bool
     let pendingDraftCount: Int
     let linkedIssues: [TaskRecord]
@@ -666,6 +672,7 @@ private struct TaskRowView: View, Equatable {
     static func == (lhs: TaskRowView, rhs: TaskRowView) -> Bool {
         lhs.task == rhs.task
             && lhs.agentIndicator == rhs.agentIndicator
+            && lhs.cloudTest == rhs.cloudTest
             && lhs.isSelected == rhs.isSelected
             && lhs.pendingDraftCount == rhs.pendingDraftCount
             && lhs.linkedIssues == rhs.linkedIssues
@@ -775,7 +782,8 @@ private struct TaskRowView: View, Equatable {
         let showsRepoTag = repoTag != nil && !task.repoConfigured
         let showsNeedsDevice = task.needsDevice && task.status != .needsDevice
         let showsDraft = pendingDraftCount > 0
-        let hasMarks = marksCI
+        let hasMarks = cloudTest != nil
+            || marksCI
             || task.stackPositionLabel != nil
             || showsVerifierVerdict
             || showsCIFixAttempt
@@ -841,6 +849,15 @@ private struct TaskRowView: View, Equatable {
 
                 if hasMarks {
                     K9FlowLayout(spacing: 10, lineSpacing: 4) {
+                        if let cloudTest {
+                            K9MiniTag(
+                                text: cloudTest.rowBadgeLabel,
+                                symbolName: cloudTest.symbolName,
+                                hue: cloudTest.tone.hue
+                            )
+                            .help(cloudTest.tooltipText)
+                        }
+
                         if showsConflictPill {
                             rowMiniPill(
                                 text: conflictState.shortLabel,
@@ -1366,6 +1383,7 @@ private struct OverviewRowView: View, Equatable {
     let item: K9OverviewItem
     let handledOutcome: String?
     let agentIndicator: K9AgentIndicator?
+    let cloudTest: CloudTestSlotStatus?
     let isSelected: Bool
     let repoTag: String?
     let colorScheme: ColorScheme
@@ -1379,6 +1397,7 @@ private struct OverviewRowView: View, Equatable {
         lhs.item == rhs.item
             && lhs.handledOutcome == rhs.handledOutcome
             && lhs.agentIndicator == rhs.agentIndicator
+            && lhs.cloudTest == rhs.cloudTest
             && lhs.isSelected == rhs.isSelected
             && lhs.repoTag == rhs.repoTag
             && lhs.colorScheme == rhs.colorScheme
@@ -1470,6 +1489,14 @@ private struct OverviewRowView: View, Equatable {
 
     @ViewBuilder
     private var badges: some View {
+        if let cloudTest {
+            K9MiniTag(
+                text: cloudTest.rowBadgeLabel,
+                symbolName: cloudTest.symbolName,
+                hue: cloudTest.tone.hue
+            )
+            .help(cloudTest.tooltipText)
+        }
         if let recommendation {
             K9MiniTag(
                 text: recommendation.shortLabel,
@@ -1547,6 +1574,9 @@ private struct OverviewRowView: View, Equatable {
         var parts = [title, metaText(scope: scope)]
         if let agentIndicator {
             parts.append(K9AgentIndicatorView.label(agentIndicator))
+        }
+        if let cloudTest {
+            parts.append(cloudTest.rowBadgeLabel)
         }
         if let recommendation {
             parts.append(recommendation.displayLabel)

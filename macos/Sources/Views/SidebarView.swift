@@ -49,6 +49,14 @@ struct SidebarView: View {
                     }
                     .transition(.opacity)
                 }
+                if !store.cloudTests.isEmpty {
+                    SidebarCloudTestsFooterRow(
+                        store: store,
+                        colorScheme: colorScheme,
+                        onSelectNavigation: onSelectNavigation
+                    )
+                    .transition(.opacity)
+                }
                 if store.scopeHasIOSRepo {
                     SidebarSimulatorFooterRow(
                         store: store,
@@ -801,6 +809,200 @@ private struct SidebarPreviewRow: View, Equatable {
 
     private var detailText: String {
         [preview.displayLabel, ":\(String(preview.port))", numberText].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+private struct SidebarCloudTestRow: View {
+    let slot: CloudTestSlotStatus
+    let task: TaskRecord?
+    let taskLabel: String?
+    let onOpenURL: (URL) -> Void
+    let onOpenTask: (TaskRecord) -> Void
+
+    var body: some View {
+        K9PopoverMenuRow(
+            title: titleText,
+            subtitle: subtitleText,
+            tone: slot.tone,
+            toneLabel: slot.displayLabel,
+            trailingSymbolName: trailingSymbolName,
+            action: primaryAction
+        )
+        .disabled(slot.sessionURL == nil && task == nil)
+        .contextMenu {
+            if let url = slot.sessionURL {
+                Button(String(localized: "Open in Browser"), systemImage: "arrow.up.right.square") {
+                    onOpenURL(url)
+                }
+                Button(String(localized: "Copy Link"), systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                }
+            }
+            if let task {
+                if slot.sessionURL != nil {
+                    Divider()
+                }
+                Button(String(localized: "Open Task"), systemImage: "arrow.right.circle") {
+                    onOpenTask(task)
+                }
+            }
+        }
+        .help(helpText)
+    }
+
+    private var titleText: String {
+        if let task {
+            return "\(task.displayNumber) · \(task.title)"
+        }
+        if let taskLabel, !taskLabel.isEmpty {
+            return taskLabel
+        }
+        if !slot.repoDisplayName.isEmpty {
+            return slot.repoDisplayName
+        }
+        return String(localized: "Slot \(String(slot.slot))")
+    }
+
+    private var subtitleText: String {
+        slot.conciseCommand.isEmpty
+            ? slot.displayLabel
+            : "\(slot.displayLabel) · \(slot.conciseCommand)"
+    }
+
+    private var trailingSymbolName: String? {
+        if slot.sessionURL != nil {
+            return "arrow.up.right.square"
+        }
+        return task != nil ? "chevron.right" : nil
+    }
+
+    private var helpText: String {
+        var lines = [titleText, subtitleText]
+        if let url = slot.sessionURL {
+            lines.append(url.absoluteString)
+            lines.append(String(localized: "Click to open the cloud test in your browser."))
+        } else if task != nil {
+            lines.append(String(localized: "Click to open the task."))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func primaryAction() {
+        if let url = slot.sessionURL {
+            onOpenURL(url)
+        } else if let task {
+            onOpenTask(task)
+        }
+    }
+}
+
+private struct SidebarCloudTestsFooterRow: View {
+    @Bindable var store: K9Store
+    let colorScheme: ColorScheme
+    var onSelectNavigation: (() -> Void)?
+
+    @State private var isHovered = false
+    @State private var isPopoverPresented = false
+
+    var body: some View {
+        Button {
+            isPopoverPresented.toggle()
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "cloud")
+                    .font(.k9Icon(K9IconSize.standard, weight: .regular))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .k9IconSlot(18)
+                Text(String(localized: "Cloud Tests"))
+                    .font(.k9(.caption))
+                    .foregroundStyle(K9TextColor.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                HStack(alignment: .center, spacing: 6) {
+                    Circle()
+                        .fill(K9Hue.blue.symbolColor)
+                        .k9IconSlot(6, height: 6)
+                        .accessibilityHidden(true)
+                    Text(verbatim: countText)
+                        .font(.k9(.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: K9TextScale.shared.scaled(28))
+            .background(
+                K9RowBackground(
+                    isSelected: isPopoverPresented,
+                    isHovered: isHovered,
+                    colorScheme: colorScheme
+                )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: K9Radius.block, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if isHovered != hovering {
+                isHovered = hovering
+            }
+        }
+        .onChange(of: store.cloudTests.isEmpty) { _, isEmpty in
+            if isEmpty {
+                isPopoverPresented = false
+            }
+        }
+        .help(helpText)
+        .accessibilityLabel("\(String(localized: "Cloud Tests")) \(countText)")
+        .accessibilityValue(isPopoverPresented ? String(localized: "Expanded") : String(localized: "Collapsed"))
+        .popover(isPresented: $isPopoverPresented, arrowEdge: .trailing) {
+            cloudTestsPopover
+                .focusEffectDisabled()
+        }
+    }
+
+    private var countText: String {
+        "\(String(store.cloudTests.count))/\(String(store.cloudTestLimit))"
+    }
+
+    private var helpText: String {
+        var lines = [
+            String(localized: "\(String(store.cloudTests.count)) of \(String(store.cloudTestLimit)) cloud test slots in use.")
+        ]
+        for slot in store.cloudTests {
+            let target = slot.taskId.map { store.displayNumber(of: $0) }
+                ?? (slot.repoDisplayName.isEmpty ? String(localized: "Slot \(String(slot.slot))") : slot.repoDisplayName)
+            let parts = [target, slot.conciseCommand, slot.displayLabel].filter { !$0.isEmpty }
+            lines.append(parts.joined(separator: " · "))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var cloudTestsPopover: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            K9PopoverMenuSectionHeader(title: String(localized: "Cloud Tests"))
+            ForEach(store.cloudTests) { slot in
+                let task = slot.taskId.flatMap { store.task(for: $0) }
+                SidebarCloudTestRow(
+                    slot: slot,
+                    task: task,
+                    taskLabel: slot.taskId.map { store.displayNumber(of: $0) },
+                    onOpenURL: { url in
+                        isPopoverPresented = false
+                        NSWorkspace.shared.open(url)
+                    },
+                    onOpenTask: { task in
+                        isPopoverPresented = false
+                        store.jumpToTaskDetail(task)
+                        onSelectNavigation?()
+                    }
+                )
+            }
+        }
+        .padding(5)
+        .frame(width: 300)
     }
 }
 

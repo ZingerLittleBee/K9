@@ -2691,6 +2691,90 @@ public struct WebPreview: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct CloudTestSlotStatus: Codable, Identifiable, Hashable, Sendable {
+    public let slot: Int
+    public let pid: Int
+    public let startedAt: String
+    public let repo: String
+    public let cmd: String
+    public let taskId: String?
+    public let projectId: String?
+    public let repoKey: String?
+    public let bcId: String?
+    public let url: String?
+    public let status: String
+
+    public var id: String { "\(slot)-\(pid)" }
+    public var isStarting: Bool { status == "starting" }
+    public var isRunning: Bool { status == "running" }
+
+    public var tone: K9StatusTone { .blue }
+    public var symbolName: String { "cloud" }
+
+    public var displayLabel: String {
+        isStarting ? String(localized: "Starting") : String(localized: "Running")
+    }
+
+    public var rowBadgeLabel: String {
+        String(localized: "Cloud Testing")
+    }
+
+    public var detailLabel: String {
+        "\(String(localized: "Cloud Test")) · \(displayLabel)"
+    }
+
+    public var conciseCommand: String {
+        let firstLine = cmd
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map(String.init) ?? ""
+        return firstLine
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+    }
+
+    public var repoDisplayName: String {
+        let trimmed = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let last = URL(fileURLWithPath: trimmed).lastPathComponent
+            if !last.isEmpty && last != "/" {
+                return last
+            }
+        }
+        return repoKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    public var sessionURL: URL? {
+        guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let parsed = URL(string: raw),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "https" || scheme == "http"
+        else {
+            return nil
+        }
+        return parsed
+    }
+
+    public var tooltipText: String {
+        conciseCommand.isEmpty ? detailLabel : "\(detailLabel) · \(conciseCommand)"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case slot
+        case pid
+        case startedAt = "started_at"
+        case repo
+        case cmd
+        case taskId = "task_id"
+        case projectId = "project_id"
+        case repoKey = "repo_key"
+        case bcId = "bc_id"
+        case url
+        case status
+    }
+}
+
 public struct RexWindowInfo: Codable, Identifiable, Hashable, Sendable {
     public let windowId: String
     public let label: String
@@ -4529,6 +4613,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
     public let simulators: [SimulatorLease]
     public let simulatorLimit: Int?
     public let previews: [WebPreview]
+    public let cloudTests: [CloudTestSlotStatus]
+    public let cloudTestLimit: Int
     public let rexSessions: [RexSessionInfo]
     public let recentLogs: [String]
     public let lastError: String?
@@ -4565,6 +4651,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         case simulators
         case simulatorLimit = "simulator_limit"
         case previews
+        case cloudTests = "cloud_tests"
+        case cloudTestLimit = "cloud_test_limit"
         case rexSessions = "rex_sessions"
         case recentLogs = "recent_logs"
         case lastError = "last_error"
@@ -4612,6 +4700,8 @@ public struct ServerSnapshot: Decodable, Hashable, Sendable {
         simulators = try container.decode([SimulatorLease].self, forKey: .simulators)
         simulatorLimit = try? container.decodeIfPresent(Int.self, forKey: .simulatorLimit)
         previews = (try? container.decodeIfPresent(K9LossyArray<WebPreview>.self, forKey: .previews))?.elements ?? []
+        cloudTests = (try? container.decodeIfPresent(K9LossyArray<CloudTestSlotStatus>.self, forKey: .cloudTests))?.elements ?? []
+        cloudTestLimit = (try? container.decodeIfPresent(Int.self, forKey: .cloudTestLimit)) ?? 2
         rexSessions = try container.decode([RexSessionInfo].self, forKey: .rexSessions)
         recentLogs = try container.decode([String].self, forKey: .recentLogs)
         lastError = try container.decodeIfPresent(String.self, forKey: .lastError)

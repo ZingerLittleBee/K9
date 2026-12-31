@@ -50,6 +50,7 @@ struct K9PopoverMenuRow<Leading: View>: View {
     var toneLabel: String? = nil
     var count: Int? = nil
     var trailingText: String? = nil
+    var trailingSymbolName: String? = nil
     var isSelected: Bool = false
     var isHighlighted: Bool = false
     @ViewBuilder let leading: () -> Leading
@@ -92,12 +93,26 @@ struct K9PopoverMenuRow<Leading: View>: View {
                     K9CountBadge(count: count)
                         .fixedSize()
                 }
-                Image(systemName: "checkmark")
-                    .font(.k9Icon(K9IconSize.compact, weight: .semibold))
-                    .foregroundStyle(K9TextColor.primary)
-                    .k9IconSlot(14, height: 14)
-                    .opacity(isSelected ? 1 : 0)
-                    .accessibilityHidden(true)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.k9Icon(K9IconSize.compact, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
+                        .k9IconSlot(14, height: 14)
+                        .accessibilityHidden(true)
+                } else if let trailingSymbolName {
+                    Image(systemName: trailingSymbolName)
+                        .font(.k9Icon(K9IconSize.compact, weight: .medium))
+                        .foregroundStyle(K9TextColor.tertiary)
+                        .k9IconSlot(14, height: 14)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "checkmark")
+                        .font(.k9Icon(K9IconSize.compact, weight: .semibold))
+                        .foregroundStyle(K9TextColor.primary)
+                        .k9IconSlot(14, height: 14)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, subtitle == nil ? 5 : 4)
@@ -135,6 +150,7 @@ extension K9PopoverMenuRow where Leading == EmptyView {
         toneLabel: String? = nil,
         count: Int? = nil,
         trailingText: String? = nil,
+        trailingSymbolName: String? = nil,
         isSelected: Bool = false,
         isHighlighted: Bool = false,
         action: @escaping () -> Void
@@ -147,6 +163,7 @@ extension K9PopoverMenuRow where Leading == EmptyView {
             toneLabel: toneLabel,
             count: count,
             trailingText: trailingText,
+            trailingSymbolName: trailingSymbolName,
             isSelected: isSelected,
             isHighlighted: isHighlighted,
             leading: { EmptyView() },
