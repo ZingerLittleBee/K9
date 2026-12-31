@@ -1,11 +1,11 @@
 import React from "react";
 import { Box, Text } from "ink";
+import { isParkedAfterRun } from "../../core/requirements";
 import type { DraftRecord, TaskRecord } from "../../core/types";
 import {
   COMMENT_GLYPH,
   formatAge,
   hasUnreadComments,
-  isParkedForDecision,
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
@@ -149,8 +149,8 @@ export function Inspector(props: {
       : { unread: false, text: `Last comment${commentAuthor} ${formatAge(task.latest_comment_at)}` };
 
   const reportReserved = task.report_path ? 1 : 0;
-  const decisionReason = visibleDecisionAfterRun(task);
-  const parkedForDecision = isParkedForDecision(task);
+  const decisionReason = visibleDecisionAfterRun(task).join(" · ");
+  const parkedForDecision = isParkedAfterRun(task);
   const alertLine =
     task.status === "awaiting_input"
       ? { color: "yellow" as const, text: `! Action Needed: switch to Rex "${task.rex_session_label || task.id}" to confirm prompt.` }

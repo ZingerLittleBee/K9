@@ -1,8 +1,17 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { hasGitHubItem } from "./projects";
+import { decisionAfterRunReason, isParkedAfterRun, openScopeGaps } from "./requirements";
 import { resolveDisplayScreenshots } from "./screenshots";
-import type { CICheckItem, CIStatus, DecisionRiskLevel, PRScreenRecord, RunResult, TaskKind } from "./types";
+import type {
+  CICheckItem,
+  CIStatus,
+  DecisionRiskLevel,
+  PRScreenRecord,
+  RunResult,
+  TaskKind,
+  VerifierVerdict,
+} from "./types";
 import type { ReviewThreadSummary } from "./watch-pr";
 import { isExemptGateCheck } from "./watch-pr";
 
@@ -71,6 +80,7 @@ export interface KetchupBriefingInput {
     retry_count?: number | null;
     decision_after_run?: string | null;
     decision_after_run_status?: string | null;
+    requirements_json?: string | null;
   };
   result?: RunResult | null;
   reviewThreads?: ReviewThreadSummary[];
@@ -389,13 +399,8 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
   }
 
   const attention: string[] = [];
-  const decisionAfterRun = task.kind === "pr" ? (task.decision_after_run || "").trim() : "";
-  const parkedForDecision =
-    Boolean(decisionAfterRun) &&
-    task.status === "needs_decision" &&
-    Boolean(task.decision_after_run_status) &&
-    Boolean(task.accepted_head_sha) &&
-    task.accepted_head_sha === task.head_sha;
+  const decisionAfterRun = decisionAfterRunReason(task);
+  const parkedForDecision = isParkedAfterRun(task);
   const beforeItsRun = ["queued", "triaging", "running", "awaiting_input", "needs_decision", "failed", "stalled"].includes(
     task.status
   );
@@ -411,6 +416,12 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
           ? `跑完后等你决定：${decisionAfterRun}`
           : `Waits for your decision after the run: ${decisionAfterRun}`
     );
+  }
+  for (const gap of openScopeGaps({
+    verifier_verdict: verifierVerdict as VerifierVerdict,
+    requirements_json: task.requirements_json,
+  })) {
+    attention.push(isZh ? `需求没做全：${gap.text}` : `Not done yet: ${gap.text}`);
   }
   if (screen) {
     if (screen.build_files.length > 0) {
@@ -543,7 +554,7 @@ export function buildKetchupBriefing(input: KetchupBriefingInput): DecisionBrief
     recommendedAction = isZh ? "等待" : "Wait";
   } else if (task.status === "security_blocked") {
     recommendedAction = isZh ? "安全拦截" : "Blocked";
-  } else if (task.status === "needs_decision" && task.kind === "pr" && (!headAccepted || parkedForDecision)) {
+  } else if (parkedForDecision || (task.status === "needs_decision" && task.kind === "pr" && !headAccepted)) {
     recommendedAction = isZh ? "待拍板" : "Needs Decision";
   } else if (hasUnresolvedConflict) {
     recommendedAction = isZh ? "先解冲突" : "Resolve Conflicts";

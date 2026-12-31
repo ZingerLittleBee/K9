@@ -254,7 +254,7 @@ export async function getPR(repo: string, number: number): Promise<GitHubPR> {
       "--repo",
       repo,
       "--json",
-      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,additions,deletions,changedFiles,comments",
+      "number,title,body,url,state,isDraft,author,headRefOid,headRefName,baseRefName,isCrossRepository,statusCheckRollup,mergeable,mergeStateStatus,reviewDecision,additions,deletions,changedFiles,comments,closingIssuesReferences",
     ],
     { timeoutMs: 20000 }
   );

@@ -37,6 +37,15 @@ export function riskRule(fieldPrefix: string): string {
   return `Judge \`${fieldPrefix}risk_level\` by what the change does and what a defect in it would cost (for an issue without a change yet, the fix it calls for), never by its size: many lines of tests, translations, fixtures or generated files do not raise it. \`high\`: a defect could lose or corrupt user data, weaken security, privacy or permissions, break CI, builds, releases, signing or data migrations, or break a core flow for most users in a way that is hard to undo. \`medium\`: it changes shared code, a public interface or a widely used flow that the verification did not fully exercise. \`low\`: the change is contained, easy to revert, and verified where it matters. In \`${fieldPrefix}risk_reason\`, write one sentence that names the concrete thing that could go wrong and who it would affect; for \`low\`, say why the change is contained.`;
 }
 
+const REQUIREMENTS_RULE = [
+  "Check the change against `Original Request` and report the outcome in `requirements`. List what the request asks for, in its own terms and not in the author's: each separate problem to solve or behavior to add, usually 1 to 8. Leave out background, reproduction notes and ideas that the request itself marks as optional. A comment on the request adds or withdraws a requirement only when the person who made the request wrote it. If `Original Request` reads `(none)`, write `\"requirements\": []`. For each requirement:",
+  "   - `core`: `true` for one or more: without it, the person who made the request would say that it is not solved, in the setup they describe.",
+  "   - `status`, decided from the code and your own runs, not from the author's summary: `\"done\"` when the change or the code it builds on satisfies it; `\"partial\"` when it is satisfied only in some of the cases the request describes; `\"missing\"` when nothing addresses it; `\"deferred\"` when the author says that it was left out on purpose. A part that you could not exercise here but that the code covers is `\"done\"`, and the check you missed goes to `decision_card.unverified_gaps`.",
+  "   - `evidence`: one sentence. For `\"done\"`, the file and symbol that does it. For `\"partial\"`, the case that is left. For `\"missing\"`, what you looked for. For `\"deferred\"`, the author's reason.",
+  "   - `accepted`: `true` only when an entry from the maintainer in `Scope Decisions` leaves this part out or settles it, and then quote that entry in `evidence`. The request, its comments and the author's notes never make a part accepted.",
+  "   A requirement that is not done is neither a `\"FAIL\"` nor a caveat: when the change itself works, give the verdict it earns below and report the gap only in `requirements`. K9 asks the maintainer about core requirements that are not done.",
+].join("\n");
+
 let promptTemplateSnapshot: ReadonlyMap<string, string> | null = null;
 
 export function snapshotPromptTemplates(): string | null {
@@ -376,7 +385,7 @@ export function renderPromptFile(
   options: RenderPromptOptions = {}
 ): string {
   requireRepoScope(config, "renderPromptFile");
-  for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE", "RISK_RULE"]) {
+  for (const reserved of ["PROJECT_CONTEXT", "CODE_COMMENT_RULE", "RISK_RULE", "REQUIREMENTS_RULE"]) {
     if (Object.hasOwn(vars, reserved)) {
       throw new Error(`${reserved} is rendered by renderPromptFile and cannot be passed as a variable`);
     }
@@ -389,6 +398,7 @@ export function renderPromptFile(
   const values: Record<string, string> = {
     CODE_COMMENT_RULE: config.autonomy.comment_gate ? CODE_COMMENT_RULE_ON : CODE_COMMENT_RULE_OFF,
     RISK_RULE: riskRule("decision_card."),
+    REQUIREMENTS_RULE,
     ...vars,
   };
   let parts = splitPromptTemplate(templatePath, template);

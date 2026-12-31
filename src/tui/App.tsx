@@ -3,6 +3,7 @@ import { Box, Text, useApp, useInput, useStdout } from "ink";
 import { existsSync } from "node:fs";
 import wrapAnsi from "wrap-ansi";
 import { subscribeToServer, type ServerSubscription } from "../core/ipc";
+import { isParkedAfterRun } from "../core/requirements";
 import type {
   CommentActivityEntry,
   DraftRecord,
@@ -23,7 +24,6 @@ import {
 import { RuntimeTab } from "./components/RuntimeTab";
 import {
   formatAge,
-  isParkedForDecision,
   kindShortLabel,
   parseFixes,
   readTaskRunResult,
@@ -199,9 +199,9 @@ function buildReaderLines(target: InspectorTarget, liveRexMode: boolean, liveRex
     `Simulator: ${task.simulator_udid || "-"}`,
   ];
   const lines: string[] = [...header, "", "--- Summary ---", task.summary || "(none)"];
-  const decisionReason = visibleDecisionAfterRun(task);
-  if (decisionReason) {
-    lines.push("", "--- Decide After the Run ---", decisionReason);
+  const decisionReasons = visibleDecisionAfterRun(task);
+  if (decisionReasons.length > 0) {
+    lines.push("", "--- Decide After the Run ---", ...decisionReasons);
   }
   if (fixes.length > 0) {
     lines.push("", "--- Agent Fixes Applied ---", ...fixes.map((f) => `+ ${f}`));
@@ -760,7 +760,7 @@ export function App(props: { onServerExit?: (reason: string) => void }): React.R
       void fireAction(
         "dispatch_task",
         { task_id: selectedTask.id },
-        isParkedForDecision(selectedTask)
+        isParkedAfterRun(selectedTask)
           ? `Approved ${selectedTask.id} after its run`
           : `Approved ${selectedTask.id} -> Rex (${taskRepoEngine(snapshot, selectedTask)})`
       );

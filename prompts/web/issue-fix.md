@@ -102,6 +102,7 @@ Write `pr_title` and `pr_body` in clean, concise English ready for GitHub:
 Decision Card rules:
 - `decision_card.problem_solved`: 1-2 crisp sentences in plain user-facing language explaining the bug or missing capability BEFORE this fix. NEVER lead with agent mechanics.
 - `decision_card.solution_summary`: 1-2 crisp sentences in plain language explaining what changed and the observable user-facing result AFTER.
+- `decision_card.review_caveats`: when you leave out a part of what the issue asks for, name that part and your reason here.
 
 When finished, atomically write `{{RESULT_PATH}}.tmp` and rename it to `{{RESULT_PATH}}` with this exact JSON schema:
 

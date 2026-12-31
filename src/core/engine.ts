@@ -116,6 +116,14 @@ import {
   visibleComments,
 } from "./discussion";
 import { prepareRunMemory } from "./memory-prompt";
+import {
+  decisionAfterRunReason,
+  formatScopeDecisions,
+  isOpenScopeGap,
+  isParkedAfterRun,
+  normalizeRequirements,
+  openScopeGaps,
+} from "./requirements";
 import { notifyMacOS } from "./notify";
 import { RUNS_DIR } from "./paths";
 import {
@@ -238,6 +246,7 @@ import type {
   ProjectConfig,
   RelatedPRRecord,
   RepoScopedConfig,
+  RequirementCheck,
   RunKind,
   RunRecord,
   RunRequester,
@@ -907,21 +916,18 @@ function mergeDecisionAfterRun(pending: string | null | undefined, next: string)
 }
 
 function awaitsDecisionAfterRun(task: Pick<TaskRecord, "kind" | "decision_after_run">): boolean {
-  return task.kind === "pr" && Boolean(task.decision_after_run?.trim());
+  return Boolean(decisionAfterRunReason(task));
 }
 
-function isParkedForDecisionAfterRun(
-  task: Pick<
-    TaskRecord,
-    "kind" | "status" | "decision_after_run" | "decision_after_run_status" | "accepted_head_sha" | "head_sha"
-  >
-): boolean {
-  return (
-    awaitsDecisionAfterRun(task) &&
-    task.status === "needs_decision" &&
-    Boolean(task.decision_after_run_status) &&
-    hasAcceptedHead(task)
-  );
+function scopeGapText(gaps: RequirementCheck[]): string {
+  return gaps.map((gap) => (gap.evidence ? `${gap.text} (${gap.evidence})` : gap.text)).join("; ");
+}
+
+function pendingDecisionText(task: TaskRecord): string {
+  const gaps = openScopeGaps(task);
+  return [decisionAfterRunReason(task), gaps.length > 0 ? `Not done yet: ${scopeGapText(gaps)}` : ""]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function decisionAfterRunNote(task: TaskRecord, platform: K9Config["platform"]): string {
@@ -1284,7 +1290,7 @@ function checksStayedMissing(taskId: string, headSha: string | null | undefined)
 }
 
 function effectiveAutonomyLevel(config: K9Config, task: TaskRecord): AutonomyLevel {
-  if (hasCompetingPR(task) || awaitsDecisionAfterRun(task)) {
+  if (hasCompetingPR(task) || awaitsDecisionAfterRun(task) || openScopeGaps(task).length > 0) {
     return "manual";
   }
   return task.autonomy_level || config.autonomy.default_level;
@@ -1502,6 +1508,7 @@ function reviewsOfEarlierHead(task: TaskRecord): Partial<TaskRecord> {
     verifier_verdict: null,
     verifier_engine: null,
     verifier_summary: null,
+    requirements_json: null,
     verified_head_sha: null,
     verified_patch_id: null,
     interrogate_report_json: interrogateReportMarked(task.interrogate_report_json, true, null),
@@ -1521,10 +1528,13 @@ async function syncVerdictCache(
   const change = await resolveTaskChange(task, headRef);
   const covering = findCoveringRun(db, taskId, "verify", change);
   const verified = covering?.verdict ? covering : null;
+  const result = parseJsonSafe<RunResult | null>(verified?.result_json, null);
+  const requirements = normalizeRequirements(result?.requirements);
   db.updateTask(taskId, {
     verifier_verdict: verified?.verdict || null,
     verifier_engine: verified?.engine || null,
-    verifier_summary: parseJsonSafe<RunResult | null>(verified?.result_json, null)?.summary || null,
+    verifier_summary: result?.summary || null,
+    requirements_json: requirements.length > 0 ? JSON.stringify(requirements) : null,
     verified_head_sha: verified?.head_sha || null,
     verified_patch_id: verified?.patch_id || null,
   });
@@ -1697,6 +1707,39 @@ function refreshTaskDecisionBrief(
 }
 
 let decisionBriefsCommentGate: boolean | null = null;
+
+function parkForScopeGaps(
+  config: K9Config,
+  db: K9Database,
+  taskId: string,
+  run: RunRecord | null,
+  log: LogFn
+): void {
+  const task = db.getTask(taskId);
+  const gaps = task ? openScopeGaps(task) : [];
+  if (!task || gaps.length === 0) {
+    return;
+  }
+  if (REVIEWABLE_STATUSES.includes(task.status)) {
+    const acceptsHead = task.kind === "pr" && isSelfBypassedPR(config, task.author);
+    db.updateTask(taskId, {
+      status: "needs_decision",
+      decision_after_run_status: task.status,
+      progress_step: `Finished (${task.status}); waits for your decision`,
+      ...(acceptsHead ? { accepted_head_sha: task.head_sha } : {}),
+    });
+    log(`Holding ${taskId} for your decision: ${gaps.length} core requirement(s) of the request are not done`);
+  }
+  if (run?.kind === "verify") {
+    recordTaskDecision(taskId, {
+      phase: "verify",
+      decision: "held:requirements",
+      why: `The change passed verification but does not do everything the request asks for, so K9 waits for your decision: ${scopeGapText(gaps)}`,
+      evidence: `run=${run.id}:verify gaps=${gaps.length} status=${task.status}`,
+      result: "needs_decision",
+    });
+  }
+}
 
 export function refreshDecisionBriefs(config: K9Config, db: K9Database, includeArchived = false): void {
   for (const task of db.listTasks(includeArchived)) {
@@ -2865,6 +2908,7 @@ export async function enqueueIssue(
   }
 
   const persistRelatedMetadata = () => {
+    db.updateTask(taskId, { decision_after_run_status: null });
     db.markCommentsSeen(taskId, latestCommentAt(visibleComments(issue)) || new Date().toISOString());
     if (relatedPRs !== null) {
       db.setRelatedPRs(taskId, relatedPRs);
@@ -2997,7 +3041,7 @@ export async function enqueueIssue(
   if (relatedPRs !== null) {
     db.setRelatedPRs(taskId, relatedPRs);
   }
-  const extraPatch: Partial<TaskRecord> = {};
+  const extraPatch: Partial<TaskRecord> = { decision_after_run_status: null };
   if (existingFixRef) {
     extraPatch.existing_fix_ref = existingFixRef;
   }
@@ -3011,9 +3055,7 @@ export async function enqueueIssue(
     extraPatch.archive_reason = null;
     extraPatch.archive_note = null;
   }
-  if (Object.keys(extraPatch).length > 0) {
-    db.updateTask(taskId, extraPatch);
-  }
+  db.updateTask(taskId, extraPatch);
   recordTaskDecision(taskId, {
     phase: "triage",
     decision: action,
@@ -3053,7 +3095,7 @@ export async function approveTaskForExecution(
   if (decisionApprovalsInFlight.has(taskId) || approvedJustNowAfterRun(task)) {
     return task;
   }
-  if (isParkedForDecisionAfterRun(task)) {
+  if (isParkedAfterRun(task)) {
     return approveDecisionAfterRun(config, db, task, log);
   }
   notifiedInputForTask.delete(taskId);
@@ -3078,7 +3120,8 @@ export async function approveTaskForExecution(
     retry_count: 0,
     last_retry_at: null,
     last_error: null,
-    ...(task.kind === "pr" ? { accepted_head_sha: task.head_sha, decision_after_run_status: null } : {}),
+    decision_after_run_status: null,
+    ...(task.kind === "pr" ? { accepted_head_sha: task.head_sha } : {}),
     summary: "Approved by maintainer, queued for Rex execution",
   });
   if (task.kind === "pr") {
@@ -3103,17 +3146,53 @@ export async function approveTaskForExecution(
 }
 
 const decisionApprovalsInFlight = new Set<string>();
-const decisionApprovedHeads = new Map<string, string | null>();
+const decisionApprovedHeads = new Map<string, string>();
+
+function decidedHead(task: TaskRecord): string {
+  return `${task.head_sha || ""}:${task.verified_head_sha || ""}`;
+}
 
 function approvedJustNowAfterRun(task: TaskRecord): boolean {
   if (!decisionApprovedHeads.has(task.id)) {
     return false;
   }
-  if (decisionApprovedHeads.get(task.id) !== task.head_sha) {
+  if (decisionApprovedHeads.get(task.id) !== decidedHead(task)) {
     decisionApprovedHeads.delete(task.id);
     return false;
   }
-  return task.kind === "pr" && REVIEWABLE_STATUSES.includes(task.status);
+  return REVIEWABLE_STATUSES.includes(task.status);
+}
+
+async function acceptScopeGaps(db: K9Database, task: TaskRecord, how: string): Promise<void> {
+  const gaps = openScopeGaps(task);
+  if (gaps.length === 0) {
+    return;
+  }
+  const covering = findCoveringRun(db, task.id, "verify", await resolveTaskChange(task));
+  const result = parseJsonSafe<RunResult | null>(covering?.result_json, null);
+  if (!covering || !result) {
+    await syncVerdictCache(db, task.id);
+    return;
+  }
+  const requirements = normalizeRequirements(result.requirements).map((requirement) =>
+    isOpenScopeGap(requirement) ? { ...requirement, accepted: true } : requirement
+  );
+  const request = parseJsonSafe<RunRequestPayload>(covering.request_json, {});
+  db.updateRun(covering.id, {
+    result_json: JSON.stringify({ ...result, requirements }),
+    request_json: JSON.stringify({
+      ...request,
+      scope_accepted: [...normalizeRequirements(request.scope_accepted), ...gaps],
+    }),
+  });
+  db.updateTask(task.id, { requirements_json: JSON.stringify(requirements) });
+  recordTaskDecision(task.id, {
+    phase: "review",
+    decision: "approved:requirements",
+    why: `${how} without this part of the request: ${scopeGapText(gaps)}`,
+    evidence: `run=${covering.id}:verify head=${shortSha(covering.head_sha) || "none"}`,
+    result: "accepted",
+  });
 }
 
 async function approveDecisionAfterRun(
@@ -3138,20 +3217,23 @@ async function continueAfterDecision(
 ): Promise<TaskRecord> {
   const held = task.decision_after_run_status;
   const restored: TaskStatus = held && REVIEWABLE_STATUSES.includes(held) ? held : "needs_review";
-  decisionApprovedHeads.set(task.id, task.head_sha);
+  decisionApprovedHeads.set(task.id, decidedHead(task));
+  await acceptScopeGaps(db, task, "Maintainer accepted the change");
   db.updateTask(task.id, {
     status: restored,
     decision_after_run: null,
     decision_after_run_status: null,
     progress_step: `Finished (${restored})`,
   });
-  recordTaskDecision(task.id, {
-    phase: "review",
-    decision: "approved:after-run",
-    why: `Maintainer reviewed the run and approved the PR: ${task.decision_after_run || ""}`.trim(),
-    evidence: `sha=${shortSha(task.head_sha) || "none"} status=${restored}`,
-    result: restored,
-  });
+  if (awaitsDecisionAfterRun(task)) {
+    recordTaskDecision(task.id, {
+      phase: "review",
+      decision: "approved:after-run",
+      why: `Maintainer reviewed the run and approved the PR: ${decisionAfterRunReason(task)}`,
+      evidence: `sha=${shortSha(task.head_sha) || "none"} status=${restored}`,
+      result: restored,
+    });
+  }
   const current = readRunResultFile(getResultPath(task.id));
   if (current) {
     const reportPath = renderHtmlReport(db.getTask(task.id) || task, current, {
@@ -3737,10 +3819,7 @@ function statusKeptAfterFailedFollowup(
   if (result.status !== "failed" || invalidStatus || !headBefore || headAfter !== headBefore) {
     return null;
   }
-  const prior =
-    awaitsDecisionAfterRun(current) && current.decision_after_run_status
-      ? current.decision_after_run_status
-      : request.prior_status;
+  const prior = current.decision_after_run_status || request.prior_status;
   return prior && !NON_VERDICT_STATUSES.has(prior) ? prior : null;
 }
 
@@ -4670,6 +4749,7 @@ async function dispatchQueuedTasksOnce(
         task.kind === "feature_eval" && task.number <= 0
           ? `Feature Evaluation: ${task.title}`
           : rawTargetLabel;
+      const reviewed = isVerifyMode ? await requestUnderReview(config, db, task, log) : null;
       const memory = prepareRunMemory(config, db, task.id, isAdhocMode && adhocSpec ? "adhoc-task.md" : templateName, log);
       const promptOptions = { ...templateFallbackReporter(task.id, run, log), memory: memory.block };
       const promptPath =
@@ -4741,6 +4821,8 @@ async function dispatchQueuedTasksOnce(
                 REVIEW_THREADS_SUMMARY: reviewThreadsSummary.slice(0, 15000),
                 SCREENSHOT_CONTEXT: screenshotContext,
                 DECISION_AFTER_RUN_NOTE: decisionAfterRunNote(task, config.platform),
+                ORIGINAL_REQUEST: reviewed?.originalRequest ?? "(none)",
+                SCOPE_DECISIONS: reviewed?.scopeDecisions ?? "(none)",
               },
               promptOptions
             );
@@ -5744,6 +5826,7 @@ interface RunRequestPayload {
   limited_engines?: string[];
   stale_base?: string;
   stale_base_rerun?: boolean;
+  scope_accepted?: RequirementCheck[];
 }
 
 function mergeFollowupRequest(
@@ -6593,10 +6676,7 @@ function applyInterrogationOutcome(
     result.status === "failed" ||
     result.status === "security_blocked" ||
     result.status === "close_recommended";
-  const priorStatus =
-    current && awaitsDecisionAfterRun(current) && current.decision_after_run_status
-      ? current.decision_after_run_status
-      : context.priorStatus;
+  const priorStatus = current?.decision_after_run_status || context.priorStatus;
   const settledStatus: TaskStatus =
     priorStatus && REVIEWABLE_STATUSES.includes(priorStatus)
       ? priorStatus
@@ -6633,7 +6713,7 @@ function applyInterrogationOutcome(
       : {
           status,
           progress_step: `Finished (${status})`,
-          ...(awaitsDecision ? { decision_after_run_status: null } : {}),
+          decision_after_run_status: null,
         }),
   });
   if (run) {
@@ -7076,6 +7156,127 @@ async function fetchIssueForRun(
   return {
     body: issue.body || task.issue_body || "(no description)",
     discussion: discussionSection(issue, "Issue"),
+  };
+}
+
+const REVIEWED_ISSUE_LIMIT = 3;
+const REVIEWED_REQUEST_LIMIT = 8000;
+const SCOPE_ENTRY_LIMIT = 800;
+const SCOPE_MESSAGE_LIMIT = 8;
+const SCOPE_EVALUATION_LIMIT = 4000;
+const REVIEW_AND_EVAL_RUN_KINDS: RunKind[] = ["verify", "interrogate", "threads", "eval_test"];
+
+function scopeEntry(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, SCOPE_ENTRY_LIMIT);
+}
+
+function maintainerScopeEntries(task: TaskRecord, runs: RunRecord[]): string[] {
+  const guidance = runs
+    .filter((run) => run.kind === "implement")
+    .map((run) => parseJsonSafe<RunRequestPayload>(run.request_json, {}).guidance?.trim() || "")
+    .filter(Boolean)
+    .map((text) => `Guidance for the implementation: ${scopeEntry(text)}`);
+  const messages = getFollowupHistory(task.id)
+    .filter(
+      (message) =>
+        message.role === "user" &&
+        (message.source ?? "operator") === "operator" &&
+        message.status !== "cancelled" &&
+        message.content.trim()
+    )
+    .slice(-SCOPE_MESSAGE_LIMIT)
+    .map((message) => `Message to the agent (${message.createdAt}): ${scopeEntry(message.content)}`);
+  const accepted = runs
+    .flatMap((run) => normalizeRequirements(parseJsonSafe<RunRequestPayload>(run.request_json, {}).scope_accepted))
+    .map((gap) => `Accepted the change without this part: ${scopeEntry(scopeGapText([gap]))}`);
+  return [...new Set([...guidance, ...messages, ...accepted])];
+}
+
+function approvedEvaluationText(runs: RunRecord[]): string {
+  if (!runs.some((run) => run.kind === "implement")) {
+    return "";
+  }
+  const evaluation = runs
+    .map((run) => parseJsonSafe<RunResult | null>(run.result_json, null))
+    .find((result) => normalizeEvalRecommendation(result?.recommendation) !== null);
+  if (!evaluation) {
+    return "";
+  }
+  const card = evaluation.decision_card;
+  return [
+    evaluation.summary,
+    card?.solution_summary,
+    card?.scope_summary,
+    ...(card?.review_caveats || []).map((caveat) => `- ${caveat}`),
+    evaluation.details_markdown,
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, SCOPE_EVALUATION_LIMIT);
+}
+
+async function requestUnderReview(
+  config: RepoScopedConfig,
+  db: K9Database,
+  task: TaskRecord,
+  log: LogFn
+): Promise<{ originalRequest: string; scopeDecisions: string }> {
+  const pr =
+    task.kind === "pr"
+      ? await getPR(config.repo, task.number).catch((err) => {
+          log(`Could not read PR #${task.number} for its verification: ${err instanceof Error ? err.message : String(err)}`);
+          return null;
+        })
+      : null;
+  const sources = task.kind === "pr" ? db.listTasksLinkedToPR(config.repo_key, task.number) : [task];
+  const issueNumbers = [
+    ...new Set([
+      ...sources.filter(hasGitHubIssue).map((source) => source.number),
+      ...(pr ? issueNumbersAddressedByPR(config, pr) : []),
+    ]),
+  ].slice(0, REVIEWED_ISSUE_LIMIT);
+  const selfAuthors = new Set(config.pr_policy.self_authors.map((login) => login.toLowerCase()));
+  const requests = sources
+    .filter((source) => !hasGitHubIssue(source))
+    .map((source) => readAdhocSpec(source.id)?.instructions || source.issue_body?.trim() || "")
+    .filter(Boolean)
+    .map((text) => text.slice(0, REVIEWED_REQUEST_LIMIT));
+  const runs = db.listRuns(task.id, { status: "done" });
+  const maintainer = maintainerScopeEntries(task, runs);
+  for (const number of issueNumbers) {
+    const issue = await getIssue(config.repo, number).catch((err) => {
+      log(`Could not read issue #${number} to verify ${task.id}: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    if (issue?.url.includes("/pull/")) {
+      continue;
+    }
+    const source = sources.find((candidate) => candidate.number === number);
+    const body = (issue?.body || source?.issue_body || "").trim();
+    if (!body && !issue) {
+      continue;
+    }
+    requests.push(
+      `### Issue #${number}: ${issue?.title || source?.title || ""}\n\nOpened by @${issue?.author?.login || source?.author || "unknown"}\n\n${
+        body.slice(0, REVIEWED_REQUEST_LIMIT) || "(no description)"
+      }${issue ? discussionSection(issue, "Issue") : ""}`
+    );
+    for (const comment of issue ? visibleComments(issue) : []) {
+      if (comment.viewerDidAuthor || selfAuthors.has(commentAuthor(comment).toLowerCase())) {
+        maintainer.push(`Comment on issue #${number} (${comment.createdAt || "unknown time"}): ${scopeEntry(comment.body || "")}`);
+      }
+    }
+  }
+  const authored = runs.find((run) => !REVIEW_AND_EVAL_RUN_KINDS.includes(run.kind));
+  const notes = parseJsonSafe<RunResult | null>(authored?.result_json, null)?.decision_card?.review_caveats || [];
+  return {
+    originalRequest: requests.join("\n\n---\n\n") || "(none)",
+    scopeDecisions: formatScopeDecisions({
+      maintainer,
+      approvedEvaluation: approvedEvaluationText(runs),
+      authorNotes: notes.map(scopeEntry).filter(Boolean),
+      prDescription: (pr?.body || "").trim().slice(0, SCOPE_EVALUATION_LIMIT),
+    }),
   };
 }
 
@@ -8027,7 +8228,8 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             completionPatch.status = "needs_review";
             completionPatch.progress_step = "Finished (needs_review)";
           } else if (isPassingVerdict(runVerdict) && isIssueTask(task)) {
-            const priorStatus = parseJsonSafe<RunRequestPayload>(run?.request_json, {}).prior_status;
+            const priorStatus =
+              task.decision_after_run_status || parseJsonSafe<RunRequestPayload>(run?.request_json, {}).prior_status;
             const kept: TaskStatus =
               priorStatus && REVIEWABLE_STATUSES.includes(priorStatus) ? priorStatus : "fix_ready_for_pr";
             completionPatch.status = kept;
@@ -8234,11 +8436,13 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             !staleBase && completionPatch.status && REVIEWABLE_STATUSES.includes(completionPatch.status)
               ? completionPatch.status
               : null;
-          completionPatch.decision_after_run_status = parkedStatus;
           if (parkedStatus) {
             completionPatch.status = "needs_decision";
             completionPatch.progress_step = `Finished (${parkedStatus}); waits for your decision`;
           }
+        }
+        if (runKind !== "interrogate") {
+          completionPatch.decision_after_run_status = parkedStatus;
         }
         const revokedSha = revokesAcceptance ? db.getTask(task.id)?.accepted_head_sha || null : null;
         db.updateTask(task.id, completionPatch);
@@ -8305,6 +8509,7 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
           reportInterrogationOutcome(config, task, interrogated, status, log);
         }
         await syncVerdictCache(db, task.id);
+        parkForScopeGaps(config, db, task.id, run, log);
         refreshTaskDecisionBrief(config, db, task.id, result);
 
         await resumeReviewAfterConflictRound(config, db, task.id, run, log);
@@ -8460,8 +8665,8 @@ async function reapRunsOnce(cfg: K9Config, db: K9Database, log: LogFn): Promise<
             config,
             settled,
             `K9 · ${task.id} (${settled.status})`,
-            isParkedForDecisionAfterRun(settled) && runKind !== "followup"
-              ? `Needs decision: ${settled.decision_after_run}`
+            isParkedAfterRun(settled) && runKind !== "followup"
+              ? `Needs decision: ${pendingDecisionText(settled)}`
               : result.summary,
             {
               requested: run?.requested_by === "operator" || run?.requested_by === "k9_agent",
@@ -10718,7 +10923,7 @@ export async function refreshDecisionSummaryAction(
 
   const reportPath = renderHtmlReport(task, updatedResult, {
     deviceInstallCommand: deviceInstallCommand(config),
-    decisionAfterRun: isParkedForDecisionAfterRun(task) ? task.decision_after_run : null,
+    decisionAfterRun: isParkedAfterRun(task) ? task.decision_after_run : null,
   });
   const nextSummary = (problemSolved || problemAndImpact || task.summary || "").slice(0, 220);
   const updatedTask = db.updateTask(taskId, {
@@ -10849,6 +11054,7 @@ export async function createPRFromIssueAction(
     draft: Boolean(options.draft),
   });
 
+  await acceptScopeGaps(db, task, "Maintainer opened the pull request");
   const prTaskId = taskIdFor(config, `pr-${created.number}`);
   const worktreePath = task.worktree_path;
   const rexSessionId = task.rex_session_id;
@@ -10897,6 +11103,7 @@ export async function createPRFromIssueAction(
     archive_reason: "handed_to_pr",
     archive_note: null,
     eval_auto_pr: 0,
+    decision_after_run_status: null,
     linked_pr_number: created.number,
     linked_pr_url: created.url,
     worktree_path: null,
@@ -11878,10 +12085,11 @@ export async function cancelFixCILoopAction(
     const hadFixes = parseJsonSafe<string[]>(task.fixes_json, []).length > 0;
     const fallbackStatus: TaskStatus =
       existsSync(getResultPath(taskId)) || hadFixes ? "took_over_and_fixed" : "needs_decision";
-    const parks = awaitsDecisionAfterRun(task) && hasAcceptedHead(task) && fallbackStatus !== "needs_decision";
+    const awaitsDecision = awaitsDecisionAfterRun(task) || openScopeGaps(task).length > 0;
+    const parks = awaitsDecision && hasAcceptedHead(task) && fallbackStatus !== "needs_decision";
     db.updateTask(taskId, {
       status: parks ? "needs_decision" : fallbackStatus,
-      ...(awaitsDecisionAfterRun(task) ? { decision_after_run_status: parks ? fallbackStatus : null } : {}),
+      decision_after_run_status: parks ? fallbackStatus : null,
       rex_session_id: null,
       rex_window_id: null,
       rex_session_label: null,

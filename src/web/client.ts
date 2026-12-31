@@ -366,12 +366,22 @@ export const WEB_CONSOLE_CLIENT_JS = `
 
   function isParkedForDecision(task) {
     return (
-      Boolean(decisionAfterRunReason(task)) &&
       task.status === "needs_decision" &&
       Boolean(task.decision_after_run_status) &&
-      Boolean(task.accepted_head_sha) &&
-      task.accepted_head_sha === task.head_sha
+      (task.kind !== "pr" || (Boolean(task.accepted_head_sha) && task.accepted_head_sha === task.head_sha))
     );
+  }
+
+  function requirementsNotDone(task) {
+    if (!isParkedForDecision(task) || !task.requirements_json) return [];
+    if (task.verifier_verdict !== "PASS" && task.verifier_verdict !== "PASS+NOTES") return [];
+    try {
+      return JSON.parse(task.requirements_json).filter(function (r) {
+        return r.core && r.status !== "done" && !r.accepted;
+      });
+    } catch (e) {
+      return [];
+    }
   }
 
   var DECISION_BEFORE_RUN_STATUSES = ["queued", "triaging", "running", "awaiting_input", "needs_decision", "failed", "stalled"];
@@ -1414,13 +1424,21 @@ export const WEB_CONSOLE_CLIENT_JS = `
 
     var summaryBody = (runResult && runResult.summary) || task.summary || "";
     var decisionReason = showsDecisionAfterRun(task) ? decisionAfterRunReason(task) : "";
-    if (summaryBody || decisionReason || decisionCard || fixes.length > 0 || issueBrief) {
+    var notDone = requirementsNotDone(task);
+    if (summaryBody || decisionReason || notDone.length > 0 || decisionCard || fixes.length > 0 || issueBrief) {
       html += '<div class="section-card"><div class="section-header"><h2 class="section-title">Summary</h2>';
       if (decisionCard && decisionCard.risk_level) {
         var rTone = decisionCard.risk_level === "high" ? "danger" : decisionCard.risk_level === "medium" ? "warn" : "ok";
         html += '<span class="meta-tag ' + rTone + '">Risk: ' + escapeHtml(decisionCard.risk_level) + "</span>";
       }
       html += "</div>";
+      notDone.forEach(function (gap) {
+        html +=
+          '<div class="banner-warn"><strong>Not done yet:</strong> ' +
+          escapeHtml(gap.text) +
+          (gap.evidence ? " (" + escapeHtml(gap.evidence) + ")" : "") +
+          "</div>";
+      });
       if (decisionReason) {
         html +=
           '<div class="banner-warn"><strong>' +

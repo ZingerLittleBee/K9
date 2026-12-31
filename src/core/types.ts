@@ -221,6 +221,15 @@ export type SelfPRMode = "track_only" | "ignore" | "auto";
 export type AutonomyLevel = "manual" | "babysit" | "autopilot";
 export type BlockerTier = "merge-conflicts" | "review-threads" | "failing-checks" | "merge-gate" | "ready";
 export type VerifierVerdict = "PASS" | "PASS+NOTES" | "FAIL";
+export type RequirementStatus = "done" | "partial" | "missing" | "deferred";
+
+export interface RequirementCheck {
+  text: string;
+  core: boolean;
+  status: RequirementStatus;
+  accepted: boolean;
+  evidence: string;
+}
 
 export interface AutonomyConfig {
   default_level: AutonomyLevel;
@@ -636,6 +645,7 @@ export interface TaskRecord {
   verifier_verdict: VerifierVerdict | null;
   verifier_engine: string | null;
   verifier_summary: string | null;
+  requirements_json: string | null;
   interrogate_report_json: string | null;
   decision_brief_json: string | null;
   comment_slop_json: string | null;
@@ -894,6 +904,7 @@ export interface RunResult {
   risk?: DecisionRiskLevel | string;
   decision_card?: DecisionCard;
   verifier_verdict?: VerifierVerdict;
+  requirements?: RequirementCheck[];
   interrogate_findings?: InterrogateFinding[];
   thread_actions?: RunThreadAction[];
   existing_fix_verified?: boolean;
