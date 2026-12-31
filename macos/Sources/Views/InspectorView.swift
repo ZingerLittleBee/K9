@@ -24,10 +24,12 @@ struct InspectorView: View {
     @K9StoredExpansion("k9.inspector.relatedPRsExpanded") private var isRelatedPRsExpanded = true
     @K9StoredExpansion("k9.inspector.evaluationExpanded") private var isEvaluationExpanded = false
     @K9StoredExpansion("k9.inspector.checksExpanded") private var isChecksExpanded = false
+    @K9StoredExpansion("k9.inspector.requirementsExpanded") private var isRequirementsExpanded = false
     @K9StoredExpansion("k9.inspector.fixesExpanded") private var isFixesExpanded = false
     @K9StoredExpansion("k9.inspector.detailsExpanded") private var isDetailsExpanded = false
     @K9StoredExpansion("k9.inspector.taskDetailsExpanded") private var showsTaskDetails = false
     @State private var passedChecksShownTaskIds: Set<String> = []
+    @State private var doneRequirementsShownTaskIds: Set<String> = []
     @State private var settledCIChecksShownTaskIds: Set<String> = []
     @State private var foldedCardKeys: Set<String> = []
     @State private var draftToDismiss: DraftRecord?
@@ -352,7 +354,7 @@ struct InspectorView: View {
             task.status == .onHold ? task.holdReason : nil,
             [.failed, .stalled].contains(task.status) ? interruptionReason(task) : nil,
             task.existingFixRef
-        ])
+        ] + task.parkedReasons)
         let briefing = task.decisionBriefing.flatMap { briefing in
             isUnprocessed && briefing.attention.isEmpty && !briefing.hasAnalysis ? nil : briefing
         }
@@ -392,7 +394,7 @@ struct InspectorView: View {
                             conflictState: conflictState,
                             detail: nextStepDetail,
                             replies: store.drafts(for: task.id),
-                            openQuestions: cardCoversDecision ? issueBrief?.openQuestions ?? [] : nil
+                            openQuestions: cardCoversDecision ? (task.isParkedForDecisionAfterRun ? [] : issueBrief?.openQuestions ?? []) : nil
                         )
                     }
 
@@ -479,6 +481,11 @@ struct InspectorView: View {
                         .padding(.bottom, Self.calloutBottomInset)
                     }
 
+                    let requirements = task.requirements.filter { !task.openRequirements.contains($0) }
+                    if !requirements.isEmpty {
+                        requirementsCard(task: task, requirements: requirements)
+                    }
+
                     if task.isPR && task.isStacked && task.status != .archived {
                         StackedPRCardView(store: store, task: task, onRequestMergeStack: onRequestMergeStack)
                     }
@@ -524,7 +531,10 @@ struct InspectorView: View {
                         )
                     }
 
-                    if task.isFeatureEval && task.status != .archived && !isReadyForPR(task: task, artifacts: artifacts) {
+                    if task.isFeatureEval
+                        && task.status != .archived
+                        && !task.isParkedForDecisionAfterRun
+                        && !isReadyForPR(task: task, artifacts: artifacts) {
                         featureEvaluationCard(task: task)
                     }
 
@@ -1660,12 +1670,18 @@ struct InspectorView: View {
         let engineLabel = K9HarnessMark.displayTitle(for: store.defaultEngine(for: task))
         let isActionableIssue = !task.isPR && (task.kind == .issueFeature || task.kind == .issueBug)
         let guidance: String = {
-            if isActionableIssue {
+            if !task.openRequirements.isEmpty {
+                return String(localized: "Finish the Rest sends the open parts to the agent, and K9 verifies the change again. Approve as Is continues without them.")
+            }
+            if isActionableIssue && !task.isParkedForDecisionAfterRun {
                 return task.kind == .issueFeature
                     ? String(localized: "Run \(engineLabel) in Rex to implement this feature and prepare a PR, evaluate it first, or hold it.")
                     : String(localized: "Run \(engineLabel) in Rex to fix this bug and prepare a PR, reproduce it first, or hold it.")
             }
             if task.isParkedForDecisionAfterRun {
+                guard task.isPR else {
+                    return String(localized: "Once you approve, K9 continues as your autonomy settings allow.")
+                }
                 return String(localized: "Once you approve, K9 verifies the PR and pushes its fixes as your autonomy settings allow.")
             }
             return task.isIOSRepo
@@ -1703,6 +1719,8 @@ struct InspectorView: View {
         switch group {
         case .tracking where !nextStepOmitsRun(task, conflictState: conflictState):
             return trackingExplanation
+        case .decideAfterRun where !task.openRequirements.isEmpty:
+            return task.pendingDecisionAfterRun
         case .decideAfterRun, .approveRun, .issueDirection:
             return nonEmpty(task.decisionReason)
         case .queued where task.isFeatureEval && task.pausedProjectNotice == nil:
@@ -1753,7 +1771,10 @@ struct InspectorView: View {
     ) -> some View {
         let isYours = group.owner == .you
         let pausedNotice = group == .queued ? task.pausedProjectNotice : nil
-        let headline = pausedNotice ?? group.headline
+        let headline = pausedNotice
+            ?? (task.openRequirements.isEmpty
+                ? group.headline
+                : String(localized: "Part of the request is not done. Have the agent finish it, or approve the change as it is."))
         let detailColor = [.answer, .decideAfterRun, .approveRun, .issueDirection].contains(group)
             ? K9TextColor.primary
             : K9TextColor.secondary
@@ -1762,6 +1783,7 @@ struct InspectorView: View {
         let startsAgent = task.isIssue && [.reproduced, .needsReview].contains(task.status)
         let takesGuidance = !startsAgent
             && task.isFeatureEval
+            && !task.isParkedForDecisionAfterRun
             && !isReadyForPR(task: task, artifacts: artifacts)
             && !isEvaluationRunPending(task)
         let sendsReplies = group == .merge && !replies.isEmpty
@@ -1804,6 +1826,13 @@ struct InspectorView: View {
                 }
                 if task.isRunningInRex, task.status != .awaitingInput {
                     K9ProgressBar(percent: task.clampedProgress)
+                }
+                if !task.openRequirements.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(task.openRequirements.enumerated()), id: \.offset) { _, requirement in
+                            requirementRow(requirement)
+                        }
+                    }
                 }
                 if let openQuestions {
                     VStack(alignment: .leading, spacing: 4) {
@@ -2480,6 +2509,113 @@ struct InspectorView: View {
         }
     }
 
+    private func finishRequirementsRequest(_ requirements: [RequirementCheck]) -> String {
+        let parts = requirements.map { requirement in
+            requirement.evidence.isEmpty ? "- \(requirement.text)" : "- \(requirement.text)\n  \(requirement.evidence)"
+        }
+        return [
+            String(localized: "The independent verifier found that this change does not do everything the request asks for. Finish the parts below, then commit locally. If a part should stay out, say why instead of changing code."),
+            "",
+            parts.joined(separator: "\n")
+        ].joined(separator: "\n")
+    }
+
+    private func requirementsCard(task: TaskRecord, requirements: [RequirementCheck]) -> some View {
+        let done = requirements.filter { $0.status == .done }
+        let open = requirements.filter { $0.status != .done }
+        let foldsDone = !open.isEmpty && !done.isEmpty
+        let showsDone = !foldsDone || doneRequirementsShownTaskIds.contains(task.id)
+        let expansion = cardExpansion(
+            "requirements",
+            taskId: task.id,
+            opensByItself: open.contains { !$0.isAccepted } && task.status != .archived,
+            stored: Binding(get: { isRequirementsExpanded }, set: { isRequirementsExpanded = $0 })
+        )
+
+        return K9CollapsibleSection(
+            title: String(localized: "Requirements"),
+            isExpanded: expansion.wrappedValue,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                expansion.wrappedValue.toggle()
+            }
+        ) {
+            K9StatusBadge(
+                text: String(localized: "\(done.count) / \(task.requirements.count) Done"),
+                tone: done.count == task.requirements.count ? .green : .gray,
+                symbolName: done.count == task.requirements.count
+                    ? RequirementStatus.done.symbolName
+                    : RequirementStatus.partial.symbolName
+            )
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array((foldsDone ? open : requirements).enumerated()), id: \.offset) { index, requirement in
+                    if index > 0 {
+                        K9RowDivider(followsIcon: true)
+                    }
+                    requirementRow(requirement)
+                        .padding(.horizontal, K9Layout.cardInset)
+                        .padding(.vertical, 8)
+                }
+                if foldsDone {
+                    foldedChecksRow(
+                        title: String(localized: "\(done.count) requirements done"),
+                        isExpanded: showsDone
+                    ) {
+                        doneRequirementsShownTaskIds.formSymmetricDifference([task.id])
+                    }
+                    if showsDone {
+                        ForEach(Array(done.enumerated()), id: \.offset) { _, requirement in
+                            K9RowDivider(followsIcon: true)
+                            requirementRow(requirement)
+                                .padding(.horizontal, K9Layout.cardInset)
+                                .padding(.vertical, 8)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 6)
+        }
+    }
+
+    private func requirementRow(_ requirement: RequirementCheck) -> some View {
+        HStack(alignment: .top, spacing: K9Layout.rowIconGap) {
+            K9LineAlignedIcon(
+                symbolName: requirement.status.symbolName,
+                color: requirement.tone.symbolColor,
+                boxWidth: 18,
+                lineHeight: 16
+            )
+            .accessibilityLabel(requirement.status.displayLabel)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(K9MarkdownBlock.inline(requirement.text))
+                    .font(.k9(.caption, weight: .medium))
+                    .foregroundStyle(K9TextColor.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let evidence = nonEmpty(requirement.evidence) {
+                    Text(K9MarkdownBlock.inline(evidence))
+                        .font(.k9(.caption))
+                        .foregroundStyle(K9TextColor.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if requirement.status != .done {
+                K9MetaTag(
+                    text: requirement.isAccepted
+                        ? String(localized: "\(requirement.status.displayLabel) · Accepted")
+                        : requirement.status.displayLabel
+                )
+                .fixedSize()
+            }
+        }
+    }
+
     @ViewBuilder
     private func foldedChecksRow(
         title: String,
@@ -2900,11 +3036,34 @@ struct InspectorView: View {
                 Task { await store.unholdTask(task) }
             }
             runButton(task, title: String(localized: "Run Task"))
-        } else if task.isFeatureEval && !isReadyForPR(task: task, artifacts: artifacts) {
+        } else if task.isFeatureEval && !task.isParkedForDecisionAfterRun && !isReadyForPR(task: task, artifacts: artifacts) {
             evaluationActions(task, isYours: isYours, hasFailed: hasFailed)
         } else if task.isRunningInRex {
             stopRunButton(task)
             answerInLiveRexButton(task)
+        } else if task.isParkedForDecisionAfterRun {
+            if task.isPR {
+                closeOnGitHubButton(CloseTaskContext(task: task, defaultComment: ""))
+            }
+            holdButton(task)
+            taskActionButton(
+                task.openRequirements.isEmpty ? String(localized: "Approve") : String(localized: "Approve as Is"),
+                symbolName: "checkmark.circle.fill",
+                isFilled: task.openRequirements.isEmpty,
+                isLoading: store.isPerforming(.dispatchTask, on: task.id)
+            ) {
+                Task { await store.approveTaskAfterRun(task.id) }
+            }
+            if !task.openRequirements.isEmpty {
+                taskActionButton(
+                    String(localized: "Finish the Rest"),
+                    symbolName: "sparkles",
+                    isFilled: true,
+                    isLoading: store.sendingFollowupTaskId == task.id
+                ) {
+                    Task { await store.followupTask(task, message: finishRequirementsRequest(task.openRequirements)) }
+                }
+            }
         } else if task.status == .needsDecision {
             if task.kind == .issueFeature || task.kind == .issueBug {
                 holdButton(task, isBlocked: store.implementingTaskId != nil)
@@ -2917,22 +3076,8 @@ struct InspectorView: View {
                     Task { await store.implementIssue(task) }
                 }
             } else {
-                if task.isParkedForDecisionAfterRun && task.hasGitHubItem {
-                    closeOnGitHubButton(CloseTaskContext(task: task, defaultComment: ""))
-                }
                 holdButton(task)
-                if task.isParkedForDecisionAfterRun {
-                    taskActionButton(
-                        String(localized: "Approve"),
-                        symbolName: "checkmark.circle.fill",
-                        isFilled: true,
-                        isLoading: store.isPerforming(.dispatchTask, on: task.id)
-                    ) {
-                        Task { await store.approveTaskAfterRun(task.id) }
-                    }
-                } else {
-                    runButton(task, title: String(localized: "Approve & Run"), isFilled: true)
-                }
+                runButton(task, title: String(localized: "Approve & Run"), isFilled: true)
             }
         } else if !task.repoGitHubSync && canMergeLocally(task: task, artifacts: artifacts) {
             if task.isIssue && (task.status == .reproduced || task.status == .needsReview) {

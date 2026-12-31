@@ -51,6 +51,7 @@ One idea has one name in each language.
 | Quality Gate | 质量门禁 | A check a change must pass |
 | Blind Spots | 未覆盖 | What a run could not check |
 | Verification | 验证 | Verdicts: Verified 已验证, Verified with Notes 已验证，有备注, Verification Failed 验证未通过. Verification Passed 验证通过 covers both passing verdicts where the exact one is already on the page |
+| Requirement | 需求 | One thing the issue or instruction asks for, as a verification checked it: Done 已完成, Partly Done 部分完成, Not Done 未完成, Left Out 有意不做 |
 | Screenshot | 截图 | "Shot 3" (图 3) only as a number on a thumbnail or tag |
 | Simulator | 模拟器 | |
 | Preview | 预览 | |

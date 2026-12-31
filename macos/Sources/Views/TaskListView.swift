@@ -688,6 +688,10 @@ private struct TaskRowView: View, Equatable {
            !reason.isEmpty {
             return reason
         }
+        let openRequirements = task.openRequirements.map(\.text).joined(separator: " · ")
+        if !openRequirements.isEmpty {
+            return String(localized: "Not done yet: \(openRequirements)")
+        }
         if task.isParkedForDecisionAfterRun, let reason = task.pendingDecisionAfterRun {
             return reason
         }

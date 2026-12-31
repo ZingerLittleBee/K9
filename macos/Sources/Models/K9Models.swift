@@ -377,6 +377,67 @@ public enum VerifierVerdict: String, Codable, Hashable, Sendable {
     }
 }
 
+public enum RequirementStatus: String, Hashable, Sendable {
+    case done
+    case partial
+    case missing
+    case deferred
+
+    public var displayLabel: String {
+        switch self {
+        case .done: return String(localized: "requirement.status.done", defaultValue: "Done")
+        case .partial: return String(localized: "Partly Done")
+        case .missing: return String(localized: "Not Done")
+        case .deferred: return String(localized: "Left Out")
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .done: return "checkmark.circle.fill"
+        case .partial: return "circle.lefthalf.filled"
+        case .missing: return "circle.dashed"
+        case .deferred: return "minus.circle"
+        }
+    }
+}
+
+public struct RequirementCheck: Decodable, Hashable, Sendable {
+    public let text: String
+    public let isCore: Bool
+    public let status: RequirementStatus
+    public let isAccepted: Bool
+    public let evidence: String
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case isCore = "core"
+        case status
+        case isAccepted = "accepted"
+        case evidence
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        isCore = (try? container.decodeIfPresent(Bool.self, forKey: .isCore)) ?? false
+        status = (try? container.decodeIfPresent(String.self, forKey: .status)).flatMap(RequirementStatus.init(rawValue:)) ?? .partial
+        isAccepted = (try? container.decodeIfPresent(Bool.self, forKey: .isAccepted)) ?? false
+        evidence = (try? container.decodeIfPresent(String.self, forKey: .evidence)) ?? ""
+    }
+
+    public var isOpenGap: Bool {
+        isCore && status != .done && !isAccepted
+    }
+
+    public var tone: K9StatusTone {
+        if status == .done {
+            return .green
+        }
+        return isOpenGap ? .amber : .gray
+    }
+}
+
 public enum ReviewDecision: String, CaseIterable, Hashable, Sendable {
     case approved = "APPROVED"
     case changesRequested = "CHANGES_REQUESTED"
@@ -1658,6 +1719,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let verifierVerdict: String?
     public let verifierEngine: String?
     public let verifierSummary: String?
+    public let requirementsJson: String?
     public let interrogateReportJson: String?
     public let decisionBriefJson: String?
     public let decisionAfterRun: String?
@@ -1683,6 +1745,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     public let conflictFiles: [String]
     public let relatedPRs: [RelatedPRRecord]
     public let reviewThreads: [ReviewThreadItem]
+    public let requirements: [RequirementCheck]
     public let interrogateReport: InterrogateReport?
     public let decisionBriefing: DecisionBriefing?
     public let issueBrief: IssueBrief?
@@ -1784,6 +1847,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         case verifierVerdict = "verifier_verdict"
         case verifierEngine = "verifier_engine"
         case verifierSummary = "verifier_summary"
+        case requirementsJson = "requirements_json"
         case interrogateReportJson = "interrogate_report_json"
         case decisionBriefJson = "decision_brief_json"
         case decisionAfterRun = "decision_after_run"
@@ -1914,6 +1978,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
         verifierVerdict = try container.decodeIfPresent(String.self, forKey: .verifierVerdict)
         verifierEngine = try container.decodeIfPresent(String.self, forKey: .verifierEngine)
         verifierSummary = try container.decodeIfPresent(String.self, forKey: .verifierSummary)
+        requirementsJson = try container.decodeIfPresent(String.self, forKey: .requirementsJson)
         interrogateReportJson = try container.decodeIfPresent(String.self, forKey: .interrogateReportJson)
         decisionBriefJson = try container.decodeIfPresent(String.self, forKey: .decisionBriefJson)
         decisionAfterRun = try? container.decodeIfPresent(String.self, forKey: .decisionAfterRun)
@@ -1936,6 +2001,7 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             || conflictFilesJson != nil
             || relatedPrsJson != nil
             || reviewThreadsJson != nil
+            || requirementsJson != nil
             || interrogateReportJson != nil
             || decisionBriefJson != nil
             || issueBriefJson != nil
@@ -1985,6 +2051,12 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
             reviewThreads = list
         } else {
             reviewThreads = []
+        }
+        if let jsonDecoder, let requirementsJson, let data = requirementsJson.data(using: .utf8),
+           let list = try? jsonDecoder.decode([RequirementCheck].self, from: data) {
+            requirements = list
+        } else {
+            requirements = []
         }
         if let jsonDecoder, let interrogateReportJson, let data = interrogateReportJson.data(using: .utf8) {
             interrogateReport = try? jsonDecoder.decode(InterrogateReport.self, from: data)
@@ -2195,16 +2267,25 @@ public struct TaskRecord: Decodable, Identifiable, Hashable, Sendable {
     }
 
     public var isParkedForDecisionAfterRun: Bool {
-        pendingDecisionAfterRun != nil
-            && status == .needsDecision
+        status == .needsDecision
             && decisionAfterRunStatus != nil
-            && acceptedHeadSha != nil
-            && acceptedHeadSha == headSha
+            && (!isPR || (acceptedHeadSha != nil && acceptedHeadSha == headSha))
+    }
+
+    public var openRequirements: [RequirementCheck] {
+        guard isParkedForDecisionAfterRun, let verdict = verifierVerdictEnum, verdict != .fail else { return [] }
+        return requirements.filter(\.isOpenGap)
+    }
+
+    public var parkedReasons: [String] {
+        guard isParkedForDecisionAfterRun else { return [] }
+        return openRequirements.map(\.text) + [pendingDecisionAfterRun].compactMap { $0 }
     }
 
     public var decisionReason: String? {
-        if isParkedForDecisionAfterRun {
-            return pendingDecisionAfterRun
+        let reasons = parkedReasons
+        if !reasons.isEmpty {
+            return reasons.joined(separator: "\n")
         }
         guard let text = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             return nil
