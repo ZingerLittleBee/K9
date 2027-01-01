@@ -675,7 +675,7 @@ struct MergePRSheet: View {
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
     @State private var isClosed = false
-    @State private var publishesReplies: Bool = true
+    @State private var publishesReplies: Bool = false
 
     init(store: K9Store, context: MergePRContext) {
         self.store = store
