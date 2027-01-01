@@ -11,6 +11,7 @@ final class K9AvatarCache: @unchecked Sendable {
     private static let pixelSize = 128
     private static let freshness: TimeInterval = 7 * 24 * 60 * 60
     private static let failureBackoff: TimeInterval = 10 * 60
+    private static let appPaths = ["github-actions": "in/15368", "dependabot": "in/29110"]
 
     private let memory: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
@@ -20,6 +21,7 @@ final class K9AvatarCache: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
     private var failedAt: [String: Date] = [:]
+    private var pausedUntil: Date?
     private let directory: URL
     private let session: URLSession
 
@@ -36,8 +38,17 @@ final class K9AvatarCache: @unchecked Sendable {
     }
 
     static func key(for login: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_")
-        return String(login.lowercased().filter { allowed.contains($0) })
+        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-_[]")
+        let name = login.lowercased()
+        let account = name.hasPrefix("app/") ? "\(name.dropFirst(4))[bot]" : name
+        return String(account.filter { allowed.contains($0) })
+    }
+
+    private static func url(for key: String) -> URL? {
+        let name = key.hasSuffix("[bot]") ? String(key.dropLast(5)) : key
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        guard let path = appPaths[name] ?? key.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return URL(string: "https://avatars.githubusercontent.com/\(path)?s=\(pixelSize)")
     }
 
     func cachedImage(for login: String) -> NSImage? {
@@ -117,13 +128,12 @@ final class K9AvatarCache: @unchecked Sendable {
 
     private func download(_ key: String, etag: String?) async -> NSImage? {
         guard !K9DemoMode.isEnabled else { return nil }
-        let recentlyFailed: Bool = lock.withLock {
+        let mustWait: Bool = lock.withLock {
+            if let pausedUntil, Date() < pausedUntil { return true }
             guard let failed = failedAt[key] else { return false }
             return Date().timeIntervalSince(failed) < Self.failureBackoff
         }
-        guard !recentlyFailed,
-              let url = URL(string: "https://avatars.githubusercontent.com/\(key)?s=\(Self.pixelSize)")
-        else { return storedImage(key) }
+        guard !mustWait, let url = Self.url(for: key) else { return storedImage(key) }
         var request = URLRequest(url: url)
         if let etag {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
@@ -139,6 +149,12 @@ final class K9AvatarCache: @unchecked Sendable {
                     failedAt[key] = nil
                 }
                 return storedImage(key)
+            }
+            if http.statusCode == 429 || http.statusCode == 403 {
+                let asked = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) ?? 0
+                lock.withLock {
+                    pausedUntil = Date().addingTimeInterval(max(asked, Self.failureBackoff))
+                }
             }
             guard http.statusCode == 200, let image = NSImage(data: data) else {
                 throw URLError(.cannotDecodeContentData)

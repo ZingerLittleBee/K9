@@ -1400,41 +1400,47 @@ private struct OverviewRowView: View, Equatable {
         let contentOpacity: Double = handledOutcome == nil ? 1 : K9Layout.disabledOpacity
 
         Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text(title.text)
-                        .font(.k9(.body, weight: .medium))
-                        .foregroundStyle(primary)
-                        .lineLimit(rowTitleLineLimit)
-                        .truncationMode(.tail)
-                        .opacity(contentOpacity)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let agentIndicator, handledOutcome == nil {
-                        K9AgentIndicatorView(indicator: agentIndicator)
+            HStack(alignment: .top, spacing: 10) {
+                K9AvatarView(login: item.task.author, size: 24)
+                    .opacity(contentOpacity)
+                    .padding(.top, 1)
+                    .help(item.task.author)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(title.text)
+                            .font(.k9(.body, weight: .medium))
+                            .foregroundStyle(primary)
+                            .lineLimit(rowTitleLineLimit)
+                            .truncationMode(.tail)
+                            .opacity(contentOpacity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let agentIndicator, handledOutcome == nil {
+                            K9AgentIndicatorView(indicator: agentIndicator)
+                        }
                     }
-                }
-                HStack(alignment: .center, spacing: 10) {
-                    Text(metaText(scope: title.scope))
-                        .font(.k9(.meta))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .opacity(contentOpacity)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let handledOutcome {
-                        handledTag(handledOutcome)
-                    } else {
-                        badges
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(metaText(scope: title.scope))
+                            .font(.k9(.meta))
+                            .foregroundStyle(secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .opacity(contentOpacity)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let handledOutcome {
+                            handledTag(handledOutcome)
+                        } else {
+                            badges
+                        }
                     }
-                }
-                if item.task.isRunningInRex, handledOutcome == nil {
-                    K9ProgressBar(
-                        percent: item.task.clampedProgress,
-                        tone: item.task.status == .awaitingInput ? .amber : .blue,
-                        height: 2
-                    )
-                    .padding(.top, 6)
-                    .padding(.bottom, 1)
+                    if item.task.isRunningInRex, handledOutcome == nil {
+                        K9ProgressBar(
+                            percent: item.task.clampedProgress,
+                            tone: item.task.status == .awaitingInput ? .amber : .blue,
+                            height: 2
+                        )
+                        .padding(.top, 6)
+                        .padding(.bottom, 1)
+                    }
                 }
             }
             .padding(.horizontal, K9Layout.listGutter - K9Layout.listInset)
@@ -1568,6 +1574,9 @@ private struct OverviewRowView: View, Equatable {
 
     private func accessibilityText(title: String, scope: String?) -> String {
         var parts = [title, metaText(scope: scope)]
+        if [.running, .queued, .merging].contains(item.task.state), !item.task.author.isEmpty {
+            parts.append(item.task.author)
+        }
         if let agentIndicator {
             parts.append(K9AgentIndicatorView.label(agentIndicator))
         }

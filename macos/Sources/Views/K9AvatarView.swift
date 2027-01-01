@@ -41,6 +41,6 @@ struct K9AvatarView: View {
     }
 
     private var initial: String {
-        login.first.map { String($0).uppercased() } ?? "?"
+        K9AvatarCache.key(for: login).first.map { String($0).uppercased() } ?? "?"
     }
 }
