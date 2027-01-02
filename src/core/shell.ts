@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { DEMO_MODE, demoUnavailableMessage } from "./demo";
-import { wrapLowPriorityCommand } from "./exec";
+import { commandsMayRun, wrapLowPriorityCommand } from "./exec";
 
 export const SHELL_DEFAULT_TIMEOUT_SECONDS = 120;
 export const SHELL_MAX_TIMEOUT_SECONDS = 600;
@@ -95,6 +95,7 @@ export async function runShell(request: ShellRequest, abort?: AbortSignal): Prom
     SHELL_MAX_TIMEOUT_SECONDS,
     Math.max(1, Math.floor(Number(request.timeoutSeconds) || SHELL_DEFAULT_TIMEOUT_SECONDS))
   );
+  await commandsMayRun();
   if (abort?.aborted) {
     throw new Error("Stopped before the command started");
   }

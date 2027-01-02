@@ -88,7 +88,7 @@ An override can be stricter or looser than the K9-wide setting. When `engine` re
 
 **`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_in_use)` available Simulators with "iPhone" in the name. If the pool then has no iPad, K9 adds one. `max_in_use` (defaults to `max_concurrency`) is how many Simulators, iPads included, tasks hold at the same time. At the limit, queued tasks that need a Simulator wait, the one that has waited longest goes first when a Simulator is free, and K9 still starts the ones that don't, such as conflict resolution, interrogation and feature evaluation. Ad-hoc tasks start right away on any free Simulator in the pool, so they can go over it. Agents boot the Simulator they are given, and K9 shuts down a pool Simulator that has been booted for 10 minutes without a task holding it, including one you booted yourself; it never shuts down Simulators outside the pool. Simulators are only used when a repository has `platform = "ios"`.
 
-**`[hub]`**: reports runs to [your hub](hub.md). `k9 hub deploy` and `k9 hub join` write it, and it takes effect without a restart. Without the table K9 reports nothing.
+**`[hub]`**: reports runs to [your hub](hub.md). `k9 hub deploy` and `k9 hub join` write it, and what is reported takes effect without a restart. Without the table K9 reports nothing. On the Mac that deployed the hub, `url` also says where K9 keeps its tasks, from the next start of the server on.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -107,7 +107,9 @@ An override can be stricter or looser than the K9-wide setting. When `engine` re
 | `.env` | API keys and the key of [your hub](hub.md) (mode 600). A key you save in K9.app, in the Setup Guide or a channel's editor, replaces that variable's line here and keeps every other line. Never passed to agent runs. |
 | `auth.json` | The ChatGPT sign-in credential (mode 600), written by `k9 login`, the Setup Guide, and Settings > API Providers. Created at the first sign-in. Never passed to agent runs. |
 | `installation-id` | A random id for this K9 installation (mode 600), created at the first sign-in and sent as the device id whenever you sign in with ChatGPT |
-| `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, notes K9 learned, and the API usage ledger |
+| `store.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, notes K9 learned, and the API usage ledger. Not there when this Mac keeps them on [your hub](hub.md) |
+| `state-home` | Where the tasks are kept: `local`, or the id of the hub |
+| `backups/` | `state-<date>.db`, the file K9 kept its tasks in before it moved them to `store.db` or to the hub |
 | `projects/<id>/PROJECT.md` | Shared project documents |
 | `runs/<task_id>/` | `PROMPT.md`, `memory/` (details of the notes a run got, with `[memory]` on), `result.json`, `progress.json`, screenshots, `screenshots.json` (the screenshots, before and after pairs, and checks that K9.app and the report show), attachments, earlier runs and their screenshots under `history/`, and the `index.html` report |
 | `runtime/` | `k9.sock`, `k9.pid`, and `server.log` |

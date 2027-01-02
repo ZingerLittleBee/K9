@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import {
   parseMachineLink,
   type HubAccess,
 } from "./hub";
-import { HUB_SOURCE_DIR } from "./paths";
+import { HUB_SOURCE_DIR, STATE_HOME_PATH } from "./paths";
 
 const WRANGLER = "wrangler@4";
 const CLOUDFLARE_TOKEN_ENV = "CLOUDFLARE_API_TOKEN";
@@ -99,6 +99,10 @@ async function hubExists(npx: string, workDir: string): Promise<boolean> {
     return false;
   }
   throw new Error(`${output}\n\nK9 could not look at your Cloudflare account. ${signInHint()}`);
+}
+
+export async function deployHub(): Promise<void> {
+  await deploy(false);
 }
 
 async function deploy(newKey: boolean): Promise<void> {
@@ -208,6 +212,15 @@ async function status(): Promise<void> {
   console.log(`Hub: ${hub.url}, ${answer}`);
   console.log(`This machine: ${hub.machine}`);
   console.log(`Reports: cloud tests${config.hub?.runs ? `, runs${config.hub.screenshots ? " with screenshots" : ""}` : ""}`);
+  console.log(`Tasks: ${tasksPlace(hub)}`);
+}
+
+function tasksPlace(hub: HubAccess): string {
+  if (!isOwnerToken(hub.token)) {
+    return "kept on this Mac";
+  }
+  const home = existsSync(STATE_HOME_PATH) ? readFileSync(STATE_HOME_PATH, "utf8").trim() : "";
+  return home && home !== "local" ? "kept on the hub" : "in a file on this Mac. K9 moves them to the hub when its server starts next";
 }
 
 export async function runHubCommand(args: string[]): Promise<void> {

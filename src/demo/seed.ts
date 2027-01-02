@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { DEMO_MODE } from "../core/demo";
-import { CONFIG_PATH, DB_PATH, ENV_PATH, K9_HOME } from "../core/paths";
+import { CONFIG_PATH, DB_PATH, ENV_PATH, K9_HOME, STORE_PATH } from "../core/paths";
 import { SeedContext } from "./context";
 import { seedIosActive } from "./scenario/ios-active";
 import { seedIosBacklog } from "./scenario/ios-backlog";
@@ -23,8 +23,8 @@ if (resolve(K9_HOME) === resolve(homedir(), ".k9")) {
 if (!DEMO_MODE) {
   fail(`${K9_HOME} has no demo.json marker; run \`k9 demo\` instead.`);
 }
-if (existsSync(DB_PATH)) {
-  fail(`${K9_HOME} already has a state.db; run \`k9 demo\` to reset it.`);
+if (existsSync(DB_PATH) || existsSync(STORE_PATH)) {
+  fail(`${K9_HOME} already has demo data; run \`k9 demo\` to reset it.`);
 }
 
 writeFileSync(CONFIG_PATH, demoConfigToml(K9_HOME), "utf8");

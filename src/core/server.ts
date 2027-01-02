@@ -18,7 +18,7 @@ import { commentFeed, markCommentsRead, taskCommentsResponse } from "./comment-a
 import { commentLanguage, composeGitHubComment, summarizeComments, translateComments } from "./comment-ai";
 import { defaultConfig, ensureK9Home, loadConfig } from "./config";
 import { getTaskConversation, getTaskRexConversations, inspectTaskRexConversations, type ResolvedTaskRexConversation } from "./conversation";
-import { K9Database } from "./db";
+import { openState, StateStartError, type OpenState } from "./state";
 import { DEMO_MODE, demoUnavailableMessage, readDemoState } from "./demo";
 import { apiChannelReady, testProviderChannel } from "./dispatcher";
 import { runEnvironmentCheck } from "./doctor";
@@ -249,6 +249,30 @@ const DEMO_ACTIONS = new Set<IpcRequest["action"]>([
   "dismiss_project_document_draft",
 ]);
 
+async function openStateWhenReady(log: (message: string) => void): Promise<OpenState> {
+  let told: string | null = null;
+  for (let wait = 2_000; ; wait = Math.min(wait * 2, 30_000)) {
+    try {
+      return await openState(log);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!(err instanceof StateStartError) || !err.retry) {
+        log(`K9 server cannot start: ${message}`);
+        console.error(`[${new Date().toISOString()}] K9 server cannot start: ${message}`);
+        try {
+          unlinkSync(PID_PATH);
+        } catch {}
+        process.exit(1);
+      }
+      if (message !== told) {
+        told = message;
+        log(`${message} K9 starts as soon as it does.`);
+      }
+      await Bun.sleep(wait);
+    }
+  }
+}
+
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
   if (await isServerAlive()) {
@@ -266,7 +290,13 @@ export async function runServerDaemon(): Promise<void> {
   }
 
   writeFileSync(PID_PATH, String(process.pid), "utf8");
-  const db = new K9Database();
+  let stateLog = (message: string) => {
+    try {
+      appendFileSync(LOG_PATH, `[${new Date().toISOString()}] ${message}\n`, "utf8");
+    } catch {}
+  };
+  const state = await openStateWhenReady((message) => stateLog(message));
+  const db = state.db;
   const startedAt = readDemoState()?.server_started_at ?? new Date().toISOString();
   let lastConfigReadError: string | null = null;
   let lastValidConfig: K9Config;
@@ -365,6 +395,7 @@ export async function runServerDaemon(): Promise<void> {
       } catch {}
     }
   };
+  stateLog = log;
   bindUsageLedger(db, log);
 
   const readConfigRaw = (): string | null => {
@@ -2763,8 +2794,7 @@ export async function runServerDaemon(): Promise<void> {
       try {
         if (existsSync(PID_PATH)) unlinkSync(PID_PATH);
       } catch {}
-      db.close();
-      process.exit(0);
+      void state.close().finally(() => process.exit(0));
     });
 
     setTimeout(() => {
@@ -2775,7 +2805,7 @@ export async function runServerDaemon(): Promise<void> {
         if (existsSync(PID_PATH)) unlinkSync(PID_PATH);
       } catch {}
       process.exit(0);
-    }, 1000).unref();
+    }, 4000).unref();
   };
 
   process.on("SIGTERM", () => shutdown("Received SIGTERM"));

@@ -127,8 +127,11 @@ function memoryBatch({ changes_json, ...row }: MemoryBatchRow): MemoryBatch {
   return { ...row, changes: JSON.parse(changes_json) as MemoryChange[] };
 }
 
+export const MEMORY_DB = ":memory:";
+
 export class K9Database {
   private db: Database;
+  private confirm: (() => Promise<void>) | null = null;
 
   constructor(path = DB_PATH) {
     ensureK9Home();
@@ -136,6 +139,22 @@ export class K9Database {
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.migrate();
+  }
+
+  get handle(): Database {
+    return this.db;
+  }
+
+  runMigrations(): void {
+    this.migrate();
+  }
+
+  confirmWith(confirm: () => Promise<void>): void {
+    this.confirm = confirm;
+  }
+
+  async confirmed(): Promise<void> {
+    await this.confirm?.();
   }
 
   private migrate(): void {

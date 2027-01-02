@@ -20,11 +20,11 @@ import {
   runCloudTest,
 } from "./core/cloud-test";
 import { credentialStore, credentialSummarySync } from "./core/credentials";
-import { K9Database } from "./core/db";
+import { exportState, importState, openState } from "./core/state";
 import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
 import { apiChannelReady, getProviderOrder } from "./core/dispatcher";
 import { runEnvironmentCheck } from "./core/doctor";
-import { reportTaskProgress, runGC } from "./core/engine";
+import { runGC } from "./core/engine";
 import { runHubCommand } from "./core/hub-cli";
 import {
   getServerStatus,
@@ -127,6 +127,8 @@ Usage:
   k9 open <task_id>               Open HTML report for a task (e.g. pr-456)
   k9 approve <draft_id>           Approve and publish a pending GitHub draft
   k9 gc                           Clean up Rex sessions and worktrees for merged/closed items
+  k9 export <file>                Write a copy of the tasks, runs and drafts K9 keeps into a SQLite file
+  k9 import <file>                Replace what K9 keeps with such a file (server stopped)
   k9 cache base-app --repo PATH --base REF [--sim-destination DEST | --udid UDID] [--scheme NAME]
                                   Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
   k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--force] [--max-concurrency N] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
@@ -254,7 +256,9 @@ async function runWebCommand(args: string[]): Promise<void> {
 
   if (demoFlag) {
     const targetHome = resolve(expandHome(homeFlag ?? DEFAULT_DEMO_HOME));
-    const alreadySeeded = existsSync(join(targetHome, "demo.json")) && existsSync(join(targetHome, "state.db"));
+    const alreadySeeded =
+      existsSync(join(targetHome, "demo.json")) &&
+      (existsSync(join(targetHome, "state.db")) || existsSync(join(targetHome, "store.db")));
     if (reseedFlag || !alreadySeeded) {
       runDemo({ home: homeFlag, app: false, lang: null });
     }
@@ -1435,13 +1439,7 @@ async function main(): Promise<void> {
         return;
       }
     } catch {}
-    const db = new K9Database();
-    try {
-      reportTaskProgress(db, taskId, percent, step);
-      console.log(`Progress recorded locally: ${taskId} ${percent}% (${step})`);
-    } finally {
-      db.close();
-    }
+    console.error("The K9 server is not running, so this progress is not recorded.");
     return;
   }
 
@@ -1629,6 +1627,43 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "export") {
+    const target = args[1]?.trim();
+    if (!target) {
+      console.error("Usage: k9 export <file>");
+      process.exit(1);
+    }
+    try {
+      const file = resolve(expandHome(target));
+      const rows = await exportState(file);
+      console.log(`Wrote ${rows} rows to ${file}.`);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    return;
+  }
+
+  if (cmd === "import") {
+    const source = args[1]?.trim();
+    if (!source) {
+      console.error("Usage: k9 import <file>");
+      process.exit(1);
+    }
+    if (await getServerStatus()) {
+      console.error('Stop the K9 server first with "k9 server stop". An import replaces every task it has.');
+      process.exit(1);
+    }
+    try {
+      const rows = await importState(resolve(expandHome(source)), (message) => console.log(message));
+      console.log(`K9 now has the ${rows} rows of that file, in place of what it had.`);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+    return;
+  }
+
   if (cmd === "gc") {
     const snap = await getServerStatus();
     if (snap) {
@@ -1642,16 +1677,16 @@ async function main(): Promise<void> {
       return;
     }
     const cfg = loadConfig();
-    const db = new K9Database();
+    const state = await openState((message) => console.error(message));
     try {
       const legacy = legacyRepo(cfg);
       if (legacy) {
-        db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
+        state.db.backfillRepoKeys(legacy.key, repoUrlMarker(legacy));
       }
-      const cleaned = await runGC(cfg, db, (m) => console.log(m));
+      const cleaned = await runGC(cfg, state.db, (m) => console.log(m));
       console.log(cleaned.length > 0 ? `Cleaned: ${cleaned.join(", ")}` : "Nothing to clean.");
     } finally {
-      db.close();
+      await state.close();
     }
     return;
   }

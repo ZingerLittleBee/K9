@@ -5,6 +5,16 @@ import type { K9Config } from "./types";
 const TASKPOLICY_PATH = "/usr/sbin/taskpolicy";
 const NICE_PATH = "/usr/bin/nice";
 
+let stateSettled: (() => Promise<void>) | null = null;
+
+export function holdCommandsUntil(settled: () => Promise<void>): void {
+  stateSettled = settled;
+}
+
+export async function commandsMayRun(): Promise<void> {
+  await stateSettled?.();
+}
+
 export interface ExecResult {
   exitCode: number;
   stdout: string;
@@ -35,6 +45,7 @@ export function untrustedCodeEnv(config: K9Config): Record<string, string | unde
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   delete env.K9_HUB_TOKEN;
+  delete env.CLOUDFLARE_API_TOKEN;
   return env;
 }
 
@@ -45,6 +56,7 @@ export async function runCommand(
   if (DEMO_MODE) {
     return { exitCode: 127, stdout: "", stderr: demoUnavailableMessage("external commands") };
   }
+  await commandsMayRun();
   const effectiveCmd = options.lowPriority ? wrapLowPriorityCommand(cmd) : cmd;
   const proc = Bun.spawn(effectiveCmd, {
     cwd: options.cwd,

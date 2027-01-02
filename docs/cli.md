@@ -20,6 +20,8 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 project list [--json]` / `show <id> [--json]` | List the projects with their state and the policy in effect for each repository, or show one project in full. Each policy value says whether it comes from K9 (`global`), the project or the repository |
 | `k9 project pause <id>` / `resume <id> [--skip-backlog]` | Pause one project, or resume it ([Projects](projects.md)). Resuming continues what K9 held back and handles the PRs, issues and comments that came in during the pause; `--skip-backlog` leaves those alone |
 | `k9 gc` | Archive merged and closed items and remove their worktrees and Rex tabs (works without the server) |
+| `k9 export <file>` | Write a copy of what K9 keeps (tasks, runs, drafts, K9 Agent sessions, notes, usage) into a SQLite file, from `~/.k9/store.db` or from [your hub](hub.md). Works with and without the server |
+| `k9 import <file>` | Replace what K9 keeps with the content of such a file, or of a `state.db` of an older K9. Stop the server first |
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
 | `k9 memory list [--all]` / `show <id>` / `undo <batch>` | Show the notes K9 learned ([How K9 works](how-it-works.md)), show one note with its evidence and changes, or take back everything one batch changed. `--all` adds retired notes and earlier batches with their numbers. A note that a later batch built on stays as it is, and `undo` names that batch: undo it first, then this one once more. Needs the running server. |
 | `k9 cloud-test [options] -- <command>` | Run a command in a Grok cloud agent and return its output and exit code (`--help` lists the options) |
