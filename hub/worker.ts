@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import page from "./page.html";
+import { STATE_PROTOCOL, StateStore, encodeStatePage, isStateMachine, statePush } from "./state";
 
 interface Env {
   HUB: DurableObjectNamespace<Hub>;
@@ -39,6 +40,7 @@ const MAX_FILES = 60;
 const MAX_RUN_BYTES = 60_000_000;
 const MAX_RUNS_PER_DAY = 300;
 const MAX_WRITES_PER_DAY = 10_000;
+const MAX_STATE_BODY = 12_000_000;
 const TRASH_BATCH = 1_000;
 const INFO_FIELDS = ["title", "repo", "task", "kind", "branch", "commit"] as const;
 const TONES = ["green", "red", "grey"];
@@ -120,6 +122,8 @@ async function readJson(request: Request) {
 
 export class Hub extends DurableObject<Env> {
   private sql = this.ctx.storage.sql;
+  private state = new StateStore(this.sql, (run) => this.ctx.storage.transactionSync(run));
+  private purges = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -262,7 +266,12 @@ export class Hub extends DurableObject<Env> {
     return reply(200);
   }
 
-  async fetch() {
+  async fetch(request: Request) {
+    const url = new URL(request.url);
+    const [, kind, action] = segments(url.pathname);
+    if (kind === "state") {
+      return this.stateRequest(request, action, url);
+    }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     return new Response(null, { status: 101, webSocket: client, headers: { "sec-websocket-protocol": "k9-hub" } });
@@ -272,14 +281,50 @@ export class Hub extends DurableObject<Env> {
     socket.close();
   }
 
+  private async stateRequest(request: Request, action: string, url: URL) {
+    const json = (body: string) => new Response(body, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    if (request.method === "GET" && action === "snapshot") {
+      return json(encodeStatePage(this.state.snapshot(url.searchParams.get("cursor"))));
+    }
+    if (request.method === "GET" && action === "changes") {
+      return json(encodeStatePage(this.state.changes(url.searchParams.get("after") ?? "0")));
+    }
+    if (request.method !== "POST" || (action !== "hello" && action !== "push")) {
+      return respond(refuse(404, "not found"));
+    }
+    if (!(Number(request.headers.get("content-length") ?? Number.NaN) <= MAX_STATE_BODY)) {
+      return respond(refuse(413, "a state request has at most 12 MB and needs a content-length"));
+    }
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!body || !isStateMachine(body.machine)) {
+      return respond(refuse(400, "a state request names its machine"));
+    }
+    if (action === "hello") {
+      return respond(reply(200, { ...this.state.hello(body.machine, Number(body.protocol) || 0, clip(body.version, 40) ?? "") }));
+    }
+    const push = statePush(body);
+    if (!push) {
+      return respond(refuse(400, "a push is a numbered list of row changes"));
+    }
+    const pushed = this.state.push(body.machine, push);
+    if (!this.purges) {
+      this.purges = true;
+      if ((await this.ctx.storage.getAlarm()) === null) {
+        await this.ctx.storage.setAlarm(Date.now() + DAY);
+      }
+    }
+    return respond(reply(200, { ...pushed }));
+  }
+
   async alarm() {
     const before = Date.now() - Math.max(1, Number(this.env.RETENTION_DAYS) || 14) * DAY;
     for (const { id } of this.sql.exec<{ id: string }>("SELECT id FROM runs WHERE created_at < ?", before).toArray()) {
       this.erase(id);
     }
     this.sql.exec("DELETE FROM daily WHERE day < ?", today());
+    this.state.purge();
     await this.emptyTrash();
-    if (this.sql.exec("SELECT 1 FROM runs LIMIT 1").toArray().length || this.sql.exec("SELECT 1 FROM trash LIMIT 1").toArray().length) {
+    if (["runs", "trash", "state_rows"].some((table) => this.sql.exec(`SELECT 1 FROM ${table} LIMIT 1`).toArray().length)) {
       await this.ctx.storage.setAlarm(Date.now() + DAY);
     }
   }
@@ -456,7 +501,7 @@ export default {
       return pageResponse();
     }
     const [version, kind, run, part, name, ...rest] = segments(url.pathname);
-    if (version !== "v1" || rest.length || (run !== undefined && !RUN_ID.test(run))) {
+    if (version !== "v1" || rest.length || (kind !== "state" && run !== undefined && !RUN_ID.test(run))) {
       return respond(refuse(404, "not found"));
     }
     if (!env.HUB_OWNER_TOKEN || env.HUB_OWNER_TOKEN.length < 32) {
@@ -474,7 +519,8 @@ export default {
     const hub = env.HUB.getByName("hub");
     const route = [request.method, kind, run && ":id", part, name && ":name"].filter(Boolean).join(" ");
 
-    if (route === "GET hub") return respond(reply(200, { name: "k9-hub", version: 1, ...access }));
+    if (route === "GET hub") return respond(reply(200, { name: "k9-hub", version: 1, state: STATE_PROTOCOL, ...access }));
+    if (kind === "state") return access.role === "owner" && !part ? hub.fetch(request) : respond(refuse(403, "this token cannot do that"));
     if (route === "POST runs" && writes) return respond(await createRun(request, hub, writer));
     if (route === "PUT runs :id progress" && writes) return respond(await putProgress(request, hub, run, writer));
     if (route === "PUT runs :id files :name" && writes) return respond(await putFile(request, env, hub, run, name, writer));
