@@ -4413,8 +4413,8 @@ async function dispatchQueuedTasksOnce(
     .map((t) => ({ id: t.id, since: db.nextPendingRun(t.id)?.created_at ?? t.created_at }))
     .sort((a, b) => a.since.localeCompare(b.since));
 
-  for (const { id } of queued) {
-    const task = db.getTask(id);
+  for (const entry of queued) {
+    const task = db.getTask(entry.id);
     if (!task || task.status !== "queued") {
       continue;
     }
@@ -5274,7 +5274,7 @@ async function dispatchQueuedTasksOnce(
       }
       if (err instanceof ReviewNeedsConflictRound) {
         queueConflictRoundBeforeReview(config, db, task, run, request, err, log);
-        queued.splice(queued.indexOf(candidate) + 1, 0, candidate);
+        queued.splice(queued.indexOf(entry) + 1, 0, entry);
         continue;
       }
       if (err instanceof StaleRunCancelled) {
