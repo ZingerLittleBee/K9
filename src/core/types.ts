@@ -218,6 +218,13 @@ export interface WebConsoleConfig {
   port: number;
 }
 
+export interface HubConfig {
+  url: string;
+  machine?: string;
+  runs: boolean;
+  screenshots: boolean;
+}
+
 export type SelfPRMode = "track_only" | "ignore" | "auto";
 export type AutonomyLevel = "manual" | "babysit" | "autopilot";
 export type BlockerTier = "merge-conflicts" | "review-threads" | "failing-checks" | "merge-gate" | "ready";
@@ -343,6 +350,7 @@ export interface K9Config {
   };
   build_cache: BuildCacheConfig;
   web: WebConsoleConfig;
+  hub?: HubConfig;
 }
 
 export interface RepoScopedConfig extends K9Config {

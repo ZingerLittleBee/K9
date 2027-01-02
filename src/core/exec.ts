@@ -34,6 +34,7 @@ export function untrustedCodeEnv(config: K9Config): Record<string, string | unde
   }
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
+  delete env.K9_HUB_TOKEN;
   return env;
 }
 

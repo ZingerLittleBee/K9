@@ -34,7 +34,7 @@ scripts/dist.sh --check    # preflight only; also generates the Xcode project, r
 
 `make dist` takes `K9_SIGN_IDENTITY`, `K9_TEAM_ID`, `K9_NOTARY_PROFILE` (default `K9-notary`) and `SPARKLE_ED_KEY_FILE` from the environment. Intermediate files and logs, including notarization logs, are kept in `dist/build`.
 
-The app bundle puts the compiled `k9` in `Contents/Helpers/k9`, signed with only the `com.apple.security.cs.allow-jit` entitlement (`macos/K9Helper.entitlements`), and the prompt templates in `Contents/Resources/prompts`. `Contents/MacOS` can't hold it, because `k9` and `K9` are the same name on a case-insensitive volume. `Contents/Resources` also gets `ThirdPartyNotices.txt`, and the final checks fail when it is missing or describes another version.
+The app bundle puts the compiled `k9` in `Contents/Helpers/k9`, signed with only the `com.apple.security.cs.allow-jit` entitlement (`macos/K9Helper.entitlements`), the prompt templates in `Contents/Resources/prompts`, and the source of the [hub](hub.md) that `k9 hub deploy` uses in `Contents/Resources/hub`. `Contents/MacOS` can't hold it, because `k9` and `K9` are the same name on a case-insensitive volume. `Contents/Resources` also gets `ThirdPartyNotices.txt`, and the final checks fail when it is missing or describes another version.
 
 ## Third-party notices
 

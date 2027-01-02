@@ -94,7 +94,7 @@ preflight() {
   fi
   [ -d "$ROOT/node_modules" ] || die "node_modules is missing; run bun install"
   local file
-  for file in scripts/build-k9.ts scripts/third-party-notices.ts third-party/notices.json LICENSE macos/project.yml macos/ExportOptions.plist macos/K9Helper.entitlements prompts; do
+  for file in scripts/build-k9.ts scripts/third-party-notices.ts third-party/notices.json LICENSE macos/project.yml macos/ExportOptions.plist macos/K9Helper.entitlements prompts hub; do
     [ -e "$ROOT/$file" ] || die "$file is missing"
   done
   select_release_notes
@@ -222,6 +222,9 @@ embed_and_sign() {
   rm -rf "$APP/Contents/Resources/prompts"
   ditto --norsrc --noextattr --noacl "$ROOT/prompts" "$APP/Contents/Resources/prompts"
   find "$APP/Contents/Resources/prompts" -name .DS_Store -delete
+  rm -rf "$APP/Contents/Resources/hub"
+  ditto --norsrc --noextattr --noacl "$ROOT/hub" "$APP/Contents/Resources/hub"
+  find "$APP/Contents/Resources/hub" -name .DS_Store -delete
   ditto --norsrc --noextattr --noacl "$NOTICES_BUILD" "$NOTICES"
   step "Signing the helper, then the app"
   codesign -f -s "$IDENTITY" --timestamp -o runtime -i "$HELPER_IDENTIFIER" \

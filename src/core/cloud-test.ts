@@ -14,8 +14,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
+import { CloudTestReport } from "./cloud-test-report";
 import { parseConfig } from "./config";
 import { runCommand } from "./exec";
+import { hubAccess, hubText } from "./hub";
 import { CONFIG_PATH, K9_HOME, expandHome } from "./paths";
 import { findProject, findRepo, repoForCwd, repoPolicy } from "./projects";
 import type { CloudTestSlotRunStatus, CloudTestSlotStatus, K9Config, RepoPolicy, TaskRecord } from "./types";
@@ -140,6 +142,10 @@ interface GrokSendResponse {
   url: string | null;
   branch: string | null;
   worktreeBranch: string | null;
+}
+
+interface CloudTestReporting {
+  report: CloudTestReport | null;
 }
 
 const TERMINAL_STATUSES = new Set(["FINISHED", "ERROR", "EXPIRED"]);
@@ -1297,6 +1303,13 @@ async function acquireCloudTestSlot(
 }
 
 export async function runCloudTest(options: CloudTestOptions): Promise<CloudTestResult> {
+  const reporting: CloudTestReporting = { report: null };
+  const result = await executeCloudTest(options, reporting);
+  await reporting.report?.finish(result, options.signal);
+  return result;
+}
+
+async function executeCloudTest(options: CloudTestOptions, reporting: CloudTestReporting): Promise<CloudTestResult> {
   const startedAt = Date.now();
   const repoDir = resolve(expandHome(options.repo ?? process.cwd()));
   const model = options.model ?? DEFAULT_CLOUD_TEST_MODEL;
@@ -1438,6 +1451,23 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
       cloudCommandLimitSec((deadline - Date.now()) / 1000)
     );
     const shouldPush = dirty && gitState.unpushed && !pinned;
+    const hub = hubAccess(config);
+    if (hub) {
+      const head = await runCommand(["git", "-C", gitState.repoRoot, "rev-parse", "HEAD"], { timeoutMs: 15_000 });
+      reporting.report = new CloudTestReport(
+        hub,
+        {
+          title: options.cmd,
+          repo: configured?.repoKey ?? basename(gitState.repoRoot),
+          task: taskId,
+          kind: "Cloud Test",
+          branch: gitState.branch,
+          commit: pinned?.sha ?? (head.stdout.trim() || null),
+        },
+        (text) => hubText(config, text, [gitState.repoRoot]),
+        (line) => emitStderr(`[k9 cloud-test] ${line}`)
+      );
+    }
     if (options.signal?.aborted) {
       return {
         ok: false,
@@ -1499,6 +1529,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     worktreeBranch = sent.worktreeBranch;
 
     slotHandle.update({ bcId, url, status: "running" });
+    void reporting.report?.update({ step: "Running on a Grok cloud Mac" });
 
     emitStderr(`[k9 cloud-test] Started ${bcId}${url ? ` (${url})` : ""}`);
 

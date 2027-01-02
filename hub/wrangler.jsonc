@@ -1,0 +1,11 @@
+{
+  "name": "k9-hub",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "exports": { "Hub": { "type": "durable-object", "storage": "sqlite" } },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "k9-hub" }],
+  "vars": { "RETENTION_DAYS": "14", "MAX_STORED_GB": "5" }
+}

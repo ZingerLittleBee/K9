@@ -1639,6 +1639,18 @@ export class K9Database {
       .all() as OpenRunSummary[];
   }
 
+  listRunsStartedAfter(startedAt: string): RunRecord[] {
+    return this.db
+      .query(
+        `SELECT * FROM runs WHERE started_at > ? AND NOT EXISTS (
+           SELECT 1 FROM runs AS original
+           WHERE original.id < runs.id AND original.kind = runs.kind
+             AND original.started_at = runs.started_at AND original.finished_at = runs.finished_at
+         ) ORDER BY started_at ASC, id ASC`
+      )
+      .all(startedAt) as RunRecord[];
+  }
+
   listRuns(taskId: string, filter: { kind?: RunKind; status?: RunStatus } = {}): RunRecord[] {
     const clauses = ["task_id = ?"];
     const values: string[] = [taskId];

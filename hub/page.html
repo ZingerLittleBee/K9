@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)">
+<title>K9 Remote Runs</title>
+<style nonce="__NONCE__">
+:root {
+  color-scheme: light dark;
+  --base: #f3f5f8; --panel: #ffffff; --sunken: #f3f5f8; --hover: #f3f5f8;
+  --ink: #0f172a; --ink-2: #475569; --ink-3: #586880; --line: rgba(15, 23, 42, 0.09);
+  --blue: #2563eb; --green: #15803d; --red: #b91c1c; --grey: #94a3b8;
+  --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --base: #0b0e14; --panel: #141923; --sunken: #0b0e14; --hover: #1c2331;
+    --ink: #f1f5f9; --ink-2: #cbd5e1; --ink-3: #94a3b8; --line: rgba(255, 255, 255, 0.09);
+    --blue: #60a5fa; --green: #4ade80; --red: #f87171; --grey: #64748b;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--base); color: var(--ink); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.shell { max-width: 860px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom)); }
+header { display: flex; align-items: center; gap: 4px; min-height: 44px; margin-bottom: 8px; }
+header .quiet { min-height: 44px; padding: 0 8px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; flex: 1; }
+h2 { font-size: 20px; font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
+h3 { font-size: 15px; font-weight: 600; margin: 28px 0 8px; }
+h2:focus { outline: none; }
+#back { margin: 0 auto 0 -8px; }
+#leave { margin-right: -8px; }
+.meta { color: var(--ink-3); font-size: 13px; }
+.quiet { color: var(--ink-2); font-size: 13px; }
+.quiet:hover { color: var(--ink); }
+.panel { background: var(--panel); border-radius: 14px; overflow: hidden; }
+.row { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 12px 16px; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.row:hover, .row:focus-visible { background: var(--hover); }
+.row-main { flex: 1; min-width: 0; }
+.row-title { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-state { color: var(--ink-2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--grey); flex: none; align-self: center; }
+.dot.blue { background: var(--blue); } .dot.green { background: var(--green); } .dot.red { background: var(--red); }
+.red-text { color: var(--red); }
+.detail { padding: 20px 16px 24px; }
+.state { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.track { height: 3px; border-radius: 2px; background: var(--line); margin-top: 12px; overflow: hidden; }
+.track svg { display: block; width: 100%; height: 3px; fill: var(--blue); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 20px 0 0; }
+dt { color: var(--ink-3); font-size: 13px; line-height: 22px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.mono { font-family: var(--mono); font-size: 13px; line-height: 22px; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+pre { background: var(--sunken); border-radius: 10px; padding: 12px; margin: 0; max-height: 60vh; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.shots a { display: block; color: var(--ink-3); font-size: 12px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shots img { display: block; width: 100%; height: 220px; object-fit: contain; background: var(--sunken); border-radius: 10px; margin-bottom: 4px; }
+.files button { display: block; min-height: 32px; color: var(--ink-2); }
+.empty { padding: 48px 24px; text-align: center; }
+.empty strong { display: block; font-weight: 600; }
+form { display: flex; gap: 8px; margin-top: 16px; }
+input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--sunken); padding: 8px 12px; font-size: 16px; }
+.primary { background: var(--blue); color: #ffffff; border-radius: 8px; padding: 8px 14px; font-weight: 500; }
+@media (prefers-color-scheme: dark) { .primary { color: #0b0e14; } }
+.callout { color: var(--red); margin: 0 0 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <button id="back" class="quiet" type="button" hidden>‹ Remote Runs</button>
+    <h1 id="title">Remote Runs</h1>
+    <span class="state meta" role="status"><span id="live-dot" class="dot"></span><span id="live">Connecting…</span></span>
+    <button id="leave" class="quiet" type="button" hidden>Sign Out</button>
+  </header>
+  <p id="problem" class="callout" role="alert" hidden></p>
+  <main id="main"></main>
+</div>
+<script type="module" nonce="__NONCE__">
+const STALE_MS = 10 * 60_000;
+const PING_MS = 25_000;
+const ANSWER_MS = 8_000;
+const STORED_TOKEN = "k9-hub-token";
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const VIEW_KEY = /(?:^|#token=)(v\.[0-9a-f]{32})$/;
+const byId = (id) => document.getElementById(id);
+const main = byId("main");
+const runs = new Map();
+const removed = new Set();
+const unavailable = new Map();
+const images = new Map();
+let token = localStorage.getItem(STORED_TOKEN) ?? "";
+let loaded = false;
+let link = null;
+let retryMs = 1000;
+let retryTimer = 0;
+let shownRun = null;
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith("on")) node.addEventListener(name.slice(2), value);
+    else if (name in node) node[name] = value;
+    else node.setAttribute(name, value);
+  }
+  node.append(...children);
+  return node;
+}
+
+function set(node, name, value) {
+  if (node[name] !== value) node[name] = value;
+}
+
+function patch(parent, parts) {
+  const known = parent.parts ?? new Map();
+  const next = new Map(parts.filter(Boolean).map((part) => [part.key, { ...part, node: known.get(part.key) ?? part.make() }]));
+  for (const [key, node] of known) if (!next.has(key)) node.remove();
+  let place = parent.firstChild;
+  for (const { node, update } of next.values()) {
+    if (node === place) place = place.nextSibling;
+    else parent.insertBefore(node, place);
+    update?.(node);
+  }
+  parent.parts = new Map([...next].map(([key, { node }]) => [key, node]));
+}
+
+const clock = (at) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const day = (at) => new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const stamp = (at) => (new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${day(at)}, ${clock(at)}`);
+
+function span(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function stateOf(run) {
+  if (run.outcome) {
+    const exit = run.outcome.exit_code;
+    return { tone: run.outcome.tone, label: exit ? `${run.outcome.label} · Exit ${exit}` : run.outcome.label };
+  }
+  if (Date.now() - run.updated_at > STALE_MS) return { tone: "grey", label: `No Contact Since ${stamp(run.updated_at)}` };
+  return { tone: "blue", label: run.percent === null ? "Running" : `Running · ${run.percent}%` };
+}
+
+function problem(text) {
+  byId("problem").hidden = !text;
+  byId("problem").textContent = text ?? "";
+}
+
+function live(text, tone) {
+  set(byId("live"), "textContent", text);
+  set(byId("live-dot"), "className", `dot ${tone}`);
+}
+
+async function api(path) {
+  const response = await fetch(`/v1/${path}`, { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+  if (response.status === 401) {
+    signOut();
+    problem("This link is not valid any more. Get a new one with k9 hub link.");
+  }
+  if (!response.ok) throw Object.assign(new Error(`The hub answered ${response.status}`), { status: response.status });
+  return response;
+}
+
+const openId = () => location.hash.match(/^#\/([a-z0-9]+)$/)?.[1] ?? null;
+const facts = (run) => [run.machine, run.repo, run.kind, stamp(run.created_at)].filter(Boolean).join(" · ");
+const nameOf = (run) => run.title || run.task || run.id;
+
+function merge(run) {
+  const known = runs.get(run.id);
+  const older = known && (known.updated_at > run.updated_at || (known.finished_at !== null && run.finished_at === null));
+  if (older || removed.has(run.id)) return;
+  runs.set(run.id, { ...run, log: run.log ?? known?.log });
+  unavailable.delete(run.id);
+}
+
+function forget(id) {
+  removed.add(id);
+  runs.delete(id);
+  unavailable.set(id, null);
+}
+
+function releaseImages(except) {
+  for (const [key, url] of images) {
+    if (except && key.startsWith(`${except}/`)) continue;
+    images.delete(key);
+    url.then(URL.revokeObjectURL, () => {});
+  }
+}
+
+function signIn() {
+  const field = el("input", { type: "password", placeholder: "Paste the link from k9 hub link", ariaLabel: "View Link", autocomplete: "off" });
+  const submit = (event) => {
+    event.preventDefault();
+    const key = field.value.trim().match(VIEW_KEY)?.[1];
+    if (key) useToken(key);
+    else problem("That is not a link to your runs. Run k9 hub link on the Mac that deployed the hub and paste what it prints.");
+  };
+  return el("div", { className: "panel detail" }, el("h2", {}, "Open Your Runs"), el("p", { className: "meta" }, "Run k9 hub link on your Mac and open the link it prints, or paste it here."), el("form", { onsubmit: submit }, field, el("button", { className: "primary", type: "submit" }, "Open Runs")));
+}
+
+function notice(title, text) {
+  return { key: `notice:${title}:${text}`, make: () => el("div", { className: "panel empty" }, el("strong", {}, title), el("span", { className: "meta" }, text)) };
+}
+
+function row(run) {
+  return {
+    key: run.id,
+    make: () => el("button", { className: "row", type: "button", onclick: () => { location.hash = `#/${run.id}`; } },
+      el("span"), el("span", { className: "row-main" }, el("span", { className: "row-title" }), el("span", { className: "meta" })), el("span")),
+    update: (node) => {
+      const state = stateOf(run);
+      const [dot, text, label] = node.children;
+      set(dot, "className", `dot ${state.tone}`);
+      set(text.children[0], "textContent", nameOf(run));
+      set(text.children[1], "textContent", facts(run));
+      set(label, "className", state.tone === "red" ? "row-state red-text" : "row-state");
+      set(label, "textContent", state.label);
+    },
+  };
+}
+
+function list() {
+  if (!loaded) return notice("Loading Runs…", "");
+  const sorted = [...runs.values()].sort((a, b) => b.created_at - a.created_at);
+  if (!sorted.length) return notice("No Runs Yet", "Runs of your machines show up here as soon as they start.");
+  return { key: "list", make: () => el("div", { className: "panel" }), update: (node) => patch(node, sorted.map(row)) };
+}
+
+function picture(run, file) {
+  const key = `${run.id}/${file.name}`;
+  const make = () => {
+    const image = el("img", { alt: file.name });
+    const anchor = el("a", { target: "_blank", rel: "noopener", title: file.name }, image, file.name);
+    if (!images.has(key)) images.set(key, api(`runs/${run.id}/files/${encodeURIComponent(file.name)}`).then((response) => response.blob()).then((blob) => URL.createObjectURL(blob)));
+    images.get(key).then((url) => { image.src = url; anchor.href = url; }, () => { images.delete(key); });
+    return anchor;
+  };
+  return { key, make };
+}
+
+async function download(run, file) {
+  try {
+    const blob = await (await api(`runs/${run.id}/files/${encodeURIComponent(file.name)}`)).blob();
+    const url = URL.createObjectURL(new Blob([blob], { type: "application/octet-stream" }));
+    el("a", { href: url, download: file.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch (error) {
+    if (token) problem(`Couldn't download ${file.name}. ${error.message}.`);
+  }
+}
+
+function track(percent) {
+  const make = () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const bar = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    bar.setAttribute("height", "3");
+    svg.append(bar);
+    return el("div", { className: "track" }, svg);
+  };
+  return { key: "track", make, update: (node) => node.querySelector("rect").setAttribute("width", `${percent}%`) };
+}
+
+function section(title, tag, props, update) {
+  return { key: title, make: () => el("section", {}, el("h3", {}, title), el(tag, props)), update: (node) => update(node.lastChild) };
+}
+
+function showLog(text) {
+  return (node) => {
+    if (node.textContent === text) return;
+    const follow = node.scrollTop + node.clientHeight >= node.scrollHeight - 24;
+    node.textContent = text;
+    if (follow) requestAnimationFrame(() => { node.scrollTop = node.scrollHeight; });
+  };
+}
+
+function detail(run) {
+  const state = stateOf(run);
+  const shots = run.files.filter((file) => IMAGE.test(file.name));
+  const others = run.files.filter((file) => !IMAGE.test(file.name));
+  const info = [
+    ["Machine", run.machine], ["Repository", run.repo], ["Task", run.task], ["Kind", run.kind],
+    ["Branch", run.branch, "mono"], ["Commit", run.commit?.slice(0, 12), "mono"], ["Started", stamp(run.created_at)],
+    ["Duration", run.finished_at ? span(run.finished_at - run.created_at) : null],
+  ].filter(([, value]) => value);
+  const sections = [
+    { key: "title", make: () => el("h2", { tabIndex: -1 }), update: (node) => set(node, "textContent", nameOf(run)) },
+    {
+      key: "state",
+      make: () => el("div", { className: "state" }, el("span"), el("span")),
+      update: ({ children: [dot, label] }) => {
+        set(dot, "className", `dot ${state.tone}`);
+        set(label, "className", state.tone === "red" ? "red-text" : "");
+        set(label, "textContent", state.label);
+      },
+    },
+    !run.outcome && run.step && { key: "step", make: () => el("p", { className: "text meta" }), update: (node) => set(node, "textContent", run.step) },
+    !run.outcome && run.percent !== null && track(run.percent),
+    {
+      key: "info",
+      make: () => el("dl"),
+      update: (node) => patch(node, info.flatMap(([name, value, className = ""]) => [
+        { key: name, make: () => el("dt", {}, name) },
+        { key: `${name} value`, make: () => el("dd", { className }), update: (cell) => set(cell, "textContent", value) },
+      ])),
+    },
+    run.outcome?.summary && section("Summary", "p", { className: "text" }, (node) => set(node, "textContent", run.outcome.summary)),
+    shots.length > 0 && section("Screenshots", "div", { className: "shots" }, (node) => patch(node, shots.map((file) => picture(run, file)))),
+    run.log && section("Log", "pre", { tabIndex: 0 }, showLog(run.log)),
+    others.length > 0 && section("Files", "div", { className: "files" }, (node) => patch(node, others.map((file) => ({
+      key: file.name,
+      make: () => el("button", { type: "button", onclick: () => download(run, file) }, `${file.name} · ${Math.max(1, Math.round(file.size / 1000))} KB`),
+    })))),
+  ];
+  return { key: `run:${run.id}`, make: () => el("article", { className: "panel detail" }), update: (node) => patch(node, sections) };
+}
+
+function view(id) {
+  if (!token) return { key: "sign-in", make: signIn };
+  if (!id) return list();
+  if (runs.has(id)) return detail(runs.get(id));
+  if (!unavailable.has(id)) return notice("Loading Run…", "");
+  return unavailable.get(id) ? notice("Couldn't Load This Run", `${unavailable.get(id)}.`) : notice("Run Not Found", "The hub keeps runs for a limited time.");
+}
+
+function render() {
+  const id = token ? openId() : null;
+  set(byId("back"), "hidden", !id);
+  set(byId("title"), "hidden", Boolean(id));
+  set(byId("leave"), "hidden", !token);
+  patch(main, [view(id)]);
+}
+
+async function open(id) {
+  if (!token || !id) return;
+  try {
+    merge((await (await api(`runs/${id}`)).json()).run);
+  } catch (error) {
+    if (error.status === 404) forget(id);
+    else if (token && runs.has(id)) problem(`Couldn't load this run. ${error.message}.`);
+    else unavailable.set(id, error.message);
+  }
+  render();
+}
+
+async function refresh() {
+  const before = [...runs.keys()];
+  try {
+    const { runs: latest } = await (await api("runs?limit=100")).json();
+    const listed = new Set(latest.map((run) => run.id));
+    for (const id of before) if (!listed.has(id) && id !== openId()) runs.delete(id);
+    latest.forEach(merge);
+    loaded = true;
+    problem(null);
+  } catch (error) {
+    if (token) problem(`Couldn't load the runs. ${error.message}.`);
+  }
+  render();
+  await open(openId());
+}
+
+function connect() {
+  clearTimeout(retryTimer);
+  if (!token || link) return;
+  live("Connecting…", "blue");
+  const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/v1/stream`, ["k9-hub", token]);
+  const current = { close, probe };
+  let opened = false;
+  let answerTimer = setTimeout(lost, ANSWER_MS);
+  const pings = setInterval(probe, PING_MS);
+  link = current;
+
+  function close() {
+    clearInterval(pings);
+    clearTimeout(answerTimer);
+    if (link === current) link = null;
+    socket.close();
+  }
+
+  function probe() {
+    if (!opened) return;
+    clearTimeout(answerTimer);
+    answerTimer = setTimeout(lost, ANSWER_MS);
+    socket.send("ping");
+  }
+
+  function lost() {
+    if (link !== current) return;
+    close();
+    live("Reconnecting…", "");
+    retryTimer = setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 30_000);
+    if (!opened) void refresh();
+  }
+
+  socket.addEventListener("open", () => {
+    if (link !== current) return;
+    opened = true;
+    clearTimeout(answerTimer);
+    retryMs = 1000;
+    live("Live", "green");
+    void refresh();
+  });
+  socket.addEventListener("close", lost);
+  socket.addEventListener("message", ({ data }) => {
+    if (link !== current) return;
+    clearTimeout(answerTimer);
+    if (data === "pong") return;
+    const change = JSON.parse(data);
+    if (change.removed) forget(change.removed);
+    else merge(change.run);
+    render();
+  });
+}
+
+function signOut() {
+  localStorage.removeItem(STORED_TOKEN);
+  token = "";
+  loaded = false;
+  clearTimeout(retryTimer);
+  link?.close();
+  runs.clear();
+  unavailable.clear();
+  releaseImages(null);
+  live("Signed Out", "");
+  render();
+}
+
+function useToken(key) {
+  if (token && key !== token) signOut();
+  token = key;
+  localStorage.setItem(STORED_TOKEN, key);
+  problem(null);
+  render();
+  connect();
+}
+
+function adoptLink() {
+  const key = location.hash.startsWith("#token=") ? location.hash.match(VIEW_KEY)?.[1] : null;
+  if (location.hash.startsWith("#token=")) history.replaceState(null, "", location.pathname);
+  if (key) useToken(key);
+  return Boolean(key);
+}
+
+function navigate() {
+  if (adoptLink()) return;
+  const id = openId();
+  releaseImages(id);
+  problem(null);
+  render();
+  if (id) main.querySelector("h2")?.focus();
+  else if (shownRun) main.firstChild?.parts?.get(shownRun)?.focus();
+  shownRun = id;
+  void open(id);
+}
+
+byId("back").addEventListener("click", () => { location.hash = ""; });
+byId("leave").addEventListener("click", () => { problem(null); signOut(); });
+window.addEventListener("hashchange", navigate);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  render();
+  if (link) link.probe();
+  else connect();
+});
+window.addEventListener("online", connect);
+setInterval(render, 30_000);
+shownRun = openId();
+if (!adoptLink()) {
+  if (!token) live("Signed Out", "");
+  render();
+  connect();
+}
+</script>
+</body>
+</html>

@@ -44,6 +44,9 @@ export const APP_BUNDLE_PATH = IS_STANDALONE ? containingAppBundle(EXECUTABLE_PA
 export const PROMPTS_DIR = SOURCE_ROOT
   ? join(SOURCE_ROOT, "prompts")
   : resolve(dirname(EXECUTABLE_PATH), "..", "Resources", "prompts");
+export const HUB_SOURCE_DIR = SOURCE_ROOT
+  ? join(SOURCE_ROOT, "hub")
+  : resolve(dirname(EXECUTABLE_PATH), "..", "Resources", "hub");
 
 function containingAppBundle(executablePath: string): string | null {
   const helpersDir = dirname(executablePath);

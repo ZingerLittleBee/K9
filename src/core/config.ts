@@ -39,6 +39,7 @@ import type {
   AutonomyLevel,
   CloudTestSetting,
   ConfigLayout,
+  HubConfig,
   K9Config,
   ProjectConfig,
   RepoConfig,
@@ -244,6 +245,33 @@ function strictAutonomyLevel(value: unknown, where: string, problems: string[]):
   }
   problems.push(`${where}: autonomy_level must be "manual", "babysit" or "autopilot"; using manual`);
   return "manual";
+}
+
+function parseHub(value: unknown, problems: string[]): HubConfig | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const address = typeof raw.url === "string" ? raw.url.trim().replace(/\/+$/, "") : "";
+  const url = /^(https:\/\/[^/?#\s]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/.test(address) ? address : "";
+  if (!url) {
+    problems.push("[hub]: url must be the https address of your hub, without a path; nothing is reported until it is");
+  }
+  for (const key of ["runs", "screenshots"] as const) {
+    if (raw[key] !== undefined && typeof raw[key] !== "boolean") {
+      problems.push(`[hub]: ${key} must be true or false; using false`);
+    }
+  }
+  const machine = typeof raw.machine === "string" ? raw.machine.trim() : "";
+  if (raw.machine !== undefined && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(machine)) {
+    problems.push("[hub]: machine uses lowercase letters, digits and dashes; using the name of this Mac");
+  }
+  return {
+    url,
+    ...(/^[a-z0-9][a-z0-9-]{0,39}$/.test(machine) ? { machine } : {}),
+    runs: raw.runs === true,
+    screenshots: raw.screenshots === true,
+  };
 }
 
 function strictCloudTest(value: unknown, where: string, problems: string[]): CloudTestSetting | undefined {
@@ -678,6 +706,7 @@ export function parseConfig(raw: string): K9Config {
     problems.push("[skills]: disabled must be a list of skill names; other values are ignored");
   }
 
+  const hub = parseHub(root.hub, problems);
   const maxConcurrency = Math.max(1, Number(parsed.max_concurrency || 2));
   let cloudTestMaxConcurrency: number | undefined;
   if (root.cloud_test_max_concurrency !== undefined) {
@@ -753,6 +782,7 @@ export function parseConfig(raw: string): K9Config {
       host: webHost,
       port: webPort,
     },
+    hub,
   });
 }
 

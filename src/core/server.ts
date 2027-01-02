@@ -91,6 +91,7 @@ import {
   unholdTaskAction,
 } from "./engine";
 import { getCanonicalRepoSlug } from "./github";
+import { startHubPublisher } from "./hub-publisher";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
 import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
@@ -2738,6 +2739,7 @@ export async function runServerDaemon(): Promise<void> {
     curatingMemory?.abort();
     stopInterrogationReruns();
     stopAllSubscriptionLogins();
+    stopHubPublisher();
     if (webConsole) {
       webConsole.stop();
       webConsole = null;
@@ -2778,6 +2780,8 @@ export async function runServerDaemon(): Promise<void> {
 
   process.on("SIGTERM", () => shutdown("Received SIGTERM"));
   process.on("SIGINT", () => shutdown("Received SIGINT"));
+
+  const stopHubPublisher = startHubPublisher(db, readConfig, log);
 
   const startEmbeddedWebConsole = (cfg: K9Config) => {
     if (webConsole) return;

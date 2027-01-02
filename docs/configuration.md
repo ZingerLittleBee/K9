@@ -88,6 +88,15 @@ An override can be stricter or looser than the K9-wide setting. When `engine` re
 
 **`[simulators]`**: `udids` and `names` pick the Simulator pool. When neither matches a device, K9 picks up to `max(2, max_in_use)` available Simulators with "iPhone" in the name. If the pool then has no iPad, K9 adds one. `max_in_use` (defaults to `max_concurrency`) is how many Simulators, iPads included, tasks hold at the same time. At the limit, queued tasks that need a Simulator wait, the one that has waited longest goes first when a Simulator is free, and K9 still starts the ones that don't, such as conflict resolution, interrogation and feature evaluation. Ad-hoc tasks start right away on any free Simulator in the pool, so they can go over it. Agents boot the Simulator they are given, and K9 shuts down a pool Simulator that has been booted for 10 minutes without a task holding it, including one you booted yourself; it never shuts down Simulators outside the pool. Simulators are only used when a repository has `platform = "ios"`.
 
+**`[hub]`**: reports runs to [your hub](hub.md). `k9 hub deploy` and `k9 hub join` write it, and it takes effect without a restart. Without the table K9 reports nothing.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `url` | | Address of the hub, without a path. Cloud tests are reported as soon as it is set and `K9_HUB_TOKEN` is in `.env`. |
+| `runs` | `false` | Also report the runs that start on this Mac |
+| `screenshots` | `false` | Send the screenshots of those runs as well |
+| `machine` | The name of this Mac | Its name on the page: lowercase letters, digits and dashes. A Mac that joined with a link keeps the name from the link. |
+
 **`[build_cache]`**: `enabled` (`true`), `root` (`~/.k9/cache` in your home folder, also when `K9_HOME` is set), `device_derived_path` (`<root>/derived-device`), and `enable_cas` (`true`, shares an Xcode compilation cache between Simulator builds). `{{DEVICE_DERIVED_PATH}}` in the iOS prompts and in a repository's `device_install_command` ([Projects](projects.md)) expands to `device_derived_path`, or to `build/DerivedData-device` inside the task worktree when `enabled = false`. When a repository's checkout has `.ci/source-packages`, K9 links it into each task worktree, and the iOS prompts pass it to `xcodebuild -clonedSourcePackagesDirPath` to reuse resolved Swift packages. K9 never creates that directory.
 
 ## Files
@@ -95,7 +104,7 @@ An override can be stricter or looser than the K9-wide setting. When `engine` re
 | Path | Contents |
 |---|---|
 | `config.toml` | The configuration above |
-| `.env` | API keys (mode 600). A key you save in K9.app, in the Setup Guide or a channel's editor, replaces that variable's line here and keeps every other line. Never passed to agent runs. |
+| `.env` | API keys and the key of [your hub](hub.md) (mode 600). A key you save in K9.app, in the Setup Guide or a channel's editor, replaces that variable's line here and keeps every other line. Never passed to agent runs. |
 | `auth.json` | The ChatGPT sign-in credential (mode 600), written by `k9 login`, the Setup Guide, and Settings > API Providers. Created at the first sign-in. Never passed to agent runs. |
 | `installation-id` | A random id for this K9 installation (mode 600), created at the first sign-in and sent as the device id whenever you sign in with ChatGPT |
 | `state.db` | Tasks, runs, drafts, Simulator leases, repository baselines, K9 Agent sessions, notes K9 learned, and the API usage ledger |

@@ -22,6 +22,8 @@ Task ids and repository keys are described in [Projects](projects.md), and engin
 | `k9 gc` | Archive merged and closed items and remove their worktrees and Rex tabs (works without the server) |
 | `k9 audit-disk` | Report worktree, Simulator, and DerivedData disk usage |
 | `k9 memory list [--all]` / `show <id>` / `undo <batch>` | Show the notes K9 learned ([How K9 works](how-it-works.md)), show one note with its evidence and changes, or take back everything one batch changed. `--all` adds retired notes and earlier batches with their numbers. A note that a later batch built on stays as it is, and `undo` names that batch: undo it first, then this one once more. Needs the running server. |
+| `k9 cloud-test [options] -- <command>` | Run a command in a Grok cloud agent and return its output and exit code (`--help` lists the options) |
+| `k9 hub [status]` / `deploy [--new-key]` / `link` / `invite <machine>` / `join` | See the runs of your machines from anywhere, through [a hub](hub.md) on your own Cloudflare account |
 | `k9 config` | Print config and secrets paths, projects, each API channel with its readiness (as in `k9 doctor`), engines, and build cache paths |
 | `k9 doctor` | Check this Mac and the API channels (see below). Exits 1 when a required item is missing or no channel is ready. |
 | `k9 login [chatgpt] [--activate]` | Sign in with ChatGPT (ChatGPT Plus or Pro) and set up its channel ([Configuration](configuration.md)). Works without the server. |

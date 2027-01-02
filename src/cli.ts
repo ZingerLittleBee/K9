@@ -25,6 +25,7 @@ import { DEMO_MODE, demoUnavailableMessage } from "./core/demo";
 import { apiChannelReady, getProviderOrder } from "./core/dispatcher";
 import { runEnvironmentCheck } from "./core/doctor";
 import { reportTaskProgress, runGC } from "./core/engine";
+import { runHubCommand } from "./core/hub-cli";
 import {
   getServerStatus,
   sendIpcRequest,
@@ -130,6 +131,8 @@ Usage:
                                   Return a cached baseline .app bundle for before-screenshots (builds lazily on miss)
   k9 cloud-test [--repo DIR] [--cmd CMD] [--model NAME] [--dirty] [--force] [--max-concurrency N] [--timeout SEC] [--poll SEC] [--keep-branch] [--json] [-- CMD...]
                                   Run a shell command in a Grok cloud agent and return its exit code and output
+  k9 hub [status|deploy [--new-key]|link|invite <machine>|join]
+                                  See the runs of your machines from anywhere, through a hub on your Cloudflare account
   k9 audit-disk                   Audit worktree, Simulator, and DerivedData disk usage
   k9 memory list [--all]          Show what K9 learned for later agent runs
   k9 memory show <id>             Show one learned note with its evidence
@@ -910,6 +913,16 @@ async function main(): Promise<void> {
 
   if (cmd === "web") {
     await runWebCommand(args);
+    return;
+  }
+
+  if (cmd === "hub") {
+    try {
+      await runHubCommand(args.slice(1));
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
     return;
   }
 

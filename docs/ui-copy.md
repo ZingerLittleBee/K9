@@ -1,6 +1,6 @@
 # UI copy
 
-The words in K9.app, the web board and the terminal board. How things look is in the [Design standard](design.md).
+The words in K9.app, the web board, the terminal board and the page of the [hub](hub.md). How things look is in the [Design standard](design.md).
 
 ## Strings
 
@@ -92,3 +92,6 @@ One idea has one name in each language.
 | Skill | Skill | |
 | K9 Server | K9 服务 | |
 | Sync, Polling | 同步、轮询 | |
+| Hub | Hub | The service that shows the runs of all machines on a web page, titled Remote Runs (远程运行) |
+| No Contact Since | 失联 | A run whose machine has not reported for ten minutes |
+| No Findings, Minor Findings, Blocking Findings | 无发现、有次要发现、有阻塞问题 | Outcome of an adversarial review on the page of the hub |
