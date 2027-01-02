@@ -126,6 +126,8 @@ export async function getServerStatus(): Promise<ServerSnapshot | null> {
   }
 }
 
+const START_WAIT_MS = 45_000;
+
 export async function startServerDetached(
   extraEnv?: Record<string, string>
 ): Promise<{ pid: number; alreadyRunning: boolean }> {
@@ -135,46 +137,57 @@ export async function startServerDetached(
     return { pid, alreadyRunning: true };
   }
 
-  if (existsSync(SOCK_PATH)) {
+  const starting = startingServerPid();
+  let proc: ReturnType<typeof Bun.spawn> | null = null;
+  if (starting === null) {
+    if (existsSync(SOCK_PATH)) {
+      try {
+        unlinkSync(SOCK_PATH);
+      } catch {}
+    }
+    const command = SOURCE_ROOT
+      ? [process.execPath, join(SOURCE_ROOT, "src", "cli.ts"), "server", "__run"]
+      : [EXECUTABLE_PATH, "server", "__run"];
+    const logFd = openSync(LOG_PATH, "a");
     try {
-      unlinkSync(SOCK_PATH);
-    } catch {}
+      proc = Bun.spawn(command, {
+        cwd: SOURCE_ROOT ?? RUNTIME_DIR,
+        env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+        stdin: "ignore",
+        stdout: logFd,
+        stderr: logFd,
+        detached: true,
+      });
+      proc.unref();
+    } finally {
+      try {
+        closeSync(logFd);
+      } catch {}
+    }
   }
 
-  const command = SOURCE_ROOT
-    ? [process.execPath, join(SOURCE_ROOT, "src", "cli.ts"), "server", "__run"]
-    : [EXECUTABLE_PATH, "server", "__run"];
-  const logFd = openSync(LOG_PATH, "a");
-  let proc: ReturnType<typeof Bun.spawn>;
-  try {
-    proc = Bun.spawn(command, {
-      cwd: SOURCE_ROOT ?? RUNTIME_DIR,
-      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-      stdin: "ignore",
-      stdout: logFd,
-      stderr: logFd,
-      detached: true,
-    });
-    proc.unref();
-  } finally {
-    try {
-      closeSync(logFd);
-    } catch {}
-  }
-
-  const deadline = Date.now() + 6000;
+  const deadline = Date.now() + START_WAIT_MS;
   while (Date.now() < deadline) {
     if (await isServerAlive()) {
-      const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : proc.pid;
+      const pid = existsSync(PID_PATH) ? Number(readFileSync(PID_PATH, "utf8").trim()) : (proc?.pid ?? starting ?? 0);
       return { pid, alreadyRunning: false };
     }
-    if (proc.exitCode !== null) {
-      throw new Error(`K9 server exited during startup (exit code ${proc.exitCode}). Check logs at ${LOG_PATH}`);
+    if (proc ? proc.exitCode !== null : !isK9ServerProcess(starting!)) {
+      throw new Error(`K9 server exited during startup${proc ? ` (exit code ${proc.exitCode})` : ""}. Check logs at ${LOG_PATH}`);
     }
     await Bun.sleep(120);
   }
 
-  throw new Error(`K9 server failed to start within 6s. Check logs at ${LOG_PATH}`);
+  throw new Error(`The K9 server is still starting after ${START_WAIT_MS / 1000} s, it may be waiting for its tasks. Check logs at ${LOG_PATH}`);
+}
+
+export function startingServerPid(): number | null {
+  try {
+    const pid = Number(readFileSync(PID_PATH, "utf8").trim());
+    return pid > 0 && pid !== process.pid && isK9ServerProcess(pid) ? pid : null;
+  } catch {
+    return null;
+  }
 }
 
 function isK9ServerProcess(pid: number): boolean {

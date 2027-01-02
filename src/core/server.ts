@@ -94,7 +94,7 @@ import { getCanonicalRepoSlug } from "./github";
 import { startHubPublisher } from "./hub-publisher";
 import { simulatorBooted, watchSimulators } from "./idle-simulators";
 import { closeIdleFinishedTabs } from "./idle-tabs";
-import { isServerAlive, NdjsonLineBuffer, sendIpcRequest } from "./ipc";
+import { isServerAlive, NdjsonLineBuffer, sendIpcRequest, startingServerPid } from "./ipc";
 import { memoryReport } from "./memory-report";
 import { runDueMemoryBatch, undoMemoryBatch } from "./memory-schedule";
 import { AUTH_PATH, CONFIG_PATH, EXECUTABLE_PATH, IS_STANDALONE, LOG_PATH, PID_PATH, RUNS_DIR, SOCK_PATH } from "./paths";
@@ -275,7 +275,7 @@ async function openStateWhenReady(log: (message: string) => void): Promise<OpenS
 
 export async function runServerDaemon(): Promise<void> {
   ensureK9Home();
-  if (await isServerAlive()) {
+  if ((await isServerAlive()) || startingServerPid() !== null) {
     return;
   }
   const promptsProblem = snapshotPromptTemplates();
