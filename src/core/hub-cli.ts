@@ -17,6 +17,7 @@ import {
 import { HUB_SOURCE_DIR } from "./paths";
 
 const WRANGLER = "wrangler@4";
+const CLOUDFLARE_TOKEN_ENV = "CLOUDFLARE_API_TOKEN";
 const FIRST_ANSWER_MS = 90_000;
 
 export const HUB_USAGE = `Usage: k9 hub [command]
@@ -30,6 +31,17 @@ Commands:
   link               Print the private link that opens the runs in a browser
   invite <machine>   Print the link that lets another machine report its runs
   join               Connect this machine with such a link, read from standard input`;
+
+function wranglerEnv(extra: Record<string, string>): Record<string, string | undefined> {
+  const token = resolveSecret(CLOUDFLARE_TOKEN_ENV);
+  return { ...process.env, ...(token ? { [CLOUDFLARE_TOKEN_ENV]: token } : {}), ...extra };
+}
+
+function signInHint(): string {
+  return resolveSecret(CLOUDFLARE_TOKEN_ENV)
+    ? `If it is about sign-in, Cloudflare did not accept the API token saved as ${CLOUDFLARE_TOKEN_ENV}. Replace it in ~/.k9/.env, or remove it and run "npx wrangler login".`
+    : 'If it is about sign-in, run "npx wrangler login".';
+}
 
 function ownerHub(): HubAccess {
   const hub = hubAccess(loadConfig());
@@ -75,7 +87,7 @@ function deployedUrl(eventsPath: string): string | null {
 async function hubExists(npx: string, workDir: string): Promise<boolean> {
   const check = Bun.spawn([npx, "--yes", WRANGLER, "deployments", "list", "--json"], {
     cwd: workDir,
-    env: { ...process.env, CI: "1", NO_COLOR: "1" },
+    env: wranglerEnv({ CI: "1", NO_COLOR: "1" }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   const [stdout, stderr, exitCode] = await Promise.all([new Response(check.stdout).text(), new Response(check.stderr).text(), check.exited]);
@@ -86,7 +98,7 @@ async function hubExists(npx: string, workDir: string): Promise<boolean> {
   if (output.includes("10007")) {
     return false;
   }
-  throw new Error(`${output}\n\nK9 could not look at your Cloudflare account. If it is about sign-in, run "npx wrangler login".`);
+  throw new Error(`${output}\n\nK9 could not look at your Cloudflare account. ${signInHint()}`);
 }
 
 async function deploy(newKey: boolean): Promise<void> {
@@ -125,12 +137,12 @@ async function deploy(newKey: boolean): Promise<void> {
     writeFileSync(events, "");
     const wrangler = Bun.spawn([npx, "--yes", WRANGLER, "deploy", "--secrets-file", secrets], {
       cwd: workDir,
-      env: { ...process.env, WRANGLER_OUTPUT_FILE_PATH: events },
+      env: wranglerEnv({ WRANGLER_OUTPUT_FILE_PATH: events }),
       stdio: ["inherit", "inherit", "inherit"],
     });
     if ((await wrangler.exited) !== 0) {
       throw new Error(
-        'Cloudflare did not take the hub, see the message above. If it is about sign-in, run "npx wrangler login". If it is about R2, turn R2 on once in the Cloudflare dashboard.'
+        `Cloudflare did not take the hub, see the message above. ${signInHint()} If it is about R2, turn R2 on once in the Cloudflare dashboard.`
       );
     }
     writeSecret(HUB_TOKEN_ENV, token);

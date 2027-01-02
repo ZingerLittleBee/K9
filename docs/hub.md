@@ -6,7 +6,7 @@ A hub shows the runs of your machines on a web page, from any device and also wh
 
 You need a Cloudflare account with R2 turned on once in the dashboard, and Node.js for Cloudflare's `wrangler`, which `k9 hub deploy` runs through `npx`.
 
-1. Run `npx wrangler login` once, then `k9 hub deploy`. It creates the service `k9-hub`, stores its key as `K9_HUB_TOKEN` in `~/.k9/.env` and its address under `[hub]` in `config.toml`, and prints the link to your runs. Run it again after a K9 update to update the hub. It keeps the key, and an address you changed in `config.toml`.
+1. Run `npx wrangler login` once, then `k9 hub deploy`. It creates the service `k9-hub`, stores its key as `K9_HUB_TOKEN` in `~/.k9/.env` and its address under `[hub]` in `config.toml`, and prints the link to your runs. Run it again after a K9 update to update the hub. It keeps the key, and an address you changed in `config.toml`. In place of the login you can save a Cloudflare API token as `CLOUDFLARE_API_TOKEN` in `~/.k9/.env`. It needs Workers Scripts: Edit, Workers R2 Storage: Edit and Account Settings: Read for your account, and User Details: Read and Memberships: Read.
 2. Open the link on your phone or another computer. `k9 hub link` prints it again. Anyone who has the link can see your runs, so keep it private.
 3. To add another Mac with K9, run `k9 hub invite <name>` here and `k9 hub join` there, and paste the link that `invite` printed. That Mac then reports its runs and their screenshots.
 
