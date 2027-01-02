@@ -2,15 +2,17 @@ import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { parseConfig } from "./config";
 import { runCommand } from "./exec";
@@ -35,7 +37,7 @@ Options:
   --repo <dir>           Repository directory (default: current directory)
   --cmd <shell-cmd>      Shell command to execute remotely
   --model <name>         Cloud agent model (default: ${DEFAULT_CLOUD_TEST_MODEL})
-  --dirty                Allow uncommitted changes or unpushed commits (pushes temp branch)
+  --dirty                Allow uncommitted changes or commits GitHub does not have (pushes temp branch)
   --force                Run even if cloud tests are disabled for this project
   --max-concurrency <n>  Max concurrent cloud test instances (default: ${DEFAULT_CLOUD_TEST_MAX_CONCURRENCY})
   --timeout <sec>        Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC})
@@ -328,12 +330,32 @@ function chooseHeredocDelimiter(command: string): string {
   return `__K9_CLOUD_TEST_CMD_${counter}__`;
 }
 
-export function buildCloudTestPrompt(command: string): string {
+export interface CloudTestCheckout {
+  repoName: string;
+  commit: string | null;
+}
+
+function cloudCheckoutLines(checkout: CloudTestCheckout): string[] {
+  const named = shellQuoteToken(checkout.repoName);
+  const lines = [
+    `repo="$(git rev-parse --show-toplevel 2>/dev/null || ls -d "$HOME/agent/repos"/${named} /workspace 2>/dev/null | head -n 1)"`,
+    '[ -n "$repo" ] && cd "$repo" || { echo "error: no checkout of the repository on the cloud machine"; exit 97; }',
+  ];
+  if (checkout.commit) {
+    lines.push(
+      `git fetch -q origin ${checkout.commit} && git checkout -q --detach ${checkout.commit} || { echo "error: could not check out ${checkout.commit} on the cloud machine"; exit 98; }`
+    );
+  }
+  return lines;
+}
+
+export function buildCloudTestPrompt(command: string, checkout: CloudTestCheckout | null = null): string {
   const delimiter = chooseHeredocDelimiter(command);
   const step1 = [
     `bash <<'${delimiter}'`,
     "rm -f /tmp/k9-cloud-test.log /tmp/k9-cloud-test-result.txt",
     "(",
+    ...(checkout ? cloudCheckoutLines(checkout) : []),
     command,
     ") > /tmp/k9-cloud-test.log 2>&1",
     "rc=$?",
@@ -649,6 +671,58 @@ async function inspectGitRepo(repoDir: string): Promise<GitRepoState | GitRepoEr
     aheadCount,
     unpushed,
   };
+}
+
+interface RemoteCommit {
+  sha: string;
+  defaultBranch: string;
+}
+
+async function findHeadOnOrigin(repoRoot: string): Promise<RemoteCommit | null> {
+  const [headRes, refsRes] = await Promise.all([
+    runCommand(["git", "-C", repoRoot, "rev-parse", "HEAD"], { timeoutMs: 15_000 }),
+    runCommand(["git", "-C", repoRoot, "ls-remote", "--symref", "origin"], { timeoutMs: 30_000 }),
+  ]);
+  const sha = headRes.stdout.trim();
+  const defaultBranch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(refsRes.stdout)?.[1];
+  if (headRes.exitCode !== 0 || refsRes.exitCode !== 0 || !sha || !defaultBranch) {
+    return null;
+  }
+  const known = refsRes.stdout
+    .split("\n")
+    .some((line) => line.startsWith(`${sha}\trefs/heads/`) || (line.startsWith(`${sha}\trefs/pull/`) && line.endsWith("/head")));
+  return known ? { sha, defaultBranch } : null;
+}
+
+async function originUrl(repoRoot: string): Promise<string> {
+  const res = await runCommand(["git", "-C", repoRoot, "remote", "get-url", "origin"], { timeoutMs: 15_000 });
+  return res.stdout.trim();
+}
+
+async function createDefaultBranchClone(repoRoot: string, origin: string, branch: string): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "k9-cloud-send-"));
+  const objects = await runCommand(
+    ["git", "-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-path", "objects"],
+    { timeoutMs: 15_000 }
+  );
+  const steps = [
+    ["init", "-q", "-b", branch],
+    ["remote", "add", "origin", origin],
+    ["fetch", "-q", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+    ["sparse-checkout", "set", "--no-cone", "/.gitignore"],
+    ["checkout", "-q", "-B", branch, "--track", `origin/${branch}`],
+  ];
+  for (const [index, step] of steps.entries()) {
+    const res = await runCommand(["git", "-C", dir, ...step], { timeoutMs: 120_000 });
+    if (res.exitCode !== 0) {
+      rmSync(dir, { recursive: true, force: true });
+      throw new Error(`git ${step[0]} failed: ${res.stderr.trim() || `exit ${res.exitCode}`}`);
+    }
+    if (index === 0 && objects.exitCode === 0) {
+      writeFileSync(join(dir, ".git", "objects", "info", "alternates"), `${objects.stdout.trim()}\n`);
+    }
+  }
+  return dir;
 }
 
 function parseSendResponse(stdout: string): GrokSendResponse | null {
@@ -1228,7 +1302,9 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     };
   }
 
-  if ((gitState.dirty || gitState.unpushed) && !dirty) {
+  const pinned = gitState.unpushed && !gitState.dirty ? await findHeadOnOrigin(gitState.repoRoot) : null;
+
+  if ((gitState.dirty || gitState.unpushed) && !dirty && !pinned) {
     const reasons: string[] = [];
     if (gitState.dirty) {
       reasons.push("working tree has uncommitted changes");
@@ -1304,11 +1380,20 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
 
   const slotHandle = slotResult.handle;
   let worktreeBranch: string | null = null;
+  let sendRepo: string | null = null;
 
   try {
     const grokBin = resolveGrokBin(options.grokBin);
-    const prompt = buildCloudTestPrompt(options.cmd);
-    const shouldPush = dirty && gitState.unpushed;
+    const origin = await originUrl(gitState.repoRoot);
+    const prompt = buildCloudTestPrompt(options.cmd, {
+      repoName: basename(origin.replace(/\/+$/, "")).replace(/\.git$/i, ""),
+      commit: pinned?.sha ?? null,
+    });
+    if (pinned) {
+      sendRepo = await createDefaultBranchClone(gitState.repoRoot, origin, pinned.defaultBranch);
+      emitStderr(`[k9 cloud-test] Testing commit ${pinned.sha.slice(0, 9)} of ${gitState.branch}`);
+    }
+    const shouldPush = dirty && gitState.unpushed && !pinned;
     const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
     if (shouldPush) {
       sendArgs.push("--push");
@@ -1316,7 +1401,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     sendArgs.push("-m", prompt);
 
     const sendRes = await runCommand([grokBin, ...sendArgs], {
-      cwd: gitState.repoRoot,
+      cwd: sendRepo ?? gitState.repoRoot,
       timeoutMs: 120_000,
     });
     if (sendRes.exitCode !== 0) {
@@ -1352,7 +1437,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
 
     const bcId = sent.bcId;
     const url = sent.url;
-    const branch = sent.branch ?? gitState.branch;
+    const branch = pinned ? gitState.branch : (sent.branch ?? gitState.branch);
     worktreeBranch = sent.worktreeBranch;
 
     slotHandle.update({ bcId, url, status: "running" });
@@ -1553,6 +1638,9 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
       output: parsed.output,
     };
   } finally {
+    if (sendRepo) {
+      rmSync(sendRepo, { recursive: true, force: true });
+    }
     try {
       if (!keepBranch && worktreeBranch && worktreeBranch.startsWith(WORKTREE_BRANCH_PREFIX)) {
         await deleteTempBranch(gitState.repoRoot, worktreeBranch, emitStderr);
