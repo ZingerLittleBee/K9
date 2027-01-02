@@ -29,6 +29,7 @@ export const DEFAULT_CLOUD_TEST_MAX_CONCURRENCY = 2;
 export const DEFAULT_CLOUD_TEST_SLOT_POLL_MS = 250;
 export const WORKTREE_BRANCH_PREFIX = "cursor/cloud-agent-";
 export const CLOUD_TEST_EXIT_SENTINEL = "K9_CLOUD_TEST_EXIT";
+const CLOUD_TEST_SECTION = "--- K9_CLOUD_TEST_";
 
 export const CLOUD_TEST_USAGE = `Usage: k9 cloud-test [options] [-- <shell-cmd...>]
 
@@ -448,9 +449,10 @@ export function extractSentinelExitCode(text: string): number | null {
   if (!text) {
     return null;
   }
+  const header = text.split(CLOUD_TEST_SECTION, 1)[0];
   const anchored = new RegExp(`(?:^|\\r?\\n)${CLOUD_TEST_EXIT_SENTINEL}=(\\d+)\\b`, "g");
   let last: number | null = null;
-  for (const match of text.matchAll(anchored)) {
+  for (const match of header.matchAll(anchored)) {
     const parsed = Number(match[1]);
     if (Number.isInteger(parsed)) {
       last = parsed;
@@ -460,7 +462,7 @@ export function extractSentinelExitCode(text: string): number | null {
     return last;
   }
   const fallback = new RegExp(`${CLOUD_TEST_EXIT_SENTINEL}=(\\d+)`, "g");
-  for (const match of text.matchAll(fallback)) {
+  for (const match of header.matchAll(fallback)) {
     const parsed = Number(match[1]);
     if (Number.isInteger(parsed)) {
       last = parsed;
@@ -541,7 +543,20 @@ interface TranscriptCandidate {
   outputDropped: boolean;
 }
 
+function lastAgentMessage(jsonl: string): string {
+  for (const line of jsonl.split(/\r?\n/).reverse()) {
+    const entry = parseJsonObject(line);
+    const content = entry?.role === "assistant" ? (entry.message as { content?: unknown } | undefined)?.content : null;
+    const text = Array.isArray(content) ? content.map((item) => (typeof item?.text === "string" ? item.text : "")).join(" ") : "";
+    if (text.trim()) {
+      return text.replace(/\s+/g, " ").trim().slice(0, 400);
+    }
+  }
+  return "";
+}
+
 export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
+  let lastResult: TranscriptCandidate | null = null;
   let lastSentinel: TranscriptCandidate | null = null;
   let lastTerminal: TranscriptCandidate | null = null;
 
@@ -587,6 +602,7 @@ export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
             outputRaw: contents,
             outputDropped: false,
           };
+          lastResult = contents.includes(CLOUD_TEST_SECTION) ? lastSentinel : lastResult;
         }
         continue;
       }
@@ -594,8 +610,9 @@ export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
       const output = typeof value.output === "string" ? value.output : "";
       const outputRaw = typeof value.outputRaw === "string" ? value.outputRaw : "";
       const sentinelExitCode = extractSentinelExitCode(output) ?? extractSentinelExitCode(outputRaw);
+      const isResult = output.includes(CLOUD_TEST_SECTION) || outputRaw.includes(CLOUD_TEST_SECTION);
       const toolExitCode =
-        typeof value.exitCode === "number" && Number.isInteger(value.exitCode)
+        typeof value.exitCode === "number" && Number.isInteger(value.exitCode) && !isResult
           ? value.exitCode
           : null;
       const outputDropped = sentinelExitCode === null && output === "" && outputRaw === "";
@@ -609,11 +626,12 @@ export function parseCloudTranscript(jsonl: string): ParsedCloudTranscript {
       lastTerminal = candidate;
       if (sentinelExitCode !== null) {
         lastSentinel = candidate;
+        lastResult = isResult ? candidate : lastResult;
       }
     }
   }
 
-  const chosen = lastSentinel ?? lastTerminal;
+  const chosen = lastResult ?? lastSentinel ?? lastTerminal;
   if (!chosen) {
     return {
       found: false,
@@ -1420,6 +1438,20 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
       cloudCommandLimitSec((deadline - Date.now()) / 1000)
     );
     const shouldPush = dirty && gitState.unpushed && !pinned;
+    if (options.signal?.aborted) {
+      return {
+        ok: false,
+        exitCode: 130,
+        bcId: null,
+        url: null,
+        status: "ABORTED",
+        durationMs: Date.now() - startedAt,
+        branch: gitState.branch,
+        worktreeBranch: null,
+        output: "",
+        error: "Cloud test interrupted before it started",
+      };
+    }
     const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
     if (shouldPush) {
       sendArgs.push("--push");
@@ -1620,6 +1652,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
     }
 
     if (!parsed.found) {
+      const said = lastAgentMessage(transcriptRes.stdout);
       return {
         ok: false,
         exitCode: 1,
@@ -1630,7 +1663,7 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
         branch,
         worktreeBranch,
         output: "",
-        error: `Cloud agent ${bcId} finished without a run_terminal_cmd result in transcript`,
+        error: `Cloud agent ${bcId} finished without running the command${said ? `. It said: ${said}` : ""}`,
       };
     }
 
