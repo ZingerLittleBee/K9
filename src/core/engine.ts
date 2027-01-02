@@ -4407,21 +4407,14 @@ async function dispatchQueuedTasksOnce(
   log: LogFn
 ): Promise<void> {
   await syncSimulatorPool(cfg, db);
-  const all = db.listTasks(false);
-  const queued = all.filter((t) => t.status === "queued");
-  if (queued.length === 0) {
-    return;
-  }
+  const queued = db
+    .listTasks(false)
+    .filter((t) => t.status === "queued")
+    .map((t) => ({ id: t.id, since: db.nextPendingRun(t.id)?.created_at ?? t.created_at }))
+    .sort((a, b) => a.since.localeCompare(b.since));
 
-  const priority = (t: TaskRecord): number => {
-    if (t.kind === "pr") return 0;
-    if (t.kind === "issue_bug") return 1;
-    return 2;
-  };
-  queued.sort((a, b) => priority(a) - priority(b) || a.created_at.localeCompare(b.created_at));
-
-  for (const candidate of queued) {
-    const task = db.getTask(candidate.id);
+  for (const { id } of queued) {
+    const task = db.getTask(id);
     if (!task || task.status !== "queued") {
       continue;
     }
