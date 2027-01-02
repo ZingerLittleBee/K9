@@ -22,6 +22,7 @@ import type { CloudTestSlotRunStatus, CloudTestSlotStatus, K9Config, RepoPolicy,
 
 export const DEFAULT_CLOUD_TEST_MODEL = "grok-4.7";
 export const DEFAULT_CLOUD_TEST_TIMEOUT_SEC = 1800;
+const CLOUD_MACHINE_OVERHEAD_SEC = 240;
 export const DEFAULT_CLOUD_TEST_POLL_SEC = 10;
 export const DEFAULT_CLOUD_TEST_HEARTBEAT_MS = 60_000;
 export const DEFAULT_CLOUD_TEST_MAX_CONCURRENCY = 2;
@@ -40,7 +41,8 @@ Options:
   --dirty                Allow uncommitted changes or commits GitHub does not have (pushes temp branch)
   --force                Run even if cloud tests are disabled for this project
   --max-concurrency <n>  Max concurrent cloud test instances (default: ${DEFAULT_CLOUD_TEST_MAX_CONCURRENCY})
-  --timeout <sec>        Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC})
+  --timeout <sec>        Maximum wait time in seconds (default: ${DEFAULT_CLOUD_TEST_TIMEOUT_SEC}); the command itself is
+                         stopped up to ${CLOUD_MACHINE_OVERHEAD_SEC}s earlier, so its log still comes back
   --poll <sec>           Status polling interval in seconds (default: ${DEFAULT_CLOUD_TEST_POLL_SEC})
   --keep-branch          Keep temporary cursor/cloud-agent-* branch on origin after run
   --json                 Print structured JSON result to stdout
@@ -349,16 +351,35 @@ function cloudCheckoutLines(checkout: CloudTestCheckout): string[] {
   return lines;
 }
 
-export function buildCloudTestPrompt(command: string, checkout: CloudTestCheckout | null = null): string {
+function cloudCommandLimitSec(remainingSec: number): number {
+  return Math.max(1, Math.floor(Math.max(remainingSec / 2, remainingSec - CLOUD_MACHINE_OVERHEAD_SEC)));
+}
+
+export function buildCloudTestPrompt(
+  command: string,
+  checkout: CloudTestCheckout | null = null,
+  limitSec: number = cloudCommandLimitSec(DEFAULT_CLOUD_TEST_TIMEOUT_SEC)
+): string {
   const delimiter = chooseHeredocDelimiter(command);
   const step1 = [
-    `bash <<'${delimiter}'`,
+    `cat > /tmp/k9-cloud-test.sh <<'${delimiter}'`,
     "rm -f /tmp/k9-cloud-test.log /tmp/k9-cloud-test-result.txt",
+    'process_tree() { echo "$1"; for child in $(pgrep -P "$1" 2>/dev/null); do process_tree "$child"; done; }',
     "(",
     ...(checkout ? cloudCheckoutLines(checkout) : []),
     command,
-    ") > /tmp/k9-cloud-test.log 2>&1",
-    "rc=$?",
+    ") < /dev/null > /tmp/k9-cloud-test.log 2>&1 &",
+    "pid=$!",
+    `end=$((SECONDS + ${limitSec}))`,
+    'while kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 1; done',
+    'if kill -0 "$pid" 2>/dev/null; then',
+    '  kill -KILL $(process_tree "$pid") 2>/dev/null',
+    `  echo "error: stopped on the cloud machine after ${limitSec}s, the command was still running" >> /tmp/k9-cloud-test.log`,
+    "  rc=124",
+    "else",
+    '  wait "$pid"',
+    "  rc=$?",
+    "fi",
     "{",
     `  echo "${CLOUD_TEST_EXIT_SENTINEL}=$rc"`,
     '  if [ "$rc" -ne 0 ]; then',
@@ -370,9 +391,10 @@ export function buildCloudTestPrompt(command: string, checkout: CloudTestCheckou
     "} > /tmp/k9-cloud-test-result.txt",
     "exit 0",
     delimiter,
+    "bash /tmp/k9-cloud-test.sh",
   ].join("\n");
 
-  const step2 = `cat /tmp/k9-cloud-test-result.txt; rc=$(sed -n 's/^${CLOUD_TEST_EXIT_SENTINEL}=//p' /tmp/k9-cloud-test-result.txt | tail -n 1); exit "\${rc:-1}"`;
+  const step2 = `cat /tmp/k9-cloud-test-result.txt || echo "${CLOUD_TEST_EXIT_SENTINEL}=1"`;
 
   return [
     "You are a strict non-interactive test runner.",
@@ -387,7 +409,7 @@ export function buildCloudTestPrompt(command: string, checkout: CloudTestCheckou
     step1,
     "```",
     "",
-    "Step 2 (print captured result and exit with the real exit code):",
+    "Step 2 (print captured result):",
     "```bash",
     step2,
     "```",
@@ -1385,14 +1407,18 @@ export async function runCloudTest(options: CloudTestOptions): Promise<CloudTest
   try {
     const grokBin = resolveGrokBin(options.grokBin);
     const origin = await originUrl(gitState.repoRoot);
-    const prompt = buildCloudTestPrompt(options.cmd, {
-      repoName: basename(origin.replace(/\/+$/, "")).replace(/\.git$/i, ""),
-      commit: pinned?.sha ?? null,
-    });
     if (pinned) {
       sendRepo = await createDefaultBranchClone(gitState.repoRoot, origin, pinned.defaultBranch);
       emitStderr(`[k9 cloud-test] Testing commit ${pinned.sha.slice(0, 9)} of ${gitState.branch}`);
     }
+    const prompt = buildCloudTestPrompt(
+      options.cmd,
+      {
+        repoName: basename(origin.replace(/\/+$/, "")).replace(/\.git$/i, ""),
+        commit: pinned?.sha ?? null,
+      },
+      cloudCommandLimitSec((deadline - Date.now()) / 1000)
+    );
     const shouldPush = dirty && gitState.unpushed && !pinned;
     const sendArgs = ["--trust", "cloud", "send", "--model", model, "--format", "json"];
     if (shouldPush) {
